@@ -1,0 +1,381 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Enterprise user profile and RBAC role assignment",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "System Administrator",
+            "Executive Management",
+            "Sales Manager",
+            "Sales Representative",
+            "Inventory Manager",
+            "Warehouse Officer",
+            "Procurement Officer",
+            "Customer Relationship Manager",
+            "Asset Manager",
+            "Service Technician",
+            "Finance Officer",
+            "Read-Only Auditor"
+          ]
+        },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "branchId", "active", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Regional branch and warehouse facility",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "warehouseCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "managerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "city", "warehouseCode", "managerName", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Hardware, printer, or consumable SKU in master catalog",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Multifunction Printer", "Office Printer", "IT Hardware", "Scanner", "Toner Cartridge", "Ink & Supplies", "Maintenance Kit"] },
+        "sellingPrice": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "maxDiscountPct": { "type": "number" },
+        "warrantyMonths": { "type": "integer" },
+        "yieldPages": { "type": "integer" },
+        "monthlyDutyCycle": { "type": "integer" },
+        "duplex": { "type": "boolean" },
+        "networked": { "type": "boolean" },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "specsSummary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "compatibleSkus": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "name", "brand", "model", "category", "sellingPrice", "costPrice", "maxDiscountPct", "warrantyMonths", "supplierName", "specsSummary", "active", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Branch-level stock position and optimization parameters",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availableQty": { "type": "integer" },
+        "committedQty": { "type": "integer" },
+        "onOrderQty": { "type": "integer" },
+        "leadTimeDays": { "type": "integer" },
+        "avgDailyDemand": { "type": "number" },
+        "demandStdDev": { "type": "number" },
+        "reorderPoint": { "type": "integer" },
+        "safetyStock": { "type": "integer" },
+        "eoq": { "type": "integer" },
+        "daysSinceLastSale": { "type": "integer" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "sku", "branchId", "availableQty", "committedQty", "onOrderQty", "leadTimeDays", "avgDailyDemand", "reorderPoint", "safetyStock", "eoq", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Replenishment purchase order with approval workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "poNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "productName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "quantity": { "type": "integer" },
+        "unitCost": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending Approval", "Approved", "Ordered", "Received", "Cancelled"] },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "poNumber", "productId", "sku", "productName", "branchId", "supplierName", "quantity", "unitCost", "totalCost", "status", "rationale", "requestedByUid", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Corporate, institutional, or SME customer record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "segment": { "type": "string", "enum": ["Corporate Enterprise", "Banking & Finance", "Government & NGO", "SME", "Education & Healthcare"] },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "contactPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "assignedRepUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "consentEmail": { "type": "boolean" },
+        "consentSms": { "type": "boolean" },
+        "consentWhatsapp": { "type": "boolean" },
+        "lifetimeValue": { "type": "number" },
+        "avgOrderValue": { "type": "number" },
+        "purchaseFrequencyDays": { "type": "integer" },
+        "lastPurchaseDate": { "type": "string", "maxLength": 32 },
+        "retentionTier": { "type": "string", "enum": ["High-Value", "Loyal", "At-Risk", "Inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "segment", "city", "branchId", "contactName", "contactEmail", "consentEmail", "consentSms", "consentWhatsapp", "lifetimeValue", "purchaseFrequencyDays", "retentionTier", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Sales quotation with deterministic pricing, discount approval, and lifecycle tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quoteNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "version": { "type": "integer" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Draft", "Pending Approval", "Approved", "Sent", "Accepted", "Rejected", "Expired", "Converted"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discountPct": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentTerms": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "lostReason": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "quoteNumber", "version", "customerId", "customerName", "branchId", "status", "items", "subtotal", "discountPct", "taxAmount", "totalAmount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SalesOrder": {
+      "title": "SalesOrder",
+      "description": "Historical and converted sales orders for demand forecasting and retention analytics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "quantity": { "type": "integer" },
+        "totalAmount": { "type": "number" },
+        "orderDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "quotationId": { "type": "string", "maxLength": 64 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderNumber", "customerId", "customerName", "branchId", "productId", "sku", "quantity", "totalAmount", "orderDate", "createdByUid", "createdAt"]
+    },
+    "ReplenishmentOpportunity": {
+      "title": "ReplenishmentOpportunity",
+      "description": "Predicted consumables replenishment opportunity and approved outreach workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "consumableSku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "consumableName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "installedModel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "predictionBasis": { "type": "string", "enum": ["Device Telemetry", "Historical Interval", "Estimated Volume"] },
+        "expectedDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "recommendedQty": { "type": "integer" },
+        "confidencePct": { "type": "integer" },
+        "estimatedValue": { "type": "number" },
+        "channel": { "type": "string", "enum": ["Email", "SMS", "WhatsApp", "CRM Notification"] },
+        "draftMessage": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["Identified", "Queued for Approval", "Approved & Sent", "Converted", "Dismissed"] },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerId", "customerName", "consumableSku", "consumableName", "predictionBasis", "expectedDate", "recommendedQty", "confidencePct", "channel", "status", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Registered hardware asset with serial number, warranty, and lifecycle tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetTag": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "serialNumber": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "installationLocation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "installationDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "warrantyStart": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "warrantyExpiry": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Active", "Service Required", "Decommissioned", "Pending Refresh"] },
+        "assignedTechnician": { "type": "string", "maxLength": 120 },
+        "monthlyPageVolume": { "type": "integer" },
+        "compatibleConsumableSkus": { "type": "array" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assetTag", "serialNumber", "productId", "sku", "brand", "model", "customerId", "customerName", "branchId", "installationLocation", "installationDate", "warrantyStart", "warrantyExpiry", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ServiceRecord": {
+      "title": "ServiceRecord",
+      "description": "Chronological hardware service, repair, and warranty claim record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "serialNumber": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "faultDescription": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "diagnosis": { "type": "string", "maxLength": 500 },
+        "partsReplaced": { "type": "string", "maxLength": 300 },
+        "laborCost": { "type": "number" },
+        "serviceCost": { "type": "number" },
+        "warrantyClaimStatus": { "type": "string", "enum": ["Covered Under Warranty", "Out of Warranty", "Claim Pending", "Resolved"] },
+        "technicianName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serviceDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "nextMaintenanceDate": { "type": "string", "maxLength": 32 },
+        "resolutionStatus": { "type": "string", "enum": ["Open", "In Progress", "Resolved"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assetId", "serialNumber", "customerId", "customerName", "faultDescription", "laborCost", "serviceCost", "warrantyClaimStatus", "technicianName", "serviceDate", "resolutionStatus", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "KnowledgeDoc": {
+      "title": "KnowledgeDoc",
+      "description": "Indexed RAG knowledge repository document (manuals, policies, SOPs)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Product Manual", "Warranty Policy", "Pricing Policy", "Service SOP", "Sales Playbook"] },
+        "contentText": { "type": "string", "minLength": 10, "maxLength": 12000 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "contentText", "uploadedByUid", "createdAt"]
+    },
+    "AiConversation": {
+      "title": "AiConversation",
+      "description": "User-isolated AI assistant conversation session",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "moduleContext": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "title", "moduleContext", "createdAt", "updatedAt"]
+    },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Single message inside a user-isolated AI conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "toolCalls": { "type": "array" },
+        "citations": { "type": "array" },
+        "tokenEstimate": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "role", "content", "createdAt"]
+    },
+    "IntegrationConfig": {
+      "title": "IntegrationConfig",
+      "description": "Enterprise connector configuration and synchronization telemetry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["ERP", "Accounting", "CRM", "WMS", "Messaging", "Device Monitoring", "Supplier EDI"] },
+        "status": { "type": "string", "enum": ["Connected", "Standby", "Error", "Disabled"] },
+        "syncSchedule": { "type": "string", "maxLength": 64 },
+        "endpointUrl": { "type": "string", "maxLength": 240 },
+        "lastSyncAt": { "type": "string", "maxLength": 48 },
+        "recordsSynced": { "type": "integer" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "status", "syncSchedule", "recordsSynced", "updatedByUid", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable enterprise security and workflow audit record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "actorRole": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User profiles and RBAC role assignments" },
+    "/branches/{branchId}": { "schema": { "$ref": "#/entities/Branch" }, "description": "Branches and warehouses" },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Product catalog SKUs" },
+    "/inventory/{inventoryId}": { "schema": { "$ref": "#/entities/InventoryItem" }, "description": "Branch inventory positions" },
+    "/purchaseOrders/{poId}": { "schema": { "$ref": "#/entities/PurchaseOrder" }, "description": "Replenishment purchase orders" },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Customer profiles and retention metrics" },
+    "/quotations/{quotationId}": { "schema": { "$ref": "#/entities/Quotation" }, "description": "Sales quotations and approval states" },
+    "/salesOrders/{orderId}": { "schema": { "$ref": "#/entities/SalesOrder" }, "description": "Sales transaction history" },
+    "/replenishmentOpportunities/{oppId}": { "schema": { "$ref": "#/entities/ReplenishmentOpportunity" }, "description": "Consumables replenishment predictions & outreach" },
+    "/assets/{assetId}": { "schema": { "$ref": "#/entities/Asset" }, "description": "Hardware asset register" },
+    "/serviceRecords/{recordId}": { "schema": { "$ref": "#/entities/ServiceRecord" }, "description": "Asset service and warranty logs" },
+    "/knowledgeDocs/{docId}": { "schema": { "$ref": "#/entities/KnowledgeDoc" }, "description": "RAG knowledge base documents" },
+    "/aiConversations/{convId}": { "schema": { "$ref": "#/entities/AiConversation" }, "description": "Per-user AI conversation headers" },
+    "/aiConversations/{convId}/messages/{msgId}": { "schema": { "$ref": "#/entities/AiMessage" }, "description": "Messages inside a user AI conversation" },
+    "/integrations/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationConfig" }, "description": "External system integrations" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable enterprise audit trail" }
+  }
+}

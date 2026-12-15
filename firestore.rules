@@ -1,0 +1,587 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security & Validation Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'gwegayhu@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveMember() {
+      return isSignedIn() && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        )
+      );
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function hasAnyRole(roles) {
+      return isAdmin() || (isActiveMember() && userRole() in roles);
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'branchId', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'branchId', 'active', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && validStr(data.email, 3, 160)
+        && validStr(data.displayName, 1, 120)
+        && data.role in [
+          'System Administrator',
+          'Executive Management',
+          'Sales Manager',
+          'Sales Representative',
+          'Inventory Manager',
+          'Warehouse Officer',
+          'Procurement Officer',
+          'Customer Relationship Manager',
+          'Asset Manager',
+          'Service Technician',
+          'Finance Officer',
+          'Read-Only Auditor'
+        ]
+        && validStr(data.branchId, 1, 64)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll(['id', 'name', 'city', 'warehouseCode', 'managerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'city', 'warehouseCode', 'managerName', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.name, 1, 120)
+        && validStr(data.city, 1, 80)
+        && validStr(data.warehouseCode, 1, 32)
+        && validStr(data.managerName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'sku', 'name', 'brand', 'model', 'category', 'sellingPrice', 'costPrice', 'maxDiscountPct', 'warrantyMonths', 'supplierName', 'specsSummary', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sku', 'name', 'brand', 'model', 'category', 'sellingPrice', 'costPrice', 'maxDiscountPct', 'warrantyMonths', 'yieldPages', 'monthlyDutyCycle', 'duplex', 'networked', 'supplierName', 'specsSummary', 'compatibleSkus', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.sku, 2, 48)
+        && validStr(data.name, 2, 160)
+        && validStr(data.brand, 1, 80)
+        && validStr(data.model, 1, 80)
+        && data.category in ['Multifunction Printer', 'Office Printer', 'IT Hardware', 'Scanner', 'Toner Cartridge', 'Ink & Supplies', 'Maintenance Kit']
+        && data.sellingPrice is number && data.sellingPrice >= 0
+        && data.costPrice is number && data.costPrice >= 0
+        && data.maxDiscountPct is number && data.maxDiscountPct >= 0 && data.maxDiscountPct <= 50
+        && data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 120
+        && validStr(data.supplierName, 1, 120)
+        && validStr(data.specsSummary, 1, 500)
+        && (!('compatibleSkus' in data) || (data.compatibleSkus is list && data.compatibleSkus.size() <= 15 && (data.compatibleSkus.size() == 0 || data.compatibleSkus[0] is string)))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventory(data) {
+      return data.keys().hasAll(['id', 'productId', 'sku', 'branchId', 'availableQty', 'committedQty', 'onOrderQty', 'leadTimeDays', 'avgDailyDemand', 'reorderPoint', 'safetyStock', 'eoq', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'productId', 'sku', 'branchId', 'availableQty', 'committedQty', 'onOrderQty', 'leadTimeDays', 'avgDailyDemand', 'demandStdDev', 'reorderPoint', 'safetyStock', 'eoq', 'daysSinceLastSale', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.productId)
+        && validStr(data.sku, 2, 48)
+        && isValidId(data.branchId)
+        && data.availableQty is int && data.availableQty >= 0
+        && data.committedQty is int && data.committedQty >= 0
+        && data.onOrderQty is int && data.onOrderQty >= 0
+        && data.leadTimeDays is int && data.leadTimeDays >= 1 && data.leadTimeDays <= 365
+        && data.avgDailyDemand is number && data.avgDailyDemand >= 0
+        && data.reorderPoint is int && data.reorderPoint >= 0
+        && data.safetyStock is int && data.safetyStock >= 0
+        && data.eoq is int && data.eoq >= 1
+        && validStr(data.updatedBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll(['id', 'poNumber', 'productId', 'sku', 'productName', 'branchId', 'supplierName', 'quantity', 'unitCost', 'totalCost', 'status', 'rationale', 'requestedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'poNumber', 'productId', 'sku', 'productName', 'branchId', 'supplierName', 'quantity', 'unitCost', 'totalCost', 'status', 'rationale', 'requestedByUid', 'approvedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.poNumber, 3, 40)
+        && isValidId(data.productId)
+        && validStr(data.sku, 2, 48)
+        && validStr(data.productName, 2, 160)
+        && validStr(data.branchId, 1, 64)
+        && validStr(data.supplierName, 1, 120)
+        && data.quantity is int && data.quantity >= 1
+        && data.unitCost is number && data.unitCost >= 0
+        && data.totalCost is number && data.totalCost >= 0
+        && data.status in ['Pending Approval', 'Approved', 'Ordered', 'Received', 'Cancelled']
+        && validStr(data.rationale, 1, 600)
+        && validStr(data.requestedByUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['id', 'name', 'segment', 'city', 'branchId', 'contactName', 'contactEmail', 'consentEmail', 'consentSms', 'consentWhatsapp', 'lifetimeValue', 'purchaseFrequencyDays', 'retentionTier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'segment', 'city', 'branchId', 'contactName', 'contactEmail', 'contactPhone', 'assignedRepUid', 'consentEmail', 'consentSms', 'consentWhatsapp', 'lifetimeValue', 'avgOrderValue', 'purchaseFrequencyDays', 'lastPurchaseDate', 'retentionTier', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.name, 2, 160)
+        && data.segment in ['Corporate Enterprise', 'Banking & Finance', 'Government & NGO', 'SME', 'Education & Healthcare']
+        && validStr(data.city, 1, 80)
+        && validStr(data.branchId, 1, 64)
+        && validStr(data.contactName, 1, 120)
+        && validStr(data.contactEmail, 3, 160)
+        && data.consentEmail is bool
+        && data.consentSms is bool
+        && data.consentWhatsapp is bool
+        && data.lifetimeValue is number && data.lifetimeValue >= 0
+        && data.purchaseFrequencyDays is int && data.purchaseFrequencyDays >= 1
+        && data.retentionTier in ['High-Value', 'Loyal', 'At-Risk', 'Inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotation(data) {
+      return data.keys().hasAll(['id', 'quoteNumber', 'version', 'customerId', 'customerName', 'branchId', 'status', 'items', 'subtotal', 'discountPct', 'taxAmount', 'totalAmount', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'quoteNumber', 'version', 'customerId', 'customerName', 'branchId', 'status', 'items', 'subtotal', 'discountPct', 'taxAmount', 'deliveryFee', 'totalAmount', 'paymentTerms', 'notes', 'lostReason', 'createdByUid', 'approvedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.quoteNumber, 3, 40)
+        && data.version is int && data.version >= 1
+        && isValidId(data.customerId)
+        && validStr(data.customerName, 1, 160)
+        && validStr(data.branchId, 1, 64)
+        && data.status in ['Draft', 'Pending Approval', 'Approved', 'Sent', 'Accepted', 'Rejected', 'Expired', 'Converted']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0
+        && data.discountPct is number && data.discountPct >= 0 && data.discountPct <= 50
+        && data.taxAmount is number && data.taxAmount >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && validStr(data.createdByUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalesOrder(data) {
+      return data.keys().hasAll(['id', 'orderNumber', 'customerId', 'customerName', 'branchId', 'productId', 'sku', 'quantity', 'totalAmount', 'orderDate', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orderNumber', 'customerId', 'customerName', 'branchId', 'productId', 'sku', 'quantity', 'totalAmount', 'orderDate', 'quotationId', 'createdByUid', 'createdAt'])
+        && isValidId(data.id)
+        && validStr(data.orderNumber, 3, 40)
+        && isValidId(data.customerId)
+        && validStr(data.customerName, 1, 160)
+        && validStr(data.branchId, 1, 64)
+        && isValidId(data.productId)
+        && validStr(data.sku, 2, 48)
+        && data.quantity is int && data.quantity >= 1
+        && data.totalAmount is number && data.totalAmount >= 0
+        && validStr(data.orderDate, 8, 32)
+        && validStr(data.createdByUid, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReplenishment(data) {
+      return data.keys().hasAll(['id', 'customerId', 'customerName', 'consumableSku', 'consumableName', 'predictionBasis', 'expectedDate', 'recommendedQty', 'confidencePct', 'channel', 'status', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerName', 'consumableSku', 'consumableName', 'installedModel', 'predictionBasis', 'expectedDate', 'recommendedQty', 'confidencePct', 'estimatedValue', 'channel', 'draftMessage', 'status', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.customerId)
+        && validStr(data.customerName, 1, 160)
+        && validStr(data.consumableSku, 2, 48)
+        && validStr(data.consumableName, 2, 160)
+        && data.predictionBasis in ['Device Telemetry', 'Historical Interval', 'Estimated Volume']
+        && validStr(data.expectedDate, 8, 32)
+        && data.recommendedQty is int && data.recommendedQty >= 1
+        && data.confidencePct is int && data.confidencePct >= 1 && data.confidencePct <= 100
+        && data.channel in ['Email', 'SMS', 'WhatsApp', 'CRM Notification']
+        && data.status in ['Identified', 'Queued for Approval', 'Approved & Sent', 'Converted', 'Dismissed']
+        && validStr(data.ownerUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['id', 'assetTag', 'serialNumber', 'productId', 'sku', 'brand', 'model', 'customerId', 'customerName', 'branchId', 'installationLocation', 'installationDate', 'warrantyStart', 'warrantyExpiry', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'assetTag', 'serialNumber', 'productId', 'sku', 'brand', 'model', 'customerId', 'customerName', 'branchId', 'installationLocation', 'installationDate', 'warrantyStart', 'warrantyExpiry', 'status', 'assignedTechnician', 'monthlyPageVolume', 'compatibleConsumableSkus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.assetTag, 2, 48)
+        && validStr(data.serialNumber, 3, 64)
+        && isValidId(data.productId)
+        && validStr(data.sku, 2, 48)
+        && validStr(data.brand, 1, 80)
+        && validStr(data.model, 1, 120)
+        && isValidId(data.customerId)
+        && validStr(data.customerName, 1, 160)
+        && validStr(data.branchId, 1, 64)
+        && validStr(data.installationLocation, 1, 160)
+        && validStr(data.installationDate, 8, 32)
+        && validStr(data.warrantyStart, 8, 32)
+        && validStr(data.warrantyExpiry, 8, 32)
+        && data.status in ['Active', 'Service Required', 'Decommissioned', 'Pending Refresh']
+        && (!('compatibleConsumableSkus' in data) || (data.compatibleConsumableSkus is list && data.compatibleConsumableSkus.size() <= 10 && (data.compatibleConsumableSkus.size() == 0 || data.compatibleConsumableSkus[0] is string)))
+        && validStr(data.createdByUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceRecord(data) {
+      return data.keys().hasAll(['id', 'assetId', 'serialNumber', 'customerId', 'customerName', 'faultDescription', 'laborCost', 'serviceCost', 'warrantyClaimStatus', 'technicianName', 'serviceDate', 'resolutionStatus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'assetId', 'serialNumber', 'customerId', 'customerName', 'faultDescription', 'diagnosis', 'partsReplaced', 'laborCost', 'serviceCost', 'warrantyClaimStatus', 'technicianName', 'serviceDate', 'nextMaintenanceDate', 'resolutionStatus', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.assetId)
+        && validStr(data.serialNumber, 3, 64)
+        && isValidId(data.customerId)
+        && validStr(data.customerName, 1, 160)
+        && validStr(data.faultDescription, 2, 500)
+        && data.laborCost is number && data.laborCost >= 0
+        && data.serviceCost is number && data.serviceCost >= 0
+        && data.warrantyClaimStatus in ['Covered Under Warranty', 'Out of Warranty', 'Claim Pending', 'Resolved']
+        && validStr(data.technicianName, 1, 120)
+        && validStr(data.serviceDate, 8, 32)
+        && data.resolutionStatus in ['Open', 'In Progress', 'Resolved']
+        && validStr(data.createdByUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeDoc(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'contentText', 'uploadedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'contentText', 'uploadedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && validStr(data.title, 2, 160)
+        && data.category in ['Product Manual', 'Warranty Policy', 'Pricing Policy', 'Service SOP', 'Sales Playbook']
+        && validStr(data.contentText, 10, 12000)
+        && validStr(data.uploadedByUid, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'title', 'moduleContext', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'title', 'moduleContext', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerUid == request.auth.uid
+        && validStr(data.title, 1, 160)
+        && validStr(data.moduleContext, 1, 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiMessage(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'role', 'content', 'toolCalls', 'citations', 'tokenEstimate', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerUid == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && validStr(data.content, 1, 12000)
+        && (!('toolCalls' in data) || (data.toolCalls is list && data.toolCalls.size() <= 15 && (data.toolCalls.size() == 0 || data.toolCalls[0] is string)))
+        && (!('citations' in data) || (data.citations is list && data.citations.size() <= 15 && (data.citations.size() == 0 || data.citations[0] is string)))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIntegration(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'status', 'syncSchedule', 'recordsSynced', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'status', 'syncSchedule', 'endpointUrl', 'lastSyncAt', 'recordsSynced', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.id)
+        && validStr(data.name, 2, 120)
+        && data.category in ['ERP', 'Accounting', 'CRM', 'WMS', 'Messaging', 'Device Monitoring', 'Supplier EDI']
+        && data.status in ['Connected', 'Standby', 'Error', 'Disabled']
+        && validStr(data.syncSchedule, 1, 64)
+        && data.recordsSynced is int && data.recordsSynced >= 0
+        && validStr(data.updatedByUid, 1, 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && isValidId(data.id)
+        && data.actorUid == request.auth.uid
+        && validStr(data.actorEmail, 3, 160)
+        && validStr(data.actorRole, 2, 64)
+        && validStr(data.action, 2, 120)
+        && validStr(data.entityType, 2, 64)
+        && validStr(data.entityId, 1, 128)
+        && validStr(data.summary, 2, 400)
+        && data.createdAt is timestamp;
+    }
+
+    // Connection probe
+    match /test/{docId} {
+      allow get: if request.auth != null && docId == 'connection';
+    }
+
+    // Admin registry
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 50;
+      allow create, update: if isAdmin() && isValidId(adminId) && incoming().uid is string && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    // Users & PII-isolated private preferences
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 100;
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId && incoming().role == 'Read-Only Auditor' && incoming().active == true)
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{docId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId && resource.data.ownerUid == request.auth.uid;
+        allow create, update: if isSignedIn() && isValidId(docId) && request.auth.uid == userId && incoming().ownerUid == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(docId) && request.auth.uid == userId;
+      }
+    }
+
+    match /branches/{branchId} {
+      allow get: if isActiveMember() && isValidId(branchId);
+      allow list: if isActiveMember() && request.query.limit <= 100;
+      allow create: if isAdmin() && isValidId(branchId) && isValidBranch(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(branchId) && isValidBranch(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(branchId);
+    }
+
+    match /products/{productId} {
+      allow get: if isActiveMember() && isValidId(productId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Procurement Officer'])
+        && isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Procurement Officer'])
+        && isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /inventory/{inventoryId} {
+      allow get: if isActiveMember() && isValidId(inventoryId);
+      allow list: if isActiveMember() && request.query.limit <= 250;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Warehouse Officer', 'Procurement Officer'])
+        && isValidId(inventoryId) && isValidInventory(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Warehouse Officer', 'Procurement Officer', 'Sales Manager'])
+        && isValidId(inventoryId) && isValidInventory(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(inventoryId);
+    }
+
+    match /purchaseOrders/{poId} {
+      allow get: if isActiveMember() && isValidId(poId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Procurement Officer'])
+        && isValidId(poId) && isValidPurchaseOrder(incoming())
+        && incoming().requestedByUid == request.auth.uid
+        && (isAdmin() || incoming().status == 'Pending Approval')
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(poId) && isValidPurchaseOrder(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().requestedByUid == existing().requestedByUid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            hasAnyRole(['Executive Management', 'Inventory Manager', 'Procurement Officer']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(poId);
+    }
+
+    match /customers/{customerId} {
+      allow get: if isActiveMember() && isValidId(customerId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Sales Manager', 'Sales Representative', 'Customer Relationship Manager', 'Asset Manager'])
+        && isValidId(customerId) && isValidCustomer(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if hasAnyRole(['System Administrator', 'Executive Management', 'Sales Manager', 'Sales Representative', 'Customer Relationship Manager', 'Asset Manager'])
+        && isValidId(customerId) && isValidCustomer(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(customerId);
+    }
+
+    match /quotations/{quotationId} {
+      allow get: if isActiveMember() && isValidId(quotationId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Sales Manager', 'Sales Representative'])
+        && isValidId(quotationId) && isValidQuotation(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && (isAdmin() || incoming().status in ['Draft', 'Pending Approval'])
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(quotationId) && isValidQuotation(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().updatedAt == request.time
+        && !(existing().status in ['Converted', 'Rejected'])
+        && (
+          isAdmin() ||
+          (
+            hasAnyRole(['Executive Management', 'Sales Manager', 'Finance Officer']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'version', 'discountPct', 'subtotal', 'taxAmount', 'totalAmount', 'items', 'notes', 'lostReason', 'updatedAt'])
+          ) ||
+          (
+            hasAnyRole(['Sales Representative']) &&
+            existing().status in ['Draft', 'Sent'] &&
+            incoming().status in ['Draft', 'Pending Approval', 'Sent', 'Rejected', 'Expired'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'version', 'items', 'subtotal', 'taxAmount', 'totalAmount', 'notes', 'lostReason', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(quotationId);
+    }
+
+    match /salesOrders/{orderId} {
+      allow get: if isActiveMember() && isValidId(orderId);
+      allow list: if isActiveMember() && request.query.limit <= 300;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Sales Manager', 'Sales Representative', 'Finance Officer'])
+        && isValidId(orderId) && isValidSalesOrder(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /replenishmentOpportunities/{oppId} {
+      allow get: if isActiveMember() && isValidId(oppId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Customer Relationship Manager', 'Sales Manager', 'Sales Representative'])
+        && isValidId(oppId) && isValidReplenishment(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(oppId) && isValidReplenishment(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            hasAnyRole(['Executive Management', 'Customer Relationship Manager', 'Sales Manager']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'draftMessage', 'channel', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(oppId);
+    }
+
+    match /assets/{assetId} {
+      allow get: if isActiveMember() && isValidId(assetId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Asset Manager', 'Service Technician', 'Sales Manager'])
+        && isValidId(assetId) && isValidAsset(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if hasAnyRole(['System Administrator', 'Executive Management', 'Asset Manager', 'Service Technician', 'Sales Manager'])
+        && isValidId(assetId) && isValidAsset(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(assetId);
+    }
+
+    match /serviceRecords/{recordId} {
+      allow get: if isActiveMember() && isValidId(recordId);
+      allow list: if isActiveMember() && request.query.limit <= 200;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Asset Manager', 'Service Technician'])
+        && isValidId(recordId) && isValidServiceRecord(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if hasAnyRole(['System Administrator', 'Executive Management', 'Asset Manager', 'Service Technician'])
+        && isValidId(recordId) && isValidServiceRecord(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    match /knowledgeDocs/{docId} {
+      allow get: if isActiveMember() && isValidId(docId);
+      allow list: if isActiveMember() && request.query.limit <= 100;
+      allow create: if hasAnyRole(['System Administrator', 'Executive Management', 'Inventory Manager', 'Sales Manager', 'Asset Manager'])
+        && isValidId(docId) && isValidKnowledgeDoc(incoming())
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidKnowledgeDoc(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Strict per-user AI conversation isolation
+    match /aiConversations/{convId} {
+      allow get: if isSignedIn() && isValidId(convId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(convId) && isValidConversation(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidId(convId) && existing().ownerUid == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow get: if isSignedIn() && isValidId(convId) && isValidId(msgId)
+          && get(/databases/$(database)/documents/aiConversations/$(convId)).data.ownerUid == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(convId)
+          && resource.data.ownerUid == request.auth.uid
+          && get(/databases/$(database)/documents/aiConversations/$(convId)).data.ownerUid == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(convId) && isValidId(msgId) && isValidAiMessage(incoming())
+          && get(/databases/$(database)/documents/aiConversations/$(convId)).data.ownerUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /integrations/{integrationId} {
+      allow get: if isActiveMember() && isValidId(integrationId);
+      allow list: if isActiveMember() && request.query.limit <= 100;
+      allow create, update: if (isAdmin() || hasAnyRole(['Executive Management']))
+        && isValidId(integrationId) && isValidIntegration(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(integrationId);
+    }
+
+    // Immutable append-only audit logs
+    match /auditLogs/{logId} {
+      allow get: if hasAnyRole(['System Administrator', 'Executive Management', 'Finance Officer', 'Read-Only Auditor']) && isValidId(logId);
+      allow list: if hasAnyRole(['System Administrator', 'Executive Management', 'Finance Officer', 'Read-Only Auditor']) && request.query.limit <= 150;
+      allow create: if isActiveMember() && isValidId(logId) && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

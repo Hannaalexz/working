@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Enterprise Ops",
+  "description": "Unified AI-powered enterprise platform for demand forecasting, inventory optimization, sales quoting, consumables replenishment, customer retention, and hardware asset intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

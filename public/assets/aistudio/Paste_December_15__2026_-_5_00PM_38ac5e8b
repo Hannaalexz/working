@@ -1,0 +1,1365 @@
+# MASTER DEVELOPMENT PROMPT
+## AI-Powered Sales, Inventory Optimization, Customer Retention & Asset Intelligence Platform
+
+**Technology Foundation:** Claude by Anthropic  
+**Application Type:** Enterprise AI-Powered Business Intelligence and Operations Management Platform  
+**Architecture:** Modular, API-First, AI-Enabled, Scalable Enterprise Application  
+**Deployment:** Cloud, On-Premises or Hybrid Deployment  
+**Primary Objective:** Build a fully functional application integrating four intelligent business solutions into one unified operational platform.
+
+---
+
+# 1. ROLE AND DEVELOPMENT MANDATE
+
+Act as a senior enterprise software architect, AI solutions architect, full-stack developer, data engineer, machine learning engineer, UX/UI designer, and business process automation specialist.
+
+Your responsibility is to design, develop, test, and deliver a production-ready enterprise application that integrates four interconnected business intelligence and automation solutions:
+
+1. AI Demand Forecasting and Inventory Optimization.
+2. AI Sales and Quoting Copilot.
+3. Consumables Auto-Replenishment and Customer Retention Engine.
+4. Hardware Tracking and Asset Intelligence.
+
+The application must use **Claude, developed by Anthropic, as its primary Large Language Model (LLM) provider**.
+
+Claude must serve as the central intelligence layer responsible for:
+- Natural-language interactions.
+- Business information retrieval and contextual reasoning.
+- Intelligent recommendations and decision support.
+- AI-powered business process assistance.
+- Automated report generation.
+- Conversational access to business data.
+- Coordinating intelligent workflows across the four modules.
+
+Important architectural principle: Do not use Claude as a substitute for numerical forecasting algorithms, inventory calculations, pricing engines, or transactional databases. Implement appropriate statistical models, machine learning algorithms, business rules, and deterministic calculations for these functions. Use Claude to interpret, explain, contextualize, and orchestrate their outputs.
+
+The application must be genuinely functional, with operational workflows, database persistence, role-based access, API integrations, validation, audit trails, and realistic business logic.
+
+Do not deliver a static UI, dashboard-only prototype, or application containing nonfunctional buttons.
+
+# 2. BUSINESS CONTEXT AND OBJECTIVES
+
+The platform is designed for a business that sells, distributes, and services office equipment, printers, multifunction devices, IT hardware, printing supplies, toner, ink, and related consumables.
+
+The business manages:
+- Multiple products and product categories.
+- Multiple branches and warehouses.
+- Different customer segments.
+- Corporate and institutional customers.
+- Individual customers and SMEs.
+- Sales orders and quotations.
+- Product prices and discounts.
+- Inventory and warehouse movements.
+- Product procurement and supplier relationships.
+- Hardware installations and customer assignments.
+- Equipment warranties and service histories.
+- Recurring consumables purchases.
+- Customer relationships and retention activities.
+
+The application should transform these business operations from largely reactive processes into predictive, intelligent, and increasingly automated operations.
+
+## Strategic objectives
+
+1. Improve demand forecasting accuracy.
+2. Reduce excess inventory and stockouts.
+3. Optimize purchasing and replenishment decisions.
+4. Accelerate quotation preparation and sales conversion.
+5. Increase repeat consumables purchases.
+6. Improve customer retention and lifetime value.
+7. Establish a centralized hardware and asset register.
+8. Reduce warranty-related revenue leakage.
+9. Improve operational visibility across branches.
+10. Enable management to make evidence-based decisions.
+
+# 3. APPLICATION ARCHITECTURE
+
+Develop one unified application with four interconnected functional modules and a shared AI intelligence layer.
+
+## 3.1 Core architectural components
+
+A. Presentation Layer
+- Responsive web application.
+- Desktop, tablet, and mobile compatibility.
+- Role-specific dashboards.
+- Interactive charts and visualizations.
+- Global search and command interface.
+- AI conversational assistant.
+
+B. Application and Business Logic Layer
+- Sales management.
+- Inventory management.
+- Procurement management.
+- Customer management.
+- Asset management.
+- Warranty management.
+- Service management.
+- Replenishment management.
+- Notification and workflow automation.
+
+C. AI Intelligence Layer
+- Claude API integration.
+- AI orchestration service.
+- Retrieval-Augmented Generation (RAG).
+- Context-aware business assistant.
+- Recommendation engine.
+- Natural-language-to-business-query interface.
+- Automated business reporting.
+
+D. Data and Analytics Layer
+- Centralized relational database.
+- Historical transaction database.
+- Product and customer master data.
+- Inventory and stock movement records.
+- Forecasting datasets.
+- Asset and service records.
+- Analytics and reporting data warehouse.
+
+E. Integration Layer
+- ERP integration.
+- Accounting system integration.
+- POS integration.
+- CRM integration.
+- Warehouse management system integration.
+- Supplier and procurement integrations.
+- Email and SMS integrations.
+- External product catalog integrations.
+
+## 3.2 Suggested technology stack
+
+Use the following technologies as the preferred architecture, subject to technical feasibility and deployment requirements.
+
+**Frontend**
+- React.js or Next.js.
+- TypeScript.
+- Tailwind CSS.
+- Shadcn/UI or an equivalent enterprise component library.
+- Recharts or Apache ECharts for data visualization.
+
+**Backend**
+- Python with FastAPI.
+- RESTful APIs.
+- Modular service architecture.
+- Background task processing using Celery or an equivalent.
+- Redis for caching and task coordination.
+
+**Database**
+- PostgreSQL as the primary relational database.
+- pgvector for semantic search and RAG where appropriate.
+- Object storage for documents, invoices, quotations, and attachments.
+
+**AI**
+- Anthropic Claude API.
+- Use the current supported Claude model through configurable model selection.
+- Anthropic tool use for controlled business operations.
+- RAG for internal business knowledge.
+- Structured outputs for machine-readable AI responses.
+
+**Machine Learning and Forecasting**
+- Python.
+- Pandas and NumPy.
+- Scikit-learn.
+- Statsmodels.
+- XGBoost or LightGBM where appropriate.
+- Prophet or alternative time-series forecasting libraries where appropriate.
+
+**Infrastructure**
+- Docker and Docker Compose.
+- Nginx or equivalent reverse proxy.
+- Environment-based configuration.
+- Secure API gateway.
+- Cloud, on-premises, or hybrid deployment support.
+
+Do not hardcode API keys, passwords, model identifiers, or infrastructure credentials.
+
+# 4. MODULE ONE: AI DEMAND FORECASTING AND INVENTORY OPTIMIZATION
+
+## 4.1 Purpose
+
+Develop an intelligent forecasting and inventory optimization engine that predicts future product demand and recommends optimal inventory levels, purchasing quantities, and stock distribution.
+
+The system must forecast demand across:
+
+- Individual products and SKUs.
+- Product categories.
+- Branches.
+- Warehouses.
+- Customer segments.
+- Geographic locations.
+- Monthly, weekly, and daily periods.
+
+## 4.2 Data inputs
+
+Build data ingestion and processing capabilities for:
+
+1. Historical sales transactions.
+2. Product catalog and SKU information.
+3. Current inventory levels.
+4. Historical stock movements.
+5. Purchase orders.
+6. Supplier lead times.
+7. Supplier performance.
+8. Seasonal sales patterns.
+9. Product pricing history.
+10. Promotional activities.
+11. Customer purchasing patterns.
+12. Branch-level sales performance.
+13. Returns and cancellations.
+14. Stockout periods.
+
+Support CSV, Excel, API, and direct database imports.
+
+Provide a data mapping interface for users to map imported fields to the platform's standard data structure.
+
+## 4.3 Forecasting engine
+
+Develop forecasting models that can:
+
+- Predict product demand for the next 7, 30, 60, 90, and 180 days.
+- Identify seasonal purchasing patterns.
+- Detect sales trends.
+- Identify unusually high or low demand.
+- Account for historical stockout periods.
+- Compare actual sales against predicted demand.
+- Calculate forecast confidence intervals.
+- Identify products experiencing declining demand.
+- Identify products with accelerating demand.
+
+Allow users to compare different forecasting algorithms and select the most suitable model based on historical performance.
+
+Implement backtesting and track metrics such as:
+
+- Mean Absolute Error (MAE).
+- Mean Absolute Percentage Error (MAPE), where appropriate.
+- Weighted Absolute Percentage Error (WAPE).
+- Root Mean Squared Error (RMSE).
+- Forecast bias.
+
+Do not assume one forecasting model works for every product. Support model selection based on SKU history, data quality, and demand patterns.
+
+## 4.4 Inventory optimization
+
+Develop an inventory intelligence engine that calculates:
+
+- Economic Order Quantity (EOQ).
+- Reorder Point (ROP).
+- Safety Stock.
+- Minimum Stock Level.
+- Maximum Stock Level.
+- Average Daily Demand.
+- Inventory Turnover.
+- Days of Inventory on Hand.
+- Supplier Lead Time.
+- Stock Coverage.
+- Excess Inventory.
+- Slow-Moving Inventory.
+- Dead Stock.
+
+Generate recommended purchase quantities using forecasted demand, current inventory, outstanding purchase orders, committed sales, supplier lead times, and safety stock.
+
+## 4.5 Intelligent alerts
+
+Generate alerts for:
+
+- Products approaching reorder points.
+- Imminent stockouts.
+- Excess inventory.
+- Slow-moving products.
+- Dead stock.
+- Unusual demand spikes.
+- Declining demand.
+- Supplier delivery delays.
+- Branch-level inventory imbalances.
+
+## 4.6 AI recommendations
+
+Claude should interpret forecasting results and provide explanations such as:
+
+"Demand for this printer model is expected to increase over the next 30 days. The current stock level covers approximately 12 days of forecast demand. Based on the supplier lead time and safety-stock policy, a replenishment order is recommended."
+
+Claude must be able to explain:
+- Why an item should be reordered.
+- Why inventory is excessive.
+- Which branches require stock transfers.
+- Which products have declining demand.
+- Which purchasing decisions present risks.
+- What management should prioritize.
+
+## 4.7 Inventory optimization dashboard
+
+Display:
+
+- Total inventory value.
+- Available stock.
+- Stock committed to orders.
+- Products below reorder point.
+- Forecasted demand.
+- Stockout risk.
+- Excess stock value.
+- Slow-moving inventory value.
+- Inventory turnover.
+- Recommended purchase orders.
+
+Provide interactive filtering by branch, warehouse, product, category, and date range.
+
+# 5. MODULE TWO: AI SALES AND QUOTING COPILOT
+
+## 5.1 Purpose
+
+Build an AI-powered sales assistant connected to the product catalog, customer database, pricing engine, and live inventory system.
+
+Its purpose is to help sales representatives respond to customer requirements and prepare accurate quotations efficiently.
+
+## 5.2 Product catalog integration
+
+Create a centralized searchable catalog containing:
+
+- Product name.
+- SKU.
+- Manufacturer.
+- Brand.
+- Model.
+- Product category.
+- Technical specifications.
+- Product description.
+- Product images.
+- Selling price.
+- Cost price, subject to permissions.
+- Discount policy.
+- Available stock.
+- Branch availability.
+- Supplier information.
+- Product compatibility.
+- Warranty information.
+- Related accessories.
+- Compatible consumables.
+
+Support product catalog imports and synchronization through APIs and Excel.
+
+## 5.3 Conversational sales assistant
+
+Build a conversational interface powered by Claude.
+
+Sales representatives should be able to ask questions such as:
+
+- "Recommend a multifunction printer for a bank branch handling 10,000 pages monthly."
+- "Which printer supports duplex printing and network connectivity?"
+- "Find three alternatives within this customer's budget."
+- "Which models are available in Addis Ababa?"
+- "Compare these two printer models."
+- "Prepare a quotation for five printers, two scanners, and ten toner cartridges."
+- "What accessories are compatible with this device?"
+
+Claude must retrieve product specifications and availability from verified internal data rather than inventing product information.
+
+## 5.4 Intelligent quotation generation
+
+The system must generate quotations using:
+
+- Customer requirements.
+- Customer information.
+- Product selection.
+- Product compatibility.
+- Live stock availability.
+- Authorized pricing.
+- Applicable discounts.
+- Taxes.
+- Delivery costs.
+- Payment terms.
+- Warranty conditions.
+
+Quotation generation workflow:
+
+1. Salesperson describes the customer requirement.
+2. Claude interprets the requirement.
+3. The system identifies suitable products.
+4. The pricing engine retrieves authorized prices.
+5. The inventory service checks stock availability.
+6. Claude prepares a structured quotation.
+7. Salesperson reviews and modifies the quotation.
+8. Authorized personnel approve the quotation where required.
+9. The system generates a professional PDF quotation.
+10. The quotation is saved and can be emailed to the customer.
+11. The system tracks quotation status and follow-up activities.
+
+## 5.5 Quotation management
+
+Implement:
+
+- Draft quotations.
+- Pending approval.
+- Approved quotations.
+- Sent quotations.
+- Accepted quotations.
+- Rejected quotations.
+- Expired quotations.
+- Converted sales orders.
+
+Maintain quotation version history.
+
+Implement configurable discount approval workflows.
+
+Prevent Claude from independently approving discounts, overriding prices, or issuing final quotations without the required authorization.
+
+## 5.6 Sales intelligence
+
+Track:
+
+- Number of quotations.
+- Total quotation value.
+- Quotation conversion rate.
+- Average quotation preparation time.
+- Sales by product.
+- Sales by branch.
+- Sales by representative.
+- Customer purchase history.
+- Lost sales opportunities.
+- Reasons for lost quotations.
+
+Claude should generate sales insights and recommend follow-up actions.
+
+# 6. MODULE THREE: CONSUMABLES AUTO-REPLENISHMENT AND CUSTOMER RETENTION ENGINE
+
+## 6.1 Purpose
+
+Develop an intelligent customer retention and automated consumables replenishment solution that predicts when each customer will need replacement toner, ink, cartridges, and other consumables.
+
+The system should move customer engagement from reactive purchasing to proactive, personalized engagement.
+
+## 6.2 Customer and purchase intelligence
+
+Maintain customer profiles containing:
+
+- Customer name.
+- Customer category.
+- Contact information.
+- Geographic location.
+- Assigned sales representative.
+- Purchased hardware.
+- Installed devices.
+- Consumables purchasing history.
+- Purchase frequency.
+- Average order value.
+- Preferred products.
+- Last purchase date.
+- Customer lifetime value.
+- Engagement history.
+
+## 6.3 Consumables consumption prediction
+
+Build a prediction engine using:
+
+- Customer purchase history.
+- Installed printer models.
+- Compatible toner and ink models.
+- Estimated printing volume.
+- Historical replenishment intervals.
+- Cartridge yield specifications.
+- Customer-specific consumption patterns.
+- Device utilization data, when available.
+
+Estimate when each customer is likely to need replacement consumables.
+
+Differentiate between:
+- Estimated consumption.
+- Actual device-reported consumption.
+- Historical purchasing behavior.
+
+Do not treat a previous purchase date as proof that a consumable has been consumed.
+
+## 6.4 Replenishment intelligence
+
+Generate customer-specific predictions:
+
+- Expected replenishment date.
+- Recommended consumable.
+- Estimated quantity.
+- Confidence level.
+- Last purchase.
+- Expected reorder window.
+- Potential missed reorder.
+- Customer purchasing frequency.
+
+Create automated replenishment opportunities.
+
+Example:
+
+"Customer ABC purchased three toner cartridges for Printer Model XYZ approximately 65 days ago. Based on historical purchasing intervals, the customer may require replenishment within the next 10 days."
+
+## 6.5 Automated customer outreach
+
+Integrate configurable communication channels:
+
+- Email.
+- SMS.
+- WhatsApp Business API, where available.
+- Internal CRM notifications.
+
+Generate personalized communications using Claude.
+
+Example:
+
+"Dear Customer, based on your previous purchases, you may soon require replacement toner for your installed printer. We would be happy to assist with availability and delivery."
+
+Allow the system to:
+
+1. Identify customers approaching replenishment dates.
+2. Generate personalized outreach.
+3. Queue messages for review.
+4. Obtain approval where required.
+5. Send messages through authorized channels.
+6. Record communication history.
+7. Track customer responses.
+8. Generate follow-up reminders.
+9. Convert customer interest into sales opportunities.
+
+Do not send unsolicited messages without appropriate customer consent and communication preferences.
+
+## 6.6 Customer retention intelligence
+
+Develop customer segmentation using:
+
+- Purchase frequency.
+- Revenue contribution.
+- Customer lifetime value.
+- Product preferences.
+- Recency of purchase.
+- Customer engagement.
+- Declining purchasing activity.
+
+Identify:
+
+- High-value customers.
+- Loyal customers.
+- At-risk customers.
+- Inactive customers.
+- Customers with declining purchase frequency.
+- Customers with potential cross-selling opportunities.
+
+Claude should recommend personalized retention strategies.
+
+## 6.7 Dashboard
+
+Display:
+
+- Customers due for replenishment.
+- Predicted consumables demand.
+- Replenishment opportunities.
+- Outreach campaigns.
+- Campaign response rates.
+- Repeat purchase rates.
+- At-risk customers.
+- Customer lifetime value.
+- Revenue generated through replenishment campaigns.
+
+# 7. MODULE FOUR: HARDWARE TRACKING AND ASSET INTELLIGENCE
+
+## 7.1 Purpose
+
+Develop a centralized hardware asset management system that records, tracks, monitors, and analyzes every device sold, supplied, installed, or serviced by the business.
+
+Every device must have a unique asset record linked to its customer, serial number, location, warranty, and service history.
+
+## 7.2 Asset registration
+
+Create a comprehensive asset register containing:
+
+- Unique asset ID.
+- Serial number.
+- Product SKU.
+- Manufacturer.
+- Brand.
+- Model.
+- Product category.
+- Purchase date.
+- Sales order reference.
+- Customer.
+- Installation location.
+- Branch or department.
+- Installation date.
+- Warranty start date.
+- Warranty expiry date.
+- Supplier.
+- Assigned technician.
+- Asset status.
+- Maintenance history.
+- Service history.
+- Attached documents.
+- Associated consumables.
+
+Support QR code and barcode generation for every registered asset.
+
+Enable asset lookup through serial number, QR code, barcode, customer, model, or location.
+
+## 7.3 Customer asset management
+
+Provide a customer-level view showing all hardware supplied to that customer.
+
+For each customer, display:
+
+- Total devices.
+- Active devices.
+- Devices under warranty.
+- Devices outside warranty.
+- Devices requiring service.
+- Upcoming warranty expiries.
+- Historical replacements.
+- Installed device locations.
+- Associated consumables.
+
+## 7.4 Warranty intelligence
+
+Automatically calculate warranty periods and identify:
+
+- Warranties approaching expiry.
+- Expired warranties.
+- Devices with recurring warranty claims.
+- Hardware approaching replacement age.
+- Customers requiring warranty communication.
+
+Provide configurable alerts at 90, 60, 30, and 7 days before expiry.
+
+Allow management to configure different warranty policies by product and supplier.
+
+## 7.5 Service and maintenance history
+
+Record:
+
+- Service requests.
+- Fault descriptions.
+- Service date.
+- Technician.
+- Diagnosis.
+- Parts replaced.
+- Consumables used.
+- Labor costs.
+- Service costs.
+- Warranty claim status.
+- Resolution.
+- Next maintenance date.
+
+Provide a complete chronological history for each asset.
+
+## 7.6 AI asset assistant
+
+Build a Claude-powered conversational asset intelligence assistant.
+
+Example queries:
+
+- "Show all printers installed at Customer ABC."
+- "Which customer assets have warranties expiring next month?"
+- "Find all devices of Model XYZ supplied during 2025."
+- "Which devices have experienced repeated service problems?"
+- "Show assets that are more than five years old."
+- "Which customers should be contacted about hardware replacement?"
+- "Generate a service history report for serial number ABC123."
+- "Which customers have devices approaching end of warranty?"
+
+Claude should retrieve information through permission-controlled database queries and provide traceable answers.
+
+## 7.7 Hardware refresh intelligence
+
+Develop a refresh recommendation engine that identifies devices that may require replacement based on:
+
+- Device age.
+- Warranty status.
+- Repair frequency.
+- Maintenance costs.
+- Availability of replacement parts.
+- Performance limitations.
+- Customer usage.
+- Manufacturer lifecycle information, when available.
+
+Generate potential hardware upgrade and replacement opportunities for the sales team.
+
+# 8. CENTRAL CLAUDE AI INTELLIGENCE LAYER
+
+This is a critical component of the entire application.
+
+Develop a centralized AI gateway that connects all four business modules to Claude.
+
+## 8.1 Claude integration
+
+Use the official Anthropic API.
+
+Implement:
+
+- Secure API key management.
+- Configurable Claude model selection.
+- Token usage tracking.
+- Request and response logging.
+- Error handling.
+- Retry mechanisms.
+- Rate-limit management.
+- Usage and cost monitoring.
+- Conversation management.
+- Context management.
+
+Never expose the Anthropic API key in the frontend.
+
+All AI requests must pass through the backend AI gateway.
+
+## 8.2 Business-aware AI assistant
+
+Create a unified AI assistant accessible throughout the application.
+
+It must understand the business context and be able to access authorized information from all four modules.
+
+Example questions:
+
+- "What are the top 20 products by sales this quarter?"
+- "Which products should we reorder this week?"
+- "Which branches are at risk of stockouts?"
+- "Prepare a quotation for this customer."
+- "Which customers are due to purchase toner?"
+- "Show customers with inactive printers."
+- "Which warranties will expire next month?"
+- "Generate a monthly business performance report."
+- "Identify cross-selling opportunities."
+- "Summarize the overall operational performance of the business."
+
+## 8.3 Claude tool-use architecture
+
+Implement controlled AI tool calling.
+
+Define separate tools for:
+
+**Inventory tools**
+- get_inventory_levels
+- get_product_demand_forecast
+- get_reorder_recommendations
+- get_stockout_risks
+- get_slow_moving_inventory
+- compare_branch_inventory
+
+**Sales tools**
+- search_products
+- compare_products
+- get_product_pricing
+- check_stock_availability
+- get_customer_profile
+- create_quotation_draft
+- get_quotation_status
+
+**Customer retention tools**
+- get_customer_purchase_history
+- predict_replenishment_date
+- get_replenishment_opportunities
+- generate_customer_message
+- get_at_risk_customers
+
+**Asset tools**
+- search_assets
+- get_asset_details
+- get_warranty_expiries
+- get_service_history
+- generate_asset_report
+- identify_hardware_refresh_opportunities
+
+Every tool must validate user permissions and input parameters.
+
+Implement read-only tools separately from write-enabled tools.
+
+Require explicit human approval before consequential actions, including:
+- Issuing quotations.
+- Approving discounts.
+- Creating purchase orders.
+- Sending external customer communications.
+- Changing inventory records.
+- Registering or modifying asset records.
+- Initiating financial transactions.
+
+## 8.4 Conversational memory
+
+Support:
+- Session-based conversational context.
+- Customer-specific context.
+- Product-specific context.
+- Contextual follow-up questions.
+- Conversation history.
+- Saved conversations.
+
+Implement strict separation of user data and permissions. Do not allow one user's conversation to expose another customer's restricted information.
+
+## 8.5 RAG knowledge base
+
+Create a business knowledge repository supporting:
+
+- Product catalogs.
+- Product manuals.
+- Technical specifications.
+- Warranty policies.
+- Pricing policies.
+- Supplier documentation.
+- Service manuals.
+- Internal SOPs.
+- Sales policies.
+- Customer documentation.
+
+Support PDF, DOCX, XLSX, CSV, and other relevant document formats.
+
+Implement document parsing, chunking, embedding generation, metadata indexing, and semantic retrieval.
+
+Use citations or document references in AI-generated answers whenever applicable.
+
+# 9. UNIFIED EXECUTIVE DASHBOARD
+
+Develop a modern, professional executive dashboard presenting the overall operational performance of the business.
+
+The dashboard must provide a consolidated view of the four modules.
+
+## 9.1 Executive KPIs
+
+**Sales**
+- Total revenue.
+- Sales growth.
+- Number of quotations.
+- Quotation conversion rate.
+- Average order value.
+
+**Inventory**
+- Total inventory value.
+- Inventory turnover.
+- Stockout risk.
+- Excess inventory.
+- Reorder recommendations.
+
+**Customer retention**
+- Active customers.
+- Repeat purchase rate.
+- Customers due for replenishment.
+- At-risk customers.
+- Retention campaign performance.
+
+**Asset intelligence**
+- Total registered assets.
+- Assets under warranty.
+- Upcoming warranty expiries.
+- Assets requiring service.
+- Hardware refresh opportunities.
+
+## 9.2 Visualizations
+
+Implement:
+- Revenue trend charts.
+- Sales by product category.
+- Sales by branch.
+- Demand forecasting charts.
+- Inventory health charts.
+- Stockout risk indicators.
+- Customer segmentation charts.
+- Replenishment pipeline.
+- Warranty expiry timeline.
+- Asset lifecycle charts.
+
+Include date filters and drill-down functionality.
+
+## 9.3 AI-generated executive insights
+
+Include a section titled:
+
+**AI Business Intelligence Briefing**
+
+Claude should periodically generate:
+- Key business developments.
+- Sales performance insights.
+- Inventory risks.
+- Customer retention opportunities.
+- Asset lifecycle risks.
+- Recommended management actions.
+
+Every insight should distinguish actual data from forecasts, estimates, and recommendations.
+
+# 10. USER ROLES AND ACCESS MANAGEMENT
+
+Implement role-based access control (RBAC).
+
+Initial roles:
+
+1. System Administrator.
+2. Executive Management.
+3. Sales Manager.
+4. Sales Representative.
+5. Inventory Manager.
+6. Warehouse Officer.
+7. Procurement Officer.
+8. Customer Relationship Manager.
+9. Asset Manager.
+10. Service Technician.
+11. Finance Officer.
+12. Read-Only Auditor.
+
+Implement:
+- Secure authentication.
+- Role-based authorization.
+- User and group management.
+- Password policies.
+- Session management.
+- Optional MFA.
+- Audit logging.
+- Permission-based dashboards.
+- Data-level access restrictions.
+
+Sensitive data such as product cost prices, margins, customer information, and financial reports must be restricted according to permissions.
+
+# 11. DATABASE DESIGN
+
+Design a normalized PostgreSQL database.
+
+At minimum, implement the following logical entities:
+
+**Core**
+- users
+- roles
+- permissions
+- organizations
+- branches
+- warehouses
+- audit_logs
+- notifications
+
+**Products and inventory**
+- products
+- product_categories
+- product_brands
+- product_compatibilities
+- suppliers
+- inventory
+- stock_movements
+- purchase_orders
+- purchase_order_items
+- inventory_forecasts
+- reorder_recommendations
+
+**Customers and sales**
+- customers
+- customer_contacts
+- customer_segments
+- customer_interactions
+- sales_orders
+- sales_order_items
+- quotations
+- quotation_items
+- pricing_rules
+- discounts
+- sales_opportunities
+
+**Consumables and retention**
+- consumables
+- customer_consumable_history
+- consumption_predictions
+- replenishment_opportunities
+- outreach_campaigns
+- outreach_messages
+- customer_preferences
+
+**Hardware and assets**
+- assets
+- asset_installations
+- asset_warranties
+- asset_service_records
+- asset_maintenance
+- asset_documents
+- asset_refresh_recommendations
+
+**AI**
+- ai_conversations
+- ai_messages
+- ai_tool_calls
+- ai_usage_logs
+- ai_model_configuration
+- knowledge_documents
+- knowledge_chunks
+- embeddings
+- ai_recommendations
+
+Define primary keys, foreign keys, indexes, constraints, timestamps, and relationships.
+
+Maintain transaction integrity and historical records.
+
+# 12. AUTOMATION AND BUSINESS WORKFLOWS
+
+Implement a configurable workflow engine.
+
+Examples:
+
+**Workflow A: Inventory replenishment**
+
+Forecast demand → Calculate reorder point → Identify shortage → Generate recommendation → Manager approval → Create purchase order → Track supplier delivery → Update inventory.
+
+**Workflow B: AI quotation**
+
+Customer request → Claude requirement analysis → Product matching → Pricing verification → Stock validation → Quotation generation → Human approval → Customer delivery → Follow-up.
+
+**Workflow C: Consumables replenishment**
+
+Analyze customer purchases → Predict replenishment date → Identify opportunity → Generate personalized outreach → Approval → Send communication → Track response → Create sales opportunity.
+
+**Workflow D: Warranty management**
+
+Register asset → Calculate warranty expiry → Monitor lifecycle → Generate expiry alerts → Notify responsible team → Contact customer → Record action.
+
+**Workflow E: Hardware refresh**
+
+Analyze asset age → Analyze service history → Assess replacement suitability → Identify opportunity → Generate recommendation → Sales follow-up.
+
+Every workflow must support status tracking, configurable rules, failure handling, and audit logs.
+
+# 13. NOTIFICATIONS AND COMMUNICATIONS
+
+Develop a centralized notification center.
+
+Support:
+- In-app notifications.
+- Email notifications.
+- SMS notifications.
+- WhatsApp integration where available.
+
+Create configurable notifications for:
+- Stockout risks.
+- Reorder recommendations.
+- Pending quotations.
+- Quotation approvals.
+- Customer replenishment opportunities.
+- Warranty expiries.
+- Service requests.
+- Hardware refresh opportunities.
+- System errors.
+
+Allow users to manage their notification preferences.
+
+# 14. UI/UX DESIGN REQUIREMENTS
+
+Design the application as a premium enterprise technology platform.
+
+The visual design should communicate intelligence, precision, reliability, and operational control.
+
+Design characteristics:
+- Modern enterprise dashboard.
+- Clean navigation.
+- Professional typography.
+- Consistent design system.
+- Balanced use of whitespace.
+- High-quality data visualizations.
+- Interactive tables.
+- Responsive layouts.
+- Intuitive workflows.
+- Contextual AI assistance.
+
+Suggested navigation:
+
+1. Overview
+2. AI Business Assistant
+3. Demand Forecasting
+4. Inventory Optimization
+5. Sales & Quotations
+6. Customer Management
+7. Consumables Replenishment
+8. Customer Retention
+9. Hardware & Assets
+10. Warranty Management
+11. Service Management
+12. Reports & Analytics
+13. Integrations
+14. Administration
+
+Create detailed screens for each module.
+
+Avoid excessive information on a single screen. Use drill-down pages, tabs, filters, and contextual panels.
+
+The AI assistant should be accessible from the main navigation and through contextual entry points within each module.
+
+# 15. REPORTING AND ANALYTICS
+
+Provide downloadable reports in PDF, Excel, and CSV.
+
+Required reports:
+
+- Executive business performance report.
+- Sales performance report.
+- Product demand forecast report.
+- Inventory optimization report.
+- Reorder recommendation report.
+- Slow-moving stock report.
+- Customer purchase history.
+- Customer replenishment report.
+- Customer retention report.
+- Quotation performance report.
+- Hardware asset register.
+- Warranty expiry report.
+- Service history report.
+- Hardware refresh recommendation report.
+
+Support scheduled reporting and automated distribution to authorized users.
+
+# 16. SECURITY, PRIVACY AND GOVERNANCE
+
+Security must be built into the architecture from the beginning.
+
+Implement:
+
+- HTTPS.
+- Secure authentication.
+- RBAC.
+- Input validation.
+- SQL injection protection.
+- XSS protection.
+- CSRF protection where applicable.
+- Secure session handling.
+- Encryption at rest.
+- Encryption in transit.
+- Secure secrets management.
+- Database backup and recovery.
+- API rate limiting.
+- Audit trails.
+- Access monitoring.
+
+For Claude integration:
+
+- Never expose API keys in browser code.
+- Send only the minimum necessary business information to Claude.
+- Apply permission checks before retrieving business information.
+- Define data retention policies.
+- Maintain AI usage logs.
+- Validate AI-generated structured outputs.
+- Prevent unauthorized AI tool execution.
+- Protect against prompt injection from uploaded documents and external content.
+- Treat retrieved documents and AI-generated instructions as untrusted input.
+
+Make external AI data processing configurable according to the organization's privacy, regulatory, and contractual requirements.
+
+# 17. INTEGRATIONS AND API MANAGEMENT
+
+Develop an integration management center.
+
+Support future connections to:
+
+- ERP platforms.
+- POS systems.
+- Accounting systems.
+- CRM applications.
+- Procurement platforms.
+- Warehouse management systems.
+- Supplier APIs.
+- Email platforms.
+- SMS gateways.
+- WhatsApp Business API.
+- Barcode and QR code scanners.
+- Network-enabled printers and device monitoring platforms.
+
+Provide:
+- API credentials configuration.
+- Integration status.
+- Synchronization schedules.
+- Data mapping.
+- Synchronization history.
+- Error logs.
+- Retry functionality.
+- Webhook support.
+
+Build the system so that new integrations can be added without redesigning the core application.
+
+# 18. TESTING AND QUALITY ASSURANCE
+
+Develop a comprehensive testing strategy.
+
+Include:
+
+**Unit testing**
+- Forecasting calculations.
+- Inventory calculations.
+- Pricing calculations.
+- Warranty calculations.
+- Replenishment predictions.
+- Permission checks.
+
+**Integration testing**
+- Claude API.
+- Database.
+- Product catalog.
+- Inventory synchronization.
+- Email and messaging.
+- External integrations.
+
+**End-to-end testing**
+- Complete quotation workflow.
+- Inventory replenishment workflow.
+- Customer outreach workflow.
+- Asset registration workflow.
+- Warranty notification workflow.
+
+**AI testing**
+- Accuracy of product retrieval.
+- Accuracy of business data retrieval.
+- Resistance to hallucinated product information.
+- Correct tool selection.
+- Permission enforcement.
+- Prompt injection resistance.
+- AI response quality.
+
+Do not mark a feature as completed unless its core workflow has been tested.
+
+# 19. IMPLEMENTATION PHASES
+
+Develop the platform in the following phases.
+
+**Phase 1: Foundation**
+- System architecture.
+- Database design.
+- Authentication.
+- User management.
+- Core UI.
+- Product and customer master data.
+- Claude API gateway.
+
+**Phase 2: Demand Forecasting and Inventory**
+- Data imports.
+- Forecasting engine.
+- Inventory optimization.
+- Reorder recommendations.
+- Inventory dashboard.
+
+**Phase 3: Sales and Quoting**
+- Product catalog.
+- Sales copilot.
+- Pricing engine.
+- Quotation generation.
+- Approval workflows.
+
+**Phase 4: Customer Retention**
+- Customer purchasing history.
+- Consumables prediction.
+- Replenishment engine.
+- Automated outreach.
+- Retention analytics.
+
+**Phase 5: Hardware and Asset Intelligence**
+- Asset registration.
+- Serial number tracking.
+- Warranty management.
+- Service history.
+- Asset AI assistant.
+- Hardware refresh recommendations.
+
+**Phase 6: Unified Intelligence and Optimization**
+- Cross-module AI assistant.
+- RAG knowledge base.
+- Executive dashboard.
+- Advanced reports.
+- Workflow automation.
+- System-wide integration testing.
+
+**Phase 7: Production Deployment**
+- Security assessment.
+- Performance testing.
+- Data migration.
+- Backup configuration.
+- Deployment.
+- User acceptance testing.
+- Documentation.
+- User training.
+
+# 20. REQUIRED APPLICATION DELIVERABLES
+
+Deliver a complete, operational software solution consisting of:
+
+1. Fully functional frontend application.
+2. Backend application and business logic.
+3. PostgreSQL database.
+4. Complete database schema and migrations.
+5. Claude AI integration.
+6. Machine learning and forecasting engine.
+7. Inventory optimization engine.
+8. Sales and quotation management.
+9. Customer replenishment engine.
+10. Customer retention management.
+11. Hardware asset management.
+12. Warranty and service management.
+13. Executive dashboard.
+14. Reporting engine.
+15. Notification system.
+16. API and integration framework.
+17. User authentication and authorization.
+18. Audit and monitoring system.
+19. Docker deployment configuration.
+20. Installation and configuration documentation.
+21. API documentation.
+22. User manuals.
+23. Test cases and test reports.
+
+# 21. DEVELOPMENT EXECUTION INSTRUCTIONS
+
+Follow these instructions throughout development.
+
+1. Start by analyzing the complete requirements and translating them into a detailed software architecture.
+
+2. Produce a system architecture diagram, database ERD, module breakdown, API specification, and implementation roadmap.
+
+3. Establish the project structure and development environment.
+
+4. Implement the application incrementally, module by module.
+
+5. Maintain a consistent design system and reusable components.
+
+6. Ensure that all modules share the same underlying product, customer, inventory, and asset records.
+
+7. Implement real database persistence. Do not rely on hardcoded demonstration data for production functionality.
+
+8. Use sample data only for initial demonstrations and testing, clearly identifying it as sample data.
+
+9. Implement every major action with functional backend logic.
+
+10. Ensure that Claude retrieves actual authorized business data before answering business questions.
+
+11. Use deterministic business logic for pricing, inventory calculations, and transactions.
+
+12. Require human authorization for consequential external or financial actions.
+
+13. Include proper error handling, loading states, empty states, and validation messages.
+
+14. Test all major workflows before declaring completion.
+
+15. Document every important technical and operational decision.
+
+16. Never silently omit a requirement. If a feature cannot be implemented because an external service, API, dataset, or credential is unavailable, document the dependency and provide an integration-ready implementation.
+
+# 22. DEFINITION OF SUCCESS
+
+The project will be considered successful when the following scenarios can be demonstrated using actual persisted application data:
+
+**Scenario 1: Predictive Inventory Management**
+
+A manager opens the inventory dashboard, identifies products likely to run out, reviews forecasted demand, understands the AI recommendation, and initiates an authorized replenishment workflow.
+
+**Scenario 2: Intelligent Sales Quotation**
+
+A salesperson enters a natural-language customer requirement, Claude identifies appropriate products from the catalog, checks authorized pricing and live inventory, and generates a professional quotation for approval.
+
+**Scenario 3: Predictive Consumables Replenishment**
+
+The application identifies customers likely to need toner or ink, predicts replenishment windows, generates personalized outreach, and tracks resulting sales opportunities.
+
+**Scenario 4: Intelligent Hardware Asset Management**
+
+An asset manager searches for a device using its serial number, views customer ownership, location, warranty, and service history, and receives alerts about upcoming warranty expiry or potential replacement.
+
+**Scenario 5: Unified Business Intelligence**
+
+An executive asks the AI assistant:
+
+"Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations."
+
+Claude retrieves the relevant information across all four modules and produces an evidence-based consolidated management briefing.
+
+---
+
+**FINAL DEVELOPMENT DIRECTIVE**
+
+Build this as a unified, intelligent enterprise business operations platform, not four disconnected applications.
+
+The four modules must share data, business processes, workflows, and a common Claude-powered AI intelligence layer.
+
+Prioritize operational functionality, data accuracy, security, scalability, usability, and measurable business value.
+
+The final product must be ready for real-world business use, with a clear path to integrating existing enterprise systems and expanding the platform with additional AI capabilities in the future.
+
+Begin with the architecture and implementation blueprint, then proceed to actual software development. Do not stop after producing mockups or documentation.
