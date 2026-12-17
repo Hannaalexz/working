@@ -713,7 +713,7 @@ async function runBatch2BTests() {
     assert.equal(outreachJson.provenance.isSynthetic, true);
     assert.ok(outreachJson.message.length > 0);
 
-    // 10b. Verify missing GEMINI_API_KEY without override yields 503 AiConfigError on real gateway
+    // 10b. Missing GEMINI_API_KEY uses the deterministic Sales Copilot fallback instead of failing
     const prevKey = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     const appNoKey = express();
@@ -726,7 +726,7 @@ async function runBatch2BTests() {
     await new Promise<void>((resolve) => srvNoKey.once('listening', resolve));
     const noKeyPort = (srvNoKey.address() as AddressInfo).port;
     try {
-      const r503 = await fetch(`http://127.0.0.1:${noKeyPort}/api/ai/chat`, {
+      const rFallback = await fetch(`http://127.0.0.1:${noKeyPort}/api/ai/chat`, {
         method: 'POST',
         headers: {
           Authorization: 'Bearer token-sales-rep',
@@ -734,7 +734,10 @@ async function runBatch2BTests() {
         },
         body: JSON.stringify({ prompt: 'Hello' }),
       });
-      assert.equal(r503.status, 503);
+      assert.equal(rFallback.status, 200);
+      const fallbackJson = await rFallback.json() as { reply: string; model: string };
+      assert.match(fallbackJson.reply, /Deterministic AMU Sales Copilot mode/i);
+      assert.equal(fallbackJson.model, 'deterministic-sales-copilot-fallback');
     } finally {
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
       await new Promise<void>((resolve) => srvNoKey.close(() => resolve()));

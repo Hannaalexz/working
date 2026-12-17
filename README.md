@@ -12,6 +12,7 @@ The **AMU Sales Intelligence Platform** equips AMU sales, inventory, asset manag
 - **Product Intelligence & Deterministic Solution Builder**: Catalog search across AMU IT infrastructure categories, side-by-side specification comparisons, alternative/related product discovery, and deterministic compatibility checks (interfaces, power budgets, form factor, required accessories, software dependencies) via [`src/engines/productIntelligence.ts`](src/engines/productIntelligence.ts).
 - **Demand & Inventory Intelligence**: Server-computed product/category demand, trailing-average forecasts with rolling backtests, stock availability, evidence-based shortage/slow-moving/high-cover flags, and explicit data sufficiency through `GET /api/analytics/demand-inventory`.
 - **Advisory Quotation & Policy Validation**: Deterministic tax, discount ceiling, gross-margin visibility, stock warnings, approval flagging, session draft management, PDF quotation export, and server verification via `POST /api/pricing/calculate`. (Official quotations remain in Odoo 18.)
+- **AI Sales Copilot & Sales Opportunity Intelligence**: Evidence-grounded product discovery, RAG-backed technical explanations, deterministic solution compatibility, explainable customer opportunities, server-side advisory quotation drafts, and a deterministic fallback when Gemini credentials are unavailable. Official sales transactions remain in Odoo 18.
 - **Customer 360, Retention & Opportunity Intelligence**: Server-computed purchase history, explainable retention signals, repeat-purchase replenishment recommendations, and catalog/lifecycle-backed advisory opportunities via `GET /api/customer-intelligence`.
 - **Hardware Assets & Service**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware outreach windows, and service/warranty claim filtering.
 - **Knowledge Intelligence & Grounded RAG**: Document upload/ingestion, PDF extraction (`pdfjs-dist` on the server), hybrid lexical + vector search, metadata/branch/role access control, prompt-injection sanitization, and citation source inspection under [`src/rag/`](src/rag/).
@@ -166,7 +167,19 @@ The current demonstration data is synthetic and sparse; products without six mon
 
 ---
 
-## 11. Architecture Overview
+## 11. AI Sales Copilot & Advisory Quotation Drafts
+
+- The AI chat gateway uses server-authorized product, customer, inventory, demand, solution, and RAG tools. Gemini live mode is optional; demo mode returns deterministic evidence from the existing domain engines and catalog.
+- Product recommendations are matched to the authorized catalog and only use supported specifications or retrieved document citations. Inventory quantities are snapshot evidence, not a guarantee of current availability.
+- Solution compatibility remains deterministic. The AI may explain validation results but cannot override incompatible, incomplete, or manual-verification findings.
+- Customer opportunities use observed purchase history, replenishment windows, retention signals, catalog relationships, and lifecycle evidence. The platform never invents deal value or conversion probability.
+- `POST /api/sales-copilot/quotation-draft` prepares a non-persistent advisory draft after server-side customer, branch, product, and quantity validation. It is not an official quotation and does not create an Odoo record.
+- The existing Sales & Quotations draft builder allows local session drafts to be created, edited, discarded, and exported as clearly marked PDFs. Official tax, price, discount approval, and sales-order actions remain in Odoo 18.
+- All AI context is branch-filtered and role/redaction filtered before assembly. PII and financial fields remain unavailable to unauthorized roles.
+
+---
+
+## 12. Architecture Overview
 
 ```text
 React 19 + Vite Frontend (src/App.tsx, src/components/*)

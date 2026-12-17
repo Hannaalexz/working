@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { computeEnterpriseMetricsSummary } from './src/engines/businessMetrics.ts';
 import {
   buildCustomerIntelligence,
+  buildSalesCopilotOpportunities,
   filterCustomerIntelligenceForPermissions,
 } from './src/engines/customerIntelligence.ts';
 import {
@@ -548,6 +549,45 @@ export function registerSecuredApiRoutes(
     deps.knowledgeService ? Promise.resolve(deps.knowledgeService) : getServerKnowledgeService();
   const aiLimiterMiddleware: express.RequestHandler =
     deps.aiLimiter ?? ((_req, _res, next) => next());
+
+  app.get('/api/sales-copilot/opportunities', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (req.query.branchId && typeof req.query.branchId === 'string' &&
+          !isBranchAuthorized(req.authContext!, req.query.branchId)) {
+        res.status(403).json({ error: `Forbidden: Branch '${req.query.branchId}' is outside your authorized branch scope.` });
+        return;
+      }
+      const resolved = await resolveDataSource().loadDomainDataset(req.authContext!);
+      const scoped = filterDatasetByBranchScope(
+        resolved,
+        req.authContext!,
+        typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
+      );
+      const intelligence = buildCustomerIntelligence(scoped);
+      const filtered = filterCustomerIntelligenceForPermissions(
+        intelligence,
+        req.authContext!.permissions,
+      );
+      res.json({
+        provenance: scoped.provenance,
+        opportunities: buildSalesCopilotOpportunities(filtered),
+        branchScope: {
+          requestedBranchId: typeof req.query.branchId === 'string' ? req.query.branchId : null,
+          authorizedBranchIds: req.authContext!.allowAllBranches
+            ? scoped.branches.map((branch) => branch.id)
+            : [...req.authContext!.allowedBranchIds],
+        },
+        advisoryOnly: true,
+      });
+    } catch (error) {
+      if (error instanceof BranchAccessDeniedError) {
+        res.status(403).json({ error: error.message });
+        return;
+      }
+      console.error('Sales Copilot opportunity analysis failed:', error);
+      res.status(500).json({ error: 'Failed to compute authorized sales opportunities.' });
+    }
+  });
 
   app.get('/api/knowledge/documents', authMiddleware, async (req: AuthRequest, res) => {
     try {
@@ -1146,6 +1186,152 @@ export function registerSecuredApiRoutes(
         }
         console.error('Forecast calculation failed:', error);
         res.status(500).json({ error: 'Failed to compute demand forecast.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/sales-copilot/quotation-draft',
+    authMiddleware,
+    requirePermission('createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'customerId',
+          'branchId',
+          'items',
+          'discountPct',
+          'deliveryFee',
+          'paymentTerms',
+          'notes',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported request field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+
+        const customerId = typeof req.body.customerId === 'string' ? req.body.customerId.trim() : '';
+        const branchId = typeof req.body.branchId === 'string' ? req.body.branchId.trim() : '';
+        if (!customerId) {
+          res.status(400).json({ error: 'customerId is required.' });
+          return;
+        }
+        if (!branchId) {
+          res.status(400).json({ error: 'branchId is required.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+          return;
+        }
+        if (!Array.isArray(req.body.items) || req.body.items.length === 0) {
+          res.status(400).json({ error: 'items must contain at least one line item.' });
+          return;
+        }
+
+        const requestedItems: Array<{ productId: string; sku: string; quantity: number }> = [];
+        for (const item of req.body.items) {
+          if (!isPlainObject(item)) {
+            res.status(400).json({ error: 'Each quotation item must be an object.' });
+            return;
+          }
+          const productId = typeof item.productId === 'string' ? item.productId.trim() : '';
+          const sku = typeof item.sku === 'string' ? item.sku.trim() : '';
+          if (!productId && !sku) {
+            res.status(400).json({ error: 'Each quotation item requires productId or sku.' });
+            return;
+          }
+          const quantity = Number(item.quantity);
+          if (!Number.isInteger(quantity) || quantity < 1 || quantity > 500) {
+            res.status(400).json({ error: 'Each quotation quantity must be an integer from 1 to 500.' });
+            return;
+          }
+          requestedItems.push({ productId, sku, quantity });
+        }
+
+        const discountPct = req.body.discountPct === undefined ? 0 : Number(req.body.discountPct);
+        const deliveryFee = req.body.deliveryFee === undefined ? 0 : Number(req.body.deliveryFee);
+        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) {
+          res.status(400).json({ error: 'discountPct must be between 0 and 50.' });
+          return;
+        }
+        if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+          res.status(400).json({ error: 'deliveryFee must be a non-negative number.' });
+          return;
+        }
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scoped = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+        const customer = scoped.customers.find(
+          (candidate: (typeof scoped.customers)[number]) =>
+            candidate.id === customerId &&
+            candidate.branchId === branchId &&
+            isBranchAuthorized(req.authContext!, candidate.branchId),
+        );
+        if (!customer) {
+          res.status(400).json({ error: 'customerId is not in the authorized branch scope.' });
+          return;
+        }
+
+        const normalizedItems = requestedItems.map((item) => {
+          const product = scoped.products.find(
+            (candidate: (typeof scoped.products)[number]) => candidate.id === item.productId ||
+              (!!item.sku && candidate.sku.toLowerCase() === item.sku.toLowerCase()),
+          );
+          return product ? { productId: product.id, quantity: item.quantity } : null;
+        });
+        if (normalizedItems.some((item) => item === null)) {
+          res.status(400).json({ error: 'One or more products are outside the authorized catalog.' });
+          return;
+        }
+
+        const calculation = calculateQuotationDeterministic(
+          normalizedItems as Array<{ productId: string; quantity: number }>,
+          scoped.products,
+          scoped.inventory,
+          branchId,
+          discountPct,
+          deliveryFee,
+        );
+        const filtered = filterPricingResultForPermissions(
+          calculation,
+          req.authContext.permissions,
+        );
+        res.status(201).json({
+          advisoryOnly: true,
+          status: 'Draft',
+          officialSystemOfRecord: 'Odoo 18',
+          provenance: scoped.provenance,
+          customerId: customer.id,
+          customerName: customer.name,
+          branchId,
+          paymentTerms:
+            typeof req.body.paymentTerms === 'string' && req.body.paymentTerms.trim()
+              ? req.body.paymentTerms.trim()
+              : 'Review required',
+          notes:
+            typeof req.body.notes === 'string' && req.body.notes.trim()
+              ? req.body.notes.trim()
+              : 'Advisory draft only. Create and approve the official quotation in Odoo 18.',
+          ...filtered,
+          disclaimer: 'Advisory draft only; indicative calculations do not create an official quotation.',
+        });
+      } catch (error) {
+        if (error instanceof BranchAccessDeniedError) {
+          res.status(403).json({ error: error.message });
+          return;
+        }
+        console.error('Sales Copilot quotation draft preparation failed:', error);
+        res.status(500).json({ error: 'Failed to prepare the authorized advisory quotation draft.' });
       }
     },
   );

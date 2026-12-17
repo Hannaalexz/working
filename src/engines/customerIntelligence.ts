@@ -146,6 +146,22 @@ export interface CustomerIntelligenceResult {
   opportunities: CustomerOpportunity[];
 }
 
+export interface SalesCopilotOpportunity {
+  id: string;
+  customerId: string;
+  customerName: string;
+  branchId: string;
+  opportunityType: CustomerOpportunityType;
+  relevantProductSku: string;
+  relevantProductName: string;
+  evidence: string[];
+  recommendedNextAction: string;
+  evidenceQuality: EvidenceStrength;
+  missingInformation: string[];
+  priority: Exclude<IntelligencePriority, 'none'>;
+  advisoryOnly: true;
+}
+
 export interface CustomerIntelligenceSource {
   provenance: DataProvenance;
   branches: Branch[];
@@ -910,6 +926,78 @@ export function buildCustomerIntelligence(
     ),
     opportunities: createCustomerOpportunities(dataset, profiles, referenceDate),
   };
+}
+
+export function buildSalesCopilotOpportunities(
+  result: CustomerIntelligenceResult,
+): SalesCopilotOpportunity[] {
+  const replenishmentByCustomer = new Map(
+    result.replenishmentRecommendations.map((recommendation) => [
+      recommendation.customerId,
+      recommendation,
+    ]),
+  );
+
+  const combined = result.opportunities.map((opportunity) => {
+    const replenishment = replenishmentByCustomer.get(opportunity.customerId);
+    const missingInformation: string[] = [];
+    if (!opportunity.evidence.length) missingInformation.push('Supporting purchase or lifecycle evidence.');
+    if (!replenishment) missingInformation.push('A confirmed replenishment window.');
+    if (opportunity.evidenceStrength === 'limited') {
+      missingInformation.push('Stronger technical or purchase-history evidence.');
+    }
+
+    return {
+      id: opportunity.id,
+      customerId: opportunity.customerId,
+      customerName: opportunity.customerName,
+      branchId: opportunity.branchId,
+      opportunityType: opportunity.type,
+      relevantProductSku: opportunity.suggestedProductSku,
+      relevantProductName: opportunity.suggestedProductName,
+      evidence: opportunity.evidence,
+      recommendedNextAction:
+        opportunity.type === 'replacement'
+          ? 'Review the lifecycle evidence and confirm a suitable replacement with the customer.'
+          : opportunity.type === 'up-sell'
+            ? 'Discuss the required capability and confirm specifications before recommending an upgrade.'
+            : 'Validate the customer requirement and related product compatibility.',
+      evidenceQuality: opportunity.evidenceStrength,
+      missingInformation,
+      priority: opportunity.priority,
+      advisoryOnly: true as const,
+    };
+  });
+
+  const replenishmentOnly = result.replenishmentRecommendations
+    .filter((recommendation) =>
+      !combined.some((opportunity) =>
+        opportunity.customerId === recommendation.customerId &&
+        opportunity.relevantProductSku === recommendation.productSku,
+      ),
+    )
+    .map((recommendation): SalesCopilotOpportunity => ({
+      id: `replenishment-${recommendation.id}`,
+      customerId: recommendation.customerId,
+      customerName: recommendation.customerName,
+      branchId: recommendation.branchId,
+      opportunityType: 'cross-sell',
+      relevantProductSku: recommendation.productSku,
+      relevantProductName: recommendation.productName,
+      evidence: [recommendation.evidence],
+      recommendedNextAction: 'Confirm the customer still uses the product and their required quantity.',
+      evidenceQuality: recommendation.evidenceStrength,
+      missingInformation: ['Confirmed current requirement.', 'Confirmed quantity and delivery date.'],
+      priority: recommendation.priority,
+      advisoryOnly: true,
+    }));
+
+  const priorityRank = { high: 0, medium: 1, low: 2, none: 3 };
+  return [...combined, ...replenishmentOnly].sort(
+    (left, right) =>
+      priorityRank[left.priority] - priorityRank[right.priority] ||
+      left.customerName.localeCompare(right.customerName),
+  );
 }
 
 export function filterCustomerIntelligenceForPermissions(

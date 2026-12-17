@@ -46,6 +46,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
     data.products[0] ? [{ productId: data.products[0].id, quantity: 2 }] : [],
   );
   const [sessionDrafts, setSessionDrafts] = useState<FilteredQuotation[]>([]);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [serverPolicyState, setServerPolicyState] = useState<{
     loading: boolean;
     ok?: boolean;
@@ -155,10 +156,38 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setFeedback('');
     const draft = buildLocalDraftProposal();
     if (!draft) return;
+    if (editingDraftId) {
+      setSessionDrafts((prev) =>
+        prev.map((existing) =>
+          existing.id === editingDraftId
+            ? { ...draft, id: existing.id, quoteNumber: existing.quoteNumber, version: existing.version + 1 }
+            : existing,
+        ),
+      );
+      setEditingDraftId(null);
+      setFeedback(`Updated local session Draft Proposal ${draft.quoteNumber} (Draft Only).`);
+      return;
+    }
     setSessionDrafts((prev) => [draft, ...prev]);
     setFeedback(
       `Prepared local session Draft Proposal ${draft.quoteNumber} (Draft Only — not saved to Firestore or Odoo 18).`,
     );
+  }
+
+  function handleEditSessionDraft(draft: FilteredQuotation) {
+    setEditingDraftId(draft.id);
+    setCustomerId(draft.customerId);
+    setQuoteBranchId(draft.branchId);
+    setDiscountPct(draft.discountPct);
+    setDeliveryFee(draft.deliveryFee ?? 0);
+    setPaymentTerms(draft.paymentTerms ?? 'Net 30 Corporate PO');
+    setNotes(draft.notes ?? '');
+    setLineItems(draft.items.map((item) => ({
+      productId: item.productId,
+      quantity: item.quantity,
+    })));
+    setTab('builder');
+    setFeedback(`Editing ${draft.quoteNumber}. Update the draft, then save it again as a local advisory proposal.`);
   }
 
   function handleDownloadCurrentDraftPdf() {
@@ -301,6 +330,13 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditSessionDraft(d)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                      >
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -628,7 +664,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   onClick={handlePrepareLocalDraft}
                   className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
                 >
-                  Prepare Draft Proposal (Session Only)
+                  {editingDraftId ? 'Save Draft Changes (Session Only)' : 'Prepare Draft Proposal (Session Only)'}
                 </button>
                 <button
                   type="button"

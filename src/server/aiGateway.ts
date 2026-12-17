@@ -301,7 +301,7 @@ export const ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'get_inventory_levels',
     description:
-      'Retrieve inventory quantities, safety stock, reorder points, EOQ, and stock coverage by SKU or branch.',
+      'Retrieve observed inventory-snapshot quantities and supported policy fields by SKU or branch; never present snapshot quantities as guaranteed availability.',
     parameters: {
       type: 'object',
       properties: {
@@ -314,7 +314,7 @@ export const ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'get_stockout_risks',
     description:
-      'Return items currently below reorder point or at critical stockout risk with recommended order quantities.',
+      'Return observed items below recorded reorder/safety policy or with supported shortage evidence; do not invent purchase quantities.',
     parameters: {
       type: 'object',
       properties: {
@@ -625,7 +625,12 @@ export function executeAiTool(
             .reduce((s, i) => s + Math.max(0, i.availableQty - i.committedQty), 0);
           return {
             ...filterProductForPermissions(p, perms),
-            availableStock: stock,
+            inventoryEvidence: {
+              provenance: scopedDataset.provenance.source,
+              netAvailableSnapshotUnits: stock,
+              status: 'observed-snapshot-evidence',
+              caution: 'Snapshot evidence only; confirm current availability and fulfillment branch in Odoo 18.',
+            },
           };
         });
     }
@@ -1075,6 +1080,86 @@ export async function executeAiToolAsync(
   };
 }
 
+function buildDeterministicSalesCopilotFallback(params: {
+  prompt: string;
+  authContext: AuthContext;
+  dataset: DomainDataset;
+  branchFilter?: string;
+}) {
+  const prompt = params.prompt.toLowerCase();
+  const toolCalls: string[] = [];
+  const sections: string[] = [];
+  const structuredCitations: CitationReference[] = [];
+
+  if (/stock|inventory|demand|forecast|reorder|stockout|slow.moving/.test(prompt)) {
+    toolCalls.push('get_product_demand_forecast');
+    const demand = executeAiTool(
+      'get_product_demand_forecast',
+      { sku: params.prompt, horizonDays: 30 },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Demand/inventory evidence: ${typeof demand === 'object' ? JSON.stringify(demand).slice(0, 1800) : String(demand)}`);
+  }
+
+  if (/product|printer|mfp|scanner|network|server|solution|compatible|recommend/.test(prompt)) {
+    toolCalls.push('search_products');
+    const products = executeAiTool(
+      'search_products',
+      { query: params.prompt, branchId: params.branchFilter },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Catalog matches: ${typeof products === 'object' ? JSON.stringify(products).slice(0, 2200) : String(products)}`);
+  }
+
+  if (/customer|replenish|retention|opportunit|follow.up/.test(prompt)) {
+    toolCalls.push('get_customer_profile');
+    const customer = executeAiTool(
+      'get_customer_profile',
+      { customerQuery: params.prompt },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Authorized customer evidence: ${typeof customer === 'object' ? JSON.stringify(customer).slice(0, 1800) : String(customer)}`);
+  }
+
+  const reply = [
+    'Deterministic AMU Sales Copilot mode',
+    'Live Gemini is not configured, so this response is generated only from authorized server-side catalog, customer, and inventory evidence.',
+    '',
+    sections.length > 0
+      ? sections.join('\n\n')
+      : 'I could not identify a verified catalog, customer, technical, or inventory fact for this request. Please provide a customer name, target SKU/category, and the technical or commercial requirements.',
+    '',
+    'Every recommendation remains advisory. No unsupported specification, price, stock commitment, customer fact, or official quotation has been inferred.',
+  ].join('\n');
+
+  return {
+    reply,
+    toolCalls: Array.from(new Set(toolCalls)),
+    citations: [],
+    structuredCitations,
+    pendingProposals: [],
+    provenance: filterDatasetByBranchScope(
+      params.dataset,
+      params.authContext,
+      params.branchFilter,
+    ).provenance,
+    model: 'deterministic-sales-copilot-fallback',
+    historySanitized: { redactedTurnCount: 0, redactedCategories: [] },
+  };
+}
+
 export async function runEnterpriseAssistantChat(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -1084,7 +1169,14 @@ export async function runEnterpriseAssistantChat(params: {
   aiClientOverride?: AiInteractionClient;
   knowledgeRetriever?: KnowledgeRetriever;
 }) {
-  const ai = params.aiClientOverride ?? getAiClient();
+  const ai = params.aiClientOverride ?? (() => {
+    try {
+      return getAiClient();
+    } catch (error) {
+      if (error instanceof AiConfigError) return null;
+      throw error;
+    }
+  })();
   const { authContext, dataset, branchFilter } = params;
   const scopedDataset = filterDatasetByBranchScope(dataset, authContext, branchFilter);
   const userPrompt = sanitizeTextForPrompt(params.prompt, 2500);
@@ -1110,6 +1202,15 @@ STRICT GOVERNANCE RULES:
 5. Odoo 18 is the system of record for official quotations, sales orders, purchase orders, stock, accounting, and maintenance. You CANNOT approve discounts, finalize official quotations, create purchase orders, or send external emails/SMS/WhatsApp messages.
 6. Product compatibility and technical validation decisions belong strictly to the deterministic rule engine via validate_solution_compatibility and compare_products. You may explain specifications, summarize differences, explain deterministic compatibility findings, and suggest clarifying questions for the customer, ALWAYS labeled strictly as Advisory Only. NEVER override deterministic compatibility findings, NEVER invent technical specs, NEVER claim compatibility when specs are unavailable, and NEVER guarantee product availability or official prices.
 7. Cite document titles, exact page numbers, and sections (when present in tool citations) for each technical claim grounded in retrieved documentation. Never invent page numbers, never cite unrelated documents, and clearly distinguish facts explicitly retrieved from sources from general inferred explanations. If search_knowledge_base returns insufficientEvidence=true or empty results, explicitly state that indexed evidence is insufficient rather than guessing specs, and ask clarifying questions when a product SKU or model is ambiguous. If a user's question contains a misleading assumption contradicted by or unsupported in retrieved sources, explicitly correct it using only verified source facts.`;
+
+  if (!ai) {
+    return buildDeterministicSalesCopilotFallback({
+      prompt: params.prompt,
+      authContext,
+      dataset,
+      branchFilter,
+    });
+  }
 
   const historyResult = sanitizeConversationHistory(params.history ?? [], authContext, dataset);
   const priorHistoryText = historyResult.sanitizedTurns
