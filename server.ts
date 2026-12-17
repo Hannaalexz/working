@@ -16,7 +16,10 @@ import {
   buildDemandInventoryIntelligence,
   type ForecastHorizon,
 } from './src/engines/forecasting.ts';
-import { calculateQuotationDeterministic } from './src/engines/pricingAndAssets.ts';
+import {
+  buildInstalledBaseIntelligence,
+  calculateQuotationDeterministic,
+} from './src/engines/pricingAndAssets.ts';
 import {
   AiConfigError,
   generateExecutiveBriefing,
@@ -549,6 +552,58 @@ export function registerSecuredApiRoutes(
     deps.knowledgeService ? Promise.resolve(deps.knowledgeService) : getServerKnowledgeService();
   const aiLimiterMiddleware: express.RequestHandler =
     deps.aiLimiter ?? ((_req, _res, next) => next());
+
+  app.get('/api/installed-base/intelligence', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (!req.authContext) {
+        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+        return;
+      }
+      const branchId =
+        typeof req.query.branchId === 'string' && req.query.branchId.trim()
+          ? req.query.branchId.trim()
+          : undefined;
+      if (branchId && !isBranchAuthorized(req.authContext, branchId)) {
+        recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+        res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+        return;
+      }
+      const attentionValue =
+        req.query.attentionDays === undefined ? 90 : Number(req.query.attentionDays);
+      if (!Number.isInteger(attentionValue) || attentionValue < 1 || attentionValue > 365) {
+        res.status(400).json({ error: 'attentionDays must be an integer from 1 to 365.' });
+        return;
+      }
+      const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+      const scoped = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+      const filtered = filterWorkspaceDataset(scoped, req.authContext);
+      const intelligence = buildInstalledBaseIntelligence({
+        assets: scoped.assets,
+        serviceRecords: filtered.serviceRecords,
+        products: filtered.products,
+        customers: filtered.customers,
+        provenance: scoped.provenance,
+        permissions: req.authContext.permissions,
+        attentionDays: attentionValue,
+      });
+      res.json(intelligence);
+    } catch (error) {
+      if (error instanceof BranchAccessDeniedError) {
+        res.status(403).json({ error: error.message });
+        return;
+      }
+      if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
+        res.status(error.statusCode || 503).json({
+          error: sanitizeServerOdooError(error),
+          code: error.code,
+          mode: 'odoo-readonly',
+        });
+        return;
+      }
+      console.error('Installed-base intelligence failed:', error);
+      res.status(500).json({ error: 'Failed to compute authorized installed-base intelligence.' });
+    }
+  });
 
   app.get('/api/sales-copilot/opportunities', authMiddleware, async (req: AuthRequest, res) => {
     try {

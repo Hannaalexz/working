@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Info, QrCode, Search, Sparkles } from 'lucide-react';
 import QRCode from 'qrcode';
-import { evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
+import {
+  evaluateAssetLifecycle,
+  type InstalledBaseIntelligence,
+} from '../engines/pricingAndAssets.ts';
+import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
@@ -31,12 +35,48 @@ export const AssetsServiceView: React.FC<Props> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [warrantyTierFilter, setWarrantyTierFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [manufacturerFilter, setManufacturerFilter] = useState<string>('all');
+  const [assetStatusFilter, setAssetStatusFilter] = useState<string>('all');
   const [serviceSearch, setServiceSearch] = useState('');
   const [serviceClaimFilter, setServiceClaimFilter] = useState<string>('all');
   const [qrAsset, setQrAsset] = useState<{ asset: Asset; dataUrl: string } | null>(null);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [installedIntelligence, setInstalledIntelligence] =
+    useState<InstalledBaseIntelligence | null>(null);
+  const [installedLoading, setInstalledLoading] = useState(false);
+  const [installedError, setInstalledError] = useState('');
 
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+
+  useEffect(() => {
+    let active = true;
+    setInstalledLoading(true);
+    setInstalledError('');
+    const query = new URLSearchParams({ attentionDays: '90' });
+    if (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    apiRequestJson<InstalledBaseIntelligence>(
+      `/api/installed-base/intelligence?${query.toString()}`,
+      { method: 'GET' },
+    )
+      .then((response) => {
+        if (active) setInstalledIntelligence(response);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setInstalledError(error instanceof Error ? error.message : 'Unable to load installed-base intelligence.');
+          setInstalledIntelligence(null);
+        }
+      })
+      .finally(() => {
+        if (active) setInstalledLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [branchFilter]);
 
   const warrantyTierCounts = useMemo(() => {
     const branchAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
@@ -82,9 +122,15 @@ export const AssetsServiceView: React.FC<Props> = ({
           (warrantyTierFilter === 'expiring'
             ? ev.daysUntilExpiry >= 0 && ev.daysUntilExpiry <= 90
             : ev.alertTier === warrantyTierFilter);
-        return matchQ && matchTier;
+        const product = data.products.find((candidate) => candidate.id === asset.productId);
+        const matchCategory = categoryFilter === 'all' || product?.category === categoryFilter;
+        const matchManufacturer =
+          manufacturerFilter === 'all' ||
+          `${asset.brand} ${product?.manufacturer ?? ''}`.toLowerCase().includes(manufacturerFilter.toLowerCase());
+        const matchStatus = assetStatusFilter === 'all' || asset.status === assetStatusFilter;
+        return matchQ && matchTier && matchCategory && matchManufacturer && matchStatus;
       });
-  }, [data.assets, data.serviceRecords, branchFilter, search, warrantyTierFilter]);
+  }, [data.assets, data.products, data.serviceRecords, branchFilter, search, warrantyTierFilter, categoryFilter, manufacturerFilter, assetStatusFilter]);
 
   const selectedAsset = data.assets.find((a) => a.id === selectedAssetId) ?? null;
   const selectedAssetServices = useMemo(
@@ -152,6 +198,42 @@ export const AssetsServiceView: React.FC<Props> = ({
         </span>
       </div>
 
+      {installedLoading && (
+        <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-600">
+          Loading server-verified installed-base intelligence…
+        </div>
+      )}
+      {installedError && (
+        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+          {installedError}
+        </div>
+      )}
+      {installedIntelligence && (
+        <div className="space-y-3">
+          {installedIntelligence.provenance.isSynthetic && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Synthetic demonstration assets — this is not a verified AMU installed-base record.
+            </div>
+          )}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <KpiCard label="Installed assets" value={installedIntelligence.summary.assetCount} tone="info" />
+            <KpiCard label="Verified customer assets" value={installedIntelligence.summary.verifiedCustomerAssetCount} tone="success" />
+            <KpiCard label="Warranty follow-up" value={installedIntelligence.summary.approachingWarrantyCount + installedIntelligence.summary.expiredWarrantyCount} tone="warning" />
+            <KpiCard label="Incomplete records" value={installedIntelligence.summary.incompleteRecordCount} tone="neutral" />
+          </div>
+          {installedIntelligence.missingDataWarnings.length > 0 && (
+            <details className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <summary className="cursor-pointer font-medium">Installed-base data quality warnings</summary>
+              <ul className="mt-2 list-disc pl-5 space-y-1">
+                {installedIntelligence.missingDataWarnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
       {mode === 'warranty' && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <KpiCard label="Expired" value={warrantyTierCounts.expired} tone="danger" />
@@ -188,6 +270,34 @@ export const AssetsServiceView: React.FC<Props> = ({
               <option value="60-Day Upcoming">60-Day Upcoming</option>
               <option value="Active">Active Coverage</option>
             </select>
+            <select
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+            >
+              <option value="all">All Categories</option>
+              {Array.from(new Set(data.products.map((product) => product.category))).sort().map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
+            </select>
+            <select
+              value={assetStatusFilter}
+              onChange={(event) => setAssetStatusFilter(event.target.value)}
+              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+            >
+              <option value="all">All Asset Statuses</option>
+              <option value="Active">Active</option>
+              <option value="Service Required">Service Required</option>
+              <option value="Decommissioned">Decommissioned</option>
+              <option value="Pending Refresh">Pending Refresh</option>
+            </select>
+            <input
+              type="search"
+              value={manufacturerFilter === 'all' ? '' : manufacturerFilter}
+              onChange={(event) => setManufacturerFilter(event.target.value.trim() || 'all')}
+              placeholder="Manufacturer"
+              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+            />
           </div>
 
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">

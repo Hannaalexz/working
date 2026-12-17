@@ -920,13 +920,21 @@ export function mapOdooEquipmentToAsset(params: {
     statusRaw === 'Pending Refresh'
       ? statusRaw
       : 'Active';
-  const installDate = asString(raw.assign_date, '2024-01-01').slice(0, 10);
-  const warrantyDate = asString(raw.warranty_date, '2026-01-01').slice(0, 10);
+  const installDate = discoveredFields?.has('assign_date')
+    ? asString(raw.assign_date, '').slice(0, 10)
+    : '';
+  const warrantyDate = discoveredFields?.has('warranty_date')
+    ? asString(raw.warranty_date, '').slice(0, 10)
+    : '';
 
   return {
     id: `odoo_ast_${String(raw.id ?? '0')}`,
-    assetTag: asString(raw.x_asset_tag, `ODOO-AST-${String(raw.id ?? '0')}`),
-    serialNumber: asString(raw.serial_no, `UNSET-SN-${String(raw.id ?? '0')}`),
+    assetTag: discoveredFields?.has('x_asset_tag')
+      ? asString(raw.x_asset_tag, '')
+      : '',
+    serialNumber: discoveredFields?.has('serial_no')
+      ? asString(raw.serial_no, '')
+      : '',
     productId: matchedProd?.id || (productVariantId ? `odoo_prod_${productVariantId}` : ''),
     sku: matchedProd?.sku || asString(raw.x_sku, 'UNMAPPED-SKU'),
     brand: matchedProd?.brand || asString(raw.x_brand, 'Unconfirmed (Odoo)'),
@@ -1007,7 +1015,9 @@ export function mapOdooServiceToRecord(params: {
     serviceCost: Math.max(0, asNumber(raw.x_service_cost, 0)),
     warrantyClaimStatus: 'Claim Pending',
     technicianName: extractMany2OneName(raw.user_id, 'Assigned Technician'),
-    serviceDate: asString(raw.request_date, new Date().toISOString().slice(0, 10)).slice(0, 10),
+    serviceDate: discoveredFields?.has('request_date')
+      ? asString(raw.request_date, '').slice(0, 10)
+      : '',
     nextMaintenanceDate: asString(raw.schedule_date, '')?.slice(0, 10) || undefined,
     resolutionStatus,
     createdByUid: 'odoo',

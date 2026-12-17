@@ -13,6 +13,7 @@ The **AMU Sales Intelligence Platform** equips AMU sales, inventory, asset manag
 - **Demand & Inventory Intelligence**: Server-computed product/category demand, trailing-average forecasts with rolling backtests, stock availability, evidence-based shortage/slow-moving/high-cover flags, and explicit data sufficiency through `GET /api/analytics/demand-inventory`.
 - **Advisory Quotation & Policy Validation**: Deterministic tax, discount ceiling, gross-margin visibility, stock warnings, approval flagging, session draft management, PDF quotation export, and server verification via `POST /api/pricing/calculate`. (Official quotations remain in Odoo 18.)
 - **AI Sales Copilot & Sales Opportunity Intelligence**: Evidence-grounded product discovery, RAG-backed technical explanations, deterministic solution compatibility, explainable customer opportunities, server-side advisory quotation drafts, and a deterministic fallback when Gemini credentials are unavailable. Official sales transactions remain in Odoo 18.
+- **Installed-Base & Lifecycle Intelligence**: Server-side warranty, estimated age, documented lifecycle, repeat-service, and asset opportunity analysis across authorized synthetic or Odoo-read-only records. Customer ownership and Odoo asset/service mapping remain explicitly verified or withheld.
 - **Customer 360, Retention & Opportunity Intelligence**: Server-computed purchase history, explainable retention signals, repeat-purchase replenishment recommendations, and catalog/lifecycle-backed advisory opportunities via `GET /api/customer-intelligence`.
 - **Hardware Assets & Service**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware outreach windows, and service/warranty claim filtering.
 - **Knowledge Intelligence & Grounded RAG**: Document upload/ingestion, PDF extraction (`pdfjs-dist` on the server), hybrid lexical + vector search, metadata/branch/role access control, prompt-injection sanitization, and citation source inspection under [`src/rag/`](src/rag/).
@@ -179,7 +180,22 @@ The current demonstration data is synthetic and sparse; products without six mon
 
 ---
 
-## 12. Architecture Overview
+## 12. Installed-Base & Lifecycle Intelligence
+
+Installed-base assessments are server-computed from authorized asset records, linked service records, catalog lifecycle fields, and customer relationships.
+
+- **Warranty status**: A valid warranty expiry date is required. Expiry before the reference date is expired, expiry within the configurable attention period is approaching, a future date beyond the period is active, and missing or invalid dates are unknown/invalid. Warranty start after expiry is inconsistent.
+- **Estimated age**: Calculated only from a valid, non-future installation/acquisition date. Missing or invalid dates produce no age estimate.
+- **Lifecycle status**: Uses only the catalog's recorded `Active`, `End of Sale`, `End of Support`, `Deprecated`, or `Unknown` lifecycle value. Age alone never declares a product obsolete.
+- **Repeat service**: At least two service records linked to the same asset or serial number indicate repeated service. The platform reports the count but does not infer issue categories or outcomes beyond recorded fields.
+- **Opportunities**: Warranty follow-up, lifecycle review, and repeat-service review are advisory and include supporting evidence, missing information, priority, branch scope, and no invented revenue or savings.
+- **Odoo coverage**: The standard `maintenance.equipment` model is not assumed to represent customer-owned installed assets. Standard `partner_id` is treated as Vendor unless a confirmed custom customer field or custom asset model is present. Standard `maintenance.request` is used only for supported fields; customer association and costs remain incomplete unless explicitly mapped.
+
+The synthetic assets and service records are labeled separately from live/authoritative data.
+
+---
+
+## 13. Architecture Overview
 
 ```text
 React 19 + Vite Frontend (src/App.tsx, src/components/*)
