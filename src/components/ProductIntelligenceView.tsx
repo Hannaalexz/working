@@ -442,10 +442,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1">
-            <h1 className="text-xl font-bold text-slate-900">
-              {activeTab === 'catalog'
-                ? 'Product Intelligence & Technical Catalog'
-                : 'Advisory Solution Builder & Compatibility Engine'}
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+              {activeTab === 'catalog' ? 'Product Intelligence' : 'Solution Builder'}
             </h1>
             <span
               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${

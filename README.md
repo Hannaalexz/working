@@ -264,3 +264,18 @@ The adapter associates operational records to branches through warehouse IDs and
 - Manufacturer knowledge may be platform-managed demonstration content or authorized indexed documents. No live manufacturer corpus, Gemini embedding, or citation accuracy against external documents was verified.
 - Branch and role scope are enforced server-side in code and covered by automated authorization tests. Live identity-provider, multi-tab refresh, and browser session-expiry behavior require an authorized browser account to verify.
 - Firestore emulator rules were not executable in the inspected environment because Firebase CLI and Java were unavailable.
+
+---
+
+## 15. Enterprise Navigation & Administration
+
+The authenticated workspace groups existing capabilities into **Command Center**, **Sales & Supply Chain**, **Customer Lifecycle**, **Fleet & Field Service**, **Business Intelligence**, and **Administration**. Navigation visibility uses the server-resolved role and permissions for usability; it does not grant authority or replace server-side API checks. The shell includes responsive/collapsible navigation, page breadcrumbs, authorized branch selection, and a current-user menu.
+
+- **User Management** reads the existing server-managed user directory and updates supported role, branch assignment, and active-status fields through the existing administrator-only API. A change requires an audit reason; self-assignment changes remain blocked by the server. The directory is capped at 200 returned records.
+- **Roles & Permissions** is a read-only view of the existing role policy. Role definitions cannot be edited in the UI.
+- **Audit Logs** reads server-generated events from the existing permission- and branch-scoped endpoint. The server returns at most 150 recent records; local filters and pagination only apply to that returned set.
+- **Platform Settings** displays available session, data-source, and API-health information. It is informational only: persistent preference, forecast, replenishment, and warranty-threshold settings are not exposed by the current backend.
+- **Integrations** uses the existing Odoo diagnostics endpoint. Current session identity, authorized Knowledge Base record count, and unsupported health checks are labeled separately; Firestore persistence, live Gemini, and RAG retrieval health are not asserted as verified.
+- **Market Intelligence** is explicitly unavailable because no market-data capability or data source is implemented. No placeholder market results are shown.
+
+There is no global-search or notification service in the current application, and no UI is provided for either. Odoo remains read-only and its server-side diagnostics and authorization are authoritative.

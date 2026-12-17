@@ -1,27 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  Activity,
   AlertTriangle,
   BarChart3,
-  Bot,
-  Boxes,
   Building2,
-  Cpu,
-  FileSpreadsheet,
-  FileText,
-  History,
-  Layers,
-  LayoutDashboard,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   LogOut,
   Menu,
-  Package,
   RefreshCw,
   ShieldCheck,
-  TrendingUp,
-  Users,
-  Webhook,
-  Wrench,
+  UserRound,
   X,
 } from 'lucide-react';
 import { AiAssistantView } from './components/AiAssistantView.tsx';
@@ -30,10 +20,17 @@ import { CustomersRetentionView } from './components/CustomersRetentionView.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
+import { PlatformAdministrationView } from './components/PlatformAdministrationView.tsx';
 import { ProductIntelligenceView } from './components/ProductIntelligenceView.tsx';
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
 import { ApiRequestError, auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import {
+  canNavigateTo,
+  getVisibleNavigation,
+  NAVIGATION_GROUPS,
+  type NavigationKey,
+} from './navigation.ts';
 import {
   createSessionSnapshotGuard,
   filterAuthorizedBranches,
@@ -46,71 +43,6 @@ import {
   type WorkspaceDataset,
 } from './services/enterpriseData.ts';
 import { type AuthContext, type Branch } from './types/enterprise.ts';
-
-type NavKey =
-  | 'overview'
-  | 'assistant'
-  | 'forecasting'
-  | 'inventory'
-  | 'products'
-  | 'solutions'
-  | 'sales'
-  | 'customers'
-  | 'replenishment'
-  | 'retention'
-  | 'assets'
-  | 'warranty'
-  | 'service'
-  | 'reports'
-  | 'integrations'
-  | 'admin';
-
-const NAV_GROUPS: Array<{
-  label: string;
-  items: Array<{ key: NavKey; title: string; icon: React.ComponentType<{ className?: string }> }>;
-}> = [
-  {
-    label: 'Command & Intelligence',
-    items: [
-      { key: 'overview', title: 'Executive Overview', icon: LayoutDashboard },
-      { key: 'assistant', title: 'AI Business Copilot', icon: Bot },
-    ],
-  },
-  {
-    label: 'Supply Chain & Revenue',
-    items: [
-      { key: 'forecasting', title: 'Demand Forecasting', icon: TrendingUp },
-      { key: 'inventory', title: 'Inventory & Reordering', icon: Boxes },
-      { key: 'products', title: 'Product Intelligence', icon: Package },
-      { key: 'solutions', title: 'Solution Builder', icon: Layers },
-      { key: 'sales', title: 'Sales & Quotations', icon: FileText },
-    ],
-  },
-  {
-    label: 'Customer Lifecycle',
-    items: [
-      { key: 'customers', title: 'Customer 360°', icon: Users },
-      { key: 'replenishment', title: 'Auto-Replenishment', icon: RefreshCw },
-      { key: 'retention', title: 'Retention Analytics', icon: Activity },
-    ],
-  },
-  {
-    label: 'Fleet & Field Service',
-    items: [
-      { key: 'assets', title: 'Hardware Assets', icon: Cpu },
-      { key: 'warranty', title: 'Warranty Tracking', icon: ShieldCheck },
-      { key: 'service', title: 'Service & Repairs', icon: Wrench },
-    ],
-  },
-  {
-    label: 'Enterprise Governance',
-    items: [
-      { key: 'reports', title: 'Reports Center', icon: FileSpreadsheet },
-      { key: 'integrations', title: 'Integrations', icon: Webhook },
-      { key: 'admin', title: 'RBAC & Audit Logs', icon: History },
-    ],
-  },
-];
 
 const EMPTY_DATASET: WorkspaceDataset = {
   branches: [],
@@ -140,10 +72,14 @@ function AmuWorkspace() {
   const [authStatusCode, setAuthStatusCode] = useState<number | null>(null);
   const [dataError, setDataError] = useState('');
 
-  const [activeNav, setActiveNav] = useState<NavKey>('overview');
+  const [activeNav, setActiveNav] = useState<NavigationKey>('overview');
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [collapsedNavGroups, setCollapsedNavGroups] = useState<Set<string>>(() => new Set());
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const sessionGuardRef = useRef(createSessionSnapshotGuard());
 
@@ -157,7 +93,20 @@ function AmuWorkspace() {
     setAuthStatusCode(null);
     setDataError('');
     setLoadingData(false);
+    setProfileMenuOpen(false);
+    setMobileMenuOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!profileMenuRef.current?.contains(event.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [profileMenuOpen]);
 
   const loadDataForContext = useCallback(
     async (
@@ -347,6 +296,7 @@ function AmuWorkspace() {
     sessionGuardRef.current.beginAuthTransition(null);
     clearWorkspaceState();
     setActiveNav('overview');
+    setProfileMenuOpen(false);
     await logOut();
   }
 
@@ -378,11 +328,30 @@ function AmuWorkspace() {
     setAiInitialPrompt(prompt);
     setActiveNav('assistant');
     setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
   }
 
-  function handleSelectNav(key: NavKey) {
+  function handleSelectNav(key: NavigationKey) {
+    if (
+      !authContext ||
+      !canNavigateTo(key, authContext.permissions, authContext.role)
+    ) {
+      return;
+    }
     setActiveNav(key);
     setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    const group = NAVIGATION_GROUPS.find((section) =>
+      section.items.some((item) => item.key === key),
+    );
+    if (group) {
+      setCollapsedNavGroups((current) => {
+        if (!current.has(group.label)) return current;
+        const next = new Set(current);
+        next.delete(group.label);
+        return next;
+      });
+    }
   }
 
   if (!authReady) {
@@ -513,73 +482,147 @@ function AmuWorkspace() {
 
   const activeRole = authContext.role;
   const activePermissions = authContext.permissions;
-  const activeNavTitle =
-    NAV_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeNav)?.title ?? 'Executive Overview';
+  const visibleNavigation = getVisibleNavigation(activePermissions, activeRole);
+  const activeNavGroup = visibleNavigation.find((group) =>
+    group.items.some((item) => item.key === activeNav),
+  );
+  const activeNavItem = NAVIGATION_GROUPS.flatMap((group) => group.items).find(
+    (item) => item.key === activeNav,
+  );
+  const activeNavTitle = activeNavItem?.title ?? 'Executive Overview';
+  const compactSidebar = sidebarCollapsed && !mobileMenuOpen;
 
   const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
   const singleBranchLocked = !authContext.allowAllBranches && authContext.allowedBranchIds.length <= 1;
 
   const renderNavSections = () => (
     <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-      {NAV_GROUPS.map((group) => (
-        <div key={group.label}>
-          <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            {group.label}
-          </div>
-          <div className="space-y-0.5">
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active = activeNav === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => handleSelectNav(item.key)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-md transition-colors border ${
-                    active
-                      ? 'bg-blue-50 text-blue-700 border-blue-200 font-semibold'
-                      : 'text-slate-600 border-transparent font-medium hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
-                  <span className="truncate">{item.title}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
+      {visibleNavigation.map((group) => {
+        const groupCollapsed = collapsedNavGroups.has(group.label);
+        return (
+          <section key={group.label} aria-label={group.label}>
+            <button
+              type="button"
+              aria-expanded={!groupCollapsed}
+              aria-label={`${groupCollapsed ? 'Expand' : 'Collapse'} ${group.label}`}
+              title={group.label}
+              onClick={() =>
+                setCollapsedNavGroups((current) => {
+                  const next = new Set(current);
+                  if (next.has(group.label)) next.delete(group.label);
+                  else next.add(group.label);
+                  return next;
+                })
+              }
+              className={`mb-1.5 flex w-full items-center rounded px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-100 ${
+                compactSidebar ? 'justify-center' : 'justify-between'
+              }`}
+            >
+              <span>{compactSidebar ? group.shortLabel : group.label}</span>
+              {groupCollapsed ? (
+                <ChevronRight className="h-3 w-3 shrink-0" />
+              ) : (
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              )}
+            </button>
+            {!groupCollapsed && (
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeNav === item.key;
+                  const unavailable = item.available === false;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      aria-disabled={unavailable}
+                      disabled={unavailable}
+                      title={unavailable ? `${item.title}: ${item.unavailableReason}` : item.title}
+                      onClick={() => handleSelectNav(item.key)}
+                      className={`flex w-full items-center gap-2.5 rounded-md border px-3 py-2 text-xs transition-colors ${
+                        compactSidebar ? 'justify-center' : ''
+                      } ${
+                        active
+                          ? 'border-blue-200 bg-blue-50 font-semibold text-blue-700'
+                          : unavailable
+                            ? 'cursor-not-allowed border-transparent text-slate-400'
+                            : 'border-transparent font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
+                      {!compactSidebar && (
+                        <>
+                          <span className="min-w-0 flex-1 truncate text-left">{item.title}</span>
+                          {unavailable && (
+                            <span className="shrink-0 text-[9px] font-medium uppercase text-slate-400">
+                              Not implemented
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })}
     </nav>
   );
 
   return (
     <div key={authContext.uid} className="min-h-screen bg-slate-50 flex">
       {/* Desktop Light Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 bg-white border-r border-slate-200 text-slate-700 shrink-0">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200">
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-slate-200 bg-white text-slate-700 transition-[width] duration-150 lg:flex ${
+          sidebarCollapsed ? 'w-16' : 'w-64'
+        }`}
+      >
+        <div className={`flex h-14 items-center border-b border-slate-200 ${sidebarCollapsed ? 'justify-between px-1.5' : 'gap-2.5 px-4'}`}>
           <div className="w-7 h-7 rounded-md bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
             <BarChart3 className="w-4 h-4 text-blue-700" />
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold tracking-tight text-slate-900 truncate">
-              AMU Intelligence
+          {!sidebarCollapsed && (
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold tracking-tight text-slate-900">
+                AMU Intelligence
+              </div>
+              <div className="truncate text-[10px] text-slate-500">Sales &amp; Operations</div>
             </div>
-            <div className="text-[10px] text-slate-500 truncate">Sales &amp; Operations</div>
-          </div>
+          )}
+          <button
+            type="button"
+            aria-label={sidebarCollapsed ? 'Expand desktop navigation' : 'Collapse desktop navigation'}
+            title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            className="hidden rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:inline-flex"
+          >
+            {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
         </div>
 
         {renderNavSections()}
 
-        <div className="p-4 border-t border-slate-200 bg-slate-50/70 text-xs space-y-1">
-          <div className="font-semibold text-slate-900 truncate">
-            {authContext.displayName || firebaseUser.email}
-          </div>
-          <div className="text-slate-600 truncate">{activeRole}</div>
-          {!authContext.allowAllBranches && (
-            <div className="text-[11px] text-slate-500 truncate">
-              Scope: {authContext.allowedBranchIds.join(', ')}
-            </div>
+        <div className={`border-t border-slate-200 bg-slate-50/70 text-xs ${sidebarCollapsed ? 'p-2 text-center' : 'space-y-1 p-4'}`}>
+          {sidebarCollapsed ? (
+            <UserRound
+              className="mx-auto h-4 w-4 text-slate-500"
+              aria-label={`${authContext.displayName || firebaseUser.email}, ${activeRole}`}
+            />
+          ) : (
+            <>
+              <div className="truncate font-semibold text-slate-900">
+                {authContext.displayName || firebaseUser.email}
+              </div>
+              <div className="truncate text-slate-600">{activeRole}</div>
+              {!authContext.allowAllBranches && (
+                <div className="truncate text-[11px] text-slate-500">
+                  Scope: {authContext.allowedBranchIds.join(', ')}
+                </div>
+              )}
+            </>
           )}
         </div>
       </aside>
@@ -588,8 +631,8 @@ function AmuWorkspace() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/35" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-64 max-w-[80vw] bg-white border-r border-slate-200 text-slate-700 flex flex-col h-full z-10 shadow-lg">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
+          <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white text-slate-700 shadow-lg">
+            <div className="flex h-14 items-center justify-between border-b border-slate-200 px-4">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-blue-700" />
                 <span className="text-sm font-semibold text-slate-900">AMU Intelligence</span>
@@ -610,8 +653,8 @@ function AmuWorkspace() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="relative z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-2 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               aria-label="Open navigation menu"
@@ -620,12 +663,16 @@ function AmuWorkspace() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-sm font-medium text-slate-900 truncate">
-              {activeNavTitle}
+            <div aria-label="Breadcrumb" className="min-w-0">
+              <div className="truncate text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                AMU Workspace
+                {activeNavGroup && <span> / {activeNavGroup.label}</span>}
+              </div>
+              <div className="truncate text-sm font-semibold text-slate-900">{activeNavTitle}</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600">
               <Building2 className="w-3.5 h-3.5 text-slate-400" />
               <select
@@ -661,14 +708,76 @@ function AmuWorkspace() {
               <span className="hidden sm:inline">Refresh</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
+            <div className="relative" ref={profileMenuRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                aria-label="Open account menu"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                className="inline-flex max-w-44 items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <UserRound className="h-4 w-4 shrink-0 text-slate-500" />
+                <span className="hidden truncate sm:inline">{authContext.displayName || firebaseUser.email}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              </button>
+              {profileMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Account and session"
+                  className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-slate-200 bg-white p-3 shadow-lg"
+                >
+                  <div className="border-b border-slate-100 pb-3">
+                    <div className="truncate text-sm font-semibold text-slate-900">
+                      {authContext.displayName || firebaseUser.email}
+                    </div>
+                    <div className="mt-0.5 break-all text-xs text-slate-500">{authContext.email}</div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                        {activeRole}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {authContext.emailVerified ? 'Verified identity' : 'Identity unverified'}
+                      </span>
+                    </div>
+                    <div className="mt-2 text-[11px] text-slate-500">
+                      Scope: {authContext.allowAllBranches ? 'All authorized branches' : authContext.allowedBranchIds.join(', ')}
+                    </div>
+                  </div>
+                  <div className="py-2 sm:hidden">
+                    <label className="block text-[11px] font-medium text-slate-600" htmlFor="mobile-branch-filter">
+                      Branch scope
+                    </label>
+                    <select
+                      id="mobile-branch-filter"
+                      value={branchFilter}
+                      disabled={singleBranchLocked}
+                      onChange={(event) => void handleBranchFilterChange(event.target.value)}
+                      className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs text-slate-800 disabled:opacity-70"
+                    >
+                      {authContext.allowAllBranches && <option value="">All Branches</option>}
+                      {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
+                        <option value="">All Authorized Branches</option>
+                      )}
+                      {branchOptions.map((branch) => (
+                        <option key={branch.id} value={branch.id}>
+                          {branch.city} ({branch.warehouseCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleSignOut()}
+                    className="mt-2 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    Sign out
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -744,7 +853,7 @@ function AmuWorkspace() {
               role={activeRole}
               permissions={activePermissions}
               branchFilter={branchFilter}
-              onNavigate={(k) => handleSelectNav(k as NavKey)}
+              onNavigate={(k) => handleSelectNav(k as NavigationKey)}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}
@@ -793,7 +902,8 @@ function AmuWorkspace() {
 
           {(activeNav === 'customers' ||
             activeNav === 'replenishment' ||
-            activeNav === 'retention') && (
+            activeNav === 'retention' ||
+            activeNav === 'opportunities') && (
             <CustomersRetentionView
               mode={activeNav}
               branchFilter={branchFilter}
@@ -815,16 +925,26 @@ function AmuWorkspace() {
             />
           )}
 
-          {(activeNav === 'reports' ||
-            activeNav === 'integrations' ||
-            activeNav === 'admin') && (
+          {(activeNav === 'reports' || activeNav === 'integrations') && (
             <ReportsIntegrationsAdminView
               mode={activeNav}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
+              authContext={authContext}
               branchFilter={branchFilter}
-              onRefreshData={handleRefresh}
+            />
+          )}
+
+          {(activeNav === 'users' ||
+            activeNav === 'roles' ||
+            activeNav === 'audit' ||
+            activeNav === 'settings') && (
+            <PlatformAdministrationView
+              mode={activeNav}
+              data={dataset}
+              authContext={authContext}
+              branchFilter={branchFilter}
             />
           )}
         </main>

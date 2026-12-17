@@ -1,25 +1,68 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Activity, Download, Info, Lock, RefreshCw, Shield } from 'lucide-react';
+import { Activity, Download, Lock, RefreshCw } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
-  ALL_ROLES,
   EnterpriseRole,
   ROLE_PERMISSIONS,
+  type AuthContext,
   type IntegrationDiagnosticsResponse,
   type RolePermissions,
 } from '../types/enterprise.ts';
 import { exportRowsToCsv, exportRowsToExcel, exportTableToPdf } from '../utils/exportReports.ts';
+import { PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
-  mode: 'reports' | 'integrations' | 'admin';
+  mode: 'reports' | 'integrations';
   data: WorkspaceDataset;
   role: EnterpriseRole;
+  authContext: AuthContext;
   permissions?: RolePermissions;
   branchFilter?: string;
-  onRefreshData: () => Promise<void>;
+}
+
+function odooReadiness(
+  status: IntegrationDiagnosticsResponse['connectionStatus'] | undefined,
+  loading: boolean,
+  error: string,
+): { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' } {
+  if (status === 'connected') return { label: 'Connected and verified', tone: 'success' };
+  if (status === 'standby-synthetic') return { label: 'Synthetic demo mode · not live connected', tone: 'warning' };
+  if (status === 'configured-unprobed') return { label: 'Configured but unverified', tone: 'warning' };
+  if (status === 'not-configured') return { label: 'Not configured', tone: 'neutral' };
+  if (status === 'auth-failed' || status === 'access-denied') {
+    return { label: 'Integration error', tone: 'danger' };
+  }
+  if (status === 'timeout' || status === 'network-error' || status === 'unavailable') {
+    return { label: 'Temporarily unavailable', tone: 'warning' };
+  }
+  if (loading) return { label: 'Checking server diagnostics…', tone: 'neutral' };
+  if (error) return { label: 'Unable to verify', tone: 'danger' };
+  return { label: 'Not yet checked', tone: 'neutral' };
+}
+
+function IntegrationStatusCard({
+  title,
+  status,
+  tone,
+  detail,
+}: {
+  title: string;
+  status: string;
+  tone: 'neutral' | 'warning' | 'success' | 'danger' | 'info';
+  detail: string;
+}) {
+  return (
+    <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        <StatusBadge tone={tone}>{status}</StatusBadge>
+      </div>
+      <p className="text-xs leading-relaxed text-slate-600">{detail}</p>
+    </section>
+  );
 }
 
 const REPORT_CATALOG = [
@@ -76,6 +119,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   mode,
   data,
   role,
+  authContext,
   permissions,
   branchFilter = '',
 }) => {
@@ -398,22 +442,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          {mode === 'reports'
-            ? 'Enterprise Reports & Analytics'
-            : mode === 'integrations'
-              ? 'Integration Governance Center (Read-Only)'
-              : 'Users, Permissions & Audit Governance'}
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          {mode === 'reports'
-            ? 'Download permission-filtered analytical reports in CSV, Excel (.xlsx), or PDF formats.'
-            : mode === 'integrations'
-              ? 'Read-only status of Odoo 18, Messaging, and telemetry connector definitions.'
-              : 'Server-enforced 12-role RBAC permission matrix, read-only user directory, and app activity logs.'}
-        </p>
-      </div>
+      <PageHeader
+        title={mode === 'reports' ? 'Reports Center' : 'Integrations'}
+        subtitle={
+          mode === 'reports'
+            ? 'Export reports from the currently authorized data scope.'
+            : 'Server-reported integration status. Unreported states remain explicitly unverified.'
+        }
+        badge={mode === 'integrations' ? <StatusBadge tone="neutral">Read-only</StatusBadge> : undefined}
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
@@ -481,12 +518,11 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
       {mode === 'integrations' && (
         <div className="space-y-6">
-          <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
-            <Info className="w-4 h-4 text-slate-500 shrink-0" />
-            <span>
-              <strong>Read-Only Connector View:</strong> Integration configuration and live Odoo 18 / messaging sync triggers require server-side connectors and cannot be modified or triggered from the browser.
-            </span>
-          </div>
+          <SystemNotice tone="info" title="Connection claims require backend evidence">
+            Only Odoo exposes a connection-diagnostics endpoint. Firebase authentication reflects this verified
+            session; Firestore persistence, live Gemini credentials, and RAG retrieval health are not reported by
+            the current integration-health API.
+          </SystemNotice>
 
           {/* Permission-Gated Odoo 18 Integration Diagnostics */}
           {!perms.manageUsersAndIntegrations ? (
@@ -502,7 +538,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <Activity className="w-4 h-4 text-blue-700" />
-                    Odoo 18 Integration Health &amp; Mapping Diagnostics
+                    Odoo 18 ERP · Read-Only
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Server-evaluated readiness, authentication state, and AMU custom model/field contract checks. Credentials and private URLs are never exposed.
@@ -517,6 +553,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
                   Run Connection Check
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone={odooReadiness(diagnostics?.connectionStatus, loadingDiag, diagError).tone}>
+                  {odooReadiness(diagnostics?.connectionStatus, loadingDiag, diagError).label}
+                </StatusBadge>
+                <span className="text-xs text-slate-500">
+                  {diagnostics?.readOnlyEnforced ? 'Mutations disabled by server' : 'Waiting for server diagnostics'}
+                </span>
               </div>
 
               {diagError && (
@@ -542,18 +587,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                     </div>
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Connection Status</div>
-                      <div
-                        className={`font-semibold mt-1 ${
-                          diagnostics.connectionStatus === 'connected'
-                            ? 'text-emerald-700'
-                            : diagnostics.connectionStatus === 'standby-synthetic' ||
-                                diagnostics.connectionStatus === 'configured-unprobed'
-                              ? 'text-amber-700'
-                              : 'text-red-700'
-                        }`}
-                      >
-                        {diagnostics.connectionStatus}
-                      </div>
+                      <div className="font-semibold mt-1 text-slate-900">{diagnostics.connectionStatus}</div>
                     </div>
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Authentication Status</div>
@@ -665,206 +699,32 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                    <th className="py-3 px-4 font-medium">Connector</th>
-                    <th className="py-3 px-3 font-medium">Category</th>
-                    <th className="py-3 px-3 font-medium">Schedule</th>
-                    <th className="py-3 px-3 font-medium">Last Sync</th>
-                    <th className="py-3 px-3 font-medium text-right">Records</th>
-                    <th className="py-3 px-3 font-medium">Status</th>
-                    <th className="py-3 px-4 font-medium text-right">Execution Mode</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.integrations.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                        No connector definitions available.
-                      </td>
-                    </tr>
-                  ) : (
-                    data.integrations.map((intg) => (
-                      <tr key={intg.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{intg.name}</div>
-                          <div className="font-mono text-[11px] text-slate-400">
-                            {intg.endpointUrl ? 'Configured (hidden from UI)' : 'Endpoint restricted (Admin server-only)'}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-slate-600">{intg.category}</td>
-                        <td className="py-3 px-3 text-slate-600">{intg.syncSchedule}</td>
-                        <td className="py-3 px-3 font-mono text-slate-500">{intg.lastSyncAt || 'Pending'}</td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">{intg.recordsSynced}</td>
-                        <td className="py-3 px-3">
-                          <span
-                            className={`font-medium ${
-                              intg.status === 'Connected'
-                                ? 'text-emerald-700'
-                                : intg.status === 'Error'
-                                  ? 'text-red-700'
-                                  : 'text-amber-700'
-                            }`}
-                          >
-                            {intg.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right text-slate-500">
-                          Read-only (Sync disabled)
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <IntegrationStatusCard
+              title="Firebase Authentication"
+              status={authContext.emailVerified ? 'Verified current session' : 'Identity not verified'}
+              tone={authContext.emailVerified ? 'success' : 'warning'}
+              detail="The signed-in identity was verified by the current server authorization context. This is not a Firestore connectivity check."
+            />
+            <IntegrationStatusCard
+              title="Firebase / Firestore persistence"
+              status="Status not exposed"
+              tone="neutral"
+              detail="The current integration-health API does not report Firestore persistence connectivity or its configured backend."
+            />
+            <IntegrationStatusCard
+              title="Gemini AI"
+              status="Live provider status not exposed"
+              tone="warning"
+              detail="Supported Copilot flows retain their deterministic demo fallback. Live Gemini configuration and health are not surfaced as a verified connection."
+            />
+            <IntegrationStatusCard
+              title="Knowledge Base / RAG"
+              status={`${data.knowledgeDocs.length} authorized document records`}
+              tone={data.knowledgeDocs.length > 0 ? 'info' : 'neutral'}
+              detail="This count reflects authorized documents returned to the current workspace. Retrieval health and citation verification are not reported by the integration-health API."
+            />
           </div>
-        </div>
-      )}
-
-      {mode === 'admin' && (
-        <div className="space-y-6">
-          {/* 12-Role RBAC Matrix */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Shield className="w-4 h-4 text-blue-700" />
-              Enterprise 12-Role RBAC Matrix (Server-Enforced)
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-4 font-medium">Role</th>
-                    <th className="py-2 px-2 font-medium text-center">Costs/Margins</th>
-                    <th className="py-2 px-2 font-medium text-center">Customer PII</th>
-                    <th className="py-2 px-2 font-medium text-center">Approve Quotes</th>
-                    <th className="py-2 px-2 font-medium text-center">Approve POs</th>
-                    <th className="py-2 px-2 font-medium text-center">Outreach</th>
-                    <th className="py-2 px-2 font-medium text-center">Assets/Service</th>
-                    <th className="py-2 pl-2 font-medium text-center">Audit Logs</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {ALL_ROLES.map((r) => {
-                    const p = ROLE_PERMISSIONS[r];
-                    return (
-                      <tr key={r} className={r === role ? 'bg-blue-50/50' : ''}>
-                        <td className="py-2 pr-4 font-medium text-slate-900 whitespace-nowrap">
-                          {r} {r === role && <span className="text-blue-700 text-[11px]">· Active</span>}
-                        </td>
-                        <td className="py-2 px-2 text-center font-mono">{p.viewCostsAndMargins ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.viewCustomerPii ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approveQuotations ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approvePurchaseOrders ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approveOutreach ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.manageAssetsAndService ? 'Allow' : '—'}</td>
-                        <td className="py-2 pl-2 text-center font-mono">{p.viewAuditLogs ? 'Allow' : '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Read-Only User Directory (System Administrator) */}
-          {role === EnterpriseRole.SYSTEM_ADMIN && (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Server User Directory (Read-Only Governance View)
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Interactive UI role editing unavailable · Browser Firestore mutations disabled
-                </span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700">
-                Authoritative roles, branch scopes, and account activation are enforced server-side via <code className="font-mono">/api/auth/me</code> and <code className="font-mono">GET /api/admin/users</code>. Self-promotion is blocked, and role administration UI controls are intentionally unavailable from the browser.
-              </div>
-              {data.users.length === 0 ? (
-                <p className="text-xs text-slate-500">No server user assignments found.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 pr-4 font-medium">User</th>
-                        <th className="py-2 px-3 font-medium">Email</th>
-                        <th className="py-2 px-3 font-medium">Server Role</th>
-                        <th className="py-2 px-3 font-medium">Branch</th>
-                        <th className="py-2 px-3 font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.users.map((u) => (
-                        <tr key={u.uid}>
-                          <td className="py-2.5 pr-4 font-medium text-slate-900">{u.displayName}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">{u.email}</td>
-                          <td className="py-2.5 px-3 text-slate-700">{u.role}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">{u.branchId}</td>
-                          <td className="py-2.5 px-3 text-slate-600">
-                            {u.active ? 'Active' : 'Deactivated'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Server-Authorized Security Audit Trail */}
-          {perms.viewAuditLogs ? (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Server-Authorized Security Audit Trail (Read-Only)
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Served from persistent server audit store via GET /api/audit-logs · Role &amp; branch scoped
-                </span>
-              </div>
-              {data.auditLogs.length === 0 ? (
-                <p className="text-xs text-slate-500">No audit entries recorded yet.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 pr-4 font-medium">Actor</th>
-                        <th className="py-2 px-3 font-medium">Role</th>
-                        <th className="py-2 px-3 font-medium">Action</th>
-                        <th className="py-2 px-3 font-medium">Entity</th>
-                        <th className="py-2 pl-3 font-medium">Summary</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.auditLogs.slice(0, 30).map((log) => (
-                        <tr key={log.id}>
-                          <td className="py-2 pr-4 font-mono text-slate-600">{log.actorEmail}</td>
-                          <td className="py-2 px-3 text-slate-600">{log.actorRole}</td>
-                          <td className="py-2 px-3 font-mono text-slate-900">{log.action}</td>
-                          <td className="py-2 px-3 text-slate-500">{log.entityType}</td>
-                          <td className="py-2 pl-3 text-slate-700">{log.summary}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 text-xs text-slate-600 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-              <span>
-                Audit log visibility is restricted for role {role}. Access requires <code className="font-mono">viewAuditLogs</code> permission.
-              </span>
-            </div>
-          )}
         </div>
       )}
     </div>

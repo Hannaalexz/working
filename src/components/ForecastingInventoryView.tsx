@@ -158,7 +158,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {mode === 'forecasting' ? 'Demand & Forecast Intelligence' : 'Inventory Decision Dashboard'}
+            {mode === 'forecasting' ? 'Demand Forecasting' : 'Inventory & Reordering'}
           </h1>
           <p className="mt-1 max-w-3xl text-sm text-slate-600">
             Evidence-led product demand, stock exposure, and data sufficiency. Forecasts and actions are advisory; operational inventory changes remain in Odoo.

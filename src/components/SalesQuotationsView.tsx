@@ -239,10 +239,10 @@ export const SalesQuotationsView: React.FC<Props> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Sales, Product Intelligence &amp; Quotation Assistant
+            Sales &amp; Quotations
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Catalog specifications, compatibility checks, advisory draft calculation, and read-only quotation snapshots.
+            Prepare server-validated advisory quotation drafts. Official quotations, approvals, and sales orders remain in Odoo 18.
           </p>
         </div>
 

@@ -472,11 +472,9 @@ export const AiAssistantView: React.FC<Props> = ({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            AI Business Intelligence &amp; Knowledge Copilot
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">AI Business Copilot</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Tool-grounded advisory assistant connected to server-filtered inventory, sales, retention, and asset telemetry.
+            Evidence-grounded assistance using authorized business data, Knowledge Base sources, and deterministic compatibility checks.
           </p>
         </div>
 

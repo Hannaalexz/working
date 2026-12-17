@@ -12,8 +12,8 @@ import type {
   RetentionClassification,
 } from '../engines/customerIntelligence.ts';
 
-type CustomerViewMode = 'customers' | 'replenishment' | 'retention';
-type CustomerIntelligenceTab = CustomerViewMode | 'opportunities';
+type CustomerViewMode = 'customers' | 'replenishment' | 'retention' | 'opportunities';
+type CustomerIntelligenceTab = CustomerViewMode;
 
 interface Props {
   mode: CustomerViewMode;
@@ -227,15 +227,29 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
 
   const counts = result.summary.retentionDistribution;
   const noCustomers = profiles.length === 0;
+  const pageTitle =
+    activeTab === 'customers'
+      ? 'Customer 360°'
+      : activeTab === 'replenishment'
+        ? 'Auto-Replenishment'
+        : activeTab === 'retention'
+          ? 'Retention Analytics'
+          : 'Opportunity Intelligence';
+  const pageDescription =
+    activeTab === 'customers'
+      ? 'Authorized customer history, relationships, and recorded purchasing evidence.'
+      : activeTab === 'replenishment'
+        ? 'Evidence-based replenishment recommendations from observed customer purchase patterns.'
+        : activeTab === 'retention'
+          ? 'Explainable retention signals based on available customer purchase history.'
+          : 'Advisory opportunities supported by recorded customer and product evidence.';
 
   return (
     <div className="space-y-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Customer &amp; Revenue Intelligence</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Evidence-based purchase history, retention signals, replenishment, and advisory opportunities.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{pageTitle}</h1>
+          <p className="mt-1 text-sm text-slate-600">{pageDescription}</p>
         </div>
         <button
           type="button"
