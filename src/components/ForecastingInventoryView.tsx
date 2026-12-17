@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Check, PackagePlus, Upload } from 'lucide-react';
+import { Info, PackagePlus, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   analyzeInventoryItem,
@@ -17,24 +17,18 @@ import {
   type ForecastAlgorithm,
   type ForecastHorizon,
 } from '../engines/forecasting.ts';
-import { auth } from '../lib/firebase.ts';
-import {
-  makeId,
-  saveDocumentWithTimestamps,
-  saveImmutableDoc,
-  type WorkspaceDataset,
-  writeAuditLog,
-} from '../services/enterpriseData.ts';
+import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
   ROLE_PERMISSIONS,
-  type PurchaseOrderStatus,
+  type RolePermissions,
 } from '../types/enterprise.ts';
 
 interface Props {
   mode: 'forecasting' | 'inventory';
   data: WorkspaceDataset;
   role: EnterpriseRole;
+  permissions?: RolePermissions;
   branchFilter: string;
   onRefreshData: () => Promise<void>;
   onOpenAiWithPrompt: (prompt: string) => void;
@@ -44,8 +38,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   mode,
   data,
   role,
+  permissions,
   branchFilter,
-  onRefreshData,
   onOpenAiWithPrompt,
 }) => {
   const [selectedProductId, setSelectedProductId] = useState<string>(
@@ -54,11 +48,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   const [horizon, setHorizon] = useState<ForecastHorizon>(30);
   const [algorithm, setAlgorithm] = useState<ForecastAlgorithm | 'auto'>('auto');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
-  const [error, setError] = useState('');
 
-  // CSV/Excel Data Import & Field Mapper Modal state
+  // Read-only CSV/Excel schema preview modal state (no Firestore write)
   const [showImport, setShowImport] = useState(false);
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Array<Record<string, unknown>>>([]);
@@ -70,10 +61,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     totalAmount: '',
     orderDate: '',
   });
-  const [importing, setImporting] = useState(false);
 
-  const perms = ROLE_PERMISSIONS[role];
-  const uid = auth.currentUser?.uid || '';
+  const perms = permissions ?? ROLE_PERMISSIONS[role];
 
   const activeProduct =
     data.products.find((p) => p.id === selectedProductId) ?? data.products[0];
@@ -116,123 +105,23 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           data.products.find((p) => p.id === item.productId),
         ),
       );
+    const hasValuation =
+      perms.viewCostsAndMargins && all.every((a) => typeof a.stockValue === 'number');
     return {
-      totalValue: all.reduce((s, a) => s + a.stockValue, 0),
+      totalValue: hasValuation
+        ? all.reduce((s, a) => s + (a.stockValue ?? 0), 0)
+        : undefined,
       totalUnits: all.reduce((s, a) => s + a.availableQty, 0),
       committedUnits: all.reduce((s, a) => s + a.committedQty, 0),
       belowRopCount: all.filter((a) => a.recommendedOrderQty > 0).length,
-      excessValue: all.reduce((s, a) => s + a.excessStockValue, 0),
+      excessValue: hasValuation
+        ? all.reduce((s, a) => s + (a.excessStockValue ?? 0), 0)
+        : undefined,
       slowDeadCount: all.filter(
         (a) => a.healthStatus === 'Slow-Moving' || a.healthStatus === 'Dead Stock',
       ).length,
     };
-  }, [data.inventory, data.products, branchFilter]);
-
-  async function handleCreateReorderPo(analysis: ReturnType<typeof analyzeInventoryItem>) {
-    if (!perms.manageInventory && !perms.approvePurchaseOrders) {
-      setError(`Role ${role} does not have permission to initiate purchase orders.`);
-      return;
-    }
-    const prod = data.products.find((p) => p.id === analysis.productId);
-    if (!prod) return;
-    setBusyId(analysis.inventoryId);
-    setError('');
-    setFeedback('');
-    try {
-      const id = makeId('po');
-      const poNumber = `PO-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 899))}`;
-      const qty = Math.max(analysis.recommendedOrderQty, analysis.eoq);
-      await saveDocumentWithTimestamps(
-        'purchaseOrders',
-        id,
-        {
-          id,
-          poNumber,
-          productId: prod.id,
-          sku: prod.sku,
-          productName: prod.name,
-          branchId: analysis.branchId,
-          supplierName: prod.supplierName,
-          quantity: qty,
-          unitCost: prod.costPrice,
-          totalCost: Math.round(qty * prod.costPrice * 100) / 100,
-          status: 'Pending Approval',
-          rationale: `Net available (${analysis.netAvailableQty}) covers ${analysis.daysOfInventoryOnHand} days vs ROP ${analysis.reorderPoint} & EOQ ${analysis.eoq}.`,
-          requestedByUid: uid,
-        },
-        true,
-      );
-      await writeAuditLog({
-        actorRole: role,
-        action: 'CREATE_PURCHASE_ORDER',
-        entityType: 'PurchaseOrder',
-        entityId: id,
-        summary: `Initiated ${poNumber} for ${qty} × ${prod.sku} (${analysis.branchId}).`,
-      });
-      setFeedback(`Purchase Order ${poNumber} created in Pending Approval status.`);
-      await onRefreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to initiate PO.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleAdvancePo(poId: string, nextStatus: PurchaseOrderStatus) {
-    if (!perms.approvePurchaseOrders) {
-      setError(`Role ${role} cannot approve or advance purchase orders.`);
-      return;
-    }
-    const po = data.purchaseOrders.find((p) => p.id === poId);
-    if (!po) return;
-    setBusyId(poId);
-    setError('');
-    setFeedback('');
-    try {
-      await saveDocumentWithTimestamps(
-        'purchaseOrders',
-        poId,
-        {
-          status: nextStatus,
-          approvedByUid: uid,
-        },
-        false,
-      );
-
-      // When PO is Received, update live branch inventory quantity
-      if (nextStatus === 'Received') {
-        const inv = data.inventory.find(
-          (i) => i.productId === po.productId && i.branchId === po.branchId,
-        );
-        if (inv) {
-          await saveDocumentWithTimestamps(
-            'inventory',
-            inv.id,
-            {
-              availableQty: inv.availableQty + po.quantity,
-              onOrderQty: Math.max(0, inv.onOrderQty - po.quantity),
-              updatedBy: uid,
-            },
-            false,
-          );
-        }
-      }
-
-      await writeAuditLog({
-        actorRole: role,
-        action: `PO_STATUS_${nextStatus.toUpperCase()}`,
-        entityType: 'PurchaseOrder',
-        entityId: poId,
-        summary: `Transitioned ${po.poNumber} to ${nextStatus}.`,
-      });
-      setFeedback(`${po.poNumber} updated to ${nextStatus}.`);
-      await onRefreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update purchase order.');
-    } finally {
-      setBusyId(null);
-    }
-  }
+  }, [data.inventory, data.products, branchFilter, perms.viewCostsAndMargins]);
 
   function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -252,8 +141,18 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           sku: headers.find((h) => h.toLowerCase().includes('sku')) || headers[0] || '',
           customerName: headers.find((h) => h.toLowerCase().includes('cust')) || headers[1] || '',
           branchId: headers.find((h) => h.toLowerCase().includes('branch')) || '',
-          quantity: headers.find((h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant')) || headers[2] || '',
-          totalAmount: headers.find((h) => h.toLowerCase().includes('total') || h.toLowerCase().includes('amount')) || headers[3] || '',
+          quantity:
+            headers.find(
+              (h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant'),
+            ) ||
+            headers[2] ||
+            '',
+          totalAmount:
+            headers.find(
+              (h) => h.toLowerCase().includes('total') || h.toLowerCase().includes('amount'),
+            ) ||
+            headers[3] ||
+            '',
           orderDate: headers.find((h) => h.toLowerCase().includes('date')) || '',
         });
       }
@@ -261,65 +160,19 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     reader.readAsArrayBuffer(file);
   }
 
-  async function handleCommitMappedImport() {
-    if (rawRows.length === 0) return;
-    setImporting(true);
-    setError('');
-    try {
-      let importedCount = 0;
-      for (const row of rawRows.slice(0, 20)) {
-        const skuVal = String(row[colMap.sku] ?? '').trim();
-        const prod = data.products.find((p) => p.sku.toLowerCase() === skuVal.toLowerCase()) ?? data.products[0];
-        if (!prod) continue;
-        const qty = Math.max(1, Math.round(Number(row[colMap.quantity] ?? 1)) || 1);
-        const total = Math.max(0, Number(row[colMap.totalAmount] ?? prod.sellingPrice * qty)) || prod.sellingPrice * qty;
-        const custName = String(row[colMap.customerName] ?? 'Imported Enterprise Account').slice(0, 120);
-        const cust = data.customers.find((c) => c.name.toLowerCase() === custName.toLowerCase()) ?? data.customers[0];
-        const id = makeId('ord');
-        await saveImmutableDoc('salesOrders', id, {
-          id,
-          orderNumber: `IMP-${Date.now().toString().slice(-6)}-${importedCount}`,
-          customerId: cust?.id || 'cust_imported',
-          customerName: custName,
-          branchId: String(row[colMap.branchId] || branchFilter || data.branches[0]?.id || 'branch_addis_hq'),
-          productId: prod.id,
-          sku: prod.sku,
-          quantity: qty,
-          totalAmount: Math.round(total * 100) / 100,
-          orderDate: String(row[colMap.orderDate] || new Date().toISOString().slice(0, 10)).slice(0, 10),
-          createdByUid: uid,
-        });
-        importedCount++;
-      }
-      await writeAuditLog({
-        actorRole: role,
-        action: 'IMPORT_SALES_TRANSACTIONS',
-        entityType: 'SalesOrder',
-        entityId: 'csv_excel_batch',
-        summary: `Imported ${importedCount} historical sales order rows via field mapper.`,
-      });
-      setShowImport(false);
-      setRawRows([]);
-      setFeedback(`Imported ${importedCount} historical transaction records into forecasting dataset.`);
-      await onRefreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import mapped rows.');
-    } finally {
-      setImporting(false);
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {mode === 'forecasting' ? 'AI Demand Forecasting & Backtesting' : 'Inventory Optimization & Procurement'}
+            {mode === 'forecasting'
+              ? 'AI Demand Forecasting & Backtesting'
+              : 'Inventory Optimization & Replenishment Intelligence'}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             {mode === 'forecasting'
               ? 'Multi-algorithm statistical forecasting (7–180 days) with MAE, MAPE, WAPE, RMSE, and Bias backtesting.'
-              : 'Deterministic EOQ, Reorder Point, Safety Stock, Stock Coverage, and authorized Purchase Order workflows.'}
+              : 'Deterministic EOQ, Reorder Point, Safety Stock, Stock Coverage, and advisory Purchase Order recommendations.'}
           </p>
         </div>
 
@@ -330,7 +183,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
             className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5" />
-            Import CSV / Excel
+            CSV / Excel Schema Preview
           </button>
           <button
             type="button"
@@ -346,19 +199,17 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         </div>
       </div>
 
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-          {error}
-        </div>
-      )}
-      {feedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-800">
-          {feedback}
-        </div>
-      )}
-
       {mode === 'forecasting' ? (
         <div className="space-y-6">
+          {data.provenance?.isSynthetic && (
+            <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
+              <Info className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>
+                <strong>Advisory Forecast Notice:</strong> Statistical forecasts and backtest metrics below are computed over synthetic demonstration data and do not represent validated live AMU market predictions.
+              </span>
+            </div>
+          )}
+
           {/* Controls */}
           <div className="bg-white border border-slate-200 rounded-lg p-5 grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="md:col-span-2">
@@ -368,11 +219,15 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 onChange={(e) => setSelectedProductId(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               >
-                {data.products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.sku} — {p.name}
-                  </option>
-                ))}
+                {data.products.length === 0 ? (
+                  <option value="">No products available in current scope</option>
+                ) : (
+                  data.products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.sku} — {p.name}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
             <div>
@@ -405,7 +260,11 @@ export const ForecastingInventoryView: React.FC<Props> = ({
             </div>
           </div>
 
-          {forecastResult && (
+          {!forecastResult ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs text-slate-500">
+              No product forecast data available in the current branch scope.
+            </div>
+          ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -429,7 +288,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   <div className="text-lg font-semibold mt-1 text-slate-900">
                     {forecastResult.bestAlgorithm}
                   </div>
-                  <div className="text-xs text-slate-500 mt-1">Backtest-validated on 16-wk history</div>
+                  <div className="text-xs text-slate-500 mt-1">Backtest-validated on 16-wk demo history</div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
                   <div className="text-xs text-slate-500">Best Model WAPE</div>
@@ -524,12 +383,19 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         </div>
       ) : (
         <div className="space-y-6">
+          <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
+            <Info className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              <strong>Recommendation Only:</strong> Purchase order creation, approvals, receipts, and stock adjustments must be executed in <strong>Odoo 18</strong> (System of Record).
+            </span>
+          </div>
+
           {/* Inventory Summary Strip */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">Total Inventory Value</div>
               <div className="text-2xl font-semibold font-mono tabular-nums mt-1">
-                {perms.viewCostsAndMargins
+                {perms.viewCostsAndMargins && invSummary.totalValue !== undefined
                   ? `$${Math.round(invSummary.totalValue).toLocaleString()}`
                   : `${invSummary.totalUnits} units`}
               </div>
@@ -542,12 +408,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-red-700">
                 {invSummary.belowRopCount} SKUs
               </div>
-              <div className="text-xs text-slate-500 mt-1">Requires PO or branch transfer</div>
+              <div className="text-xs text-slate-500 mt-1">Reorder recommendation for Odoo 18</div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
               <div className="text-xs text-slate-500">Excess Stock Capital</div>
               <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-amber-700">
-                {perms.viewCostsAndMargins
+                {perms.viewCostsAndMargins && invSummary.excessValue !== undefined
                   ? `$${Math.round(invSummary.excessValue).toLocaleString()}`
                   : 'Restricted'}
               </div>
@@ -600,74 +466,87 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                     <th className="py-3 px-3 font-medium text-right">EOQ</th>
                     <th className="py-3 px-3 font-medium text-right">Days Cover</th>
                     <th className="py-3 px-3 font-medium">Health Status</th>
-                    <th className="py-3 px-4 font-medium text-right">Action</th>
+                    <th className="py-3 px-4 font-medium text-right">Recommendation</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {inventoryAnalyses.map((a) => (
-                    <tr key={a.inventoryId} className="hover:bg-slate-50">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900 font-mono">{a.sku}</div>
-                        <div className="text-slate-500 truncate max-w-[200px]">{a.productName}</div>
-                      </td>
-                      <td className="py-3 px-3 text-slate-600">
-                        {data.branches.find((b) => b.id === a.branchId)?.city || a.branchId}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-medium">
-                        {a.netAvailableQty}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-500">
-                        {a.onOrderQty}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">
-                        {a.reorderPoint} / {a.safetyStock}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{a.eoq}</td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">
-                        {a.daysOfInventoryOnHand}d
-                      </td>
-                      <td className="py-3 px-3">
-                        <span
-                          className={`font-medium ${
-                            a.healthStatus === 'Critical Stockout Risk'
-                              ? 'text-red-700'
-                              : a.healthStatus === 'Reorder Now' || a.healthStatus === 'Slow-Moving'
-                                ? 'text-amber-700'
-                                : a.healthStatus === 'Dead Stock'
-                                  ? 'text-red-700'
-                                  : 'text-emerald-700'
-                          }`}
-                        >
-                          {a.healthStatus}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        {a.recommendedOrderQty > 0 ? (
-                          <button
-                            type="button"
-                            disabled={busyId === a.inventoryId}
-                            onClick={() => handleCreateReorderPo(a)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <PackagePlus className="w-3.5 h-3.5" />
-                            Order {a.recommendedOrderQty}
-                          </button>
-                        ) : (
-                          <span className="text-slate-400">Optimal</span>
-                        )}
+                  {inventoryAnalyses.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-6 px-4 text-center text-slate-500">
+                        No inventory positions match the selected branch or health filter.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    inventoryAnalyses.map((a) => (
+                      <tr key={a.inventoryId} className="hover:bg-slate-50">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-slate-900 font-mono">{a.sku}</div>
+                          <div className="text-slate-500 truncate max-w-[200px]">{a.productName}</div>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">
+                          {data.branches.find((b) => b.id === a.branchId)?.city || a.branchId}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-medium">
+                          {a.netAvailableQty}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-500">
+                          {a.onOrderQty}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          {a.reorderPoint} / {a.safetyStock}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">{a.eoq}</td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          {a.daysOfInventoryOnHand}d
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`font-medium ${
+                              a.healthStatus === 'Critical Stockout Risk'
+                                ? 'text-red-700'
+                                : a.healthStatus === 'Reorder Now' || a.healthStatus === 'Slow-Moving'
+                                  ? 'text-amber-700'
+                                  : a.healthStatus === 'Dead Stock'
+                                    ? 'text-red-700'
+                                    : 'text-emerald-700'
+                            }`}
+                          >
+                            {a.healthStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {a.recommendedOrderQty > 0 ? (
+                            <button
+                              type="button"
+                              disabled
+                              title="Recommendation only — create Purchase Orders in Odoo 18"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap"
+                            >
+                              <PackagePlus className="w-3.5 h-3.5" />
+                              Recommend {a.recommendedOrderQty} (Odoo 18)
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">Optimal</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
 
-          {/* Purchase Order Replenishment Queue */}
+          {/* Purchase Order Snapshot (Read-Only) */}
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              Replenishment Purchase Orders &amp; Approval Queue
-            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900">
+                Replenishment Purchase Orders (Read-Only Snapshot)
+              </h2>
+              <span className="text-xs text-slate-500">
+                Approvals &amp; goods receipts are executed in Odoo 18
+              </span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -680,72 +559,52 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       <th className="py-2 px-3 font-medium text-right">Total Cost</th>
                     )}
                     <th className="py-2 px-3 font-medium">Status</th>
-                    <th className="py-2 pl-4 font-medium text-right">Workflow Action</th>
+                    <th className="py-2 pl-4 font-medium text-right">System of Record</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.purchaseOrders.map((po) => (
-                    <tr key={po.id} className="hover:bg-slate-50">
-                      <td className="py-3 pr-4 font-mono font-semibold text-slate-900">{po.poNumber}</td>
-                      <td className="py-3 pr-4">
-                        <div className="font-medium text-slate-900">{po.productName}</div>
-                        <div className="text-slate-500 max-w-md truncate">{po.rationale}</div>
-                      </td>
-                      <td className="py-3 pr-4 text-slate-600">{po.supplierName}</td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums">{po.quantity}</td>
-                      {perms.viewCostsAndMargins && (
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">
-                          ${po.totalCost.toLocaleString()}
-                        </td>
-                      )}
-                      <td className="py-3 px-3">
-                        <span
-                          className={`font-medium ${
-                            po.status === 'Pending Approval'
-                              ? 'text-amber-700'
-                              : po.status === 'Received'
-                                ? 'text-emerald-700'
-                                : 'text-blue-700'
-                          }`}
-                        >
-                          {po.status}
-                        </span>
-                      </td>
-                      <td className="py-3 pl-4 text-right space-x-2">
-                        {po.status === 'Pending Approval' && perms.approvePurchaseOrders && (
-                          <button
-                            type="button"
-                            disabled={busyId === po.id}
-                            onClick={() => handleAdvancePo(po.id, 'Approved')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md"
-                          >
-                            <Check className="w-3 h-3" />
-                            Approve
-                          </button>
-                        )}
-                        {po.status === 'Approved' && perms.approvePurchaseOrders && (
-                          <button
-                            type="button"
-                            disabled={busyId === po.id}
-                            onClick={() => handleAdvancePo(po.id, 'Ordered')}
-                            className="px-2.5 py-1 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
-                          >
-                            Mark Ordered
-                          </button>
-                        )}
-                        {po.status === 'Ordered' && perms.approvePurchaseOrders && (
-                          <button
-                            type="button"
-                            disabled={busyId === po.id}
-                            onClick={() => handleAdvancePo(po.id, 'Received')}
-                            className="px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
-                          >
-                            Receive into Stock
-                          </button>
-                        )}
+                  {data.purchaseOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={perms.viewCostsAndMargins ? 7 : 6} className="py-6 text-center text-slate-500">
+                        No purchase order records in the current branch scope.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    data.purchaseOrders.map((po) => (
+                      <tr key={po.id} className="hover:bg-slate-50">
+                        <td className="py-3 pr-4 font-mono font-semibold text-slate-900">{po.poNumber}</td>
+                        <td className="py-3 pr-4">
+                          <div className="font-medium text-slate-900">{po.productName}</div>
+                          <div className="text-slate-500 max-w-md truncate">{po.rationale}</div>
+                        </td>
+                        <td className="py-3 pr-4 text-slate-600">{po.supplierName}</td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">{po.quantity}</td>
+                        {perms.viewCostsAndMargins && (
+                          <td className="py-3 px-3 text-right font-mono tabular-nums">
+                            {typeof po.totalCost === 'number'
+                              ? `$${po.totalCost.toLocaleString()}`
+                              : 'Restricted'}
+                          </td>
+                        )}
+                        <td className="py-3 px-3">
+                          <span
+                            className={`font-medium ${
+                              po.status === 'Pending Approval'
+                                ? 'text-amber-700'
+                                : po.status === 'Received'
+                                  ? 'text-emerald-700'
+                                  : 'text-blue-700'
+                            }`}
+                          >
+                            {po.status}
+                          </span>
+                        </td>
+                        <td className="py-3 pl-4 text-right text-slate-500">
+                          {po.status === 'Received' ? 'Snapshot closed' : 'Execute in Odoo 18'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -753,13 +612,13 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* CSV / Excel Import & Field Mapper Modal */}
+      {/* Read-Only CSV / Excel Field Mapper Preview Modal */}
       {showImport && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-6 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
-                Data Ingestion &amp; Field Mapper (CSV / Excel)
+                Data Ingestion &amp; Field Mapper Preview (Read-Only)
               </h3>
               <button
                 type="button"
@@ -769,9 +628,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 Close
               </button>
             </div>
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+              Sales order ingestion is managed by Odoo 18 (System of Record). You can inspect spreadsheet column mappings locally here, while direct Firestore writes are disabled.
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-2">
-                Select CSV or XLSX sales transaction file
+                Preview CSV or XLSX sales transaction file (local browser inspection only)
               </label>
               <input
                 type="file"
@@ -784,7 +646,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
             {rawHeaders.length > 0 && (
               <div className="space-y-4">
                 <div className="text-xs text-slate-600">
-                  Detected {rawRows.length} rows. Map imported columns to standard schema:
+                  Previewed {rawRows.length} rows locally. Schema mapping preview:
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   {(
@@ -820,15 +682,15 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                     onClick={() => setShowImport(false)}
                     className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md"
                   >
-                    Cancel
+                    Close
                   </button>
                   <button
                     type="button"
-                    disabled={importing}
-                    onClick={handleCommitMappedImport}
-                    className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                    disabled
+                    title="Sales orders must be imported via Odoo 18"
+                    className="px-4 py-2 text-xs font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed"
                   >
-                    {importing ? 'Persisting...' : 'Import Mapped Transactions'}
+                    Write Disabled (Manage in Odoo 18)
                   </button>
                 </div>
               </div>

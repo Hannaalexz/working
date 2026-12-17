@@ -1,4 +1,4 @@
-import type { InventoryItem, Product, SalesOrder } from '../types/enterprise.ts';
+import type { FilteredProduct, InventoryItem, Product, SalesOrder } from '../types/enterprise.ts';
 
 export type ForecastHorizon = 7 | 30 | 60 | 90 | 180;
 export type ForecastAlgorithm = 'SES' | 'SMA' | 'LinearTrend' | 'HoltWinters';
@@ -55,8 +55,8 @@ export interface InventoryHealthAnalysis {
   stockCoverageDays: number;
   inventoryTurnoverAnnual: number;
   recommendedOrderQty: number;
-  stockValue: number;
-  excessStockValue: number;
+  stockValue?: number;
+  excessStockValue?: number;
   healthStatus:
     | 'Critical Stockout Risk'
     | 'Reorder Now'
@@ -75,7 +75,7 @@ function round2(n: number): number {
  * and inventory baseline velocity so forecasting algorithms run on real quantitative inputs.
  */
 export function buildHistoricalWeeklySeries(
-  product: Product,
+  product: Product | FilteredProduct,
   orders: SalesOrder[],
   invItems: InventoryItem[],
 ): number[] {
@@ -197,7 +197,7 @@ function computeAccuracy(actual: number[], predicted: number[], algorithm: Forec
 }
 
 export function runProductDemandForecast(
-  product: Product,
+  product: Product | FilteredProduct,
   orders: SalesOrder[],
   invItems: InventoryItem[],
   horizonDays: ForecastHorizon,
@@ -297,9 +297,12 @@ export function runProductDemandForecast(
  * Deterministic Inventory Optimization Engine:
  * EOQ, ROP, Safety Stock (95% service level Z = 1.65), DOH, Turnover, Recommended Order Qty.
  */
-export function analyzeInventoryItem(item: InventoryItem, product?: Product): InventoryHealthAnalysis {
-  const unitCost = product?.costPrice ?? 150;
-  const sellingPrice = product?.sellingPrice ?? 220;
+export function analyzeInventoryItem(
+  item: InventoryItem,
+  product?: Product | FilteredProduct,
+): InventoryHealthAnalysis {
+  const hasCost = typeof product?.costPrice === 'number';
+  const eoqUnitCost = hasCost ? product!.costPrice! : 150;
   const netAvailableQty = Math.max(0, item.availableQty - item.committedQty);
   const dailyDemand = Math.max(0.05, item.avgDailyDemand);
   const stdDev = item.demandStdDev ?? dailyDemand * 0.35;
@@ -311,7 +314,7 @@ export function analyzeInventoryItem(item: InventoryItem, product?: Product): In
   // Standard EOQ: sqrt((2 * AnnualDemand * OrderingCost) / HoldingCostPerUnit)
   const annualDemand = dailyDemand * 365;
   const orderingCost = 45;
-  const holdingCost = Math.max(5, unitCost * 0.22);
+  const holdingCost = Math.max(5, eoqUnitCost * 0.22);
   const eoq = Math.max(2, Math.round(Math.sqrt((2 * annualDemand * orderingCost) / holdingCost)));
 
   const minStockLevel = safetyStock;
@@ -326,9 +329,9 @@ export function analyzeInventoryItem(item: InventoryItem, product?: Product): In
       ? Math.max(eoq, maxStockLevel - inventoryPosition)
       : 0;
 
-  const stockValue = round2(item.availableQty * unitCost);
+  const stockValue = hasCost ? round2(item.availableQty * product!.costPrice!) : undefined;
   const excessUnits = Math.max(0, item.availableQty - maxStockLevel);
-  const excessStockValue = round2(excessUnits * unitCost);
+  const excessStockValue = hasCost ? round2(excessUnits * product!.costPrice!) : undefined;
   const daysInactive = item.daysSinceLastSale ?? 8;
 
   let healthStatus: InventoryHealthAnalysis['healthStatus'] = 'Healthy';
@@ -364,8 +367,8 @@ export function analyzeInventoryItem(item: InventoryItem, product?: Product): In
     stockCoverageDays,
     inventoryTurnoverAnnual,
     recommendedOrderQty,
-    stockValue,
-    excessStockValue: excessStockValue > 0 ? excessStockValue : round2(excessUnits * sellingPrice * 0),
+    ...(stockValue !== undefined ? { stockValue } : {}),
+    ...(excessStockValue !== undefined ? { excessStockValue } : {}),
     healthStatus,
   };
 }

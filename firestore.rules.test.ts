@@ -1,112 +1,96 @@
 /**
- * Adversarial Security Rules Specification Tests ("Dirty Dozen")
- * Verifies rule invariants against Firestore security rules logic.
+ * Batch 2D Adversarial Firestore Security Rules Specification Tests
+ * Covers all 10 required security boundary scenarios for hardened rules.
  */
 
-export interface DirtyDozenCase {
+export interface SecurityRuleTestCase {
   id: number;
   name: string;
   targetPath: string;
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
-  expectedOutcome: 'PERMISSION_DENIED';
+  expectedOutcome: 'PERMISSION_DENIED' | 'ALLOWED';
   enforcedByRule: string;
 }
 
-export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+export const BATCH_2D_SECURITY_RULE_CASES: SecurityRuleTestCase[] = [
   {
     id: 1,
-    name: 'Unverified Email Admin Spoof',
-    targetPath: '/products/prod_01',
-    operation: 'create',
+    name: 'Unauthenticated access to protected collections denied',
+    targetPath: '/aiConversations/conv_1',
+    operation: 'get',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isSignedIn() requires request.auth.token.email_verified == true',
+    enforcedByRule: 'isSignedIn() requires request.auth != null && email_verified == true',
   },
   {
     id: 2,
-    name: 'Self-Role Escalation on Registration',
-    targetPath: '/users/user_attacker',
-    operation: 'create',
+    name: 'Authenticated user cannot read operational business collections',
+    targetPath: '/products/prod_01',
+    operation: 'get',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: "Non-admin create enforces incoming().role == 'Read-Only Auditor'",
+    enforcedByRule: 'Operational collections enforce allow read, write: if false;',
   },
   {
     id: 3,
-    name: 'Shadow Field Injection on Product Update',
-    targetPath: '/products/prod_01',
-    operation: 'update',
+    name: 'Authenticated user cannot write operational business collections',
+    targetPath: '/quotations/qt_01',
+    operation: 'create',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isValidProduct() enforces data.keys().hasOnly([...])',
+    enforcedByRule: 'Operational collections enforce allow read, write: if false;',
   },
   {
     id: 4,
-    name: 'Cross-User AI Conversation Snooping',
+    name: 'Users cannot modify their own roles or permissions',
+    targetPath: '/users/user_rep',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    enforcedByRule: "users/{userId} update allows only ['displayName', 'updatedAt']",
+  },
+  {
+    id: 5,
+    name: 'Users cannot access another user private AI conversation',
     targetPath: '/aiConversations/conv_victim',
     operation: 'get',
     expectedOutcome: 'PERMISSION_DENIED',
     enforcedByRule: 'existing().ownerUid == request.auth.uid',
   },
   {
-    id: 5,
-    name: 'Immutable Audit Log Tampering',
-    targetPath: '/auditLogs/log_01',
-    operation: 'delete',
-    expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'allow update, delete: if false;',
-  },
-  {
     id: 6,
-    name: 'Oversized Document ID Poisoning',
-    targetPath: '/assets/' + 'a'.repeat(250),
-    operation: 'create',
+    name: 'Users cannot access another user nested conversation messages',
+    targetPath: '/aiConversations/conv_victim/messages/msg_1',
+    operation: 'get',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isValidId() caps length <= 128 and regex ^[a-zA-Z0-9_\\-]+$',
+    enforcedByRule: 'Both message ownerUid and parent aiConversations doc ownerUid must equal request.auth.uid',
   },
   {
     id: 7,
-    name: 'Unauthorized Quotation Approval by Sales Rep',
-    targetPath: '/quotations/qt_01',
-    operation: 'update',
-    expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: "Sales Representative update restricts status to ['Draft','Pending Approval','Sent','Rejected','Expired']",
+    name: 'Authorized user can access own permitted application-native data',
+    targetPath: '/aiConversations/conv_owner/messages/msg_owner',
+    operation: 'get',
+    expectedOutcome: 'ALLOWED',
+    enforcedByRule: 'Verified email owner matches ownerUid on conversation and message',
   },
   {
     id: 8,
-    name: 'Backdated Timestamp Forgery',
-    targetPath: '/salesOrders/ord_01',
+    name: 'Unauthorized users cannot access or forge audit records',
+    targetPath: '/auditLogs/log_01',
     operation: 'create',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'incoming().createdAt == request.time',
+    enforcedByRule: 'auditLogs enforces allow get/list only for isAdmin(); create/update/delete: if false;',
   },
   {
     id: 9,
-    name: 'Unbounded Line-Item Array Bomb',
-    targetPath: '/quotations/qt_02',
+    name: 'Ordinary users cannot modify shared administrative knowledge documents',
+    targetPath: '/knowledgeDocs/kb_01',
     operation: 'create',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isValidQuotation() enforces data.items.size() <= 25',
+    enforcedByRule: 'knowledgeDocs enforces allow get/list only for isAdmin(); create/update/delete: if false;',
   },
   {
     id: 10,
-    name: 'Disabled Account Bypass',
-    targetPath: '/customers/cust_01',
-    operation: 'get',
-    expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isActiveMember() checks users/{uid}.data.active == true',
-  },
-  {
-    id: 11,
-    name: 'Impersonated Author UID on Service Record',
-    targetPath: '/serviceRecords/srv_01',
-    operation: 'create',
-    expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'incoming().createdByUid == request.auth.uid',
-  },
-  {
-    id: 12,
-    name: 'Blanket Unauthenticated Collection Scan',
+    name: 'Direct Firestore SDK bypass cannot mint admins or scan customer PII',
     targetPath: '/customers',
     operation: 'list',
     expectedOutcome: 'PERMISSION_DENIED',
-    enforcedByRule: 'isActiveMember() && resource.data.branchId is string',
+    enforcedByRule: 'customers & admins mutations explicitly denied (read/write: if false for customers)',
   },
 ];

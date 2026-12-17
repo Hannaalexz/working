@@ -9,7 +9,7 @@
 6. **Temporal Integrity & Path Hardening**: All document IDs match `^[a-zA-Z0-9_\-]+$` (`<= 128` chars), `createdAt == request.time` on creation and remains immutable, and `updatedAt == request.time` on update.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
-1. **Unverified Email Admin Spoof**: `auth.token.email = 'gwegayhu@gmail.com'`, `email_verified = false` attempting write to `/products/p1` -> `PERMISSION_DENIED`.
+1. **Unverified Email Admin Spoof**: `auth.token.email = 'hannaalexz12@gmail.com'`, `email_verified = false` attempting write to `/products/p1` -> `PERMISSION_DENIED`.
 2. **Self-Role Escalation on Registration**: Regular user creating `/users/{uid}` with `role = 'System Administrator'` -> `PERMISSION_DENIED`.
 3. **Shadow Field Injection on Product Update**: Authorized inventory manager updating `/products/p1` with extra ghost key `secretFlag: true` -> `PERMISSION_DENIED`.
 4. **Cross-User AI Conversation Snooping**: User B executing `list` or `get` on `/aiConversations/{convA}` where `ownerUid == userA` -> `PERMISSION_DENIED`.

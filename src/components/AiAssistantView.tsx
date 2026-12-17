@@ -1,27 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, FilePlus2, MessageSquarePlus, Send, ShieldCheck } from 'lucide-react';
-import { auth, authFetch } from '../lib/firebase.ts';
+import { BookOpen, Copy, Download, Info, MessageSquarePlus, Send, ShieldCheck } from 'lucide-react';
+import { apiRequestJson, auth } from '../lib/firebase.ts';
 import {
   appendAiConversationMessage,
   loadConversationMessages,
   loadUserConversations,
   makeId,
-  saveImmutableDoc,
   type WorkspaceDataset,
-  writeAuditLog,
 } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
-  ROLE_PERMISSIONS,
   type AiConversation,
   type AiMessage,
-  type KnowledgeDoc,
+  type FilteredQuotation,
   type PendingAiProposal,
+  type RolePermissions,
 } from '../types/enterprise.ts';
+import { exportQuotationPdf } from '../utils/exportReports.ts';
 
 interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
+  permissions?: RolePermissions;
+  branchFilter?: string;
   initialPrompt?: string;
   onClearInitialPrompt: () => void;
   onRefreshData: () => Promise<void>;
@@ -30,17 +31,17 @@ interface Props {
 const SCENARIO_PROMPTS = [
   'Which products are at risk of stockout and should be reordered this week?',
   'Recommend a multifunction printer with duplex and network support for a bank branch handling 10,000 pages monthly.',
-  'Prepare a quotation draft for Commercial Bank of Ethiopia for 5 WorkStream MFP 5200dtn, 2 DocuScan 900, and 10 WorkStream 89X toners.',
+  'Prepare a quotation draft for Demo National Bank PLC for 5 WorkStream MFP 5200dtn, 2 DocuScan 900, and 10 WorkStream 89X toners.',
   'Which customers are due for consumables replenishment or marked At-Risk?',
-  'Show all devices installed at Addis Tech University and identify hardware refresh opportunities.',
+  'Show all devices installed at Demo Tech Institute and identify hardware refresh opportunities.',
 ];
 
 export const AiAssistantView: React.FC<Props> = ({
   data,
   role,
+  branchFilter,
   initialPrompt,
   onClearInitialPrompt,
-  onRefreshData,
 }) => {
   const [activeTab, setActiveTab] = useState<'assistant' | 'knowledge'>('assistant');
   const [conversations, setConversations] = useState<AiConversation[]>([]);
@@ -50,22 +51,29 @@ export const AiAssistantView: React.FC<Props> = ({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const [actionMsg, setActionMsg] = useState('');
+  const [draftNotice, setDraftNotice] = useState('');
 
-  // Knowledge Doc state
-  const [kbTitle, setKbTitle] = useState('');
-  const [kbCategory, setKbCategory] = useState<KnowledgeDoc['category']>('Product Manual');
-  const [kbContent, setKbContent] = useState('');
-  const [savingKb, setSavingKb] = useState(false);
-
-  const perms = ROLE_PERMISSIONS[role];
   const uid = auth.currentUser?.uid || '';
 
   useEffect(() => {
+    let cancelled = false;
+    setConversations([]);
+    setMessages([]);
+    setProposals([]);
+    setActiveConvId(makeId('conv'));
+
     if (!uid) return;
     void loadUserConversations(uid)
-      .then((list) => setConversations(list))
+      .then((list) => {
+        if (!cancelled && auth.currentUser?.uid === uid) {
+          setConversations(list);
+        }
+      })
       .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, [uid]);
 
   useEffect(() => {
@@ -80,7 +88,9 @@ export const AiAssistantView: React.FC<Props> = ({
     setProposals([]);
     if (!uid) return;
     const msgs = await loadConversationMessages(convId, uid);
-    setMessages(msgs);
+    if (auth.currentUser?.uid === uid) {
+      setMessages(msgs);
+    }
   }
 
   function startNewConversation() {
@@ -88,20 +98,22 @@ export const AiAssistantView: React.FC<Props> = ({
     setMessages([]);
     setProposals([]);
     setError('');
+    setDraftNotice('');
   }
 
   async function handleSend(promptOverride?: string) {
     const promptText = (promptOverride ?? input).trim();
-    if (!promptText || sending) return;
+    if (!promptText || sending || !uid) return;
 
+    const capturedUid = uid;
     setSending(true);
     setError('');
-    setActionMsg('');
+    setDraftNotice('');
     if (!promptOverride) setInput('');
 
     const userMsg: AiMessage = {
       id: makeId('msg'),
-      ownerUid: uid,
+      ownerUid: capturedUid,
       role: 'user',
       content: promptText,
     };
@@ -109,7 +121,10 @@ export const AiAssistantView: React.FC<Props> = ({
     setMessages(nextHistory);
 
     try {
-      const title = messages.length === 0 ? promptText.slice(0, 60) : (conversations.find((c) => c.id === activeConvId)?.title || promptText.slice(0, 60));
+      const title =
+        messages.length === 0
+          ? promptText.slice(0, 60)
+          : conversations.find((c) => c.id === activeConvId)?.title || promptText.slice(0, 60);
 
       await appendAiConversationMessage({
         convId: activeConvId,
@@ -118,21 +133,27 @@ export const AiAssistantView: React.FC<Props> = ({
         message: { role: 'user', content: promptText },
       });
 
-      const res = await authFetch('/api/ai/chat', {
+      const json = await apiRequestJson<{
+        reply: string;
+        toolCalls?: string[];
+        citations?: string[];
+        pendingProposals?: PendingAiProposal[];
+      }>('/api/ai/chat', {
         method: 'POST',
         body: JSON.stringify({
           prompt: promptText,
           history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-          snapshot: { role, ...data },
+          ...(branchFilter ? { branchFilter } : {}),
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'AI Assistant error.');
+      if (auth.currentUser?.uid !== capturedUid) {
+        return;
+      }
 
       const assistantMsg: AiMessage = {
         id: makeId('msg'),
-        ownerUid: uid,
+        ownerUid: capturedUid,
         role: 'assistant',
         content: json.reply,
         toolCalls: json.toolCalls ?? [],
@@ -140,7 +161,8 @@ export const AiAssistantView: React.FC<Props> = ({
       };
       setMessages([...nextHistory, assistantMsg]);
       if (Array.isArray(json.pendingProposals) && json.pendingProposals.length > 0) {
-        setProposals((prev) => [...prev, ...json.pendingProposals]);
+        const incomingProposals = json.pendingProposals;
+        setProposals((prev) => [...prev, ...incomingProposals]);
       }
 
       await appendAiConversationMessage({
@@ -155,126 +177,47 @@ export const AiAssistantView: React.FC<Props> = ({
         },
       });
 
-      const refreshedConvs = await loadUserConversations(uid);
-      setConversations(refreshedConvs);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach AI Gateway.');
-    } finally {
-      setSending(false);
-    }
-  }
-
-  async function handleApproveProposal(proposal: PendingAiProposal, index: number) {
-    setError('');
-    setActionMsg('');
-    try {
-      if (proposal.proposalType === 'quotation_draft') {
-        const p = proposal.payload as Record<string, unknown>;
-        const id = makeId('qt');
-        const quoteNumber = `QT-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 899))}`;
-        const status = p.requiresApproval ? 'Pending Approval' : 'Draft';
-        const { saveDocumentWithTimestamps } = await import('../services/enterpriseData.ts');
-        await saveDocumentWithTimestamps(
-          'quotations',
-          id,
-          {
-            id,
-            quoteNumber,
-            version: 1,
-            customerId: p.customerId,
-            customerName: p.customerName,
-            branchId: p.branchId,
-            status,
-            items: p.items,
-            subtotal: p.subtotal,
-            discountPct: p.discountPct,
-            taxAmount: p.taxAmount,
-            deliveryFee: 0,
-            totalAmount: p.totalAmount,
-            paymentTerms: 'Net 30 Corporate',
-            notes: 'Created from AI Sales Copilot draft after human review.',
-            createdByUid: uid,
-          },
-          true,
-        );
-        await writeAuditLog({
-          actorRole: role,
-          action: 'CREATE_QUOTATION_FROM_AI_DRAFT',
-          entityType: 'Quotation',
-          entityId: id,
-          summary: `Saved ${quoteNumber} (${status}) for ${String(p.customerName)}.`,
-        });
-        setActionMsg(`Saved ${quoteNumber} (${status}) to Sales & Quotations.`);
-      } else if (proposal.proposalType === 'purchase_order') {
-        const p = proposal.payload as Record<string, unknown>;
-        const id = makeId('po');
-        const poNumber = `PO-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 899))}`;
-        const { saveDocumentWithTimestamps } = await import('../services/enterpriseData.ts');
-        await saveDocumentWithTimestamps(
-          'purchaseOrders',
-          id,
-          {
-            id,
-            poNumber,
-            productId: p.productId,
-            sku: p.sku,
-            productName: p.productName,
-            branchId: p.branchId,
-            supplierName: p.supplierName,
-            quantity: p.quantity,
-            unitCost: p.unitCost,
-            totalCost: p.totalCost,
-            status: 'Pending Approval',
-            rationale: p.rationale,
-            requestedByUid: uid,
-          },
-          true,
-        );
-        await writeAuditLog({
-          actorRole: role,
-          action: 'CREATE_PO_FROM_AI_PROPOSAL',
-          entityType: 'PurchaseOrder',
-          entityId: id,
-          summary: `Submitted ${poNumber} for ${String(p.quantity)} x ${String(p.sku)}.`,
-        });
-        setActionMsg(`Submitted ${poNumber} to Inventory & Procurement queue.`);
+      const refreshedConvs = await loadUserConversations(capturedUid);
+      if (auth.currentUser?.uid === capturedUid) {
+        setConversations(refreshedConvs);
       }
-      setProposals((prev) => prev.filter((_, i) => i !== index));
-      await onRefreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to commit proposal.');
+      if (auth.currentUser?.uid === capturedUid) {
+        setError(err instanceof Error ? err.message : 'Unable to reach AI Gateway.');
+      }
+    } finally {
+      if (auth.currentUser?.uid === capturedUid) {
+        setSending(false);
+      }
     }
   }
 
-  async function handleAddKnowledgeDoc(e: React.FormEvent) {
-    e.preventDefault();
-    if (!kbTitle.trim() || !kbContent.trim()) return;
-    setSavingKb(true);
-    setError('');
-    try {
-      const id = makeId('kb');
-      await saveImmutableDoc('knowledgeDocs', id, {
-        id,
-        title: kbTitle.trim(),
-        category: kbCategory,
-        contentText: kbContent.trim(),
-        uploadedByUid: uid,
-      });
-      await writeAuditLog({
-        actorRole: role,
-        action: 'ADD_KNOWLEDGE_DOCUMENT',
-        entityType: 'KnowledgeDoc',
-        entityId: id,
-        summary: `Indexed RAG document "${kbTitle.trim()}" (${kbCategory}).`,
-      });
-      setKbTitle('');
-      setKbContent('');
-      await onRefreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to index document.');
-    } finally {
-      setSavingKb(false);
-    }
+  function handleExportDraftProposalPdf(proposal: PendingAiProposal) {
+    if (proposal.proposalType !== 'quotation_draft') return;
+    const p = proposal.payload as Record<string, unknown>;
+    const draftQuote: FilteredQuotation = {
+      id: `ai_draft_${Date.now()}`,
+      quoteNumber: `AI-DRAFT-${new Date().getFullYear()}`,
+      version: 1,
+      customerId: String(p.customerId || ''),
+      customerName: String(p.customerName || 'Customer'),
+      branchId: String(p.branchId || branchFilter || 'branch_addis_hq'),
+      status: 'Draft',
+      items: Array.isArray(p.items) ? (p.items as FilteredQuotation['items']) : [],
+      subtotal: Number(p.subtotal ?? 0),
+      discountPct: Number(p.discountPct ?? 0),
+      taxAmount: Number(p.taxAmount ?? 0),
+      deliveryFee: 0,
+      totalAmount: Number(p.totalAmount ?? 0),
+      paymentTerms: 'Net 30 Corporate',
+      notes: 'Prepared from AMU AI Copilot advisory draft (Draft Only — Execute in Odoo 18).',
+      createdByUid: uid || 'session',
+    };
+    exportQuotationPdf(draftQuote, {
+      isDraftProposal: true,
+      isSynthetic: data.provenance?.isSynthetic,
+    });
+    setDraftNotice('Exported AI Draft Proposal PDF (Draft Only — not committed to Odoo 18).');
   }
 
   return (
@@ -285,7 +228,7 @@ export const AiAssistantView: React.FC<Props> = ({
             AI Business Intelligence &amp; Knowledge Copilot
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Tool-grounded assistant connected across inventory, sales, retention, and asset telemetry with strict human approval gates.
+            Tool-grounded advisory assistant connected to server-filtered inventory, sales, retention, and asset telemetry.
           </p>
         </div>
 
@@ -316,10 +259,9 @@ export const AiAssistantView: React.FC<Props> = ({
           {error}
         </div>
       )}
-      {actionMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{actionMsg}</span>
+      {draftNotice && (
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-xs text-blue-900">
+          {draftNotice}
         </div>
       )}
 
@@ -360,7 +302,9 @@ export const AiAssistantView: React.FC<Props> = ({
             </div>
             <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-              <span>RBAC Active ({role}). Cost fields &amp; approvals are permission-gated.</span>
+              <span>
+                RBAC Active ({role}). Advisory only — AI cannot commit records to Firestore or Odoo 18.
+              </span>
             </div>
           </div>
 
@@ -384,10 +328,10 @@ export const AiAssistantView: React.FC<Props> = ({
               {messages.length === 0 && (
                 <div className="py-12 text-center space-y-2">
                   <p className="text-sm font-medium text-slate-800">
-                    Ask any cross-module operational question
+                    Ask any cross-module AMU intelligence question
                   </p>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    The AI gateway executes verified read-only tools across inventory, forecasting, sales catalog, customer retention, and hardware assets before responding.
+                    The AI gateway executes verified read-only tools across inventory, forecasting, catalog specifications, customer retention, and hardware assets before responding.
                   </p>
                 </div>
               )}
@@ -419,7 +363,7 @@ export const AiAssistantView: React.FC<Props> = ({
                 </div>
               ))}
 
-              {/* Human-in-the-loop Proposals */}
+              {/* Advisory Draft Proposals (Draft Only — No Firestore or Odoo Write) */}
               {proposals.map((prop, idx) => (
                 <div
                   key={idx}
@@ -427,18 +371,35 @@ export const AiAssistantView: React.FC<Props> = ({
                 >
                   <div>
                     <div className="text-xs font-semibold text-amber-800">
-                      Human Approval Required · {prop.proposalType === 'quotation_draft' ? 'Quotation Draft' : 'Purchase Order Proposal'}
+                      Advisory Draft Only · {prop.proposalType === 'quotation_draft' ? 'Quotation Draft Proposal' : 'Recommendation'}
                     </div>
                     <div className="text-sm font-semibold text-slate-900 mt-0.5">{prop.title}</div>
                     <div className="text-xs text-slate-600 mt-0.5">{prop.summary}</div>
+                    <div className="text-[11px] text-amber-800 mt-1">
+                      Not saved or submitted. Issue and approve official transactions in Odoo 18.
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {prop.proposalType === 'quotation_draft' && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportDraftProposalPdf(prop)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Draft PDF
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => handleApproveProposal(prop, idx)}
-                      className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(`${prop.title}\n${prop.summary}`);
+                        setDraftNotice('Copied advisory draft summary to clipboard.');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
                     >
-                      Save &amp; Route for Approval
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy
                     </button>
                     <button
                       type="button"
@@ -463,7 +424,7 @@ export const AiAssistantView: React.FC<Props> = ({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about stockouts, demand forecasts, product comparisons, quotations, toner replenishment, or warranties..."
+                placeholder="Ask about stockouts, demand forecasts, product comparisons, quotation drafts, or warranties..."
                 className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
               <button
@@ -480,7 +441,9 @@ export const AiAssistantView: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">Indexed Business Knowledge Documents</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              Indexed Policy &amp; Technical Knowledge Documents (Server-Loaded)
+            </h2>
             {data.knowledgeDocs.length === 0 ? (
               <p className="text-sm text-slate-500">No knowledge documents indexed yet.</p>
             ) : (
@@ -499,55 +462,18 @@ export const AiAssistantView: React.FC<Props> = ({
             )}
           </div>
 
-          <form onSubmit={handleAddKnowledgeDoc} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 self-start">
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3 self-start text-xs text-slate-600">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <FilePlus2 className="w-4 h-4 text-blue-700" />
-              Index Policy or Manual
+              <Info className="w-4 h-4 text-blue-700 shrink-0" />
+              Read-Only Knowledge Index
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Document Title</label>
-              <input
-                type="text"
-                required
-                value={kbTitle}
-                onChange={(e) => setKbTitle(e.target.value)}
-                placeholder="e.g., Canon MFP-8500 Maintenance SOP"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
-              <select
-                value={kbCategory}
-                onChange={(e) => setKbCategory(e.target.value as KnowledgeDoc['category'])}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              >
-                <option value="Product Manual">Product Manual</option>
-                <option value="Warranty Policy">Warranty Policy</option>
-                <option value="Pricing Policy">Pricing Policy</option>
-                <option value="Service SOP">Service SOP</option>
-                <option value="Sales Playbook">Sales Playbook</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Content Excerpt / Specification</label>
-              <textarea
-                required
-                rows={5}
-                value={kbContent}
-                onChange={(e) => setKbContent(e.target.value)}
-                placeholder="Paste verified policy rules, SLA terms, or technical documentation..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={savingKb || (!perms.manageInventory && !perms.manageUsersAndIntegrations && !perms.approveQuotations)}
-              className="w-full px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors"
-            >
-              {savingKb ? 'Indexing...' : 'Add to RAG Knowledge Base'}
-            </button>
-          </form>
+            <p className="leading-relaxed">
+              The AMU AI Copilot retrieves policies and manuals exclusively from the server-authorized <code className="font-mono">DomainDataSource</code>.
+            </p>
+            <p className="leading-relaxed">
+              Direct browser-to-Firestore document uploads are disabled because Firestore role rules are not authoritative and backend document ingestion requires a dedicated server-authorized endpoint.
+            </p>
+          </div>
         </div>
       )}
     </div>

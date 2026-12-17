@@ -1,6 +1,9 @@
 import type {
   Asset,
   Customer,
+  FilteredCustomer,
+  FilteredProduct,
+  FilteredServiceRecord,
   InventoryItem,
   Product,
   QuotationItem,
@@ -15,7 +18,7 @@ export interface QuotationCalculation {
   taxAmount: number;
   deliveryFee: number;
   totalAmount: number;
-  estimatedMarginPct: number;
+  estimatedMarginPct?: number;
   requiresApproval: boolean;
   approvalReasons: string[];
   stockWarnings: string[];
@@ -23,7 +26,7 @@ export interface QuotationCalculation {
 
 export function calculateQuotationDeterministic(
   requestedItems: Array<{ productId: string; quantity: number }>,
-  products: Product[],
+  products: Array<Product | FilteredProduct>,
   inventory: InventoryItem[],
   branchId: string,
   discountPct: number,
@@ -37,6 +40,7 @@ export function calculateQuotationDeterministic(
 
   let subtotal = 0;
   let totalCost = 0;
+  let allItemsHaveCost = true;
   const lineItems: QuotationItem[] = [];
 
   for (const req of requestedItems) {
@@ -45,7 +49,11 @@ export function calculateQuotationDeterministic(
     const qty = Math.max(1, Math.floor(req.quantity));
     const lineTotal = Math.round(product.sellingPrice * qty * 100) / 100;
     subtotal += lineTotal;
-    totalCost += product.costPrice * qty;
+    if (typeof product.costPrice === 'number') {
+      totalCost += product.costPrice * qty;
+    } else {
+      allItemsHaveCost = false;
+    }
 
     if (safeDiscount > product.maxDiscountPct) {
       approvalReasons.push(
@@ -91,9 +99,9 @@ export function calculateQuotationDeterministic(
   const taxAmount = Math.round(discountedSubtotal * taxRate * 100) / 100;
   const totalAmount = Math.round((discountedSubtotal + taxAmount + safeDelivery) * 100) / 100;
   const estimatedMarginPct =
-    discountedSubtotal > 0
+    allItemsHaveCost && lineItems.length > 0 && discountedSubtotal > 0
       ? Math.round(((discountedSubtotal - totalCost) / discountedSubtotal) * 1000) / 10
-      : 0;
+      : undefined;
 
   if (safeDiscount > 5 && approvalReasons.length === 0) {
     approvalReasons.push(`Discount of ${safeDiscount}% exceeds representative self-approval limit (5%).`);
@@ -101,7 +109,7 @@ export function calculateQuotationDeterministic(
   if (totalAmount >= 15000) {
     approvalReasons.push(`Quotation total ($${totalAmount.toLocaleString()}) requires manager sign-off.`);
   }
-  if (estimatedMarginPct < 15 && subtotal > 0) {
+  if (estimatedMarginPct !== undefined && estimatedMarginPct < 15 && subtotal > 0) {
     approvalReasons.push(`Net margin (${estimatedMarginPct}%) is below enterprise floor (15%).`);
   }
 
@@ -113,7 +121,7 @@ export function calculateQuotationDeterministic(
     taxAmount,
     deliveryFee: safeDelivery,
     totalAmount,
-    estimatedMarginPct,
+    ...(estimatedMarginPct !== undefined ? { estimatedMarginPct } : {}),
     requiresApproval: approvalReasons.length > 0,
     approvalReasons,
     stockWarnings,
@@ -126,7 +134,7 @@ export interface WarrantyEvaluation {
   daysUntilExpiry: number;
   alertTier: 'Expired' | '7-Day Critical' | '30-Day Urgent' | '60-Day Upcoming' | '90-Day Watch' | 'Active';
   serviceCount: number;
-  totalServiceCost: number;
+  totalServiceCost?: number;
   ageYears: number;
   refreshScore: number;
   refreshPriority: 'Urgent Refresh' | 'Plan Upgrade' | 'Monitor' | 'Healthy';
@@ -135,7 +143,7 @@ export interface WarrantyEvaluation {
 
 export function evaluateAssetLifecycle(
   asset: Asset,
-  records: ServiceRecord[],
+  records: Array<ServiceRecord | FilteredServiceRecord>,
   referenceDate = new Date('2026-12-15T00:00:00Z'),
 ): WarrantyEvaluation {
   const expiryMs = new Date(asset.warrantyExpiry).getTime();
@@ -158,9 +166,16 @@ export function evaluateAssetLifecycle(
 
   const assetServices = records.filter((r) => r.assetId === asset.id || r.serialNumber === asset.serialNumber);
   const serviceCount = assetServices.length;
-  const totalServiceCost = Math.round(
-    assetServices.reduce((acc, r) => acc + r.laborCost + r.serviceCost, 0) * 100,
-  ) / 100;
+  const hasVisibleServiceCosts =
+    serviceCount === 0 ||
+    assetServices.every(
+      (r) => typeof r.laborCost === 'number' && typeof r.serviceCost === 'number',
+    );
+  const totalServiceCost = hasVisibleServiceCosts
+    ? Math.round(
+        assetServices.reduce((acc, r) => acc + (r.laborCost ?? 0) + (r.serviceCost ?? 0), 0) * 100,
+      ) / 100
+    : undefined;
 
   let refreshScore = 0;
   const reasons: string[] = [];
@@ -188,7 +203,7 @@ export function evaluateAssetLifecycle(
     reasons.push('2 service interventions');
   }
 
-  if (totalServiceCost >= 600) {
+  if (totalServiceCost !== undefined && totalServiceCost >= 600) {
     refreshScore += 20;
     reasons.push(`$${totalServiceCost.toLocaleString()} cumulative repair cost`);
   }
@@ -204,7 +219,7 @@ export function evaluateAssetLifecycle(
     daysUntilExpiry,
     alertTier,
     serviceCount,
-    totalServiceCost,
+    ...(totalServiceCost !== undefined ? { totalServiceCost } : {}),
     ageYears,
     refreshScore,
     refreshPriority,
@@ -213,12 +228,12 @@ export function evaluateAssetLifecycle(
 }
 
 export function predictCustomerConsumablesWindow(
-  customer: Customer,
+  customer: Customer | FilteredCustomer,
   customerAssets: Asset[],
-  products: Product[],
+  products: Array<Product | FilteredProduct>,
   referenceDate = new Date('2026-12-15T00:00:00Z'),
 ): {
-  recommendedConsumable: Product | undefined;
+  recommendedConsumable: Product | FilteredProduct | undefined;
   expectedDate: string;
   daysRemaining: number;
   basis: 'Device Telemetry' | 'Historical Interval' | 'Estimated Volume';

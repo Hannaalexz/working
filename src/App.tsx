@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Bot,
   Boxes,
@@ -29,14 +30,19 @@ import { ForecastingInventoryView } from './components/ForecastingInventoryView.
 import { OverviewView } from './components/OverviewView.tsx';
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
-import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import { ApiRequestError, auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import {
+  createSessionSnapshotGuard,
+  filterAuthorizedBranches,
+  isRequestedBranchPermitted,
+} from './lib/sessionGuard.ts';
 import {
   ensureUserProfile,
+  fetchServerAuthContext,
   loadWorkspaceDataset,
-  seedSampleEnterpriseData,
   type WorkspaceDataset,
 } from './services/enterpriseData.ts';
-import { EnterpriseRole, type UserProfile } from './types/enterprise.ts';
+import { type AuthContext, type Branch } from './types/enterprise.ts';
 
 type NavKey =
   | 'overview'
@@ -116,14 +122,15 @@ const EMPTY_DATASET: WorkspaceDataset = {
   users: [],
 };
 
-function MeridianWorkspace() {
+function AmuWorkspace() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authContext, setAuthContext] = useState<AuthContext | null>(null);
+  const [authorizedBranches, setAuthorizedBranches] = useState<Branch[]>([]);
   const [dataset, setDataset] = useState<WorkspaceDataset>(EMPTY_DATASET);
   const [loadingData, setLoadingData] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authStatusCode, setAuthStatusCode] = useState<number | null>(null);
   const [dataError, setDataError] = useState('');
 
   const [activeNav, setActiveNav] = useState<NavKey>('overview');
@@ -131,54 +138,175 @@ function MeridianWorkspace() {
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const loadDataForProfile = useCallback(async (userProfile: UserProfile) => {
-    setLoadingData(true);
+  const sessionGuardRef = useRef(createSessionSnapshotGuard());
+
+  const clearWorkspaceState = useCallback(() => {
+    setAuthContext(null);
+    setDataset(EMPTY_DATASET);
+    setAuthorizedBranches([]);
+    setBranchFilter('');
+    setAiInitialPrompt('');
+    setAuthError('');
+    setAuthStatusCode(null);
     setDataError('');
-    try {
-      const next = await loadWorkspaceDataset(userProfile.role);
-      setDataset(next);
-    } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to load workspace dataset.');
-    } finally {
-      setLoadingData(false);
-    }
+    setLoadingData(false);
   }, []);
+
+  const loadDataForContext = useCallback(
+    async (ctx: AuthContext, requestedBranch: string | undefined, sessionSeq: number) => {
+      const workspaceSeq = sessionGuardRef.current.beginWorkspaceRequest();
+      setLoadingData(true);
+      setDataError('');
+      try {
+        const cleanBranch = requestedBranch?.trim() || undefined;
+        const next = await loadWorkspaceDataset(ctx, cleanBranch);
+        if (
+          !sessionGuardRef.current.isCurrentWorkspaceRequest(
+            sessionSeq,
+            workspaceSeq,
+            ctx.uid,
+            auth.currentUser?.uid ?? null,
+          )
+        ) {
+          return;
+        }
+        setDataset(next);
+        setAuthorizedBranches((prev) => {
+          if (!cleanBranch) {
+            return next.branches;
+          }
+          const byId = new Map(prev.map((b) => [b.id, b]));
+          for (const b of next.branches) {
+            byId.set(b.id, b);
+          }
+          return Array.from(byId.values());
+        });
+      } catch (err) {
+        if (
+          !sessionGuardRef.current.isCurrentWorkspaceRequest(
+            sessionSeq,
+            workspaceSeq,
+            ctx.uid,
+            auth.currentUser?.uid ?? null,
+          )
+        ) {
+          return;
+        }
+        if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
+          setDataError(err.message);
+          if (err.status === 401) {
+            setAuthContext(null);
+            setDataset(EMPTY_DATASET);
+            setAuthorizedBranches([]);
+            setAuthError(err.message);
+            setAuthStatusCode(401);
+          }
+        } else {
+          setDataError(err instanceof Error ? err.message : 'Unable to load workspace dataset.');
+        }
+      } finally {
+        if (
+          sessionGuardRef.current.isCurrentSession(
+            sessionSeq,
+            ctx.uid,
+            auth.currentUser?.uid ?? null,
+          )
+        ) {
+          setLoadingData(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const verifyAndInitializeSession = useCallback(
+    async (user: User, existingSeq?: number) => {
+      const seq = existingSeq ?? sessionGuardRef.current.beginAuthTransition(user.uid);
+      setAuthError('');
+      setAuthStatusCode(null);
+      setDataError('');
+      try {
+        const serverContext = await fetchServerAuthContext();
+        if (
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+        ) {
+          return;
+        }
+
+        if (!serverContext.active) {
+          setAuthContext(null);
+          setDataset(EMPTY_DATASET);
+          setAuthorizedBranches([]);
+          setAuthStatusCode(403);
+          setAuthError('Your account is inactive. Contact your AMU System Administrator.');
+          setAuthReady(true);
+          return;
+        }
+
+        // Sync non-authoritative user profile metadata in background (display purposes only)
+        void ensureUserProfile(
+          user.uid,
+          user.email || '',
+          user.displayName || '',
+          user.emailVerified,
+        ).catch(() => {});
+
+        const initialBranch =
+          !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
+            ? serverContext.allowedBranchIds[0]
+            : '';
+
+        setAuthContext(serverContext);
+        setBranchFilter(initialBranch);
+        setAuthReady(true);
+        await loadDataForContext(serverContext, initialBranch || undefined, seq);
+      } catch (err) {
+        if (
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+        ) {
+          return;
+        }
+        setAuthContext(null);
+        setDataset(EMPTY_DATASET);
+        setAuthorizedBranches([]);
+        if (err instanceof ApiRequestError) {
+          setAuthStatusCode(err.status);
+          setAuthError(err.message);
+        } else {
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to verify your enterprise session with the server.',
+          );
+        }
+        setAuthReady(true);
+      }
+    },
+    [loadDataForContext],
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
+      const seq = sessionGuardRef.current.beginAuthTransition(user?.uid ?? null);
+      // Always clear previous user's sensitive state on sign-out or account switch
+      clearWorkspaceState();
+      setActiveNav('overview');
       setFirebaseUser(user);
-      setAuthError('');
-      setDataError('');
+
       if (!user) {
-        setProfile(null);
-        setDataset(EMPTY_DATASET);
         setAuthReady(true);
         return;
       }
 
-      try {
-        const userProfile = await ensureUserProfile(
-          user.uid,
-          user.email || '',
-          user.displayName || '',
-        );
-        setProfile(userProfile);
-        setAuthReady(true);
-        await loadDataForProfile(userProfile);
-      } catch (err) {
-        setAuthError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to verify your enterprise user profile.',
-        );
-        setAuthReady(true);
-      }
+      setAuthReady(false);
+      await verifyAndInitializeSession(user, seq);
     });
     return () => unsub();
-  }, [loadDataForProfile]);
+  }, [clearWorkspaceState, verifyAndInitializeSession]);
 
   async function handleSignIn() {
     setAuthError('');
+    setAuthStatusCode(null);
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -187,29 +315,34 @@ function MeridianWorkspace() {
   }
 
   async function handleSignOut() {
-    setAuthError('');
+    sessionGuardRef.current.beginAuthTransition(null);
+    clearWorkspaceState();
+    setActiveNav('overview');
     await logOut();
   }
 
   async function handleRefresh() {
-    if (!profile) return;
-    await loadDataForProfile(profile);
+    if (!firebaseUser) return;
+    const seq = sessionGuardRef.current.currentSessionSeq();
+    if (!authContext) {
+      await verifyAndInitializeSession(firebaseUser);
+      return;
+    }
+    await loadDataForContext(authContext, branchFilter || undefined, seq);
   }
 
-  async function handleSeedSampleData() {
-    if (!profile) return;
-    setSeeding(true);
-    setDataError('');
-    try {
-      await seedSampleEnterpriseData(profile.role);
-      await loadDataForProfile(profile);
-    } catch (err) {
-      setDataError(
-        err instanceof Error ? err.message : 'Unable to initialize sample enterprise dataset.',
-      );
-    } finally {
-      setSeeding(false);
+  async function handleBranchFilterChange(nextBranchId: string) {
+    if (!authContext) return;
+    if (!isRequestedBranchPermitted(nextBranchId, authContext)) {
+      setDataError(`Branch '${nextBranchId}' is outside your authorized branch scope.`);
+      return;
     }
+    setBranchFilter(nextBranchId);
+    await loadDataForContext(
+      authContext,
+      nextBranchId || undefined,
+      sessionGuardRef.current.currentSessionSeq(),
+    );
   }
 
   function handleOpenAiWithPrompt(prompt: string) {
@@ -227,7 +360,7 @@ function MeridianWorkspace() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-sm font-medium text-slate-600">
-          Verifying enterprise session...
+          Verifying AMU enterprise session...
         </div>
       </div>
     );
@@ -241,7 +374,7 @@ function MeridianWorkspace() {
             <div className="space-y-4">
               <div className="flex items-center gap-2.5 text-sm font-semibold tracking-wide text-blue-400">
                 <BarChart3 className="w-5 h-5" />
-                <span>MERIDIAN ENTERPRISE OPS</span>
+                <span>AMU SALES INTELLIGENCE PLATFORM</span>
               </div>
               <h1 className="text-2xl font-semibold tracking-tight leading-snug">
                 Unified Commercial Intelligence for Office Equipment, IT Hardware &amp; Consumables Distribution
@@ -275,7 +408,7 @@ function MeridianWorkspace() {
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Sign in to Workspace</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Authenticate with your verified enterprise Google account to access role-governed operational telemetry.
+                Authenticate with your verified enterprise Google account to access server-verified role telemetry.
               </p>
             </div>
 
@@ -296,7 +429,7 @@ function MeridianWorkspace() {
             <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1">
               <div className="font-medium text-slate-700">Governance &amp; Access Control</div>
               <p>
-                New accounts default to Read-Only Auditor until promoted by the System Administrator. All approvals and exports are logged to the immutable audit trail.
+                Access rights, branch scopes, and sensitive pricing fields are verified server-side. New accounts default to Read-Only Auditor.
               </p>
             </div>
           </div>
@@ -305,18 +438,61 @@ function MeridianWorkspace() {
     );
   }
 
-  const activeRole = profile?.role ?? EnterpriseRole.AUDITOR;
+  if (!authContext) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-slate-900">
+                {authStatusCode === 403
+                  ? 'Access Restricted'
+                  : 'Session Verification Required'}
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {authError ||
+                  'Unable to verify your enterprise role and permissions with the server.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void verifyAndInitializeSession(firebaseUser)}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+            >
+              Retry Verification
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const activeRole = authContext.role;
+  const activePermissions = authContext.permissions;
   const activeNavTitle =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeNav)?.title ?? 'Executive Overview';
 
+  const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
+  const singleBranchLocked = !authContext.allowAllBranches && authContext.allowedBranchIds.length <= 1;
+
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div key={authContext.uid} className="min-h-screen bg-slate-50 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-64 bg-slate-900 text-slate-200 shrink-0">
         <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-800">
           <BarChart3 className="w-5 h-5 text-blue-400 shrink-0" />
           <span className="text-sm font-semibold tracking-tight text-white truncate">
-            Meridian Ops
+            AMU Intelligence
           </span>
         </div>
 
@@ -352,8 +528,15 @@ function MeridianWorkspace() {
         </nav>
 
         <div className="p-4 border-t border-slate-800 text-xs space-y-1">
-          <div className="font-medium text-white truncate">{profile?.displayName || firebaseUser.email}</div>
+          <div className="font-medium text-white truncate">
+            {authContext.displayName || firebaseUser.email}
+          </div>
           <div className="text-slate-400 truncate">{activeRole}</div>
+          {!authContext.allowAllBranches && (
+            <div className="text-[11px] text-slate-500 truncate">
+              Scope: {authContext.allowedBranchIds.join(', ')}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -365,7 +548,7 @@ function MeridianWorkspace() {
             <div className="h-14 px-4 flex items-center justify-between border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-blue-400" />
-                <span className="text-sm font-semibold text-white">Meridian Ops</span>
+                <span className="text-sm font-semibold text-white">AMU Intelligence</span>
               </div>
               <button
                 type="button"
@@ -430,16 +613,24 @@ function MeridianWorkspace() {
               <Building2 className="w-3.5 h-3.5 text-slate-400" />
               <select
                 value={branchFilter}
-                onChange={(e) => setBranchFilter(e.target.value)}
+                disabled={singleBranchLocked}
+                onChange={(e) => void handleBranchFilterChange(e.target.value)}
                 aria-label="Filter by Branch"
-                className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800"
+                className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 disabled:opacity-75"
               >
-                <option value="">All Branches</option>
-                {dataset.branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.city} ({b.warehouseCode})
-                  </option>
-                ))}
+                {authContext.allowAllBranches && <option value="">All Branches</option>}
+                {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
+                  <option value="">All Authorized Branches</option>
+                )}
+                {branchOptions.length > 0 ? (
+                  branchOptions.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.city} ({b.warehouseCode})
+                    </option>
+                  ))
+                ) : (
+                  <option value={authContext.branchId}>{authContext.branchId}</option>
+                )}
               </select>
             </div>
 
@@ -465,6 +656,58 @@ function MeridianWorkspace() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+          {dataset.provenance?.isSynthetic && (
+            <div
+              role="status"
+              className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+            >
+              <div className="flex items-start sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong className="font-semibold">Synthetic Demonstration Data:</strong>{' '}
+                  {dataset.provenance.note}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-amber-800 whitespace-nowrap shrink-0">
+                System of Record: Odoo 18
+              </span>
+            </div>
+          )}
+
+          {dataset.provenance && !dataset.provenance.isSynthetic && (
+            <div
+              role="status"
+              className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-900 flex flex-col gap-1.5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="flex items-start sm:items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    <strong className="font-semibold">{dataset.provenance.label}:</strong>{' '}
+                    {dataset.provenance.note}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-emerald-800 whitespace-nowrap shrink-0">
+                  {dataset.provenance.retrievedAt
+                    ? `Retrieved: ${new Date(dataset.provenance.retrievedAt).toLocaleString()}`
+                    : 'Mode: odoo-readonly'}
+                </span>
+              </div>
+              {dataset.provenance.mappingWarnings && dataset.provenance.mappingWarnings.length > 0 && (
+                <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
+                  Mapping warnings ({dataset.provenance.mappingWarnings.length}):{' '}
+                  {dataset.provenance.mappingWarnings.join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+
+          {loadingData && !dataset.provenance && (
+            <div className="px-4 py-3 bg-white border border-slate-200 rounded-md text-xs text-slate-600">
+              Loading server-filtered AMU workspace dataset...
+            </div>
+          )}
+
           {(authError || dataError) && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700 flex items-center justify-between gap-4">
               <span>{authError || dataError}</span>
@@ -478,37 +721,11 @@ function MeridianWorkspace() {
             </div>
           )}
 
-          {!loadingData && dataset.products.length === 0 && (
-            <div className="bg-white border border-slate-200 rounded-lg p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Initialize Enterprise Workspace Data
-                </h2>
-                <p className="text-xs text-slate-600 max-w-2xl">
-                  Your Firestore workspace does not contain catalog or operational records yet. Load the sample enterprise dataset (branches, printer &amp; consumables catalog, inventory positions, corporate accounts, quotations, and hardware assets) or import historical orders from Demand Forecasting.
-                </p>
-              </div>
-              {activeRole === EnterpriseRole.SYSTEM_ADMIN ? (
-                <button
-                  type="button"
-                  disabled={seeding}
-                  onClick={handleSeedSampleData}
-                  className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {seeding ? 'Loading Sample Data...' : 'Load Sample Enterprise Dataset'}
-                </button>
-              ) : (
-                <div className="text-xs text-amber-700 font-medium shrink-0">
-                  Ask your System Administrator to initialize branch &amp; catalog records.
-                </div>
-              )}
-            </div>
-          )}
-
           {activeNav === 'overview' && (
             <OverviewView
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               branchFilter={branchFilter}
               onNavigate={(k) => handleSelectNav(k as NavKey)}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
@@ -519,6 +736,8 @@ function MeridianWorkspace() {
             <AiAssistantView
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
               initialPrompt={aiInitialPrompt}
               onClearInitialPrompt={() => setAiInitialPrompt('')}
               onRefreshData={handleRefresh}
@@ -530,6 +749,7 @@ function MeridianWorkspace() {
               mode={activeNav}
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               branchFilter={branchFilter}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
@@ -540,6 +760,7 @@ function MeridianWorkspace() {
             <SalesQuotationsView
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               branchFilter={branchFilter}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
@@ -553,6 +774,7 @@ function MeridianWorkspace() {
               mode={activeNav}
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
@@ -565,6 +787,7 @@ function MeridianWorkspace() {
               mode={activeNav}
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               branchFilter={branchFilter}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
@@ -578,6 +801,7 @@ function MeridianWorkspace() {
               mode={activeNav}
               data={dataset}
               role={activeRole}
+              permissions={activePermissions}
               onRefreshData={handleRefresh}
             />
           )}
@@ -590,7 +814,7 @@ function MeridianWorkspace() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MeridianWorkspace />
+      <AmuWorkspace />
     </ErrorBoundary>
   );
 }

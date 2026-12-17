@@ -97,22 +97,40 @@ export function exportTableToPdf(
   doc.save(`${filename}.pdf`);
 }
 
-export function exportQuotationPdf(quotation: Quotation): void {
+export function exportQuotationPdf(
+  quotation: Quotation,
+  options: { isDraftProposal?: boolean; isSynthetic?: boolean } = {},
+): void {
+  const isDraft = options.isDraftProposal ?? true;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.text('MERIDIAN ENTERPRISE OPS — QUOTATION', 40, 50);
+  doc.setFontSize(16);
+  doc.text(
+    isDraft
+      ? 'AMU SALES INTELLIGENCE — ADVISORY DRAFT PROPOSAL'
+      : 'AMU SALES INTELLIGENCE — QUOTATION SNAPSHOT',
+    40,
+    50,
+  );
 
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(140, 70, 0);
+  doc.text(
+    `${options.isSynthetic !== false ? 'Synthetic Demo Data · ' : ''}Advisory Draft Only — Official quotations, pricing & approvals must be issued in Odoo 18.`,
+    40,
+    66,
+  );
+
   doc.setFontSize(10);
   doc.setTextColor(80);
-  doc.text(`Quotation #: ${quotation.quoteNumber} (v${quotation.version})`, 40, 75);
-  doc.text(`Status: ${quotation.status}`, 40, 90);
-  doc.text(`Customer: ${quotation.customerName}`, 40, 105);
-  doc.text(`Branch: ${quotation.branchId}`, 40, 120);
-  doc.text(`Payment Terms: ${quotation.paymentTerms || 'Net 30'}`, 40, 135);
+  doc.text(`Reference #: ${quotation.quoteNumber} (v${quotation.version})`, 40, 88);
+  doc.text(`Status: ${quotation.status} (Draft / Non-Official)`, 40, 103);
+  doc.text(`Customer: ${quotation.customerName}`, 40, 118);
+  doc.text(`Branch: ${quotation.branchId}`, 40, 133);
+  doc.text(`Payment Terms: ${quotation.paymentTerms || 'Net 30'}`, 40, 148);
 
-  let y = 170;
+  let y = 180;
   doc.setTextColor(15);
   doc.setFont('helvetica', 'bold');
   doc.text('SKU', 40, y);
@@ -139,7 +157,11 @@ export function exportQuotationPdf(quotation: Quotation): void {
   y += 20;
   doc.text(`Subtotal: $${quotation.subtotal.toLocaleString()}`, 400, y);
   y += 16;
-  doc.text(`Discount (${quotation.discountPct}%): -$${((quotation.subtotal * quotation.discountPct) / 100).toFixed(2)}`, 400, y);
+  doc.text(
+    `Discount (${quotation.discountPct}%): -$${((quotation.subtotal * quotation.discountPct) / 100).toFixed(2)}`,
+    400,
+    y,
+  );
   y += 16;
   doc.text(`Tax (15%): $${quotation.taxAmount.toLocaleString()}`, 400, y);
   y += 16;
@@ -147,7 +169,7 @@ export function exportQuotationPdf(quotation: Quotation): void {
   y += 18;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(`TOTAL: $${quotation.totalAmount.toLocaleString()}`, 400, y);
+  doc.text(`EST. TOTAL: $${quotation.totalAmount.toLocaleString()}`, 400, y);
 
   if (quotation.notes) {
     y += 34;
@@ -157,7 +179,7 @@ export function exportQuotationPdf(quotation: Quotation): void {
     doc.text(`Notes: ${quotation.notes.slice(0, 140)}`, 40, y);
   }
 
-  doc.save(`${quotation.quoteNumber}-v${quotation.version}.pdf`);
+  doc.save(`${quotation.quoteNumber}-v${quotation.version}-draft.pdf`);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

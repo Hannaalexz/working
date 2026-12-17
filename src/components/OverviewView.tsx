@@ -12,9 +12,9 @@ import {
 import { ArrowUpRight, RefreshCw, Sparkles } from 'lucide-react';
 import { analyzeInventoryItem } from '../engines/forecasting.ts';
 import { evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
-import { authFetch } from '../lib/firebase.ts';
+import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
-import type { EnterpriseRole } from '../types/enterprise.ts';
+import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
 
 interface BriefingData {
   headline: string;
@@ -31,6 +31,7 @@ interface BriefingData {
 interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
+  permissions?: RolePermissions;
   branchFilter: string;
   onNavigate: (tab: string) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
@@ -39,10 +40,12 @@ interface Props {
 export const OverviewView: React.FC<Props> = ({
   data,
   role,
+  permissions,
   branchFilter,
   onNavigate,
   onOpenAiWithPrompt,
 }) => {
+  const perms = permissions ?? ROLE_PERMISSIONS[role];
   const [briefing, setBriefing] = useState<BriefingData | null>(null);
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState('');
@@ -77,11 +80,19 @@ export const OverviewView: React.FC<Props> = ({
     const invAnalyses = filteredInventory.map((i) =>
       analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)),
     );
-    const totalInventoryValue = invAnalyses.reduce((s, a) => s + a.stockValue, 0);
+    const hasInventoryValuation =
+      perms.viewCostsAndMargins &&
+      invAnalyses.every((a) => typeof a.stockValue === 'number');
+    const totalInventoryValue = hasInventoryValuation
+      ? invAnalyses.reduce((s, a) => s + (a.stockValue ?? 0), 0)
+      : undefined;
+    const totalInventoryUnits = invAnalyses.reduce((s, a) => s + a.availableQty, 0);
     const stockoutRiskCount = invAnalyses.filter(
       (a) => a.healthStatus === 'Critical Stockout Risk' || a.healthStatus === 'Reorder Now',
     ).length;
-    const excessValue = invAnalyses.reduce((s, a) => s + a.excessStockValue, 0);
+    const excessValue = hasInventoryValuation
+      ? invAnalyses.reduce((s, a) => s + (a.excessStockValue ?? 0), 0)
+      : undefined;
 
     const activeCustomers = data.customers.filter((c) => c.retentionTier !== 'Inactive').length;
     const atRiskCount = data.customers.filter(
@@ -106,6 +117,7 @@ export const OverviewView: React.FC<Props> = ({
       quotesCount: filteredQuotes.length,
       conversionRate,
       totalInventoryValue,
+      totalInventoryUnits,
       stockoutRiskCount,
       excessValue,
       activeCustomers,
@@ -116,7 +128,7 @@ export const OverviewView: React.FC<Props> = ({
       expiringSoon,
       refreshOpps,
     };
-  }, [filteredOrders, filteredQuotes, filteredInventory, filteredAssets, data.products, data.customers, data.replenishmentOpportunities, data.serviceRecords]);
+  }, [filteredOrders, filteredQuotes, filteredInventory, filteredAssets, data.products, data.customers, data.replenishmentOpportunities, data.serviceRecords, perms.viewCostsAndMargins]);
 
   const branchSalesChart = useMemo(() => {
     return data.branches.map((b) => {
@@ -152,18 +164,10 @@ export const OverviewView: React.FC<Props> = ({
     setBriefingLoading(true);
     setBriefingError('');
     try {
-      const res = await authFetch('/api/ai/briefing', {
+      const json = await apiRequestJson<{ briefing: BriefingData }>('/api/ai/briefing', {
         method: 'POST',
-        body: JSON.stringify({
-          snapshot: {
-            role,
-            branchFilter,
-            ...data,
-          },
-        }),
+        body: JSON.stringify(branchFilter ? { branchFilter } : {}),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to generate AI briefing.');
       setBriefing(json.briefing);
     } catch (err) {
       setBriefingError(err instanceof Error ? err.message : 'Unable to generate briefing.');
@@ -229,14 +233,20 @@ export const OverviewView: React.FC<Props> = ({
             <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            ${Math.round(metrics.totalInventoryValue).toLocaleString()}
+            {metrics.totalInventoryValue !== undefined
+              ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
+              : `${metrics.totalInventoryUnits.toLocaleString()} Units`}
           </div>
           <div className="mt-2 text-xs tabular-nums">
             <span className={metrics.stockoutRiskCount > 0 ? 'text-red-700 font-medium' : 'text-emerald-700 font-medium'}>
               {metrics.stockoutRiskCount} reorder alerts
             </span>
             <span className="text-slate-400"> · </span>
-            <span className="text-slate-500">Excess ${Math.round(metrics.excessValue).toLocaleString()}</span>
+            <span className="text-slate-500">
+              {metrics.excessValue !== undefined
+                ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
+                : 'Cost valuation restricted'}
+            </span>
           </div>
         </button>
 

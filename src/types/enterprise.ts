@@ -17,6 +17,7 @@ export const ALL_ROLES: EnterpriseRole[] = Object.values(EnterpriseRole);
 
 export interface RolePermissions {
   viewCostsAndMargins: boolean;
+  viewCustomerPii: boolean;
   approveQuotations: boolean;
   approvePurchaseOrders: boolean;
   manageInventory: boolean;
@@ -31,6 +32,7 @@ export interface RolePermissions {
 export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   [EnterpriseRole.SYSTEM_ADMIN]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: true,
     approveQuotations: true,
     approvePurchaseOrders: true,
     manageInventory: true,
@@ -43,6 +45,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.EXECUTIVE]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: true,
     approveQuotations: true,
     approvePurchaseOrders: true,
     manageInventory: true,
@@ -55,6 +58,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.SALES_MANAGER]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: true,
     approveQuotations: true,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -67,6 +71,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.SALES_REP]: {
     viewCostsAndMargins: false,
+    viewCustomerPii: true,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -79,6 +84,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.INVENTORY_MANAGER]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: true,
     manageInventory: true,
@@ -91,6 +97,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.WAREHOUSE_OFFICER]: {
     viewCostsAndMargins: false,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: true,
@@ -103,6 +110,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.PROCUREMENT_OFFICER]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: true,
     manageInventory: true,
@@ -115,6 +123,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.CRM_MANAGER]: {
     viewCostsAndMargins: false,
+    viewCustomerPii: true,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -127,6 +136,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.ASSET_MANAGER]: {
     viewCostsAndMargins: false,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -139,6 +149,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.SERVICE_TECH]: {
     viewCostsAndMargins: false,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -151,6 +162,7 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
   [EnterpriseRole.FINANCE_OFFICER]: {
     viewCostsAndMargins: true,
+    viewCustomerPii: false,
     approveQuotations: true,
     approvePurchaseOrders: true,
     manageInventory: false,
@@ -162,7 +174,8 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
     exportReports: true,
   },
   [EnterpriseRole.AUDITOR]: {
-    viewCostsAndMargins: true,
+    viewCostsAndMargins: false,
+    viewCustomerPii: false,
     approveQuotations: false,
     approvePurchaseOrders: false,
     manageInventory: false,
@@ -174,6 +187,72 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
     exportReports: true,
   },
 };
+
+export interface AuthContext {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  role: EnterpriseRole;
+  branchId: string;
+  allowedBranchIds: string[];
+  allowAllBranches: boolean;
+  active: boolean;
+  permissions: RolePermissions;
+}
+
+export type DataSourceMode = 'synthetic-demo' | 'odoo-readonly';
+
+export interface DataProvenance {
+  source: 'synthetic-demo' | 'odoo-live';
+  mode?: DataSourceMode;
+  isSynthetic: boolean;
+  authoritativeForBusinessOps: boolean;
+  label: string;
+  note: string;
+  retrievedAt?: string;
+  mappingWarnings?: string[];
+}
+
+export interface OdooModelMappingSummary {
+  domain: string;
+  odooModel: string;
+  status: 'mapped-standard' | 'partial-custom-fields' | 'unconfirmed-custom-model' | 'missing-in-odoo';
+  mappedFields: string[];
+  missingOrUnconfirmedFields: string[];
+  confirmationRequired: boolean;
+  notes: string;
+}
+
+export interface IntegrationDiagnosticsResponse {
+  mode: DataSourceMode;
+  configPresent: boolean;
+  missingEnvVars: string[];
+  authMethod: 'jsonrpc-apikey' | 'jsonrpc-password' | 'none';
+  connectionStatus:
+    | 'standby-synthetic'
+    | 'not-configured'
+    | 'connected'
+    | 'auth-failed'
+    | 'unavailable';
+  authenticationStatus: 'not-attempted' | 'authenticated' | 'failed';
+  lastSuccessfulHealthCheckAt: string | null;
+  lastRetrievalAt: string | null;
+  latencyMs: number | null;
+  serverVersion: string | null;
+  errorSummary: string | null;
+  readOnlyEnforced: true;
+  mappingStatus: OdooModelMappingSummary[];
+  missingRequiredModels: string[];
+  missingRequiredFields: Array<{ domain: string; fields: string[] }>;
+}
+
+export interface WorkspaceRedactions {
+  costsAndMarginsRedacted: boolean;
+  customerPiiRedacted: boolean;
+  serviceCostsRedacted: boolean;
+  integrationEndpointsRedacted: boolean;
+}
 
 export type ProductCategory =
   | 'Multifunction Printer'
@@ -473,3 +552,62 @@ export interface PendingAiProposal {
   summary: string;
   payload: Record<string, unknown>;
 }
+
+export type FilteredProduct = Omit<Product, 'costPrice'> & {
+  costPrice?: number;
+  grossMarginPct?: number;
+};
+
+export type FilteredPurchaseOrder = Omit<PurchaseOrder, 'unitCost' | 'totalCost'> & {
+  unitCost?: number;
+  totalCost?: number;
+};
+
+export type FilteredCustomer = Omit<Customer, 'contactName' | 'contactEmail' | 'contactPhone'> & {
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+};
+
+export type FilteredQuotation = Quotation & {
+  estimatedMarginPct?: number;
+};
+
+export type FilteredReplenishmentOpportunity = Omit<ReplenishmentOpportunity, 'draftMessage'> & {
+  draftMessage?: string;
+};
+
+export type FilteredServiceRecord = Omit<ServiceRecord, 'laborCost' | 'serviceCost'> & {
+  laborCost?: number;
+  serviceCost?: number;
+};
+
+export type FilteredIntegrationConfig = Omit<IntegrationConfig, 'endpointUrl'> & {
+  endpointUrl?: string;
+};
+
+export interface FilteredWorkspacePayload {
+  provenance: DataProvenance;
+  viewer: {
+    uid: string;
+    role: EnterpriseRole;
+    branchId: string;
+    allowedBranchIds: string[];
+    allowAllBranches: boolean;
+    permissions: RolePermissions;
+  };
+  redactions: WorkspaceRedactions;
+  branches: Branch[];
+  products: FilteredProduct[];
+  inventory: InventoryItem[];
+  purchaseOrders: FilteredPurchaseOrder[];
+  customers: FilteredCustomer[];
+  quotations: FilteredQuotation[];
+  salesOrders: SalesOrder[];
+  replenishmentOpportunities: FilteredReplenishmentOpportunity[];
+  assets: Asset[];
+  serviceRecords: FilteredServiceRecord[];
+  knowledgeDocs: KnowledgeDoc[];
+  integrations: FilteredIntegrationConfig[];
+}
+
