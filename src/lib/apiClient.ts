@@ -66,23 +66,37 @@ export function buildErrorMessageForStatus(status: number, serverMessage?: strin
   }
 }
 
-async function extractErrorMessage(res: Response): Promise<string | undefined> {
+function looksLikeHtml(rawText: string, contentType: string): boolean {
+  if (contentType.toLowerCase().includes('text/html')) {
+    return true;
+  }
+  const trimmed = rawText.trimStart();
+  return /^<(?:!doctype\b|html\b|\?xml\b|head\b|body\b)/i.test(trimmed);
+}
+
+async function parseErrorDetails(res: Response): Promise<{
+  isHtml: boolean;
+  serverMessage?: string;
+}> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
   try {
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.toLowerCase().includes('application/json')) {
-      return undefined;
+    const rawText = await res.text();
+    if (looksLikeHtml(rawText, contentType)) {
+      return { isHtml: true };
     }
-    const payload = (await res.json()) as { error?: unknown; message?: unknown };
-    if (typeof payload?.error === 'string' && payload.error.trim()) {
-      return payload.error.trim();
-    }
-    if (typeof payload?.message === 'string' && payload.message.trim()) {
-      return payload.message.trim();
+    if (contentType.includes('application/json') || rawText.trimStart().startsWith('{')) {
+      const payload = JSON.parse(rawText) as { error?: unknown; message?: unknown };
+      if (typeof payload?.error === 'string' && payload.error.trim()) {
+        return { isHtml: false, serverMessage: payload.error.trim() };
+      }
+      if (typeof payload?.message === 'string' && payload.message.trim()) {
+        return { isHtml: false, serverMessage: payload.message.trim() };
+      }
     }
   } catch {
-    // Ignore malformed JSON error bodies safely
+    // Ignore malformed error bodies safely without leaking raw payload text
   }
-  return undefined;
+  return { isHtml: false };
 }
 
 export function createAuthenticatedApiClient(
@@ -111,7 +125,18 @@ export function createAuthenticatedApiClient(
         headers.set('Content-Type', 'application/json');
       }
 
-      return fetchFn(input, { ...init, headers });
+      try {
+        return await fetchFn(input, { ...init, headers });
+      } catch (err) {
+        if (err instanceof ApiRequestError) {
+          throw err;
+        }
+        throw new ApiRequestError(
+          503,
+          'BACKEND_UNREACHABLE',
+          'Unable to reach the AMU backend server. Ensure the backend is running (npm run dev) and retry.',
+        );
+      }
     };
 
     let response = await sendWithToken(false);
@@ -125,11 +150,50 @@ export function createAuthenticatedApiClient(
   async function apiRequestJson<T>(input: string, init: RequestInit = {}): Promise<T> {
     const response = await authFetch(input, init);
     if (!response.ok) {
-      const serverMsg = await extractErrorMessage(response);
-      const { code, message } = buildErrorMessageForStatus(response.status, serverMsg);
+      const { isHtml, serverMessage } = await parseErrorDetails(response);
+      if (isHtml) {
+        throw new ApiRequestError(
+          response.status,
+          'BACKEND_HTML_ERROR',
+          'API request returned an HTML page instead of JSON. Ensure the AMU Express server (npm run dev) is running and handling /api routes.',
+        );
+      }
+      const { code, message } = buildErrorMessageForStatus(response.status, serverMessage);
       throw new ApiRequestError(response.status, code, message);
     }
-    return (await response.json()) as T;
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const rawText = await response.text();
+
+    if (looksLikeHtml(rawText, contentType)) {
+      throw new ApiRequestError(
+        502,
+        'INVALID_API_RESPONSE',
+        'Backend API returned HTML instead of JSON. Ensure the AMU Express server (npm run dev) is running and /api requests are routed to Express rather than frontend index.html.',
+      );
+    }
+
+    if (!rawText.trim()) {
+      throw new ApiRequestError(
+        502,
+        'INVALID_JSON_RESPONSE',
+        'Backend API returned an empty response when JSON was expected.',
+      );
+    }
+
+    try {
+      return JSON.parse(rawText) as T;
+    } catch {
+      throw new ApiRequestError(
+        502,
+        'INVALID_JSON_RESPONSE',
+        'Backend API returned malformed non-JSON data.',
+      );
+    }
   }
 
   return { authFetch, apiRequestJson };

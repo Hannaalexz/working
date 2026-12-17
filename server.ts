@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import http from 'node:http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { computeEnterpriseMetricsSummary } from './src/engines/businessMetrics.ts';
@@ -1462,9 +1463,57 @@ export function registerSecuredApiRoutes(
   );
 }
 
+export function resolveServerPort(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = Number(env.PORT);
+  if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+    return parsed;
+  }
+  return 3000;
+}
+
+export function registerApiFallbackHandlers(app: express.Express): void {
+  // Never allow unmatched /api/* requests to fall through to Vite SPA or static HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'API endpoint not found.',
+      code: 'API_NOT_FOUND',
+    });
+  });
+
+  // Always return structured JSON errors for /api/* middleware or body-parser failures
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      const errRecord = err as { type?: string; status?: number } | null;
+      if (err instanceof SyntaxError && (errRecord?.type === 'entity.parse.failed' || errRecord?.status === 400)) {
+        res.status(400).json({
+          error: 'Malformed JSON request body.',
+          code: 'BAD_JSON',
+        });
+        return;
+      }
+      console.error('Unhandled /api route error:', err);
+      res.status(500).json({
+        error: 'Internal server error.',
+        code: 'INTERNAL_ERROR',
+      });
+    },
+  );
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = resolveServerPort();
+  const httpServer = http.createServer(app);
 
   app.set('trust proxy', 1);
 
@@ -1496,15 +1545,21 @@ async function startServer() {
   app.use('/api', apiLimiter);
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'amu-sales-intelligence' });
+    res.json({ status: 'ok', service: 'amu-sales-intelligence', port: PORT });
   });
 
   registerAuthAndWorkspaceRoutes(app);
   registerSecuredApiRoutes(app, { aiLimiter });
+  registerApiFallbackHandlers(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    process.env.AMU_VITE_MIDDLEWARE = '1';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: { server: httpServer },
+        ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        proxy: undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1516,7 +1571,18 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(
+        `AMU Sales Intelligence server failed to start: port ${PORT} is already in use. Stop the existing process or set PORT=<free_port> in .env.`,
+      );
+      process.exit(1);
+    }
+    console.error('AMU Sales Intelligence server failed to listen:', err);
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`AMU Sales Intelligence server running on http://0.0.0.0:${PORT}`);
   });
 }

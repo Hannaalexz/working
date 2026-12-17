@@ -76,13 +76,13 @@ npm install
 
 ## 6. Running the Application
 
-Start the unified development server (Express API + Vite React frontend on port `3000`):
+Start the unified development server (Express API + Vite React frontend on `PORT`, defaulting to `3000`):
 
 ```bash
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser.
+Open `http://localhost:3000` in your browser (or `http://localhost:<PORT>` if `PORT` is customized). Avoid running standalone `npx vite` without the Express backend, or set `PORT` consistently if running backend and frontend separately so `/api/*` proxies to Express.
 
 To build the production frontend bundle and preview/serve built assets:
 
