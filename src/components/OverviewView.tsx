@@ -9,12 +9,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, RefreshCw, Sparkles } from 'lucide-react';
-import { analyzeInventoryItem } from '../engines/forecasting.ts';
+import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
+import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import { evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
+import { PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface BriefingData {
   headline: string;
@@ -49,55 +50,40 @@ export const OverviewView: React.FC<Props> = ({
   const [briefing, setBriefing] = useState<BriefingData | null>(null);
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState('');
+  const [showDefinitions, setShowDefinitions] = useState(false);
 
-  const filteredOrders = useMemo(
-    () => data.salesOrders.filter((o) => !branchFilter || o.branchId === branchFilter),
-    [data.salesOrders, branchFilter],
-  );
-  const filteredInventory = useMemo(
-    () => data.inventory.filter((i) => !branchFilter || i.branchId === branchFilter),
-    [data.inventory, branchFilter],
-  );
-  const filteredAssets = useMemo(
-    () => data.assets.filter((a) => !branchFilter || a.branchId === branchFilter),
-    [data.assets, branchFilter],
-  );
-  const filteredQuotes = useMemo(
-    () => data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter),
-    [data.quotations, branchFilter],
-  );
+  const summary = useMemo(() => {
+    // Prefer server-computed canonical summary when viewing unscoped/loaded scope,
+    // or recompute deterministically over branch-filtered slices via the same domain engine.
+    if (data.metricsSummary && !branchFilter) {
+      return data.metricsSummary;
+    }
+    const filteredOrders = data.salesOrders.filter((o) => !branchFilter || o.branchId === branchFilter);
+    const filteredInventory = data.inventory.filter((i) => !branchFilter || i.branchId === branchFilter);
+    const filteredAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
+    const filteredQuotes = data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter);
+    const filteredCustomers = data.customers.filter((c) => !branchFilter || c.branchId === branchFilter);
+    const assetIds = new Set(filteredAssets.map((a) => a.id));
+    const filteredServices = data.serviceRecords.filter((s) => !branchFilter || assetIds.has(s.assetId));
+
+    return computeEnterpriseMetricsSummary(
+      {
+        provenance: data.provenance,
+        products: data.products,
+        inventory: filteredInventory,
+        customers: filteredCustomers,
+        quotations: filteredQuotes,
+        salesOrders: filteredOrders,
+        assets: filteredAssets,
+        serviceRecords: filteredServices,
+      },
+      perms,
+    );
+  }, [data, branchFilter, perms]);
 
   const metrics = useMemo(() => {
-    const totalRevenue = filteredOrders.reduce((s, o) => s + o.totalAmount, 0);
-    const avgOrderValue = filteredOrders.length ? totalRevenue / filteredOrders.length : 0;
-    const convertedQuotes = filteredQuotes.filter((q) =>
-      ['Accepted', 'Converted'].includes(q.status),
-    ).length;
-    const conversionRate = filteredQuotes.length
-      ? Math.round((convertedQuotes / filteredQuotes.length) * 100)
-      : 0;
-
-    const invAnalyses = filteredInventory.map((i) =>
-      analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)),
-    );
-    const hasInventoryValuation =
-      perms.viewCostsAndMargins &&
-      invAnalyses.every((a) => typeof a.stockValue === 'number');
-    const totalInventoryValue = hasInventoryValuation
-      ? invAnalyses.reduce((s, a) => s + (a.stockValue ?? 0), 0)
-      : undefined;
-    const totalInventoryUnits = invAnalyses.reduce((s, a) => s + a.availableQty, 0);
-    const stockoutRiskCount = invAnalyses.filter(
-      (a) => a.healthStatus === 'Critical Stockout Risk' || a.healthStatus === 'Reorder Now',
-    ).length;
-    const excessValue = hasInventoryValuation
-      ? invAnalyses.reduce((s, a) => s + (a.excessStockValue ?? 0), 0)
-      : undefined;
-
-    const activeCustomers = data.customers.filter((c) => c.retentionTier !== 'Inactive').length;
-    const atRiskCount = data.customers.filter(
-      (c) => c.retentionTier === 'At-Risk' || c.retentionTier === 'Inactive',
-    ).length;
+    const filteredAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
+    const filteredQuotes = data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter);
     const dueReplenishment = data.replenishmentOpportunities.filter((r) =>
       ['Identified', 'Queued for Approval'].includes(r.status),
     ).length;
@@ -112,23 +98,24 @@ export const OverviewView: React.FC<Props> = ({
     ).length;
 
     return {
-      totalRevenue,
-      avgOrderValue,
+      totalRevenue: summary.sales.revenue,
+      avgOrderValue: summary.sales.averageOrderValue ?? 0,
       quotesCount: filteredQuotes.length,
-      conversionRate,
-      totalInventoryValue,
-      totalInventoryUnits,
-      stockoutRiskCount,
-      excessValue,
-      activeCustomers,
-      atRiskCount,
+      conversionRate: summary.sales.quotationConversionPct ?? 0,
+      totalInventoryValue: summary.inventory.stockValuation,
+      totalInventoryUnits: summary.inventory.totalStockOnHand,
+      stockoutRiskCount:
+        summary.inventory.potentialStockoutCount + summary.inventory.reorderRiskCount,
+      excessValue: summary.inventory.excessCapital,
+      activeCustomers: summary.customers.activeCustomers,
+      atRiskCount: summary.customers.decliningCustomers,
       dueReplenishment,
-      totalAssets: filteredAssets.length,
+      totalAssets: summary.assetsAndService.totalAssets,
       underWarranty,
       expiringSoon,
       refreshOpps,
     };
-  }, [filteredOrders, filteredQuotes, filteredInventory, filteredAssets, data.products, data.customers, data.replenishmentOpportunities, data.serviceRecords, perms.viewCostsAndMargins]);
+  }, [summary, data.assets, data.quotations, data.replenishmentOpportunities, data.serviceRecords, branchFilter]);
 
   const branchSalesChart = useMemo(() => {
     return data.branches.map((b) => {
@@ -140,25 +127,24 @@ export const OverviewView: React.FC<Props> = ({
   }, [data.branches, data.salesOrders]);
 
   const categoryChart = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const order of filteredOrders) {
-      const prod = data.products.find((p) => p.id === order.productId);
-      const cat = prod?.category ?? 'Other';
-      map.set(cat, (map.get(cat) ?? 0) + order.totalAmount);
-    }
-    return Array.from(map.entries()).map(([category, revenue]) => ({
-      category: category.replace('Multifunction Printer', 'MFP').replace('Toner Cartridge', 'Toner'),
-      revenue: Math.round(revenue),
-    }));
-  }, [filteredOrders, data.products]);
+    return summary.products.categoryPerformance
+      .filter((c) => c.revenue > 0 || c.catalogCount > 0)
+      .slice(0, 6)
+      .map((entry) => ({
+        category: entry.category
+          .replace('Multifunction Printer', 'MFP')
+          .replace('Toner Cartridge', 'Toner')
+          .replace('Computers & Laptops', 'Computers')
+          .replace('Servers & Storage', 'Servers')
+          .replace('Networking Equipment', 'Network'),
+        revenue: entry.revenue,
+      }));
+  }, [summary.products.categoryPerformance]);
 
-  const retentionChart = useMemo(() => {
-    const tiers = ['High-Value', 'Loyal', 'At-Risk', 'Inactive'] as const;
-    return tiers.map((tier) => ({
-      tier,
-      count: data.customers.filter((c) => c.retentionTier === tier).length,
-    }));
-  }, [data.customers]);
+  const retentionChart = useMemo(
+    () => summary.customers.retentionDistribution,
+    [summary.customers.retentionDistribution],
+  );
 
   async function handleGenerateBriefing() {
     setBriefingLoading(true);
@@ -177,32 +163,80 @@ export const OverviewView: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-8">
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Executive Operations Overview
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Consolidated telemetry across demand forecasting, sales quoting, customer retention, and hardware assets.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAiWithPrompt(
-                'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
-              )
-            }
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
-          >
-            <Sparkles className="w-4 h-4" />
-            Ask Executive Copilot
-          </button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Executive Operations Overview"
+        subtitle="Consolidated commercial, inventory, customer retention, and hardware intelligence governed by canonical domain definitions."
+        badge={
+          <StatusBadge tone={summary.provenance.isSynthetic ? 'warning' : 'success'}>
+            {summary.provenance.isSynthetic ? 'Synthetic Demo Data' : 'Odoo 18 Authoritative'}
+          </StatusBadge>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowDefinitions((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-slate-500" />
+              {showDefinitions ? 'Hide Metric Definitions' : `Metric Definitions (${summary.definitions.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAiWithPrompt(
+                  'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
+                )
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Ask Executive Copilot
+            </button>
+          </>
+        }
+      />
+
+      {summary.provenance.missingDataWarnings.length > 0 && (
+        <SystemNotice tone="info" title="Data Completeness & Window Notes">
+          {summary.provenance.missingDataWarnings.join(' · ')}
+        </SystemNotice>
+      )}
+
+      {showDefinitions && (
+        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Canonical Business Metric Definitions</h2>
+              <p className="text-xs text-slate-500">
+                Observed period: {summary.sales.periodRange.start ?? 'No dates'} to {summary.sales.periodRange.end ?? 'No dates'} · Reference date: {summary.provenance.referenceDate}
+              </p>
+            </div>
+            <StatusBadge tone="neutral">{summary.definitions.length} indicators</StatusBadge>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
+            {summary.definitions.map((def) => (
+              <div key={def.id} className="p-3 rounded-md border border-slate-200 bg-slate-50/70 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{def.name}</span>
+                  <StatusBadge tone="info">{def.category}</StatusBadge>
+                </div>
+                <p className="text-slate-600">{def.businessMeaning}</p>
+                <div className="text-[11px] text-slate-500">
+                  <span className="font-medium text-slate-700">Formula:</span> {def.calculation}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  <span className="font-medium text-slate-700">Source:</span> {def.sourceFields.join(', ')} · <span className="font-medium text-slate-700">Window:</span> {def.timePeriod}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  <span className="font-medium text-slate-700">Missing data:</span> {def.missingDataBehavior}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 4-Module KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -233,7 +267,7 @@ export const OverviewView: React.FC<Props> = ({
             <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {metrics.totalInventoryValue !== undefined
+            {metrics.totalInventoryValue !== null
               ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
               : `${metrics.totalInventoryUnits.toLocaleString()} Units`}
           </div>
@@ -243,7 +277,7 @@ export const OverviewView: React.FC<Props> = ({
             </span>
             <span className="text-slate-400"> · </span>
             <span className="text-slate-500">
-              {metrics.excessValue !== undefined
+              {metrics.excessValue !== null
                 ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
                 : 'Cost valuation restricted'}
             </span>
@@ -382,22 +416,33 @@ export const OverviewView: React.FC<Props> = ({
       {/* Visualizations */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-4">Revenue by Branch</h3>
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={branchSalesChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="branch" tick={{ fontSize: 12, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
-                <Bar dataKey="revenue" fill="#1d4ed8" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h3 className="text-sm font-semibold text-slate-900">Revenue Trend (Observed)</h3>
+            <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'info' : 'warning'}>
+              {summary.sales.periodRange.monthsCovered} mo
+            </StatusBadge>
           </div>
+          {summary.sales.revenueTrend.length === 0 ? (
+            <div className="h-56 flex items-center justify-center text-xs text-slate-500">
+              No sales orders available in this branch scope.
+            </div>
+          ) : (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={summary.sales.revenueTrend}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
+                  <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
+                  <Bar dataKey="revenue" fill="#1d4ed8" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-4">Sales by Product Category</h3>
+          <h3 className="text-sm font-semibold text-slate-900 mb-4">Category Performance (Revenue)</h3>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={categoryChart}>
@@ -405,7 +450,7 @@ export const OverviewView: React.FC<Props> = ({
                 <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
                 <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
-                <Bar dataKey="revenue" fill="#0f172a" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="revenue" fill="#0284c7" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -436,6 +481,95 @@ export const OverviewView: React.FC<Props> = ({
                     />
                   ))}
                 </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Product, Customer & Branch Intelligence Tables */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">Best-Selling Products</h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('products')}
+              className="text-xs text-blue-700 hover:underline font-medium"
+            >
+              Open Catalog
+            </button>
+          </div>
+          {summary.products.bestSellingProducts.length === 0 ? (
+            <p className="text-xs text-slate-500">No recorded orders in scope.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
+                <div key={prod.productId} className="py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 truncate">{prod.name}</div>
+                    <div className="text-slate-500 font-mono">{prod.sku} · {prod.unitsSold} units</div>
+                  </div>
+                  <div className="font-mono font-semibold text-slate-900 shrink-0">
+                    ${prod.revenue.toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">Customer Activity Breakdown</h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('customers')}
+              className="text-xs text-blue-700 hover:underline font-medium"
+            >
+              View Directory
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-slate-500">Repeat Buyers</div>
+              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                {summary.customers.repeatCustomers}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-slate-500">New Accounts</div>
+              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                {summary.customers.newCustomers}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-slate-500">Declining Activity</div>
+              <div className="text-base font-semibold text-amber-700 tabular-nums mt-0.5">
+                {summary.customers.decliningCustomers}
+              </div>
+            </div>
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-slate-500">Avg Frequency</div>
+              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
+                {summary.customers.averagePurchaseFrequencyDays !== null
+                  ? `${summary.customers.averagePurchaseFrequencyDays}d`
+                  : 'N/A'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-900">Branch Revenue Mix</h3>
+          <div className="h-44">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={branchSalesChart}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="branch" tick={{ fontSize: 11, fill: '#64748b' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
+                <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

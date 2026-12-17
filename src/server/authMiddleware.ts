@@ -1,13 +1,26 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import {
   EnterpriseRole,
   ROLE_PERMISSIONS,
+  type AuditEventCategory,
+  type AuditEventOutcome,
   type AuthContext,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import {
+  AuthBootstrapConflictError,
+  AuthPersistenceUnavailableError,
+  createDefaultAuthPersistenceBundle,
+  InMemoryAuthPersistence,
+  type AuthPersistenceBundle,
+  type AuthStoreBackendKind,
+  type ServerAuthAuditEvent,
+  type ServerUserAssignment,
+} from './authPersistence.ts';
 
 const adminApp = getApps().length
   ? getApp()
@@ -17,12 +30,16 @@ const adminApp = getApps().length
 
 export const adminAuth = getAuth(adminApp);
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'hannaalexz12@gmail.com';
+// Test fixture constant only; never acts as a hardcoded personal admin in production runtime.
+export const BOOTSTRAP_ADMIN_EMAIL = 'bootstrap-admin@amu.test';
 const DEFAULT_BRANCH_ID = 'branch_addis_hq';
 const ENTERPRISE_WIDE_BRANCH_ROLES = new Set<EnterpriseRole>([
   EnterpriseRole.SYSTEM_ADMIN,
   EnterpriseRole.EXECUTIVE,
 ]);
+
+export type { ServerAuthAuditEvent, ServerUserAssignment };
+export { AuthPersistenceUnavailableError };
 
 export interface VerifiedTokenClaims {
   uid: string;
@@ -33,54 +50,266 @@ export interface VerifiedTokenClaims {
 
 export type TokenVerifier = (token: string) => Promise<VerifiedTokenClaims>;
 
-export interface ServerUserAssignment {
-  uid: string;
-  email: string;
-  displayName: string;
-  role: EnterpriseRole;
-  branchId: string;
-  allowedBranchIds?: string[];
-  active: boolean;
-  updatedAt: string;
-  updatedByUid?: string;
-}
-
-export interface ServerAuthAuditEvent {
-  id: string;
-  timestamp: string;
-  actorUid: string;
-  actorEmail: string;
-  actorRole: EnterpriseRole | 'Unauthenticated';
-  action: 'AUTHZ_DENIED' | 'ROLE_ASSIGNED' | 'INACTIVE_BLOCKED';
-  path: string;
-  detail: string;
-}
-
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken | VerifiedTokenClaims;
+  user?: VerifiedTokenClaims;
   authContext?: AuthContext;
 }
 
-const userDirectoryByUid = new Map<string, ServerUserAssignment>();
-const authAuditEvents: ServerAuthAuditEvent[] = [];
+export class AuthActionError extends Error {
+  readonly statusCode: number;
 
-function recordAuthAudit(event: Omit<ServerAuthAuditEvent, 'id' | 'timestamp'>): void {
-  authAuditEvents.push({
-    id: `auth_aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  constructor(message: string, statusCode: number) {
+    super(message);
+    this.name = 'AuthActionError';
+    this.statusCode = statusCode;
+  }
+}
+
+let activePersistence: AuthPersistenceBundle = createDefaultAuthPersistenceBundle(
+  adminApp,
+  firebaseConfig.firestoreDatabaseId,
+  process.env,
+);
+const testBootstrapAdminEmails = new Set<string>();
+
+export function setServerAuthPersistenceForTests(bundle: AuthPersistenceBundle): void {
+  activePersistence = bundle;
+}
+
+export function resetServerAuthPersistenceFromEnv(env: NodeJS.ProcessEnv = process.env): void {
+  testBootstrapAdminEmails.clear();
+  activePersistence = createDefaultAuthPersistenceBundle(
+    adminApp,
+    firebaseConfig.firestoreDatabaseId,
+    env,
+  );
+}
+
+export function getAuthPersistenceStatus(): {
+  backend: AuthStoreBackendKind;
+  durable: boolean;
+  readinessError?: string;
+} {
+  return {
+    backend: activePersistence.backend,
+    durable: activePersistence.durable,
+    ...(activePersistence.readinessError ? { readinessError: activePersistence.readinessError } : {}),
+  };
+}
+
+function parseCsvEnvSet(raw: string | undefined, lowercase = true): Set<string> {
+  if (!raw || !raw.trim()) return new Set();
+  return new Set(
+    raw
+      .split(',')
+      .map((s) => (lowercase ? s.trim().toLowerCase() : s.trim()))
+      .filter(Boolean),
+  );
+}
+
+function isConfiguredBootstrapAdmin(
+  uid: string,
+  email: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const cleanEmail = email.trim().toLowerCase();
+  if (testBootstrapAdminEmails.has(cleanEmail)) {
+    return true;
+  }
+  const envEmails = parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_EMAILS, true);
+  if (envEmails.has(cleanEmail)) {
+    return true;
+  }
+  const envUids = parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_UIDS, false);
+  return envUids.has(uid.trim());
+}
+
+function makeAuditId(): string {
+  return `auth_aud_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function buildAuditEvent(input: {
+  actorUid: string;
+  actorEmail: string;
+  actorRole: EnterpriseRole | 'Unauthenticated' | 'System';
+  targetUid?: string;
+  category: AuditEventCategory;
+  action: string;
+  outcome: AuditEventOutcome;
+  path: string;
+  resourceId?: string;
+  branchId?: string;
+  detail: string;
+  metadata?: Record<string, string | number | boolean>;
+}): ServerAuthAuditEvent {
+  return {
+    id: makeAuditId(),
     timestamp: new Date().toISOString(),
-    ...event,
-  });
-  if (authAuditEvents.length > 500) {
-    authAuditEvents.shift();
+    ...input,
+  };
+}
+
+export function isExplicitProvisioningRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicitFlag = (env.AMU_REQUIRE_EXPLICIT_PROVISIONING || '').trim().toLowerCase();
+  if (explicitFlag === 'true') return true;
+  if (explicitFlag === 'false') return false;
+  const isProd = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const isLiveOdoo = (env.AMU_DATA_SOURCE_MODE || '').trim().toLowerCase() === 'odoo-readonly';
+  return isProd || isLiveOdoo;
+}
+
+async function recordAuditAsync(
+  input: Parameters<typeof buildAuditEvent>[0],
+): Promise<void> {
+  const ev = buildAuditEvent(input);
+  try {
+    await activePersistence.audits.appendEvent(ev);
+  } catch (err) {
+    console.error('Failed to persist security audit event:', err);
+  }
+}
+
+export const recordSecurityAuditEvent = recordAuditAsync;
+
+async function recordMandatoryAuditAsync(
+  input: Parameters<typeof buildAuditEvent>[0],
+): Promise<void> {
+  const ev = buildAuditEvent(input);
+  try {
+    await activePersistence.audits.appendEvent(ev);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Mandatory security audit persistence failed.';
+    throw new AuthPersistenceUnavailableError(
+      `Security audit log failure (operation aborted to preserve audit integrity): ${msg}`,
+    );
+  }
+}
+
+function recordAuditSync(input: Parameters<typeof buildAuditEvent>[0]): void {
+  const ev = buildAuditEvent(input);
+  if (activePersistence.syncAudits) {
+    activePersistence.syncAudits.appendEvent(ev);
+  } else {
+    void activePersistence.audits.appendEvent(ev).catch((err) => {
+      console.error('Failed to persist security audit event:', err);
+    });
   }
 }
 
 export function getServerAuthAuditEvents(): ServerAuthAuditEvent[] {
-  return [...authAuditEvents];
+  if (activePersistence.syncAudits) {
+    return [...activePersistence.syncAudits.queryEvents()];
+  }
+  return [];
+}
+
+export async function queryServerAuthAuditEvents(options: {
+  limit?: number;
+  authContext: AuthContext;
+}): Promise<ServerAuthAuditEvent[]> {
+  const maxRows = Math.max(1, Math.min(200, options.limit ?? 150));
+  const rawEvents = await activePersistence.audits.queryEvents({ limit: maxRows * 2 });
+  return filterAuditEventsForViewer(rawEvents, options.authContext).slice(0, maxRows);
+}
+
+export function filterAuditEventsForViewer(
+  events: ServerAuthAuditEvent[],
+  authContext: AuthContext,
+): ServerAuthAuditEvent[] {
+  if (!authContext.permissions.viewAuditLogs) {
+    return [];
+  }
+  // Enterprise-wide privileged roles (System Admin, Executive) can view full enterprise security log
+  if (authContext.allowAllBranches && authContext.permissions.manageUsersAndIntegrations) {
+    return events;
+  }
+  // Branch-scoped audit viewers (e.g. Finance Officer, Read-Only Auditor) cannot view ADMIN privilege-change events or other branches' security events
+  const allowed = new Set(authContext.allowedBranchIds);
+  return events.filter((ev) => {
+    if (ev.category === 'ADMIN') return false;
+    if (ev.actorUid === authContext.uid) return true;
+    if (ev.branchId && allowed.has(ev.branchId)) return true;
+    return false;
+  });
 }
 
 export function getServerUserDirectory(): ServerUserAssignment[] {
-  return Array.from(userDirectoryByUid.values()).map((entry) => ({ ...entry }));
+  if (activePersistence.syncUsers) {
+    return activePersistence.syncUsers.listUsers();
+  }
+  return [];
+}
+
+export async function listServerUserDirectoryAsync(limit = 200): Promise<ServerUserAssignment[]> {
+  return activePersistence.users.listUsers(limit);
+}
+
+function validateAndBuildAssignment(
+  input: {
+    uid: string;
+    email: string;
+    displayName?: string;
+    role: EnterpriseRole;
+    branchId?: string;
+    allowedBranchIds?: string[];
+    active?: boolean;
+    actorUid: string;
+    reason?: string;
+  },
+  existing: ServerUserAssignment | null,
+  env: NodeJS.ProcessEnv = process.env,
+): ServerUserAssignment {
+  const cleanUid = input.uid.trim();
+  const cleanActorUid = input.actorUid.trim();
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  if (!cleanUid || !normalizedEmail) {
+    throw new AuthActionError('Both uid and email are required for server role assignment.', 400);
+  }
+  if (cleanUid === cleanActorUid) {
+    throw new AuthActionError(
+      'Users cannot promote themselves, change their own role, expand their own branch access, or deactivate themselves.',
+      403,
+    );
+  }
+  if (!Object.values(EnterpriseRole).includes(input.role)) {
+    throw new AuthActionError(`Invalid enterprise role: ${String(input.role)}`, 400);
+  }
+
+  const targetIsBootstrapAdmin = isConfiguredBootstrapAdmin(cleanUid, normalizedEmail, env);
+  if (targetIsBootstrapAdmin && input.role !== EnterpriseRole.SYSTEM_ADMIN) {
+    throw new AuthActionError('Configured bootstrap System Administrator role cannot be downgraded.', 403);
+  }
+  if (targetIsBootstrapAdmin && input.active === false) {
+    throw new AuthActionError('Configured bootstrap System Administrator cannot be deactivated.', 403);
+  }
+
+  const resolvedBranchId = (input.branchId ?? existing?.branchId ?? DEFAULT_BRANCH_ID).trim();
+  if (!resolvedBranchId) {
+    throw new AuthActionError('branchId cannot be empty.', 400);
+  }
+  const explicitBranches = input.allowedBranchIds ?? existing?.allowedBranchIds;
+  const normalizedAllowedBranches = explicitBranches
+    ? Array.from(new Set([resolvedBranchId, ...explicitBranches.map((b) => b.trim()).filter(Boolean)]))
+    : undefined;
+
+  return {
+    uid: cleanUid,
+    email: normalizedEmail,
+    displayName: (
+      input.displayName ??
+      existing?.displayName ??
+      normalizedEmail.split('@')[0]
+    ).trim(),
+    role: input.role,
+    branchId: resolvedBranchId,
+    ...(normalizedAllowedBranches ? { allowedBranchIds: normalizedAllowedBranches } : {}),
+    active: input.active ?? existing?.active ?? true,
+    provisioned: true,
+    updatedAt: new Date().toISOString(),
+    updatedByUid: cleanActorUid,
+    ...(input.reason?.trim() ? { lastChangeReason: input.reason.trim().slice(0, 240) } : {}),
+  };
 }
 
 export function setServerUserAssignment(input: {
@@ -92,59 +321,245 @@ export function setServerUserAssignment(input: {
   allowedBranchIds?: string[];
   active?: boolean;
   actorUid: string;
+  reason?: string;
 }): ServerUserAssignment {
-  const normalizedEmail = input.email.trim().toLowerCase();
-  if (!input.uid.trim() || !normalizedEmail) {
-    throw new Error('Both uid and email are required for server role assignment.');
-  }
-  if (input.uid.trim() === input.actorUid.trim()) {
-    throw new Error('Users cannot promote themselves, change their own role, or deactivate themselves.');
-  }
-  if (!Object.values(EnterpriseRole).includes(input.role)) {
-    throw new Error(`Invalid enterprise role: ${String(input.role)}`);
-  }
-  if (normalizedEmail === BOOTSTRAP_ADMIN_EMAIL && input.role !== EnterpriseRole.SYSTEM_ADMIN) {
-    throw new Error('Bootstrap System Administrator role cannot be downgraded.');
-  }
-  if (normalizedEmail === BOOTSTRAP_ADMIN_EMAIL && input.active === false) {
-    throw new Error('Bootstrap System Administrator cannot be deactivated.');
+  if (!activePersistence.syncUsers) {
+    throw new AuthPersistenceUnavailableError(
+      'Synchronous user assignment is unavailable on async persistence backend; use setServerUserAssignmentAsync.',
+    );
   }
 
-  const existing = userDirectoryByUid.get(input.uid);
-  const resolvedBranchId = (input.branchId ?? existing?.branchId ?? DEFAULT_BRANCH_ID).trim();
-  const explicitBranches = input.allowedBranchIds ?? existing?.allowedBranchIds;
-  const normalizedAllowedBranches = explicitBranches
-    ? Array.from(new Set([resolvedBranchId, ...explicitBranches.map((b) => b.trim()).filter(Boolean)]))
-    : undefined;
+  const existing = activePersistence.syncUsers.getUserByUid(input.uid.trim());
+  let record: ServerUserAssignment;
+  try {
+    record = validateAndBuildAssignment(input, existing);
+  } catch (err) {
+    if (input.uid.trim() === input.actorUid.trim()) {
+      recordAuditSync({
+        actorUid: input.actorUid,
+        actorEmail: input.email,
+        actorRole: existing?.role ?? 'System',
+        targetUid: input.uid,
+        category: 'ADMIN',
+        action: 'SELF_MODIFICATION_DENIED',
+        outcome: 'DENIED',
+        path: `/api/admin/users/${input.uid}/assignment`,
+        resourceId: input.uid,
+        branchId: existing?.branchId,
+        detail: 'Blocked self-modification attempt on server role/branch/active assignment.',
+      });
+    }
+    throw err;
+  }
 
-  const record: ServerUserAssignment = {
-    uid: input.uid,
-    email: normalizedEmail,
-    displayName: (input.displayName ?? existing?.displayName ?? normalizedEmail.split('@')[0]).trim(),
-    role: input.role,
-    branchId: resolvedBranchId,
-    ...(normalizedAllowedBranches ? { allowedBranchIds: normalizedAllowedBranches } : {}),
-    active: input.active ?? existing?.active ?? true,
-    updatedAt: new Date().toISOString(),
-    updatedByUid: input.actorUid,
-  };
-  userDirectoryByUid.set(input.uid, record);
+  activePersistence.syncUsers.saveUserAssignment(record);
 
-  recordAuthAudit({
+  const prevRole = existing?.role ?? 'Unprovisioned';
+  const prevBranch = existing?.branchId ?? 'None';
+  const prevActive = existing ? String(existing.active) : 'None';
+  const reasonText = input.reason?.trim() || 'Administrative assignment';
+
+  recordAuditSync({
     actorUid: input.actorUid,
     actorEmail: 'system-admin',
     actorRole: EnterpriseRole.SYSTEM_ADMIN,
-    action: 'ROLE_ASSIGNED',
-    path: `/api/admin/users/${input.uid}/role`,
-    detail: `Assigned role ${record.role} (branch=${record.branchId}, active=${record.active}) to ${record.email}`,
+    targetUid: record.uid,
+    category: 'ADMIN',
+    action:
+      existing && existing.active !== record.active
+        ? 'ACCOUNT_STATUS_CHANGED'
+        : 'ROLE_ASSIGNED',
+    outcome: 'SUCCESS',
+    path: `/api/admin/users/${record.uid}/assignment`,
+    resourceId: record.uid,
+    branchId: record.branchId,
+    detail: `Role ${prevRole} -> ${record.role}; branch ${prevBranch} -> ${record.branchId}; active ${prevActive} -> ${record.active}; reason: ${reasonText}`,
+    metadata: {
+      previousRole: prevRole,
+      newRole: record.role,
+      previousBranchId: prevBranch,
+      newBranchId: record.branchId,
+      previousActive: prevActive,
+      newActive: String(record.active),
+      reason: reasonText.slice(0, 120),
+    },
   });
 
   return { ...record };
 }
 
-export function resetServerAuthStateForTests(): void {
-  userDirectoryByUid.clear();
-  authAuditEvents.length = 0;
+export async function setServerUserAssignmentAsync(input: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role: EnterpriseRole;
+  branchId?: string;
+  allowedBranchIds?: string[];
+  active?: boolean;
+  actorUid: string;
+  actorEmail?: string;
+  reason?: string;
+}): Promise<ServerUserAssignment> {
+  const cleanUid = input.uid.trim();
+  let previousRecord: ServerUserAssignment | null = null;
+  let updatedRecord: ServerUserAssignment;
+
+  try {
+    const txResult = await activePersistence.users.updateUserAssignment(cleanUid, (existing) => {
+      previousRecord = existing;
+      return validateAndBuildAssignment(input, existing);
+    });
+    previousRecord = txResult.previous;
+    updatedRecord = txResult.current;
+  } catch (err) {
+    if (cleanUid === input.actorUid.trim()) {
+      await recordMandatoryAuditAsync({
+        actorUid: input.actorUid,
+        actorEmail: input.actorEmail || input.email,
+        actorRole: previousRecord?.role ?? 'System',
+        targetUid: cleanUid,
+        category: 'ADMIN',
+        action: 'SELF_MODIFICATION_DENIED',
+        outcome: 'DENIED',
+        path: `/api/admin/users/${cleanUid}/assignment`,
+        resourceId: cleanUid,
+        branchId: previousRecord?.branchId,
+        detail: 'Blocked self-modification attempt on server role/branch/active assignment.',
+      });
+    }
+    throw err;
+  }
+
+  const prevRole = previousRecord?.role ?? 'Unprovisioned';
+  const prevBranch = previousRecord?.branchId ?? 'None';
+  const prevActive = previousRecord ? String(previousRecord.active) : 'None';
+  const reasonText = input.reason?.trim() || 'Administrative assignment';
+
+  await recordMandatoryAuditAsync({
+    actorUid: input.actorUid,
+    actorEmail: input.actorEmail || 'system-admin',
+    actorRole: EnterpriseRole.SYSTEM_ADMIN,
+    targetUid: updatedRecord.uid,
+    category: 'ADMIN',
+    action:
+      previousRecord && previousRecord.active !== updatedRecord.active
+        ? 'ACCOUNT_STATUS_CHANGED'
+        : 'ROLE_ASSIGNED',
+    outcome: 'SUCCESS',
+    path: `/api/admin/users/${updatedRecord.uid}/assignment`,
+    resourceId: updatedRecord.uid,
+    branchId: updatedRecord.branchId,
+    detail: `Role ${prevRole} -> ${updatedRecord.role}; branch ${prevBranch} -> ${updatedRecord.branchId}; active ${prevActive} -> ${updatedRecord.active}; reason: ${reasonText}`,
+    metadata: {
+      previousRole: prevRole,
+      newRole: updatedRecord.role,
+      previousBranchId: prevBranch,
+      newBranchId: updatedRecord.branchId,
+      previousActive: prevActive,
+      newActive: String(updatedRecord.active),
+      reason: reasonText.slice(0, 120),
+    },
+  });
+
+  return { ...updatedRecord };
+}
+
+function timingSafeSecretEquals(supplied: string, expected: string): boolean {
+  const suppliedDigest = crypto.createHash('sha256').update(supplied.trim(), 'utf8').digest();
+  const expectedDigest = crypto.createHash('sha256').update(expected.trim(), 'utf8').digest();
+  return crypto.timingSafeEqual(suppliedDigest, expectedDigest);
+}
+
+export async function bootstrapSystemAdminWithSecret(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  suppliedSecret: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<ServerUserAssignment> {
+  const env = params.env ?? process.env;
+  const expectedSecret = (env.AMU_ADMIN_BOOTSTRAP_SECRET || '').trim();
+  if (!expectedSecret) {
+    throw new AuthActionError(
+      'Administrator secret bootstrap is disabled (AMU_ADMIN_BOOTSTRAP_SECRET not configured).',
+      503,
+    );
+  }
+
+  if (!timingSafeSecretEquals(params.suppliedSecret, expectedSecret)) {
+    await recordAuditAsync({
+      actorUid: params.uid,
+      actorEmail: params.email,
+      actorRole: 'Unauthenticated',
+      targetUid: params.uid,
+      category: 'ADMIN',
+      action: 'ADMIN_BOOTSTRAP',
+      outcome: 'DENIED',
+      path: '/api/admin/bootstrap',
+      resourceId: params.uid,
+      detail: 'Invalid administrator bootstrap secret.',
+    });
+    throw new AuthActionError('Forbidden: Invalid administrator bootstrap secret.', 403);
+  }
+
+  let record: ServerUserAssignment;
+  try {
+    record = await activePersistence.users.bootstrapFirstAdmin(params.uid, (existing) => ({
+      uid: params.uid,
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName || params.email.split('@')[0],
+      role: EnterpriseRole.SYSTEM_ADMIN,
+      branchId: existing?.branchId || DEFAULT_BRANCH_ID,
+      active: true,
+      provisioned: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: 'bootstrap-secret',
+      lastChangeReason: 'Initial System Administrator bootstrap',
+    }));
+  } catch (err) {
+    if (err instanceof AuthBootstrapConflictError) {
+      await recordAuditAsync({
+        actorUid: params.uid,
+        actorEmail: params.email,
+        actorRole: 'System',
+        targetUid: params.uid,
+        category: 'ADMIN',
+        action: 'ADMIN_BOOTSTRAP',
+        outcome: 'DENIED',
+        path: '/api/admin/bootstrap',
+        resourceId: params.uid,
+        detail: 'Bootstrap rejected because an active System Administrator already exists.',
+      });
+      throw new AuthActionError(err.message, 409);
+    }
+    throw err;
+  }
+
+  await recordMandatoryAuditAsync({
+    actorUid: params.uid,
+    actorEmail: record.email,
+    actorRole: EnterpriseRole.SYSTEM_ADMIN,
+    targetUid: params.uid,
+    category: 'ADMIN',
+    action: 'ADMIN_BOOTSTRAP',
+    outcome: 'SUCCESS',
+    path: '/api/admin/bootstrap',
+    resourceId: params.uid,
+    branchId: record.branchId,
+    detail: `Initialized first System Administrator (${record.email}).`,
+  });
+
+  return { ...record };
+}
+
+export function resetServerAuthStateForTests(options: {
+  bootstrapAdminEmail?: string;
+} = {}): void {
+  testBootstrapAdminEmails.clear();
+  testBootstrapAdminEmails.add(
+    (options.bootstrapAdminEmail ?? BOOTSTRAP_ADMIN_EMAIL).trim().toLowerCase(),
+  );
+  activePersistence = new InMemoryAuthPersistence();
 }
 
 export function isBranchAuthorized(authContext: AuthContext, branchId: string): boolean {
@@ -159,50 +574,21 @@ export function recordBranchDenialAudit(
   path: string,
   requestedBranchId: string,
 ): void {
-  recordAuthAudit({
+  recordAuditSync({
     actorUid: authContext.uid,
     actorEmail: authContext.email,
     actorRole: authContext.role,
+    category: 'BRANCH',
     action: 'AUTHZ_DENIED',
+    outcome: 'DENIED',
     path,
+    resourceId: requestedBranchId,
+    branchId: authContext.branchId,
     detail: `Unauthorized branch request '${requestedBranchId}' (allowed: [${authContext.allowedBranchIds.join(', ')}])`,
   });
 }
 
-export function resolveServerAuthContext(claims: VerifiedTokenClaims): AuthContext {
-  const uid = claims.uid;
-  const email = (claims.email ?? '').trim().toLowerCase();
-  const emailVerified = claims.email_verified === true;
-  const displayName = (claims.name ?? email.split('@')[0] ?? 'User').trim();
-
-  if (!uid || !email || !emailVerified) {
-    throw new Error('Verified Firebase identity with email is required.');
-  }
-
-  const isBootstrapAdmin = email === BOOTSTRAP_ADMIN_EMAIL;
-  let record = userDirectoryByUid.get(uid);
-
-  if (!record) {
-    record = {
-      uid,
-      email,
-      displayName,
-      role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
-      branchId: DEFAULT_BRANCH_ID,
-      active: true,
-      updatedAt: new Date().toISOString(),
-    };
-    userDirectoryByUid.set(uid, record);
-  } else if (isBootstrapAdmin && (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active)) {
-    record = {
-      ...record,
-      role: EnterpriseRole.SYSTEM_ADMIN,
-      active: true,
-      updatedAt: new Date().toISOString(),
-    };
-    userDirectoryByUid.set(uid, record);
-  }
-
+function toAuthContext(record: ServerUserAssignment, emailVerified: boolean): AuthContext {
   const allowAllBranches = ENTERPRISE_WIDE_BRANCH_ROLES.has(record.role);
   const allowedBranchIds = record.allowedBranchIds?.length
     ? Array.from(new Set([record.branchId, ...record.allowedBranchIds]))
@@ -222,49 +608,256 @@ export function resolveServerAuthContext(claims: VerifiedTokenClaims): AuthConte
   };
 }
 
+export function resolveServerAuthContext(claims: VerifiedTokenClaims): AuthContext {
+  const uid = claims.uid;
+  const email = (claims.email ?? '').trim().toLowerCase();
+  const emailVerified = claims.email_verified === true;
+  const displayName = (claims.name ?? email.split('@')[0] ?? 'User').trim();
+
+  if (!uid || !email || !emailVerified) {
+    throw new AuthActionError('Verified Firebase identity with email is required.', 403);
+  }
+  if (!activePersistence.syncUsers) {
+    throw new AuthPersistenceUnavailableError(
+      'Synchronous auth resolution unavailable on async persistence backend.',
+    );
+  }
+
+  const isBootstrapAdmin = isConfiguredBootstrapAdmin(uid, email);
+  let record = activePersistence.syncUsers.getUserByUid(uid);
+
+  if (!record) {
+    if (isExplicitProvisioningRequired() && !isBootstrapAdmin) {
+      recordAuditSync({
+        actorUid: uid,
+        actorEmail: email,
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'UNPROVISIONED_BLOCKED',
+        outcome: 'DENIED',
+        path: '/api/auth',
+        resourceId: uid,
+        detail: 'Blocked unprovisioned verified user under strict provisioning policy.',
+      });
+      throw new AuthActionError('Forbidden: Enterprise account is not provisioned.', 403);
+    }
+
+    record = {
+      uid,
+      email,
+      displayName,
+      role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
+      branchId: DEFAULT_BRANCH_ID,
+      active: true,
+      provisioned: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: isBootstrapAdmin ? 'bootstrap-config' : 'auto-provision-auditor',
+    };
+    activePersistence.syncUsers.saveUserAssignment(record);
+  } else if (isBootstrapAdmin && (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active)) {
+    record = {
+      ...record,
+      role: EnterpriseRole.SYSTEM_ADMIN,
+      active: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: 'bootstrap-config',
+    };
+    activePersistence.syncUsers.saveUserAssignment(record);
+  }
+
+  return toAuthContext(record, emailVerified);
+}
+
+export async function resolveServerAuthContextAsync(
+  claims: VerifiedTokenClaims,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<AuthContext> {
+  const uid = claims.uid;
+  const email = (claims.email ?? '').trim().toLowerCase();
+  const emailVerified = claims.email_verified === true;
+  const displayName = (claims.name ?? email.split('@')[0] ?? 'User').trim();
+
+  if (!uid || !email || !emailVerified) {
+    throw new AuthActionError('Verified Firebase identity with email is required.', 403);
+  }
+
+  const isBootstrapAdmin = isConfiguredBootstrapAdmin(uid, email, env);
+  let record = await activePersistence.users.getUserByUid(uid);
+
+  if (!record) {
+    if (isExplicitProvisioningRequired(env) && !isBootstrapAdmin) {
+      await recordAuditAsync({
+        actorUid: uid,
+        actorEmail: email,
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'UNPROVISIONED_BLOCKED',
+        outcome: 'DENIED',
+        path: '/api/auth',
+        resourceId: uid,
+        detail: 'Blocked unprovisioned verified user under strict provisioning policy.',
+      });
+      throw new AuthActionError('Forbidden: Enterprise account is not provisioned.', 403);
+    }
+
+    record = {
+      uid,
+      email,
+      displayName,
+      role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
+      branchId: DEFAULT_BRANCH_ID,
+      active: true,
+      provisioned: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: isBootstrapAdmin ? 'bootstrap-config' : 'auto-provision-auditor',
+    };
+    await activePersistence.users.saveUserAssignment(record);
+
+    await recordAuditAsync({
+      actorUid: uid,
+      actorEmail: email,
+      actorRole: record.role,
+      targetUid: uid,
+      category: 'AUTH',
+      action: isBootstrapAdmin ? 'ADMIN_BOOTSTRAP' : 'USER_PROVISIONED',
+      outcome: 'SUCCESS',
+      path: '/api/auth',
+      resourceId: uid,
+      branchId: record.branchId,
+      detail: `Provisioned verified user as ${record.role} (${record.branchId}).`,
+    });
+  } else if (isBootstrapAdmin && (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active)) {
+    record = {
+      ...record,
+      role: EnterpriseRole.SYSTEM_ADMIN,
+      active: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: 'bootstrap-config',
+    };
+    await activePersistence.users.saveUserAssignment(record);
+  }
+
+  return toAuthContext(record, emailVerified);
+}
+
 export function buildRequireAuth(
   verifyToken: TokenVerifier = (token) => adminAuth.verifyIdToken(token),
 ) {
   return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    const reqPath = req.originalUrl || req.path;
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      await recordAuditAsync({
+        actorUid: 'anonymous',
+        actorEmail: 'anonymous',
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'AUTH_FAILED',
+        outcome: 'DENIED',
+        path: reqPath,
+        detail: 'Missing Bearer authentication token.',
+      });
       res.status(401).json({ error: 'Unauthorized: Missing Bearer token.' });
       return;
     }
 
     const token = authHeader.slice('Bearer '.length).trim();
     if (!token) {
+      await recordAuditAsync({
+        actorUid: 'anonymous',
+        actorEmail: 'anonymous',
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'AUTH_FAILED',
+        outcome: 'DENIED',
+        path: reqPath,
+        detail: 'Empty Bearer authentication token.',
+      });
       res.status(401).json({ error: 'Unauthorized: Empty Bearer token.' });
       return;
     }
 
+    let decoded: VerifiedTokenClaims;
     try {
-      const decoded = await verifyToken(token);
-      if (decoded.email_verified !== true || !decoded.email) {
-        res.status(403).json({ error: 'Forbidden: Verified email required.' });
-        return;
-      }
+      decoded = await verifyToken(token);
+    } catch (error) {
+      console.error('Firebase ID token verification failed:', error);
+      await recordAuditAsync({
+        actorUid: 'unknown',
+        actorEmail: 'unknown',
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'AUTH_FAILED',
+        outcome: 'DENIED',
+        path: reqPath,
+        detail: 'Invalid or expired Firebase ID token.',
+      });
+      res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
+      return;
+    }
 
-      const authContext = resolveServerAuthContext(decoded);
+    if (decoded.email_verified !== true || !decoded.email) {
+      await recordAuditAsync({
+        actorUid: decoded.uid || 'unknown',
+        actorEmail: decoded.email || 'unknown',
+        actorRole: 'Unauthenticated',
+        category: 'AUTH',
+        action: 'AUTH_FAILED',
+        outcome: 'DENIED',
+        path: reqPath,
+        resourceId: decoded.uid,
+        detail: 'Rejected identity with unverified email.',
+      });
+      res.status(403).json({ error: 'Forbidden: Verified email required.' });
+      return;
+    }
+
+    try {
+      const authContext = await resolveServerAuthContextAsync(decoded);
       if (!authContext.active) {
-        recordAuthAudit({
+        await recordAuditAsync({
           actorUid: authContext.uid,
           actorEmail: authContext.email,
           actorRole: authContext.role,
+          category: 'AUTH',
           action: 'INACTIVE_BLOCKED',
-          path: req.originalUrl || req.path,
+          outcome: 'DENIED',
+          path: reqPath,
+          resourceId: authContext.uid,
+          branchId: authContext.branchId,
           detail: 'Blocked request from deactivated enterprise account.',
         });
         res.status(403).json({ error: 'Forbidden: Enterprise account is deactivated.' });
         return;
       }
 
+      await recordAuditAsync({
+        actorUid: authContext.uid,
+        actorEmail: authContext.email,
+        actorRole: authContext.role,
+        category: 'AUTH',
+        action: 'AUTH_CONTEXT_RESOLVED',
+        outcome: 'SUCCESS',
+        path: reqPath,
+        resourceId: authContext.uid,
+        branchId: authContext.branchId,
+        detail: `Verified auth context (${authContext.role}, branch=${authContext.branchId}).`,
+      });
+
       req.user = decoded;
       req.authContext = authContext;
       next();
     } catch (error) {
-      console.error('Firebase ID token verification failed:', error);
-      res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
+      if (error instanceof AuthPersistenceUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      if (error instanceof AuthActionError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      console.error('Authorization persistence error:', error);
+      res.status(503).json({ error: 'Service Unavailable: Authorization verification failed.' });
     }
   };
 }
@@ -285,12 +878,15 @@ export function requirePermission(...required: Array<keyof RolePermissions>) {
 
     const missing = required.filter((perm) => !ctx.permissions[perm]);
     if (missing.length > 0) {
-      recordAuthAudit({
+      recordAuditSync({
         actorUid: ctx.uid,
         actorEmail: ctx.email,
         actorRole: ctx.role,
+        category: 'AUTHZ',
         action: 'AUTHZ_DENIED',
+        outcome: 'DENIED',
         path: req.originalUrl || req.path,
+        branchId: ctx.branchId,
         detail: `Missing required permission(s): ${missing.join(', ')}`,
       });
       res.status(403).json({
@@ -317,12 +913,15 @@ export function requireAnyPermission(...candidates: Array<keyof RolePermissions>
 
     const hasOne = candidates.some((perm) => ctx.permissions[perm]);
     if (!hasOne) {
-      recordAuthAudit({
+      recordAuditSync({
         actorUid: ctx.uid,
         actorEmail: ctx.email,
         actorRole: ctx.role,
+        category: 'AUTHZ',
         action: 'AUTHZ_DENIED',
+        outcome: 'DENIED',
         path: req.originalUrl || req.path,
+        branchId: ctx.branchId,
         detail: `Requires one of: ${candidates.join(', ')}`,
       });
       res.status(403).json({
@@ -347,12 +946,15 @@ export function requireRole(...allowedRoles: EnterpriseRole[]) {
       return;
     }
     if (!allowedRoles.includes(ctx.role)) {
-      recordAuthAudit({
+      recordAuditSync({
         actorUid: ctx.uid,
         actorEmail: ctx.email,
         actorRole: ctx.role,
+        category: 'AUTHZ',
         action: 'AUTHZ_DENIED',
+        outcome: 'DENIED',
         path: req.originalUrl || req.path,
+        branchId: ctx.branchId,
         detail: `Requires role in [${allowedRoles.join(', ')}]`,
       });
       res.status(403).json({
@@ -364,4 +966,3 @@ export function requireRole(...allowedRoles: EnterpriseRole[]) {
     next();
   };
 }
-

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, Info, Lock, RefreshCw, Shield } from 'lucide-react';
+import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import { analyzeInventoryItem, runProductDemandForecast } from '../engines/forecasting.ts';
 import { evaluateAssetLifecycle, predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -18,6 +19,7 @@ interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
+  branchFilter?: string;
   onRefreshData: () => Promise<void>;
 }
 
@@ -43,6 +45,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   data,
   role,
   permissions,
+  branchFilter = '',
 }) => {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -78,7 +81,63 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
   function buildReportRows(reportId: string): Array<Record<string, unknown>> {
     switch (reportId) {
-      case 'exec':
+      case 'exec': {
+        const summary =
+          data.metricsSummary ??
+          computeEnterpriseMetricsSummary(
+            {
+              provenance: data.provenance,
+              products: data.products,
+              inventory: data.inventory,
+              customers: data.customers,
+              quotations: data.quotations,
+              salesOrders: data.salesOrders,
+              assets: data.assets,
+              serviceRecords: data.serviceRecords,
+            },
+            perms,
+          );
+        return [
+          {
+            Domain: 'Sales',
+            Metric: 'Realized Revenue',
+            Value: `$${summary.sales.revenue.toLocaleString()}`,
+            Detail: `${summary.sales.orderCount} orders · AOV ${summary.sales.averageOrderValue !== null ? `$${summary.sales.averageOrderValue.toLocaleString()}` : 'N/A'}`,
+          },
+          {
+            Domain: 'Sales',
+            Metric: 'Open Quotations',
+            Value: `$${summary.sales.openQuotationsValue.toLocaleString()}`,
+            Detail: `${summary.sales.openQuotationsCount} open quotes · Conversion ${summary.sales.quotationConversionPct ?? 0}%`,
+          },
+          {
+            Domain: 'Customers',
+            Metric: 'Customer Activity',
+            Value: `${summary.customers.activeCustomers} active / ${summary.customers.totalCustomers} total`,
+            Detail: `${summary.customers.repeatCustomers} repeat · ${summary.customers.newCustomers} new · ${summary.customers.decliningCustomers} declining`,
+          },
+          {
+            Domain: 'Inventory',
+            Metric: 'Stock Health',
+            Value: `${summary.inventory.totalNetAvailable} net avail (${summary.inventory.totalStockOnHand} on-hand)`,
+            Detail: `${summary.inventory.potentialStockoutCount} stockout risk · ${summary.inventory.reorderRiskCount} reorder alerts · Valuation ${summary.inventory.stockValuation !== null ? `$${summary.inventory.stockValuation.toLocaleString()}` : 'Restricted'}`,
+          },
+          {
+            Domain: 'Products',
+            Metric: 'Catalog & Best Seller',
+            Value: `${summary.products.activeCatalogProducts} active SKUs`,
+            Detail: summary.products.bestSellingProducts[0]
+              ? `Top SKU: ${summary.products.bestSellingProducts[0].sku} ($${summary.products.bestSellingProducts[0].revenue.toLocaleString()})`
+              : 'No recorded SKU sales',
+          },
+          {
+            Domain: 'Assets & Service',
+            Metric: 'Installed Base',
+            Value: `${summary.assetsAndService.totalAssets} assets (${summary.assetsAndService.activeAssets} active)`,
+            Detail: `${summary.assetsAndService.openServiceRecords} open service records · ${summary.assetsAndService.outOfWarrantyServiceCount} out-of-warranty`,
+          },
+        ];
+      }
       case 'sales':
         return data.salesOrders.map((o) => ({
           OrderNumber: o.orderNumber,
@@ -235,13 +294,19 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
       return;
     }
     setError('');
+    setFeedback('');
     const rows = buildReportRows(reportId);
+    if (rows.length === 0) {
+      setError(`No records are available in the current scope to export "${title}".`);
+      return;
+    }
     const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
-    const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Exported by ${role}`;
+    const branchLabel = branchFilter || 'All Authorized Branches';
+    const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
     if (format === 'csv') exportRowsToCsv(slug, rows);
     else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
     else exportTableToPdf(slug, title, subtitle, rows);
-    setFeedback(`Exported "${title}" (${format.toUpperCase()}).`);
+    setFeedback(`Exported "${title}" (${rows.length} rows, ${format.toUpperCase()}).`);
   }
 
   return (
@@ -297,7 +362,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                     type="button"
                     disabled={!perms.exportReports}
                     onClick={() => handleExport(rep.id, rep.title, 'pdf')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
                     PDF
@@ -394,7 +459,8 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                         className={`font-semibold mt-1 ${
                           diagnostics.connectionStatus === 'connected'
                             ? 'text-emerald-700'
-                            : diagnostics.connectionStatus === 'standby-synthetic'
+                            : diagnostics.connectionStatus === 'standby-synthetic' ||
+                                diagnostics.connectionStatus === 'configured-unprobed'
                               ? 'text-amber-700'
                               : 'text-red-700'
                         }`}
@@ -443,7 +509,22 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
                   {diagnostics.errorSummary && (
                     <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-                      Diagnostic error: {diagnostics.errorSummary}
+                      Diagnostic error{diagnostics.errorCode ? ` (${diagnostics.errorCode})` : ''}: {diagnostics.errorSummary}
+                    </div>
+                  )}
+
+                  {diagnostics.partialDataset && diagnostics.truncatedDomains && diagnostics.truncatedDomains.length > 0 && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+                      Partial dataset retrieved — pagination cap reached on:{' '}
+                      <span className="font-mono">{diagnostics.truncatedDomains.join(', ')}</span>
+                    </div>
+                  )}
+
+                  {diagnostics.warnings && diagnostics.warnings.length > 0 && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 space-y-1">
+                      {diagnostics.warnings.map((w, idx) => (
+                        <div key={idx}>{w}</div>
+                      ))}
                     </div>
                   )}
 
@@ -607,17 +688,17 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  User Directory (Read-Only Display Metadata)
+                  Server User Directory (Read-Only Governance View)
                 </h2>
                 <span className="text-xs text-slate-500">
-                  Browser-side role changes &amp; deactivation disabled
+                  Interactive UI role editing unavailable · Browser Firestore mutations disabled
                 </span>
               </div>
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700">
-                Authoritative roles, branch scopes, and account active status are resolved server-side via <code className="font-mono">/api/auth/me</code>. Persistent role management from the UI requires a future server-side admin endpoint and cannot be triggered directly via browser Firestore writes.
+                Authoritative roles, branch scopes, and account activation are enforced server-side via <code className="font-mono">/api/auth/me</code> and <code className="font-mono">GET /api/admin/users</code>. Self-promotion is blocked, and role administration UI controls are intentionally unavailable from the browser.
               </div>
               {data.users.length === 0 ? (
-                <p className="text-xs text-slate-500">No Firestore display user profiles found.</p>
+                <p className="text-xs text-slate-500">No server user assignments found.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -625,7 +706,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                       <tr className="border-b border-slate-200 text-slate-500">
                         <th className="py-2 pr-4 font-medium">User</th>
                         <th className="py-2 px-3 font-medium">Email</th>
-                        <th className="py-2 px-3 font-medium">Display Metadata Note</th>
+                        <th className="py-2 px-3 font-medium">Server Role</th>
+                        <th className="py-2 px-3 font-medium">Branch</th>
+                        <th className="py-2 px-3 font-medium">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -633,8 +716,10 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                         <tr key={u.uid}>
                           <td className="py-2.5 pr-4 font-medium text-slate-900">{u.displayName}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-600">{u.email}</td>
-                          <td className="py-2.5 px-3 text-slate-500">
-                            Server-authorized via /api/auth/me (browser role editing disabled)
+                          <td className="py-2.5 px-3 text-slate-700">{u.role}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-600">{u.branchId}</td>
+                          <td className="py-2.5 px-3 text-slate-600">
+                            {u.active ? 'Active' : 'Deactivated'}
                           </td>
                         </tr>
                       ))}
@@ -645,15 +730,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* App-Native Audit Trail */}
+          {/* Server-Authorized Security Audit Trail */}
           {perms.viewAuditLogs ? (
             <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Legacy App-Native Audit Log Stream (Read-Only)
+                  Server-Authorized Security Audit Trail (Read-Only)
                 </h2>
                 <span className="text-xs text-slate-500">
-                  Browser audit writes disabled · Authoritative security events require future server audit storage
+                  Served from persistent server audit store via GET /api/audit-logs · Role &amp; branch scoped
                 </span>
               </div>
               {data.auditLogs.length === 0 ? (

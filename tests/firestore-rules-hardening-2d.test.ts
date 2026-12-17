@@ -8,7 +8,7 @@ import { BATCH_2D_SECURITY_RULE_CASES } from '../firestore.rules.test.ts';
 const WORKSPACE_ROOT = process.cwd();
 const RULES_PATH = path.join(WORKSPACE_ROOT, 'firestore.rules');
 
-test('Batch 2D: ESLint @firebase/eslint-plugin-security-rules passes cleanly on firestore.rules', () => {
+test('Batch 2D/3B: ESLint @firebase/eslint-plugin-security-rules passes cleanly on firestore.rules', () => {
   const output = execSync('npx eslint firestore.rules', {
     cwd: WORKSPACE_ROOT,
     encoding: 'utf8',
@@ -17,13 +17,11 @@ test('Batch 2D: ESLint @firebase/eslint-plugin-security-rules passes cleanly on 
   assert.equal(output.trim(), '');
 });
 
-test('Batch 2D: firestore.rules enforces deny-by-default on all Odoo operational collections and removes Firestore role-authority', () => {
+test('Batch 2D/3B: firestore.rules enforces deny-by-default on all Odoo operational collections and removes Firestore role-authority', () => {
   const rules = fs.readFileSync(RULES_PATH, 'utf8');
 
-  // Global catch-all default deny at top
   assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
 
-  // Operational collections must explicitly deny all browser reads & writes
   const operationalCollections = [
     'branches',
     'products',
@@ -47,27 +45,42 @@ test('Batch 2D: firestore.rules enforces deny-by-default on all Odoo operational
     );
   }
 
-  // Firestore rules must never trust users/{uid}.role for authorization
   assert.equal(/\bfunction userRole\b/.test(rules), false, 'userRole() must be removed');
   assert.equal(/\bfunction hasAnyRole\b/.test(rules), false, 'hasAnyRole() must be removed');
 });
 
-test('Batch 2D: firestore.rules protects user profiles, private AI conversations/messages, auditLogs, and knowledgeDocs', () => {
+test('Batch 2D/3B: firestore.rules hardens admin check, connection probe, ID binding, and full list validation', () => {
   const rules = fs.readFileSync(RULES_PATH, 'utf8');
 
-  // Unauthenticated & unverified email blocked
-  assert.match(rules, /return request\.auth != null && request\.auth\.token\.email_verified == true;/);
+  // No hardcoded personal email in Firestore rules
+  assert.equal(
+    rules.includes('hannaalexz12@gmail.com'),
+    false,
+    'Hardcoded personal admin email must be removed from firestore.rules',
+  );
 
-  // Users profile lock-down: owner/admin get only, update only displayName & updatedAt, no delete
+  // Admin marker collection cannot be written from client
+  assert.match(rules, /match \/admins\/\{adminId\}[\s\S]*allow list, create, update, delete: if false;/);
+
+  // Connection test requires verified identity (isSignedIn())
+  assert.match(rules, /match \/test\/\{docId\}[\s\S]*allow get: if isSignedIn\(\) && docId == 'connection';/);
+
+  // Full list validation for toolCalls & citations (not index 0 only)
+  assert.match(rules, /function isBoundedStringList15\(val\)/);
+  assert.match(rules, /isBoundedStringList15\(data\.toolCalls\)/);
+  assert.match(rules, /isBoundedStringList15\(data\.citations\)/);
+
+  // Conversation and message document IDs bound to path IDs
+  assert.match(rules, /data\.id == convId/);
+  assert.match(rules, /data\.id == msgId/);
+
+  // Users profile lock-down
   assert.match(
     rules,
     /match \/users\/\{userId\}[\s\S]*allow update:[\s\S]*affectedKeys\(\)\.hasOnly\(\['displayName', 'updatedAt'\]\);[\s\S]*allow delete: if false;/,
   );
 
-  // Admins marker collection cannot be written from client
-  assert.match(rules, /match \/admins\/\{adminId\}[\s\S]*allow list, create, update, delete: if false;/);
-
-  // AI conversations & nested messages require ownerUid match on both parent and child
+  // AI conversations & nested messages isolation
   assert.match(
     rules,
     /match \/aiConversations\/\{convId\}[\s\S]*allow get: if isSignedIn\(\) && isValidId\(convId\) && existing\(\)\.ownerUid == request\.auth\.uid;/,
@@ -88,7 +101,7 @@ test('Batch 2D: firestore.rules protects user profiles, private AI conversations
     /match \/knowledgeDocs\/\{docId\}[\s\S]*allow get: if isAdmin\(\)[\s\S]*allow create, update, delete: if false;/,
   );
 
-  // Verify browser audit writes are also disabled in enterpriseData.ts
+  // Verify browser audit writes and direct Firestore audit reads are disabled in enterpriseData.ts
   const enterpriseDataSrc = fs.readFileSync(
     path.join(WORKSPACE_ROOT, 'src', 'services', 'enterpriseData.ts'),
     'utf8',
@@ -98,7 +111,11 @@ test('Batch 2D: firestore.rules protects user profiles, private AI conversations
     false,
     'enterpriseData.ts must not perform direct Firestore writes to auditLogs',
   );
+  assert.equal(
+    enterpriseDataSrc.includes("'/api/audit-logs'"),
+    true,
+    'enterpriseData.ts must retrieve audit logs from server-authorized /api/audit-logs endpoint',
+  );
 
-  // Verify all 10 Batch 2D security rule spec cases are present
   assert.equal(BATCH_2D_SECURITY_RULE_CASES.length, 10);
 });

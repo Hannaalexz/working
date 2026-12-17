@@ -1,15 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileText, Info, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { Download, FileText, Info, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { calculateQuotationDeterministic } from '../engines/pricingAndAssets.ts';
+import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
+  PRODUCT_CATEGORIES,
   ROLE_PERMISSIONS,
   type FilteredProduct,
   type FilteredQuotation,
   type RolePermissions,
 } from '../types/enterprise.ts';
 import { exportQuotationPdf } from '../utils/exportReports.ts';
+import { SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   data: WorkspaceDataset;
@@ -43,6 +46,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
     data.products[0] ? [{ productId: data.products[0].id, quantity: 2 }] : [],
   );
   const [sessionDrafts, setSessionDrafts] = useState<FilteredQuotation[]>([]);
+  const [serverPolicyState, setServerPolicyState] = useState<{
+    loading: boolean;
+    ok?: boolean;
+    message?: string;
+  }>({ loading: false });
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
@@ -161,6 +169,40 @@ export const SalesQuotationsView: React.FC<Props> = ({
       isDraftProposal: true,
       isSynthetic: data.provenance?.isSynthetic,
     });
+  }
+
+  async function handleVerifyPricingOnServer() {
+    if (!effectiveBranchId || lineItems.length === 0) return;
+    setServerPolicyState({ loading: true });
+    try {
+      const payload = await apiRequestJson<{
+        totalAmount: number;
+        requiresApproval: boolean;
+        approvalReasons: string[];
+      }>('/api/pricing/calculate', {
+        method: 'POST',
+        body: JSON.stringify({
+          requestedItems: lineItems.map((l) => ({ productId: l.productId, quantity: l.quantity })),
+          branchId: effectiveBranchId,
+          discountPct,
+          deliveryFee,
+        }),
+      });
+      const approvalNote = payload.requiresApproval
+        ? `Approval required: ${payload.approvalReasons.join('; ')}`
+        : 'Within discount & margin policy.';
+      setServerPolicyState({
+        loading: false,
+        ok: true,
+        message: `Server pricing verified ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
+      });
+    } catch (err) {
+      setServerPolicyState({
+        loading: false,
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to verify pricing policy on server.',
+      });
+    }
   }
 
   return (
@@ -568,6 +610,20 @@ export const SalesQuotationsView: React.FC<Props> = ({
               <div className="space-y-2 pt-2">
                 <button
                   type="button"
+                  disabled={!perms.createQuotations || calc.items.length === 0 || serverPolicyState.loading}
+                  onClick={() => void handleVerifyPricingOnServer()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {serverPolicyState.loading ? 'Validating Policy...' : 'Verify Policy & Margin on Server'}
+                </button>
+                {serverPolicyState.message && (
+                  <SystemNotice tone={serverPolicyState.ok ? 'success' : 'error'}>
+                    {serverPolicyState.message}
+                  </SystemNotice>
+                )}
+                <button
+                  type="button"
                   disabled={!perms.createQuotations || calc.items.length === 0}
                   onClick={handlePrepareLocalDraft}
                   className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
@@ -611,12 +667,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
               className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
               <option value="all">All Categories</option>
-              <option value="Multifunction Printer">Multifunction Printer</option>
-              <option value="Office Printer">Office Printer</option>
-              <option value="Scanner">Scanner</option>
-              <option value="Toner Cartridge">Toner Cartridge</option>
-              <option value="Ink & Supplies">Ink &amp; Supplies</option>
-              <option value="Maintenance Kit">Maintenance Kit</option>
+              {PRODUCT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -658,7 +713,41 @@ export const SalesQuotationsView: React.FC<Props> = ({
               {filteredProducts.map((p) => {
                 const stock = getStockForProduct(p.id);
                 const isCompared = compareIds.includes(p.id);
-                return (
+                async function handleVerifyPricingOnServer() {
+    if (!effectiveBranchId || lineItems.length === 0) return;
+    setServerPolicyState({ loading: true });
+    try {
+      const payload = await apiRequestJson<{
+        totalAmount: number;
+        requiresApproval: boolean;
+        approvalReasons: string[];
+      }>('/api/pricing/calculate', {
+        method: 'POST',
+        body: JSON.stringify({
+          requestedItems: lineItems.map((l) => ({ productId: l.productId, quantity: l.quantity })),
+          branchId: effectiveBranchId,
+          discountPct,
+          deliveryFee,
+        }),
+      });
+      const approvalNote = payload.requiresApproval
+        ? `Approval required: ${payload.approvalReasons.join('; ')}`
+        : 'Within discount & margin policy.';
+      setServerPolicyState({
+        loading: false,
+        ok: true,
+        message: `Server pricing verified ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
+      });
+    } catch (err) {
+      setServerPolicyState({
+        loading: false,
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to verify pricing policy on server.',
+      });
+    }
+  }
+
+  return (
                   <div key={p.id} className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-2">
                       <div className="text-xs text-slate-500">

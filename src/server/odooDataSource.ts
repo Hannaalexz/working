@@ -6,13 +6,19 @@ import type {
   DataProvenance,
   IntegrationDiagnosticsResponse,
   InventoryItem,
+  KnowledgeDoc,
   Product,
   PurchaseOrder,
   Quotation,
+  ReplenishmentOpportunity,
   SalesOrder,
   ServiceRecord,
 } from '../types/enterprise.ts';
-import type { DomainDataSource, DomainDataset } from './domainDataSource.ts';
+import {
+  PLATFORM_KNOWLEDGE_DOCS,
+  type DomainDataSource,
+  type DomainDataset,
+} from './domainDataSource.ts';
 import {
   OdooConnectionError,
   OdooJsonRpcClient,
@@ -20,26 +26,35 @@ import {
   type OdooReadOnlyClient,
 } from './odooClient.ts';
 import {
+  extractSanitizationHintsFromEnv,
   inspectOdooConfig,
   loadValidatedOdooConfig,
   OdooConfigError,
   resolveDataSourceMode,
   sanitizeOdooErrorText,
   type OdooCustomModelOverrides,
+  type OdooRuntimeConfig,
 } from './odooConfig.ts';
 import {
+  aggregateOdooQuantsToInventory,
   buildLiveOdooIntegrationRecord,
   evaluateMappingRegistryStatus,
+  extractMany2OneId,
+  extractMany2OneName,
   getOdooMappingRegistry,
+  mapOdooCustomReplenishment,
   mapOdooEquipmentToAsset,
+  mapOdooKnowledgeDoc,
   mapOdooPartnerToCustomer,
-  mapOdooProductToDto,
-  mapOdooPurchaseOrderToDto,
-  mapOdooQuantToInventory,
+  mapOdooPurchaseOrderLineToDto,
+  mapOdooSaleOrderLineToSalesOrder,
   mapOdooSaleOrderToQuotation,
-  mapOdooSaleOrderToSalesOrder,
   mapOdooServiceToRecord,
+  mapOdooVariantToProduct,
   mapOdooWarehouseToBranch,
+  type InternalLocationInfo,
+  type PartnerOrderStats,
+  type SupplierInfoMatch,
 } from './odooMapping.ts';
 
 const LIVE_ODOO_BASE_PROVENANCE: DataProvenance = {
@@ -52,10 +67,47 @@ const LIVE_ODOO_BASE_PROVENANCE: DataProvenance = {
 };
 
 function isMissingModelRpcError(err: unknown): boolean {
-  if (!(err instanceof OdooConnectionError) || err.code !== 'RPC_ERROR') return false;
-  return /model .* does not exist|unknown model|object .* doesn't exist|keyerror|access error|not allowed to access/i.test(
-    err.message,
-  );
+  return err instanceof OdooConnectionError && err.code === 'MODEL_NOT_FOUND';
+}
+
+function asPositiveInt(val: unknown): number | null {
+  const n = Number(val);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+const DISCOVERY_CANDIDATE_MODELS = [
+  'product.product',
+  'product.template',
+  'product.supplierinfo',
+  'product.category',
+  'res.partner',
+  'res.company',
+  'sale.order',
+  'sale.order.line',
+  'purchase.order',
+  'purchase.order.line',
+  'stock.quant',
+  'stock.location',
+  'stock.warehouse',
+  'stock.picking',
+  'stock.move',
+  'stock.warehouse.orderpoint',
+  'stock.picking.type',
+  'account.move',
+  'maintenance.equipment',
+  'maintenance.request',
+  'stock.lot',
+  'helpdesk.ticket',
+  'repair.order',
+] as const;
+
+export interface StagingModelDiscoveryEntry {
+  model: string;
+  status: 'available' | 'missing-model' | 'access-denied' | 'error';
+  totalFields: number;
+  standardFields: string[];
+  customFields: string[];
+  errorSummary?: string;
 }
 
 export class Odoo18DomainDataSource implements DomainDataSource {
@@ -65,10 +117,17 @@ export class Odoo18DomainDataSource implements DomainDataSource {
   private readonly env: NodeJS.ProcessEnv;
   private readonly clientFactory: () => OdooReadOnlyClient;
   private readonly customModels: OdooCustomModelOverrides;
+  private readonly pageSize: number;
+  private readonly maxRecordsPerModel: number;
+  private sanitizationHints: Partial<Pick<OdooRuntimeConfig, 'secret' | 'baseUrl' | 'username' | 'db'>>;
 
   private lastHealthCheck: OdooHealthCheckResult | null = null;
+  private lastSuccessfulHealthCheckAt: string | null = null;
   private lastRetrievalAt: string | null = null;
+  private lastErrorCode: string | null = null;
   private lastErrorSummary: string | null = null;
+  private lastPartialDataset = false;
+  private lastTruncatedDomains: string[] = [];
   private discoveredFieldsByModel: Record<string, Set<string> | null> = {};
 
   constructor(options: {
@@ -79,6 +138,9 @@ export class Odoo18DomainDataSource implements DomainDataSource {
     this.env = options.env ?? process.env;
     const inspection = inspectOdooConfig(this.env);
     this.customModels = inspection.customModels;
+    this.pageSize = inspection.pageSize;
+    this.maxRecordsPerModel = inspection.maxRecordsPerModel;
+    this.sanitizationHints = extractSanitizationHintsFromEnv(this.env);
 
     if (options.clientOverride) {
       const override = options.clientOverride;
@@ -88,33 +150,203 @@ export class Odoo18DomainDataSource implements DomainDataSource {
       this.clientFactory = () => {
         if (!cachedClient) {
           const cfg = loadValidatedOdooConfig(this.env);
-          cachedClient = new OdooJsonRpcClient(cfg, options.fetchImpl ?? fetch);
+          this.sanitizationHints = cfg;
+          cachedClient = new OdooJsonRpcClient(cfg, options.fetchImpl ?? fetch, {
+            env: this.env,
+          });
         }
         return cachedClient;
       };
     }
   }
 
+  private sanitize(msg: string): string {
+    return sanitizeOdooErrorText(msg, this.sanitizationHints);
+  }
+
   private async probeFieldsSafely(
     client: OdooReadOnlyClient,
     model: string,
     warnings: Set<string>,
-  ): Promise<boolean> {
+  ): Promise<Set<string> | null> {
     if (model === 'UNCONFIRMED_CUSTOM_MODEL' || model === 'app_native_or_knowledge.article') {
-      return false;
+      return null;
+    }
+    if (Object.prototype.hasOwnProperty.call(this.discoveredFieldsByModel, model)) {
+      return this.discoveredFieldsByModel[model];
     }
     try {
-      const fieldMeta = await client.fieldsGet(model, ['type', 'string', 'required']);
-      this.discoveredFieldsByModel[model] = new Set(Object.keys(fieldMeta));
-      return true;
+      const fieldMeta = await client.fieldsGet(model, ['type', 'string', 'required', 'relation']);
+      const fieldSet = new Set(Object.keys(fieldMeta));
+      this.discoveredFieldsByModel[model] = fieldSet;
+      return fieldSet;
     } catch (err) {
       if (isMissingModelRpcError(err)) {
         this.discoveredFieldsByModel[model] = null;
-        warnings.add(`Odoo model '${model}' is unavailable or inaccessible to integration user.`);
-        return false;
+        warnings.add(`Odoo model '${model}' does not exist in target Odoo 18 instance.`);
+        return null;
       }
       throw err;
     }
+  }
+
+  private async resolveModelFields(
+    client: OdooReadOnlyClient,
+    model: string,
+    requiredStandardFields: string[],
+    optionalFields: string[],
+    warnings: Set<string>,
+    isOptionalModel: boolean,
+  ): Promise<{ available: boolean; fieldsToRead: string[]; discovered: Set<string> | null }> {
+    let discovered: Set<string> | null = null;
+    try {
+      discovered = await this.probeFieldsSafely(client, model, warnings);
+    } catch (err) {
+      if (isOptionalModel && isMissingModelRpcError(err)) {
+        return { available: false, fieldsToRead: [], discovered: null };
+      }
+      throw err;
+    }
+
+    if (discovered === null) {
+      return { available: false, fieldsToRead: [], discovered: null };
+    }
+
+    if (discovered.size === 0) {
+      return { available: true, fieldsToRead: [...requiredStandardFields], discovered };
+    }
+
+    const presentStandard = requiredStandardFields.filter((f) => discovered!.has(f));
+    const missingStandard = requiredStandardFields.filter((f) => !discovered!.has(f));
+    if (missingStandard.length > 0) {
+      warnings.add(
+        `Odoo model '${model}' is missing expected field(s): ${missingStandard.join(', ')}.`,
+      );
+    }
+
+    const presentOptional = optionalFields.filter((f) => discovered!.has(f));
+    const fieldsToRead = Array.from(new Set([...presentStandard, ...presentOptional]));
+    return { available: true, fieldsToRead, discovered };
+  }
+
+  private async fetchAllPaginated(
+    client: OdooReadOnlyClient,
+    model: string,
+    domain: unknown[],
+    fields: string[],
+    options: {
+      domainLabel: string;
+      order?: string;
+      pageSize?: number;
+      maxRecords?: number;
+      truncatedDomains: Set<string>;
+      warnings: Set<string>;
+    },
+  ): Promise<Array<Record<string, unknown>>> {
+    if (fields.length === 0) return [];
+    const pageSize = Math.max(1, Math.min(500, options.pageSize ?? this.pageSize));
+    const maxRecords = Math.max(pageSize, options.maxRecords ?? this.maxRecordsPerModel);
+    const order = options.order || 'id asc';
+
+    const collected: Array<Record<string, unknown>> = [];
+    const seenIds = new Set<string>();
+    let offset = 0;
+    const maxPages = Math.ceil(maxRecords / pageSize) + 1;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const remaining = maxRecords - collected.length;
+      if (remaining <= 0) break;
+      const limit = Math.min(pageSize, remaining);
+
+      const rows = await client.searchRead<Record<string, unknown>>(model, domain, fields, {
+        limit,
+        offset,
+        order,
+      });
+
+      if (rows.length === 0) break;
+
+      let addedThisPage = 0;
+      for (const row of rows) {
+        const idKey = row.id !== undefined ? String(row.id) : `${offset}_${addedThisPage}`;
+        if (!seenIds.has(idKey)) {
+          seenIds.add(idKey);
+          collected.push(row);
+          addedThisPage += 1;
+        }
+      }
+
+      if (addedThisPage === 0) {
+        break;
+      }
+
+      if (rows.length < limit) {
+        break;
+      }
+
+      offset += rows.length;
+
+      if (collected.length >= maxRecords) {
+        // Check whether additional records remain beyond maxRecords
+        let hasMore = true;
+        if (typeof client.searchCount === 'function') {
+          try {
+            const totalCount = await client.searchCount(model, domain);
+            hasMore = totalCount > collected.length;
+          } catch {
+            hasMore = true;
+          }
+        }
+        if (hasMore) {
+          options.truncatedDomains.add(options.domainLabel);
+          options.warnings.add(
+            `Dataset '${options.domainLabel}' (${model}) reached pagination cap (${maxRecords} records); dataset is partial.`,
+          );
+        }
+        break;
+      }
+    }
+
+    return collected;
+  }
+
+  private async fetchByIdBatches(
+    client: OdooReadOnlyClient,
+    model: string,
+    idField: string,
+    ids: number[],
+    fields: string[],
+    options: {
+      domainLabel: string;
+      order?: string;
+      truncatedDomains: Set<string>;
+      warnings: Set<string>;
+    },
+  ): Promise<Array<Record<string, unknown>>> {
+    if (ids.length === 0 || fields.length === 0) return [];
+    const uniqueIds = Array.from(new Set(ids));
+    const chunkSize = Math.min(200, this.pageSize);
+    const allRows: Array<Record<string, unknown>> = [];
+
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const slice = uniqueIds.slice(i, i + chunkSize);
+      const rows = await this.fetchAllPaginated(
+        client,
+        model,
+        [[idField, 'in', slice]],
+        fields,
+        {
+          domainLabel: options.domainLabel,
+          order: options.order ?? 'id asc',
+          maxRecords: Math.max(this.maxRecordsPerModel, slice.length * 25),
+          truncatedDomains: options.truncatedDomains,
+          warnings: options.warnings,
+        },
+      );
+      allRows.push(...rows);
+    }
+
+    return allRows;
   }
 
   async checkDiagnostics(runLiveProbe = true): Promise<IntegrationDiagnosticsResponse> {
@@ -130,33 +362,62 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         authMethod: inspection.authMethod,
         connectionStatus: 'not-configured',
         authenticationStatus: 'not-attempted',
-        lastSuccessfulHealthCheckAt: this.lastHealthCheck?.ok ? this.lastHealthCheck.checkedAt : null,
+        lastSuccessfulHealthCheckAt: this.lastSuccessfulHealthCheckAt,
         lastRetrievalAt: this.lastRetrievalAt,
         latencyMs: null,
         serverVersion: null,
+        errorCode: 'CONFIG_MISSING',
         errorSummary:
           inspection.validationErrors[0] ||
           `Missing Odoo configuration: ${inspection.missingEnvVars.join(', ')}`,
+        partialDataset: this.lastPartialDataset,
+        truncatedDomains: this.lastTruncatedDomains.length > 0 ? [...this.lastTruncatedDomains] : undefined,
+        warnings: inspection.warnings.length > 0 ? inspection.warnings : undefined,
         readOnlyEnforced: true,
         ...statusEval,
       };
     }
 
+    const probeWarnings = new Set<string>(inspection.warnings);
+    let probeAccessDeniedError: string | null = null;
+
     if (runLiveProbe) {
+      // Clear cached field discovery on explicit live probe so schema changes are detected
+      this.discoveredFieldsByModel = {};
       try {
         const client = this.clientFactory();
         const health = await client.checkHealth();
         this.lastHealthCheck = health;
+        this.lastErrorCode = health.errorCode;
         this.lastErrorSummary = health.errorSummary;
-
         if (health.ok) {
-          const probeWarnings = new Set<string>();
+          this.lastSuccessfulHealthCheckAt = health.checkedAt;
           for (const spec of registry) {
-            await this.probeFieldsSafely(client, spec.odooModel, probeWarnings);
+            try {
+              await this.probeFieldsSafely(client, spec.odooModel, probeWarnings);
+            } catch (probeErr) {
+              if (probeErr instanceof OdooConnectionError && probeErr.code === 'ACCESS_DENIED') {
+                probeAccessDeniedError = this.sanitize(probeErr.message);
+                probeWarnings.add(
+                  `Access denied probing '${spec.odooModel}': ${probeAccessDeniedError}`,
+                );
+                this.lastErrorCode = 'ACCESS_DENIED';
+                this.lastErrorSummary = probeAccessDeniedError;
+              } else {
+                throw probeErr;
+              }
+            }
           }
         }
       } catch (err) {
-        this.lastErrorSummary = sanitizeOdooErrorText(
+        const errCode =
+          err instanceof OdooConnectionError
+            ? err.code
+            : err instanceof OdooConfigError
+              ? 'CONFIG_MISSING'
+              : 'UNAVAILABLE';
+        this.lastErrorCode = errCode;
+        this.lastErrorSummary = this.sanitize(
           err instanceof Error ? err.message : 'Odoo diagnostic check failed.',
         );
         this.lastHealthCheck = {
@@ -166,7 +427,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           serverVersion: null,
           authMethod:
             inspection.authMethod === 'jsonrpc-password' ? 'jsonrpc-password' : 'jsonrpc-apikey',
-          errorCode: err instanceof OdooConnectionError ? err.code : 'UNAVAILABLE',
+          errorCode: errCode,
           errorSummary: this.lastErrorSummary,
           checkedAt: new Date().toISOString(),
         };
@@ -175,15 +436,28 @@ export class Odoo18DomainDataSource implements DomainDataSource {
 
     const statusEval = evaluateMappingRegistryStatus(registry, this.discoveredFieldsByModel);
     const h = this.lastHealthCheck;
-    let connectionStatus: IntegrationDiagnosticsResponse['connectionStatus'] = 'unavailable';
-    if (!h) {
-      connectionStatus = 'not-configured';
-    } else if (h.ok) {
-      connectionStatus = 'connected';
-    } else if (h.errorCode === 'AUTH_FAILED') {
-      connectionStatus = 'auth-failed';
-    } else {
-      connectionStatus = 'unavailable';
+    const effectiveErrorCode = this.lastErrorCode ?? h?.errorCode ?? null;
+    let connectionStatus: IntegrationDiagnosticsResponse['connectionStatus'] = 'configured-unprobed';
+    if (h) {
+      if (effectiveErrorCode === 'ACCESS_DENIED') {
+        connectionStatus = 'access-denied';
+      } else if (h.ok) {
+        connectionStatus = 'connected';
+      } else if (effectiveErrorCode === 'AUTH_FAILED') {
+        connectionStatus = 'auth-failed';
+      } else if (effectiveErrorCode === 'TIMEOUT') {
+        connectionStatus = 'timeout';
+      } else if (effectiveErrorCode === 'NETWORK_ERROR') {
+        connectionStatus = 'network-error';
+      } else {
+        connectionStatus = 'unavailable';
+      }
+    } else if (effectiveErrorCode === 'ACCESS_DENIED') {
+      connectionStatus = 'access-denied';
+    } else if (effectiveErrorCode === 'TIMEOUT') {
+      connectionStatus = 'timeout';
+    } else if (effectiveErrorCode === 'NETWORK_ERROR') {
+      connectionStatus = 'network-error';
     }
 
     return {
@@ -193,36 +467,118 @@ export class Odoo18DomainDataSource implements DomainDataSource {
       authMethod: inspection.authMethod,
       connectionStatus,
       authenticationStatus: h ? (h.authenticated ? 'authenticated' : 'failed') : 'not-attempted',
-      lastSuccessfulHealthCheckAt: h?.ok ? h.checkedAt : null,
+      lastSuccessfulHealthCheckAt: this.lastSuccessfulHealthCheckAt,
       lastRetrievalAt: this.lastRetrievalAt,
       latencyMs: h?.latencyMs ?? null,
       serverVersion: h?.serverVersion ?? null,
-      errorSummary: h?.ok ? null : (h?.errorSummary ?? this.lastErrorSummary),
+      errorCode: effectiveErrorCode,
+      errorSummary:
+        probeAccessDeniedError ??
+        (h?.ok && !effectiveErrorCode ? null : (this.lastErrorSummary ?? h?.errorSummary ?? null)),
+      partialDataset: this.lastPartialDataset,
+      truncatedDomains: this.lastTruncatedDomains.length > 0 ? [...this.lastTruncatedDomains] : undefined,
+      warnings: probeWarnings.size > 0 ? Array.from(probeWarnings) : undefined,
       readOnlyEnforced: true,
       ...statusEval,
     };
   }
 
+  /**
+   * Read-only metadata discovery (`fields_get` only; zero row queries) for Odoo 18 staging validation.
+   */
+  async discoverStagingSchema(
+    extraModels: string[] = [],
+  ): Promise<{ serverVersion: string | null; models: StagingModelDiscoveryEntry[] }> {
+    const client = this.clientFactory();
+    const health = await client.checkHealth();
+    if (!health.ok) {
+      throw new OdooConnectionError(
+        health.errorCode ?? 'UNAVAILABLE',
+        health.errorSummary || 'Staging authentication/health check failed before schema discovery.',
+        false,
+        health.errorCode === 'AUTH_FAILED' ? 502 : 503,
+      );
+    }
+
+    const candidates = Array.from(
+      new Set([
+        ...DISCOVERY_CANDIDATE_MODELS,
+        ...(this.customModels.assetModel ? [this.customModels.assetModel] : []),
+        ...(this.customModels.serviceModel ? [this.customModels.serviceModel] : []),
+        ...(this.customModels.replenishmentModel ? [this.customModels.replenishmentModel] : []),
+        ...(this.customModels.knowledgeModel ? [this.customModels.knowledgeModel] : []),
+        ...extraModels.filter(Boolean),
+      ]),
+    );
+
+    const models: StagingModelDiscoveryEntry[] = [];
+    for (const model of candidates) {
+      try {
+        const meta = await client.fieldsGet(model, ['type', 'string', 'required', 'relation']);
+        const allFields = Object.keys(meta).sort();
+        models.push({
+          model,
+          status: 'available',
+          totalFields: allFields.length,
+          standardFields: allFields.filter((f) => !f.startsWith('x_')),
+          customFields: allFields.filter((f) => f.startsWith('x_')),
+        });
+      } catch (err) {
+        if (err instanceof OdooConnectionError && err.code === 'MODEL_NOT_FOUND') {
+          models.push({
+            model,
+            status: 'missing-model',
+            totalFields: 0,
+            standardFields: [],
+            customFields: [],
+          });
+        } else if (err instanceof OdooConnectionError && err.code === 'ACCESS_DENIED') {
+          models.push({
+            model,
+            status: 'access-denied',
+            totalFields: 0,
+            standardFields: [],
+            customFields: [],
+            errorSummary: this.sanitize(err.message),
+          });
+        } else {
+          models.push({
+            model,
+            status: 'error',
+            totalFields: 0,
+            standardFields: [],
+            customFields: [],
+            errorSummary: this.sanitize(err instanceof Error ? err.message : String(err)),
+          });
+        }
+      }
+    }
+
+    return { serverVersion: health.serverVersion, models };
+  }
+
   async loadDomainDataset(_authContext: AuthContext): Promise<DomainDataset> {
     const startMs = Date.now();
     const warnings = new Set<string>();
+    const truncatedDomains = new Set<string>();
 
     let client: OdooReadOnlyClient;
     try {
       client = this.clientFactory();
     } catch (err) {
-      const msg = sanitizeOdooErrorText(
+      const msg = this.sanitize(
         err instanceof Error ? err.message : 'Odoo 18 configuration invalid.',
       );
+      this.lastErrorCode = 'CONFIG_MISSING';
       this.lastErrorSummary = msg;
       throw err;
     }
 
     try {
-      // 1. Verify connectivity & authentication explicitly; never fall back to synthetic data
       const health = await client.checkHealth();
       this.lastHealthCheck = health;
       if (!health.ok) {
+        this.lastErrorCode = health.errorCode;
         this.lastErrorSummary = health.errorSummary;
         throw new OdooConnectionError(
           health.errorCode ?? 'UNAVAILABLE',
@@ -231,122 +587,678 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           health.errorCode === 'AUTH_FAILED' ? 502 : 503,
         );
       }
+      this.lastSuccessfulHealthCheckAt = health.checkedAt;
 
-      // 2. Read core models (branches, products, inventory, customers, quotations/orders)
-      const rawWarehouses = await client.searchRead<Record<string, unknown>>(
-        'stock.warehouse',
-        [],
-        ['id', 'name', 'code', 'partner_id'],
-        { limit: 100 },
-      );
-      const branches: Branch[] = rawWarehouses.map(mapOdooWarehouseToBranch);
-      const defaultBranchId = branches[0]?.id || 'odoo_wh_default';
-
-      const rawProducts = await client.searchRead<Record<string, unknown>>(
-        'product.template',
-        [['active', '=', true]],
-        ['id', 'default_code', 'name', 'categ_id', 'list_price', 'standard_price', 'description_sale', 'active'],
-        { limit: 300 },
-      );
-      const products: Product[] = rawProducts.map((p) => mapOdooProductToDto(p, warnings));
-      const productsByOdooId = new Map(products.map((p) => [p.id, p]));
-
-      const rawQuants = await client.searchRead<Record<string, unknown>>(
-        'stock.quant',
-        [],
-        ['id', 'product_id', 'location_id', 'warehouse_id', 'quantity', 'reserved_quantity'],
-        { limit: 400 },
-      );
-      const inventory: InventoryItem[] = rawQuants.map((q) =>
-        mapOdooQuantToInventory(q, productsByOdooId, defaultBranchId),
-      );
-
-      const rawPartners = await client.searchRead<Record<string, unknown>>(
-        'res.partner',
-        [['customer_rank', '>', 0]],
-        ['id', 'name', 'city', 'email', 'phone', 'user_id', 'category_id'],
-        { limit: 300 },
-      );
-      const customers: Customer[] = rawPartners.map((c) =>
-        mapOdooPartnerToCustomer(c, defaultBranchId, warnings),
-      );
-
-      const rawOrders = await client.searchRead<Record<string, unknown>>(
-        'sale.order',
-        [],
-        ['id', 'name', 'partner_id', 'state', 'amount_untaxed', 'amount_tax', 'amount_total', 'date_order', 'warehouse_id', 'payment_term_id', 'user_id', 'note'],
-        { limit: 300 },
-      );
-      const quotations: Quotation[] = rawOrders
-        .filter((o) => ['draft', 'sent', 'cancel'].includes(String(o.state ?? 'draft')))
-        .map((o) => mapOdooSaleOrderToQuotation(o, defaultBranchId));
-      const salesOrders: SalesOrder[] = rawOrders
-        .filter((o) => ['sale', 'done'].includes(String(o.state ?? '')))
-        .map((o) => mapOdooSaleOrderToSalesOrder(o, defaultBranchId));
-
-      // 3. Optional / custom-module domains: surface explicit warnings if missing
-      let purchaseOrders: PurchaseOrder[] = [];
-      try {
-        const rawPos = await client.searchRead<Record<string, unknown>>(
-          'purchase.order',
+      // Stage 1: Verify core model schemas & fetch independent core datasets concurrently
+      const [whSchema, tmplSchema, prodSchema, locSchema, soSchema] = await Promise.all([
+        this.resolveModelFields(
+          client,
+          'stock.warehouse',
+          ['id', 'name', 'code', 'partner_id', 'lot_stock_id'],
+          ['x_city', 'x_manager_name'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'product.template',
+          ['id', 'default_code', 'name', 'categ_id', 'list_price', 'standard_price', 'description_sale', 'active'],
+          ['x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'product.product',
+          ['id', 'product_tmpl_id', 'default_code', 'name', 'display_name', 'categ_id', 'lst_price', 'standard_price', 'active'],
+          ['incoming_qty', 'x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'stock.location',
+          ['id', 'name', 'complete_name', 'usage', 'warehouse_id'],
           [],
-          ['id', 'name', 'partner_id', 'state', 'date_planned', 'amount_total', 'user_id'],
-          { limit: 200 },
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'sale.order',
+          ['id', 'name', 'partner_id', 'state', 'amount_untaxed', 'amount_tax', 'amount_total', 'date_order', 'warehouse_id', 'payment_term_id', 'user_id', 'note'],
+          ['x_quote_version', 'x_discount_pct', 'x_lost_reason', 'x_approved_by'],
+          warnings,
+          false,
+        ),
+      ]);
+
+      const [rawWarehouses, rawTemplates, rawVariants, rawLocations, rawOrders] = await Promise.all([
+        this.fetchAllPaginated(client, 'stock.warehouse', [], whSchema.fieldsToRead, {
+          domainLabel: 'branches',
+          order: 'id asc',
+          truncatedDomains,
+          warnings,
+        }),
+        this.fetchAllPaginated(
+          client,
+          'product.template',
+          [['active', '=', true]],
+          tmplSchema.fieldsToRead,
+          { domainLabel: 'productTemplates', order: 'id asc', truncatedDomains, warnings },
+        ),
+        this.fetchAllPaginated(
+          client,
+          'product.product',
+          [['active', '=', true]],
+          prodSchema.fieldsToRead,
+          { domainLabel: 'products', order: 'id asc', truncatedDomains, warnings },
+        ),
+        this.fetchAllPaginated(
+          client,
+          'stock.location',
+          [['usage', '=', 'internal']],
+          locSchema.fieldsToRead,
+          { domainLabel: 'stockLocations', order: 'id asc', truncatedDomains, warnings },
+        ),
+        this.fetchAllPaginated(client, 'sale.order', [], soSchema.fieldsToRead, {
+          domainLabel: 'saleOrders',
+          order: 'date_order desc, id desc',
+          truncatedDomains,
+          warnings,
+        }),
+      ]);
+
+      // Build warehouse partner city lookup (read warehouse partners if any)
+      const warehousePartnerIds = Array.from(
+        new Set(
+          rawWarehouses
+            .map((w) => asPositiveInt(extractMany2OneId(w.partner_id)))
+            .filter((n): n is number => n !== null),
+        ),
+      );
+      const partnerCityByOdooId = new Map<string, string>();
+      if (warehousePartnerIds.length > 0) {
+        const whPartners = await this.fetchByIdBatches(
+          client,
+          'res.partner',
+          'id',
+          warehousePartnerIds,
+          ['id', 'city'],
+          { domainLabel: 'warehousePartners', truncatedDomains, warnings },
         );
-        purchaseOrders = rawPos.map((po) => mapOdooPurchaseOrderToDto(po, defaultBranchId));
-      } catch (err) {
-        if (isMissingModelRpcError(err)) {
-          this.discoveredFieldsByModel['purchase.order'] = null;
-          warnings.add("Optional model 'purchase.order' not available in Odoo 18.");
-        } else {
-          throw err;
+        for (const p of whPartners) {
+          if (typeof p.city === 'string' && p.city.trim()) {
+            partnerCityByOdooId.set(String(p.id), p.city.trim());
+          }
+        }
+      }
+      const branches: Branch[] = rawWarehouses.map((w) =>
+        mapOdooWarehouseToBranch(w, partnerCityByOdooId),
+      );
+
+      // Build internal locations map
+      const internalLocationsById = new Map<string, InternalLocationInfo>();
+      const internalLocationIds: number[] = [];
+      for (const loc of rawLocations) {
+        if (loc.usage && String(loc.usage) !== 'internal') continue;
+        const idNum = asPositiveInt(loc.id);
+        if (!idNum) continue;
+        internalLocationIds.push(idNum);
+        const whId = extractMany2OneId(loc.warehouse_id) || null;
+        internalLocationsById.set(String(idNum), {
+          id: String(idNum),
+          warehouseId: whId,
+          completeName: String(loc.complete_name || loc.name || idNum),
+        });
+      }
+
+      // Build template & supplierinfo maps, then canonical variant-based Products
+      const templatesById = new Map<string, Record<string, unknown>>();
+      for (const tmpl of rawTemplates) {
+        if (tmpl.id !== undefined) templatesById.set(String(tmpl.id), tmpl);
+      }
+
+      const supplierSchema = await this.resolveModelFields(
+        client,
+        'product.supplierinfo',
+        ['id', 'partner_id', 'product_tmpl_id', 'delay', 'sequence'],
+        ['product_id'],
+        warnings,
+        true,
+      );
+      const supplierByVariantId = new Map<string, SupplierInfoMatch>();
+      const supplierByTemplateId = new Map<string, SupplierInfoMatch>();
+      if (supplierSchema.available) {
+        const rawSuppliers = await this.fetchAllPaginated(
+          client,
+          'product.supplierinfo',
+          [],
+          supplierSchema.fieldsToRead,
+          { domainLabel: 'supplierInfo', order: 'sequence asc, id asc', truncatedDomains, warnings },
+        );
+        for (const sup of rawSuppliers) {
+          const match: SupplierInfoMatch = {
+            supplierName: extractMany2OneName(sup.partner_id, 'Odoo Vendor'),
+            delayDays:
+              typeof sup.delay === 'number' && sup.delay > 0 ? Math.round(sup.delay) : undefined,
+          };
+          const vId = extractMany2OneId(sup.product_id);
+          const tId = extractMany2OneId(sup.product_tmpl_id);
+          if (vId && !supplierByVariantId.has(vId)) {
+            supplierByVariantId.set(vId, match);
+          }
+          if (tId && !supplierByTemplateId.has(tId)) {
+            supplierByTemplateId.set(tId, match);
+          }
         }
       }
 
+      const products: Product[] = [];
+      const productsByVariantId = new Map<string, Product>();
+      const leadTimeByVariantId = new Map<string, number>();
+
+      for (const variant of rawVariants) {
+        const variantId = String(variant.id ?? '');
+        if (!variantId) continue;
+        const tmplId = extractMany2OneId(variant.product_tmpl_id);
+        const template = tmplId ? templatesById.get(tmplId) : undefined;
+        const supplier =
+          supplierByVariantId.get(variantId) ??
+          (tmplId ? supplierByTemplateId.get(tmplId) : undefined);
+
+        const productDto = mapOdooVariantToProduct(variant, template, supplier, warnings);
+        products.push(productDto);
+        productsByVariantId.set(variantId, productDto);
+        if (supplier?.delayDays) {
+          leadTimeByVariantId.set(variantId, supplier.delayDays);
+        }
+      }
+
+      // Stage 2: Sale order lines, Partners (+ child contacts), Quants, Orderpoints, Purchase orders
+      const orderIds = rawOrders
+        .map((o) => asPositiveInt(o.id))
+        .filter((n): n is number => n !== null);
+      const orderPartnerIds = Array.from(
+        new Set(
+          rawOrders
+            .map((o) => asPositiveInt(extractMany2OneId(o.partner_id)))
+            .filter((n): n is number => n !== null),
+        ),
+      );
+
+      const [solSchema, partnerSchema, quantSchema, orderpointSchema, poSchema] = await Promise.all([
+        this.resolveModelFields(
+          client,
+          'sale.order.line',
+          ['id', 'order_id', 'product_id', 'name', 'product_uom_qty', 'price_unit', 'discount', 'price_subtotal'],
+          ['display_type'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'res.partner',
+          ['id', 'name', 'is_company', 'parent_id', 'type', 'city', 'email', 'phone', 'user_id', 'category_id', 'customer_rank'],
+          ['mobile', 'total_invoiced', 'x_segment', 'x_branch_id', 'x_contact_name', 'x_consent_email', 'x_consent_sms', 'x_consent_whatsapp', 'x_retention_tier', 'x_purchase_frequency_days', 'x_last_purchase_date'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'stock.quant',
+          ['id', 'product_id', 'location_id', 'warehouse_id', 'quantity', 'reserved_quantity'],
+          ['x_lead_time_days', 'x_avg_daily_demand', 'x_safety_stock', 'x_eoq'],
+          warnings,
+          false,
+        ),
+        this.resolveModelFields(
+          client,
+          'stock.warehouse.orderpoint',
+          ['id', 'product_id', 'warehouse_id', 'location_id', 'product_min_qty', 'product_max_qty'],
+          [],
+          warnings,
+          true,
+        ),
+        this.resolveModelFields(
+          client,
+          'purchase.order',
+          ['id', 'name', 'partner_id', 'state', 'date_order', 'date_planned', 'amount_total', 'order_line', 'user_id', 'picking_type_id'],
+          ['warehouse_id', 'x_rationale'],
+          warnings,
+          true,
+        ),
+      ]);
+
+      const partnerDomain: unknown[] =
+        orderPartnerIds.length > 0
+          ? ['|', ['customer_rank', '>', 0], ['id', 'in', orderPartnerIds]]
+          : [['customer_rank', '>', 0]];
+
+      const [rawOrderLines, rawPartners, rawQuants, rawOrderpoints, rawPos] = await Promise.all([
+        orderIds.length > 0
+          ? this.fetchByIdBatches(client, 'sale.order.line', 'order_id', orderIds, solSchema.fieldsToRead, {
+              domainLabel: 'saleOrderLines',
+              truncatedDomains,
+              warnings,
+            })
+          : Promise.resolve([]),
+        this.fetchAllPaginated(client, 'res.partner', partnerDomain, partnerSchema.fieldsToRead, {
+          domainLabel: 'customers',
+          order: 'id asc',
+          truncatedDomains,
+          warnings,
+        }),
+        internalLocationIds.length > 0
+          ? this.fetchAllPaginated(
+              client,
+              'stock.quant',
+              [['location_id', 'in', internalLocationIds]],
+              quantSchema.fieldsToRead,
+              { domainLabel: 'inventory', order: 'id asc', truncatedDomains, warnings },
+            )
+          : Promise.resolve([]),
+        orderpointSchema.available
+          ? this.fetchAllPaginated(
+              client,
+              'stock.warehouse.orderpoint',
+              [],
+              orderpointSchema.fieldsToRead,
+              { domainLabel: 'orderpoints', order: 'id asc', truncatedDomains, warnings },
+            )
+          : Promise.resolve([]),
+        poSchema.available
+          ? this.fetchAllPaginated(client, 'purchase.order', [], poSchema.fieldsToRead, {
+              domainLabel: 'purchaseOrders',
+              order: 'date_order desc, id desc',
+              truncatedDomains,
+              warnings,
+            })
+          : Promise.resolve([]),
+      ]);
+
+      // Group sale.order.line by order_id and compute per-partner confirmed order stats
+      const linesByOrderId = new Map<string, Array<Record<string, unknown>>>();
+      for (const line of rawOrderLines) {
+        const orderId = extractMany2OneId(line.order_id);
+        if (!orderId) continue;
+        const list = linesByOrderId.get(orderId) ?? [];
+        list.push(line);
+        linesByOrderId.set(orderId, list);
+      }
+
+      const partnerStatsById = new Map<string, PartnerOrderStats>();
+      const quotations: Quotation[] = [];
+      const salesOrders: SalesOrder[] = [];
+
+      for (const order of rawOrders) {
+        const state = String(order.state ?? 'draft');
+        const orderId = String(order.id ?? '');
+        const lines = linesByOrderId.get(orderId) ?? [];
+
+        if (state === 'sale') {
+          const partnerId = extractMany2OneId(order.partner_id);
+          if (partnerId) {
+            const stats = partnerStatsById.get(partnerId) ?? { orderCount: 0, confirmedTotal: 0 };
+            stats.orderCount += 1;
+            stats.confirmedTotal += Number(order.amount_total ?? 0) || 0;
+            const d = typeof order.date_order === 'string' ? order.date_order.slice(0, 10) : '';
+            if (d && (!stats.lastOrderDate || d > stats.lastOrderDate)) {
+              stats.lastOrderDate = d;
+            }
+            partnerStatsById.set(partnerId, stats);
+          }
+
+          for (const line of lines) {
+            const mappedSo = mapOdooSaleOrderLineToSalesOrder({
+              order,
+              line,
+              productsByVariantId,
+              warnings,
+            });
+            if (mappedSo) salesOrders.push(mappedSo);
+          }
+        } else if (['draft', 'sent', 'cancel'].includes(state)) {
+          quotations.push(
+            mapOdooSaleOrderToQuotation({
+              order,
+              lines,
+              productsByVariantId,
+              warnings,
+            }),
+          );
+        }
+      }
+
+      // Resolve parent/child contacts for company partners
+      const companyPartnerIds = rawPartners
+        .filter((p) => p.is_company === true)
+        .map((p) => asPositiveInt(p.id))
+        .filter((n): n is number => n !== null);
+      const primaryContactByParentId = new Map<string, string>();
+      if (companyPartnerIds.length > 0) {
+        const childContacts = await this.fetchByIdBatches(
+          client,
+          'res.partner',
+          'parent_id',
+          companyPartnerIds,
+          ['id', 'name', 'parent_id', 'type'],
+          { domainLabel: 'partnerContacts', truncatedDomains, warnings },
+        );
+        for (const c of childContacts) {
+          const parentId = extractMany2OneId(c.parent_id);
+          if (
+            parentId &&
+            !primaryContactByParentId.has(parentId) &&
+            typeof c.name === 'string' &&
+            c.name.trim()
+          ) {
+            primaryContactByParentId.set(parentId, c.name.trim());
+          }
+        }
+      }
+
+      const customers: Customer[] = rawPartners.map((partner) => {
+        const pid = String(partner.id ?? '');
+        return mapOdooPartnerToCustomer({
+          raw: partner,
+          primaryContactName: primaryContactByParentId.get(pid),
+          orderStats: partnerStatsById.get(pid),
+          warnings,
+        });
+      });
+
+      // Hydrate purchase.order.line + stock.picking.type for warehouse ownership and incoming qty
+      const purchaseOrders: PurchaseOrder[] = [];
+      const incomingByVariantWarehouse = new Map<string, number>();
+
+      if (poSchema.available && rawPos.length > 0) {
+        const poIds = rawPos
+          .map((po) => asPositiveInt(po.id))
+          .filter((n): n is number => n !== null);
+        const pickingTypeIds = Array.from(
+          new Set(
+            rawPos
+              .map((po) => asPositiveInt(extractMany2OneId(po.picking_type_id)))
+              .filter((n): n is number => n !== null),
+          ),
+        );
+
+        const [polSchema, ptSchema] = await Promise.all([
+          this.resolveModelFields(
+            client,
+            'purchase.order.line',
+            ['id', 'order_id', 'product_id', 'name', 'product_qty', 'price_unit', 'price_subtotal', 'date_planned'],
+            ['display_type', 'qty_received'],
+            warnings,
+            true,
+          ),
+          this.resolveModelFields(
+            client,
+            'stock.picking.type',
+            ['id', 'name', 'warehouse_id'],
+            [],
+            warnings,
+            true,
+          ),
+        ]);
+
+        const [rawPoLines, rawPickingTypes] = await Promise.all([
+          polSchema.available && poIds.length > 0
+            ? this.fetchByIdBatches(
+                client,
+                'purchase.order.line',
+                'order_id',
+                poIds,
+                polSchema.fieldsToRead,
+                { domainLabel: 'purchaseOrderLines', truncatedDomains, warnings },
+              )
+            : Promise.resolve([]),
+          ptSchema.available && pickingTypeIds.length > 0
+            ? this.fetchByIdBatches(
+                client,
+                'stock.picking.type',
+                'id',
+                pickingTypeIds,
+                ptSchema.fieldsToRead,
+                { domainLabel: 'pickingTypes', truncatedDomains, warnings },
+              )
+            : Promise.resolve([]),
+        ]);
+
+        const warehouseIdByPickingTypeId = new Map<string, string>();
+        for (const pt of rawPickingTypes) {
+          const whId = extractMany2OneId(pt.warehouse_id);
+          if (pt.id !== undefined && whId) {
+            warehouseIdByPickingTypeId.set(String(pt.id), whId);
+          }
+        }
+
+        const poById = new Map<string, Record<string, unknown>>();
+        for (const po of rawPos) {
+          if (po.id !== undefined) poById.set(String(po.id), po);
+        }
+
+        for (const line of rawPoLines) {
+          const poId = extractMany2OneId(line.order_id);
+          const po = poById.get(poId);
+          if (!po) continue;
+          const mappedPo = mapOdooPurchaseOrderLineToDto({
+            po,
+            line,
+            warehouseIdByPickingTypeId,
+            productsByVariantId,
+            warnings,
+          });
+          if (mappedPo) {
+            purchaseOrders.push(mappedPo);
+            if (String(po.state ?? '') === 'purchase') {
+              const variantId = extractMany2OneId(line.product_id);
+              const pickingTypeId = extractMany2OneId(po.picking_type_id);
+              const whId =
+                (pickingTypeId ? warehouseIdByPickingTypeId.get(pickingTypeId) : undefined) ||
+                extractMany2OneId(po.warehouse_id);
+              if (variantId && whId) {
+                const received = Number(line.qty_received ?? 0) || 0;
+                const openQty = Math.max(0, Math.round(mappedPo.quantity - received));
+                const k = `${variantId}::${whId}`;
+                incomingByVariantWarehouse.set(
+                  k,
+                  (incomingByVariantWarehouse.get(k) ?? 0) + openQty,
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // Build orderpoint map (product_min_qty per variant + warehouse)
+      const orderpointsByVariantWarehouse = new Map<string, number>();
+      for (const op of rawOrderpoints) {
+        const variantId = extractMany2OneId(op.product_id);
+        const locId = extractMany2OneId(op.location_id);
+        const whId =
+          extractMany2OneId(op.warehouse_id) ||
+          (locId ? internalLocationsById.get(locId)?.warehouseId || '' : '');
+        if (variantId && whId && op.product_min_qty !== undefined) {
+          const key = `${variantId}::${whId}`;
+          const minQty = Number(op.product_min_qty) || 0;
+          orderpointsByVariantWarehouse.set(
+            key,
+            Math.max(orderpointsByVariantWarehouse.get(key) ?? 0, minQty),
+          );
+        }
+      }
+
+      const inventory: InventoryItem[] = aggregateOdooQuantsToInventory({
+        quants: rawQuants,
+        internalLocationsById,
+        productsByVariantId,
+        orderpointsByVariantWarehouse,
+        incomingByVariantWarehouse,
+        leadTimeByVariantId,
+        warnings,
+      });
+
+      // Stage 3: Optional / custom-module domains (Assets, Service Records, Replenishment, Knowledge)
       const assetModel = this.customModels.assetModel || 'maintenance.equipment';
+      const isCustomAssetModel = Boolean(this.customModels.assetModel);
+      const assetSchema = await this.resolveModelFields(
+        client,
+        assetModel,
+        ['id', 'name', 'serial_no', 'assign_date', 'warranty_date', 'technician_user_id', 'location'],
+        [
+          'partner_id',
+          'product_id',
+          'x_customer_id',
+          'x_branch_id',
+          'x_asset_tag',
+          'x_sku',
+          'x_brand',
+          'x_status',
+          'x_monthly_page_volume',
+          'x_compatible_consumable_skus',
+        ],
+        warnings,
+        true,
+      );
+
       let assets: Asset[] = [];
-      try {
-        const rawAssets = await client.searchRead<Record<string, unknown>>(
+      const assetsById = new Map<string, Asset>();
+      if (assetSchema.available) {
+        const rawAssets = await this.fetchAllPaginated(
+          client,
           assetModel,
           [],
-          ['id', 'name', 'serial_no', 'partner_id', 'assign_date', 'warranty_date', 'technician_user_id', 'location'],
-          { limit: 200 },
+          assetSchema.fieldsToRead,
+          { domainLabel: 'assets', order: 'id asc', truncatedDomains, warnings },
         );
-        assets = rawAssets.map((a) => mapOdooEquipmentToAsset(a, defaultBranchId));
-      } catch (err) {
-        if (isMissingModelRpcError(err)) {
-          this.discoveredFieldsByModel[assetModel] = null;
-          warnings.add(`Asset model '${assetModel}' is missing or unconfirmed in AMU Odoo 18.`);
-        } else {
-          throw err;
-        }
+        assets = rawAssets.map((a) =>
+          mapOdooEquipmentToAsset({
+            raw: a,
+            isCustomAssetModel,
+            discoveredFields: assetSchema.discovered,
+            productsByVariantId,
+            warnings,
+          }),
+        );
+        for (const a of assets) assetsById.set(a.id, a);
       }
 
       const serviceModel = this.customModels.serviceModel || 'maintenance.request';
+      const isCustomServiceModel = Boolean(this.customModels.serviceModel);
+      // NEVER request partner_id on standard maintenance.request; only probe/request if custom model or confirmed via fields_get
+      const serviceSchema = await this.resolveModelFields(
+        client,
+        serviceModel,
+        ['id', 'name', 'equipment_id', 'request_date', 'schedule_date', 'stage_id', 'user_id', 'description'],
+        [
+          ...(isCustomServiceModel ? ['partner_id'] : []),
+          'x_customer_id',
+          'x_serial_no',
+          'x_parts_replaced',
+          'x_labor_cost',
+          'x_service_cost',
+          'x_warranty_claim_status',
+        ],
+        warnings,
+        true,
+      );
+
       let serviceRecords: ServiceRecord[] = [];
-      try {
-        const rawServices = await client.searchRead<Record<string, unknown>>(
+      if (serviceSchema.available) {
+        const rawServices = await this.fetchAllPaginated(
+          client,
           serviceModel,
           [],
-          ['id', 'name', 'equipment_id', 'partner_id', 'request_date', 'schedule_date', 'stage_id', 'user_id', 'description'],
-          { limit: 200 },
+          serviceSchema.fieldsToRead,
+          { domainLabel: 'serviceRecords', order: 'request_date desc, id desc', truncatedDomains, warnings },
         );
-        serviceRecords = rawServices.map(mapOdooServiceToRecord);
-      } catch (err) {
-        if (isMissingModelRpcError(err)) {
-          this.discoveredFieldsByModel[serviceModel] = null;
-          warnings.add(`Service model '${serviceModel}' is missing or unconfirmed in AMU Odoo 18.`);
-        } else {
-          throw err;
-        }
+        serviceRecords = rawServices.map((s) =>
+          mapOdooServiceToRecord({
+            raw: s,
+            assetsById,
+            discoveredFields: serviceSchema.discovered,
+            warnings,
+          }),
+        );
       }
 
-      if (!this.customModels.replenishmentModel) {
+      let replenishmentOpportunities: ReplenishmentOpportunity[] = [];
+      if (this.customModels.replenishmentModel) {
+        const repSchema = await this.resolveModelFields(
+          client,
+          this.customModels.replenishmentModel,
+          ['id'],
+          [
+            'customer_id',
+            'partner_id',
+            'customerId',
+            'consumable_sku',
+            'consumableSku',
+            'sku',
+            'consumable_name',
+            'consumableName',
+            'installed_model',
+            'installedModel',
+            'expected_date',
+            'expectedDate',
+            'recommended_qty',
+            'recommendedQty',
+            'confidence_pct',
+            'confidencePct',
+            'estimated_value',
+            'estimatedValue',
+            'status',
+            'state',
+            'user_id',
+          ],
+          warnings,
+          true,
+        );
+        if (repSchema.available) {
+          const rawReps = await this.fetchAllPaginated(
+            client,
+            this.customModels.replenishmentModel,
+            [],
+            repSchema.fieldsToRead,
+            { domainLabel: 'replenishmentOpportunities', order: 'id asc', truncatedDomains, warnings },
+          );
+          replenishmentOpportunities = rawReps
+            .map((r) => mapOdooCustomReplenishment(r, warnings))
+            .filter((r): r is ReplenishmentOpportunity => r !== null);
+        }
+      } else {
         warnings.add('Replenishment opportunities custom Odoo model is not configured; returning empty Odoo list.');
+      }
+
+      let knowledgeDocs: KnowledgeDoc[] = PLATFORM_KNOWLEDGE_DOCS.map((k) => ({ ...k }));
+      if (this.customModels.knowledgeModel) {
+        const kbSchema = await this.resolveModelFields(
+          client,
+          this.customModels.knowledgeModel,
+          ['id', 'name'],
+          ['body', 'content_text', 'description', 'category', 'x_category'],
+          warnings,
+          true,
+        );
+        if (kbSchema.available) {
+          const rawKb = await this.fetchAllPaginated(
+            client,
+            this.customModels.knowledgeModel,
+            [],
+            kbSchema.fieldsToRead,
+            { domainLabel: 'knowledgeDocs', order: 'id asc', truncatedDomains, warnings },
+          );
+          if (rawKb.length > 0) {
+            knowledgeDocs = rawKb.map(mapOdooKnowledgeDoc);
+          }
+        }
       }
 
       const retrievedAt = new Date().toISOString();
       this.lastRetrievalAt = retrievedAt;
+      this.lastErrorCode = null;
       this.lastErrorSummary = null;
       this.lastHealthCheck = {
         ...health,
@@ -362,13 +1274,20 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         salesOrders.length +
         purchaseOrders.length +
         assets.length +
-        serviceRecords.length;
+        serviceRecords.length +
+        replenishmentOpportunities.length;
+
+      const truncatedList = Array.from(truncatedDomains);
+      const partialDataset = truncatedList.length > 0;
+      this.lastPartialDataset = partialDataset;
+      this.lastTruncatedDomains = truncatedList;
 
       return {
         provenance: {
           ...LIVE_ODOO_BASE_PROVENANCE,
           retrievedAt,
           mappingWarnings: Array.from(warnings),
+          ...(partialDataset ? { partialDataset: true, truncatedDomains: truncatedList } : {}),
         },
         branches,
         products,
@@ -377,14 +1296,20 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         customers,
         quotations,
         salesOrders,
-        replenishmentOpportunities: [],
+        replenishmentOpportunities,
         assets,
         serviceRecords,
-        knowledgeDocs: [],
+        knowledgeDocs,
         integrations: [liveIntg],
       };
     } catch (err) {
-      this.lastErrorSummary = sanitizeOdooErrorText(
+      this.lastErrorCode =
+        err instanceof OdooConnectionError
+          ? err.code
+          : err instanceof OdooConfigError
+            ? 'CONFIG_MISSING'
+            : 'UNAVAILABLE';
+      this.lastErrorSummary = this.sanitize(
         err instanceof Error ? err.message : 'Odoo 18 retrieval failed.',
       );
       if (err instanceof OdooConnectionError || err instanceof OdooConfigError) {
@@ -395,13 +1320,48 @@ export class Odoo18DomainDataSource implements DomainDataSource {
   }
 }
 
+const sharedOdooDataSources = new Map<string, Odoo18DomainDataSource>();
+
+function buildEnvCacheKey(env: NodeJS.ProcessEnv): string {
+  return JSON.stringify([
+    env.NODE_ENV || '',
+    env.AMU_DATA_SOURCE_MODE || '',
+    env.ODOO_BASE_URL || '',
+    env.ODOO_DB || '',
+    env.ODOO_USERNAME || '',
+    env.ODOO_API_KEY || '',
+    env.ODOO_PASSWORD || '',
+    env.ODOO_AUTH_METHOD || '',
+    env.ODOO_TIMEOUT_MS || '',
+    env.ODOO_MAX_RETRIES || '',
+    env.ODOO_PAGE_SIZE || '',
+    env.ODOO_MAX_RECORDS_PER_MODEL || '',
+    env.ODOO_ALLOW_INSECURE_HTTP || '',
+    env.ODOO_ALLOWED_HOSTS || '',
+    env.ODOO_MODEL_ASSET || '',
+    env.ODOO_MODEL_SERVICE || '',
+    env.ODOO_MODEL_REPLENISHMENT || '',
+    env.ODOO_MODEL_KNOWLEDGE || '',
+  ]);
+}
+
+export function resetSharedOdooDataSourcesForTests(): void {
+  sharedOdooDataSources.clear();
+}
+
 export function createConfiguredDomainDataSource(
   syntheticSource: DomainDataSource,
   env: NodeJS.ProcessEnv = process.env,
 ): DomainDataSource {
   const mode = resolveDataSourceMode(env);
   if (mode === 'odoo-readonly') {
-    return new Odoo18DomainDataSource({ env });
+    const key = buildEnvCacheKey(env);
+    let existing = sharedOdooDataSources.get(key);
+    if (!existing) {
+      existing = new Odoo18DomainDataSource({ env });
+      sharedOdooDataSources.set(key, existing);
+    }
+    return existing;
   }
   return syntheticSource;
 }
@@ -430,8 +1390,10 @@ export async function buildIntegrationDiagnostics(
     lastRetrievalAt: null,
     latencyMs: null,
     serverVersion: null,
+    errorCode: null,
     errorSummary:
       inspection.validationErrors.length > 0 ? inspection.validationErrors.join(' ') : null,
+    warnings: inspection.warnings.length > 0 ? inspection.warnings : undefined,
     readOnlyEnforced: true,
     ...statusEval,
   };
