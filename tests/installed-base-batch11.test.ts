@@ -60,7 +60,7 @@ test('Batch 11 — installed-base warranty, lifecycle, missing data, and repeat 
   assert.equal(result.assets[1].warrantyStatus, 'unknown');
   assert.equal(result.assets[1].serialNumber, null);
   assert.equal(result.assets[1].equipmentAgeYears, null);
-  assert.ok(result.assets[1].missingInformation.includes('Verified serial number.'));
+  assert.ok(result.assets[1].missingInformation.includes('Serial number is missing or unverified.'));
   assert.equal(result.summary.approachingWarrantyCount, 1);
   assert.ok(result.summary.incompleteRecordCount >= 1);
   assert.equal(result.assets.every((asset) => asset.dataSource === 'synthetic'), true);
@@ -93,6 +93,78 @@ test('Batch 11 — invalid warranty dates never become active warranty and repea
   });
   assert.equal(result.assets[0].warrantyStatus, 'invalid');
   assert.equal(result.assets[0].repeatService, result.assets[0].serviceCount >= 2);
+});
+
+test('Batch 11 — malformed dates and absent catalog lifecycle remain explicitly unknown or invalid', async () => {
+  const source = await new SyntheticDemoDomainDataSource().loadDomainDataset({
+    uid: 'uid_batch11',
+    email: BOOTSTRAP_ADMIN_EMAIL,
+    emailVerified: true,
+    role: EnterpriseRole.SYSTEM_ADMIN,
+    branchId: 'branch_addis_hq',
+    allowedBranchIds: [],
+    allowAllBranches: true,
+    active: true,
+  } as never);
+  const malformedAsset = {
+    ...source.assets[0],
+    warrantyStart: '2026-13-01',
+    warrantyExpiry: '2026-02-31',
+    installationDate: 'not-a-date',
+    productId: 'unmapped-product',
+  };
+  const result = buildInstalledBaseIntelligence({
+    assets: [malformedAsset],
+    serviceRecords: [],
+    products: source.products,
+    customers: source.customers,
+    provenance: source.provenance,
+    permissions: ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN],
+    referenceDate: '2026-12-17',
+  });
+
+  assert.equal(result.assets[0].warrantyStatus, 'invalid');
+  assert.equal(result.assets[0].equipmentAgeYears, null);
+  assert.equal(result.assets[0].lifecycleStatus, 'unknown');
+  assert.ok(result.assets[0].missingInformation.includes('Recorded warranty expiry date is invalid.'));
+  assert.ok(result.assets[0].missingInformation.includes('Recorded warranty start date is invalid.'));
+  assert.ok(result.assets[0].missingInformation.includes('Recorded installation/acquisition date is invalid.'));
+});
+
+test('Batch 11 — end-of-sale and end-of-support lifecycle evidence remain distinct', async () => {
+  const source = await new SyntheticDemoDomainDataSource().loadDomainDataset({
+    uid: 'uid_batch11',
+    email: BOOTSTRAP_ADMIN_EMAIL,
+    emailVerified: true,
+    role: EnterpriseRole.SYSTEM_ADMIN,
+    branchId: 'branch_addis_hq',
+    allowedBranchIds: [],
+    allowAllBranches: true,
+    active: true,
+  } as never);
+  const baseAsset = { ...source.assets[0], warrantyExpiry: '', warrantyStart: '' };
+  const baseProduct = source.products.find((product) => product.id === baseAsset.productId);
+  assert.ok(baseProduct);
+  const result = buildInstalledBaseIntelligence({
+    assets: [
+      { ...baseAsset, id: 'end-of-sale-asset', productId: 'end-of-sale-product' },
+      { ...baseAsset, id: 'end-of-support-asset', productId: 'end-of-support-product' },
+    ],
+    serviceRecords: [],
+    products: [
+      { ...baseProduct, id: 'end-of-sale-product', lifecycleStatus: 'End of Sale' },
+      { ...baseProduct, id: 'end-of-support-product', lifecycleStatus: 'End of Support' },
+    ],
+    customers: source.customers,
+    provenance: source.provenance,
+    permissions: ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN],
+    referenceDate: '2026-12-17',
+  });
+
+  assert.equal(result.assets[0].lifecycleStatus, 'end-of-sale');
+  assert.equal(result.assets[1].lifecycleStatus, 'end-of-support');
+  assert.equal(result.opportunities[0].opportunityType, 'end-of-sale-review');
+  assert.equal(result.opportunities[1].opportunityType, 'end-of-support-review');
 });
 
 test('Batch 11 — server endpoint enforces authorization, branch scope, validation, provenance, and PII redaction', async () => {

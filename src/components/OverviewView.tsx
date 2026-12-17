@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
-import { evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
+import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
@@ -51,6 +51,41 @@ export const OverviewView: React.FC<Props> = ({
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState('');
   const [showDefinitions, setShowDefinitions] = useState(false);
+  const [installedBase, setInstalledBase] = useState<InstalledBaseIntelligence | null>(null);
+  const [installedBaseError, setInstalledBaseError] = useState('');
+  const [installedBaseLoading, setInstalledBaseLoading] = useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    setInstalledBaseLoading(true);
+    setInstalledBaseError('');
+    setInstalledBase(null);
+    const query = new URLSearchParams({ attentionDays: '90' });
+    if (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    apiRequestJson<InstalledBaseIntelligence>(
+      `/api/installed-base/intelligence?${query.toString()}`,
+      { method: 'GET' },
+    )
+      .then((response) => {
+        if (active) setInstalledBase(response);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setInstalledBase(null);
+          setInstalledBaseError(
+            error instanceof Error ? error.message : 'Unable to load installed-base indicators.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setInstalledBaseLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [branchFilter]);
 
   const summary = useMemo(() => {
     // Prefer server-computed canonical summary when viewing unscoped/loaded scope,
@@ -82,19 +117,14 @@ export const OverviewView: React.FC<Props> = ({
   }, [data, branchFilter, perms]);
 
   const metrics = useMemo(() => {
-    const filteredAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
     const filteredQuotes = data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter);
-    const dueReplenishment = data.replenishmentOpportunities.filter((r) =>
-      ['Identified', 'Queued for Approval'].includes(r.status),
-    ).length;
-
-    const assetEvals = filteredAssets.map((a) => evaluateAssetLifecycle(a, data.serviceRecords));
-    const underWarranty = assetEvals.filter((e) => e.daysUntilExpiry >= 0).length;
-    const expiringSoon = assetEvals.filter(
-      (e) => e.daysUntilExpiry >= 0 && e.daysUntilExpiry <= 90,
-    ).length;
-    const refreshOpps = assetEvals.filter(
-      (e) => e.refreshPriority === 'Urgent Refresh' || e.refreshPriority === 'Plan Upgrade',
+    const customerBranchById = new Map(data.customers.map((customer) => [customer.id, customer.branchId]));
+    const dueReplenishment = data.replenishmentOpportunities.filter(
+      (r) =>
+        (!branchFilter ||
+          branchFilter === 'ALL' ||
+          customerBranchById.get(r.customerId) === branchFilter) &&
+        ['Identified', 'Queued for Approval'].includes(r.status),
     ).length;
 
     return {
@@ -110,21 +140,19 @@ export const OverviewView: React.FC<Props> = ({
       activeCustomers: summary.customers.activeCustomers,
       atRiskCount: summary.customers.decliningCustomers,
       dueReplenishment,
-      totalAssets: summary.assetsAndService.totalAssets,
-      underWarranty,
-      expiringSoon,
-      refreshOpps,
     };
-  }, [summary, data.assets, data.quotations, data.replenishmentOpportunities, data.serviceRecords, branchFilter]);
+  }, [summary, data.quotations, data.customers, data.replenishmentOpportunities, branchFilter]);
 
   const branchSalesChart = useMemo(() => {
-    return data.branches.map((b) => {
-      const rev = data.salesOrders
-        .filter((o) => o.branchId === b.id)
-        .reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
-      return { branch: b.city, revenue: Math.round(rev) };
-    });
-  }, [data.branches, data.salesOrders]);
+    return data.branches
+      .filter((branch) => !branchFilter || branchFilter === 'ALL' || branch.id === branchFilter)
+      .map((b) => {
+        const rev = data.salesOrders
+          .filter((o) => o.branchId === b.id)
+          .reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+        return { branch: b.city, revenue: Math.round(rev) };
+      });
+  }, [data.branches, data.salesOrders, branchFilter]);
 
   const categoryChart = useMemo(() => {
     return summary.products.categoryPerformance
@@ -203,6 +231,21 @@ export const OverviewView: React.FC<Props> = ({
           {summary.provenance.missingDataWarnings.join(' · ')}
         </SystemNotice>
       )}
+      {installedBaseError && (
+        <SystemNotice tone="warning" title="Installed-Base Indicators Unavailable">
+          {installedBaseError}
+        </SystemNotice>
+      )}
+      {installedBase?.provenance.isSynthetic && (
+        <SystemNotice tone="warning" title="Synthetic Installed-Base Demonstration Data">
+          Asset and warranty indicators below describe synthetic demonstration records, not verified AMU equipment.
+        </SystemNotice>
+      )}
+      {installedBase?.missingDataWarnings.length ? (
+        <SystemNotice tone="info" title="Installed-Base Data Readiness">
+          {installedBase.missingDataWarnings.join(' · ')}
+        </SystemNotice>
+      ) : null}
 
       {showDefinitions && (
         <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
@@ -315,13 +358,23 @@ export const OverviewView: React.FC<Props> = ({
             <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {metrics.totalAssets} Units
+            {installedBaseLoading
+              ? 'Loading'
+              : installedBase
+                ? `${installedBase.summary.assetCount} Units`
+                : 'Unavailable'}
           </div>
           <div className="mt-2 text-xs tabular-nums">
-            <span className="text-slate-600">{metrics.underWarranty} under warranty</span>
+            <span className="text-slate-600">
+              {installedBase
+                ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty follow-ups`
+                : 'Warranty status unavailable'}
+            </span>
             <span className="text-slate-400"> · </span>
-            <span className={metrics.refreshOpps > 0 ? 'text-amber-700 font-medium' : 'text-slate-500'}>
-              {metrics.refreshOpps} refresh candidates
+            <span className="text-slate-500">
+              {installedBase
+                ? `${installedBase.summary.incompleteRecordCount} incomplete records`
+                : 'Installed-base data unavailable'}
             </span>
           </div>
         </button>

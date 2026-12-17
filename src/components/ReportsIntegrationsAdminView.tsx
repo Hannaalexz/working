@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, Info, Lock, RefreshCw, Shield } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
-import { evaluateAssetLifecycle, predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
+import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
@@ -33,10 +33,10 @@ const REPORT_CATALOG = [
   { id: 'cust_replenish', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
   { id: 'cust_retention', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
   { id: 'quote_perf', title: 'Quotation Performance Report', desc: 'Quotation pipeline, discounts, totals, and approval statuses.' },
-  { id: 'asset_reg', title: 'Hardware Asset Register', desc: 'Complete serial-level asset ownership, locations, and status.' },
-  { id: 'warranty', title: 'Warranty Expiry Report', desc: 'Days to warranty expiry grouped by 7 / 30 / 60 / 90-day tiers.' },
+  { id: 'asset_reg', title: 'Installed-Base Register', desc: 'Authorized asset details, provenance, and missing-data indicators.' },
+  { id: 'warranty', title: 'Warranty Status Report', desc: 'Recorded warranty status, verified expiry dates, and unknown or invalid fields.' },
   { id: 'service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
-  { id: 'refresh', title: 'Hardware Refresh Recommendation Report', desc: 'Deterministic lifecycle replacement priority & cost analysis.' },
+  { id: 'refresh', title: 'Installed-Base Follow-Up Report', desc: 'Evidence-backed warranty, lifecycle, and repeat-service follow-ups; no estimated deal values.' },
 ] as const;
 
 interface DemandInventoryReportData {
@@ -123,9 +123,21 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
     );
   }
 
+  async function loadInstalledBaseReportData(): Promise<InstalledBaseIntelligence> {
+    const query = new URLSearchParams({ attentionDays: '90' });
+    if (branchFilter && branchFilter.trim().toLowerCase() !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    return apiRequestJson<InstalledBaseIntelligence>(
+      `/api/installed-base/intelligence?${query.toString()}`,
+      { method: 'GET' },
+    );
+  }
+
   async function buildReportRows(reportId: string): Promise<Array<Record<string, unknown>>> {
     switch (reportId) {
       case 'exec': {
+        const installedBase = await loadInstalledBaseReportData();
         const summary =
           data.metricsSummary ??
           computeEnterpriseMetricsSummary(
@@ -177,8 +189,8 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           {
             Domain: 'Assets & Service',
             Metric: 'Installed Base',
-            Value: `${summary.assetsAndService.totalAssets} assets (${summary.assetsAndService.activeAssets} active)`,
-            Detail: `${summary.assetsAndService.openServiceRecords} open service records · ${summary.assetsAndService.outOfWarrantyServiceCount} out-of-warranty`,
+            Value: `${installedBase.summary.assetCount} assets (${installedBase.summary.customerLinkedAssetCount} customer-linked)`,
+            Detail: `${installedBase.summary.approachingWarrantyCount} approaching expiry · ${installedBase.summary.expiredWarrantyCount} expired · ${installedBase.summary.unknownWarrantyCount} unknown/invalid warranty · ${installedBase.summary.incompleteRecordCount} incomplete records`,
           },
         ];
       }
@@ -271,21 +283,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           LastPurchase: c.lastPurchaseDate || 'N/A',
         }));
       case 'cust_replenish':
-        return data.customers.map((c) => {
-          const pred = predictCustomerConsumablesWindow(
-            c,
-            data.assets.filter((a) => a.customerId === c.id),
-            data.products,
-          );
-          return {
-            Customer: c.name,
-            ConsumableSKU: pred.recommendedConsumable?.sku || 'N/A',
-            Basis: pred.basis,
-            ExpectedDate: pred.expectedDate,
-            RecommendedQty: pred.recommendedQty,
-            ConfidencePct: pred.confidencePct,
-          };
-        });
+        return data.replenishmentOpportunities.map((opportunity) => ({
+          Customer: opportunity.customerName,
+          ConsumableSKU: opportunity.consumableSku,
+          Basis: opportunity.predictionBasis,
+          ExpectedDate: opportunity.expectedDate,
+          RecommendedQty: opportunity.recommendedQty,
+          ConfidencePct: opportunity.confidencePct,
+          Status: opportunity.status,
+        }));
       case 'quote_perf':
         return data.quotations.map((q) => ({
           QuoteNumber: q.quoteNumber,
@@ -296,33 +302,48 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           TotalAmount: q.totalAmount,
         }));
       case 'asset_reg':
-        return data.assets.map((a) => ({
-          AssetTag: a.assetTag,
-          SerialNumber: a.serialNumber,
-          Model: a.model,
-          Customer: a.customerName,
-          Location: a.installationLocation,
-          WarrantyExpiry: a.warrantyExpiry,
-          Status: a.status,
+        {
+          const installedBase = await loadInstalledBaseReportData();
+          return installedBase.assets.map((asset) => ({
+            AssetId: asset.assetId,
+            AssetTag: asset.assetTag ?? 'Unavailable',
+            SerialNumber: asset.serialNumber ?? 'Unavailable',
+            Model: asset.model,
+            Customer: asset.customerName,
+            Location: asset.location,
+            Branch: asset.branchId,
+            DataSource: asset.dataSource,
+            MissingInformation: asset.missingInformation.join('; '),
+          }));
+        }
+      case 'warranty': {
+        const installedBase = await loadInstalledBaseReportData();
+        return installedBase.assets.map((asset) => ({
+          AssetId: asset.assetId,
+          SerialNumber: asset.serialNumber ?? 'Unavailable',
+          Customer: asset.customerName,
+          WarrantyStatus: asset.warrantyStatus,
+          WarrantyExpiry: asset.warrantyExpiry ?? 'Unavailable',
+          DaysToExpiry: asset.daysUntilWarrantyExpiry ?? 'Unavailable',
+          Branch: asset.branchId,
+          DataSource: asset.dataSource,
+          MissingInformation: asset.missingInformation.join('; '),
         }));
-      case 'warranty':
-      case 'refresh':
-        return data.assets.map((a) => {
-          const ev = evaluateAssetLifecycle(a, data.serviceRecords);
-          return {
-            SerialNumber: a.serialNumber,
-            Model: a.model,
-            Customer: a.customerName,
-            DaysToExpiry: ev.daysUntilExpiry,
-            WarrantyTier: ev.alertTier,
-            ServiceCount: ev.serviceCount,
-            TotalServiceCost:
-              perms.viewCostsAndMargins && typeof ev.totalServiceCost === 'number'
-                ? ev.totalServiceCost
-                : 'Restricted',
-            RefreshPriority: ev.refreshPriority,
-          };
-        });
+      }
+      case 'refresh': {
+        const installedBase = await loadInstalledBaseReportData();
+        return installedBase.opportunities.map((opportunity) => ({
+          Customer: opportunity.customerName,
+          AssetId: opportunity.assetId,
+          SerialNumber: opportunity.serialNumber ?? 'Unavailable',
+          Branch: opportunity.branchId,
+          OpportunityType: opportunity.opportunityType,
+          Evidence: opportunity.evidence.join('; '),
+          RecommendedNextAction: opportunity.recommendedNextAction,
+          EvidenceQuality: opportunity.evidenceQuality,
+          MissingInformation: opportunity.missingInformation.join('; '),
+        }));
+      }
       case 'service':
         return data.serviceRecords.map((s) => ({
           Date: s.serviceDate,

@@ -406,29 +406,32 @@ function AmuWorkspace() {
                 <span>AMU Sales Intelligence Platform</span>
               </div>
               <h1 className="text-2xl font-semibold tracking-tight leading-snug text-slate-900">
-                Commercial &amp; Product Intelligence for Office Equipment, IT Infrastructure &amp; Consumables
+                Evidence-led decisions for sales, customers, products, and inventory
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Unifying demand forecasting, EOQ inventory analysis, policy-governed quoting, deterministic solution compatibility, and RAG-grounded technical guidance across AMU branches.
+                Review observed demand and stock evidence, prepare advisory sales proposals, validate product compatibility, and follow up on documented customer and installed-base signals.
+              </p>
+              <p className="text-xs font-medium text-amber-800">
+                Demonstration environment · Workspace data displays its source and synthetic-data status.
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-200 text-xs">
               <div className="p-3 rounded-lg bg-white border border-slate-200">
-                <div className="font-semibold text-slate-900">Forecasting &amp; EOQ</div>
-                <div className="mt-0.5 text-slate-500">SES, SMA, Holt-Winters &amp; ROP</div>
+                <div className="font-semibold text-slate-900">Demand &amp; Inventory</div>
+                <div className="mt-0.5 text-slate-500">Observed trends, stock evidence, data gaps</div>
               </div>
               <div className="p-3 rounded-lg bg-white border border-slate-200">
-                <div className="font-semibold text-slate-900">Product &amp; Solution Builder</div>
-                <div className="mt-0.5 text-slate-500">Rule-checked configurations</div>
+                <div className="font-semibold text-slate-900">Products &amp; Solutions</div>
+                <div className="mt-0.5 text-slate-500">Catalog evidence, deterministic compatibility</div>
               </div>
               <div className="p-3 rounded-lg bg-white border border-slate-200">
-                <div className="font-semibold text-slate-900">Sales &amp; Quoting Copilot</div>
-                <div className="mt-0.5 text-slate-500">Margin caps &amp; draft quotes</div>
+                <div className="font-semibold text-slate-900">Sales &amp; Customer Copilot</div>
+                <div className="mt-0.5 text-slate-500">Evidence-grounded guidance, advisory drafts</div>
               </div>
               <div className="p-3 rounded-lg bg-white border border-slate-200">
-                <div className="font-semibold text-slate-900">Knowledge RAG</div>
-                <div className="mt-0.5 text-slate-500">Source-cited technical answers</div>
+                <div className="font-semibold text-slate-900">Installed-Base Intelligence</div>
+                <div className="mt-0.5 text-slate-500">Recorded warranty, lifecycle, service evidence</div>
               </div>
             </div>
           </div>
@@ -437,7 +440,7 @@ function AmuWorkspace() {
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Sign in to Workspace</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Authenticate with your verified enterprise Google account to access server-verified role telemetry.
+                Use your verified enterprise Google account to access your server-authorized workspace.
               </p>
             </div>
 

@@ -12,10 +12,10 @@ The **AMU Sales Intelligence Platform** equips AMU sales, inventory, asset manag
 - **Product Intelligence & Deterministic Solution Builder**: Catalog search across AMU IT infrastructure categories, side-by-side specification comparisons, alternative/related product discovery, and deterministic compatibility checks (interfaces, power budgets, form factor, required accessories, software dependencies) via [`src/engines/productIntelligence.ts`](src/engines/productIntelligence.ts).
 - **Demand & Inventory Intelligence**: Server-computed product/category demand, trailing-average forecasts with rolling backtests, stock availability, evidence-based shortage/slow-moving/high-cover flags, and explicit data sufficiency through `GET /api/analytics/demand-inventory`.
 - **Advisory Quotation & Policy Validation**: Deterministic tax, discount ceiling, gross-margin visibility, stock warnings, approval flagging, session draft management, PDF quotation export, and server verification via `POST /api/pricing/calculate`. (Official quotations remain in Odoo 18.)
-- **AI Sales Copilot & Sales Opportunity Intelligence**: Evidence-grounded product discovery, RAG-backed technical explanations, deterministic solution compatibility, explainable customer opportunities, server-side advisory quotation drafts, and a deterministic fallback when Gemini credentials are unavailable. Official sales transactions remain in Odoo 18.
+- **AI Sales Copilot & Sales Opportunity Intelligence**: Evidence-grounded product discovery, RAG-backed technical explanations, deterministic solution compatibility, explainable customer opportunities, server-side advisory quotation drafts, and a deterministic chat fallback when Gemini credentials are unavailable. Official sales transactions remain in Odoo 18.
 - **Installed-Base & Lifecycle Intelligence**: Server-side warranty, estimated age, documented lifecycle, repeat-service, and asset opportunity analysis across authorized synthetic or Odoo-read-only records. Customer ownership and Odoo asset/service mapping remain explicitly verified or withheld.
 - **Customer 360, Retention & Opportunity Intelligence**: Server-computed purchase history, explainable retention signals, repeat-purchase replenishment recommendations, and catalog/lifecycle-backed advisory opportunities via `GET /api/customer-intelligence`.
-- **Hardware Assets & Service**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware outreach windows, and service/warranty claim filtering.
+- **Hardware Assets & Service**: Server-assessed recorded warranty status, synthetic/verified provenance, role-filtered customer/location fields, lifecycle evidence, and read-only service history. Unknown or invalid warranty dates remain unknown; no age-based refresh claim is made.
 - **Knowledge Intelligence & Grounded RAG**: Document upload/ingestion, PDF extraction (`pdfjs-dist` on the server), hybrid lexical + vector search, metadata/branch/role access control, prompt-injection sanitization, and citation source inspection under [`src/rag/`](src/rag/).
 - **Role-Based Security & Branch Isolation**: 12 server-enforced enterprise roles, strict branch scoping, field-level redaction (`costPrice`, margins, customer PII, service costs, integration URLs), persistent authorization/audit stores, and fail-closed production guards.
 
@@ -71,7 +71,7 @@ npm install
    - Frontend Firebase Authentication uses the demonstration client project configured in [`firebase-applet-config.json`](firebase-applet-config.json) (public Firebase Web SDK identifiers).
 
 3. Optional capabilities:
-   - **Live AI Assistant / Briefings / Embeddings**: Set a valid server-side `GEMINI_API_KEY` in `.env`. Without it, deterministic dashboards, forecasting, compatibility checks, lexical RAG retrieval, and pricing calculations work, while `/api/ai/*` endpoints return a clean `503` configuration notice.
+   - **Live Gemini features**: Set a valid server-side `GEMINI_API_KEY` in `.env` for live AI executive briefings, outreach drafting, and Gemini embeddings. The sales Copilot chat has a deterministic evidence-based fallback without Gemini; endpoints that require live generation return a clear configuration error when the key is absent. Deterministic dashboards, compatibility checks, lexical RAG retrieval, and pricing calculations remain available.
    - **Admin Bootstrap (Development/Staging)**: Set `AMU_BOOTSTRAP_ADMIN_EMAILS`, `AMU_BOOTSTRAP_ADMIN_UIDS`, or `AMU_ADMIN_BOOTSTRAP_SECRET` in `.env`.
    - **Production Persistence**: Setting `NODE_ENV=production` fails authorization closed unless `AMU_AUTH_STORE=firestore-admin` (with `GOOGLE_APPLICATION_CREDENTIALS` / ADC) or `AMU_AUTH_STORE=file` (with `AMU_AUTH_STORE_DIR`) is explicitly configured.
 
@@ -133,7 +133,7 @@ npm run test:rules
 - **Firebase is a current demonstration technology**: Firestore and Firebase Auth support the current demo. PostgreSQL is a potential future production persistence target and has **not** been implemented; business logic and domain engines remain behind repository/adapter boundaries so storage can evolve independently.
 - **Synthetic data is not authoritative AMU business data**: Under `AMU_DATA_SOURCE_MODE=synthetic-demo`, orders, inventory, prices, assets, and customer records are deterministic demonstration fixtures and are labeled as synthetic in UI badges and exports.
 - **Odoo 18 integration is unconfigured and not live-tested in this demo**: The repository contains a strictly read-only Odoo 18 JSON-RPC foundation (`src/server/odoo*.ts`), but no production or staging Odoo instance is connected here. AMU does **not** perform Odoo writes (no quotations, purchase orders, invoices, or stock mutations).
-- **Live Gemini AI calls require valid credentials**: Without `GEMINI_API_KEY`, live chat completions, AI executive briefings, outreach drafting, and live Gemini vector embeddings are unavailable (existing evaluation suites test lexical RAG directly and label mock-vector tests separately).
+- **Live Gemini AI calls require valid credentials**: Without `GEMINI_API_KEY`, chat uses its deterministic evidence-grounded fallback; live executive briefings, outreach drafting, and Gemini vector embeddings remain unavailable (evaluation suites distinguish lexical RAG and mock-vector behavior from live calls).
 - **External connectors are read-only or illustrative**: Integration status views and ERP recommendations direct users to execute official transactions inside Odoo 18.
 
 ---
@@ -190,8 +190,9 @@ Installed-base assessments are server-computed from authorized asset records, li
 - **Repeat service**: At least two service records linked to the same asset or serial number indicate repeated service. The platform reports the count but does not infer issue categories or outcomes beyond recorded fields.
 - **Opportunities**: Warranty follow-up, lifecycle review, and repeat-service review are advisory and include supporting evidence, missing information, priority, branch scope, and no invented revenue or savings.
 - **Odoo coverage**: The standard `maintenance.equipment` model is not assumed to represent customer-owned installed assets. Standard `partner_id` is treated as Vendor unless a confirmed custom customer field or custom asset model is present. Standard `maintenance.request` is used only for supported fields; customer association and costs remain incomplete unless explicitly mapped.
+- **Verification and provenance**: The current asset model has no per-record verification flag. The platform reports source provenance, customer linkage, and missing fields; it does not claim that a catalog item or imported asset record proves equipment is installed. Synthetic records are explicitly identified and never counted as verified AMU equipment.
 
-The synthetic assets and service records are labeled separately from live/authoritative data.
+The synthetic assets and service records are labeled separately from live/authoritative data. The asset register and executive overview consume the same server-computed assessment; the legacy client-side warranty/age scoring is not used for those views.
 
 ---
 
@@ -209,7 +210,7 @@ Express 4 API Gateway (server.ts)
    │     ├── customerIntelligence.ts (purchase history, retention & advisory opportunities)
    │     ├── productIntelligence.ts (catalog & deterministic compatibility)
    │     ├── forecasting.ts         (observed demand, rolling backtests & stock intelligence)
-   │     └── pricingAndAssets.ts    (pricing policy, asset lifecycle, cadence)
+   │     └── pricingAndAssets.ts    (pricing and installed-base intelligence)
    ├── Knowledge Intelligence / RAG (src/rag/*)
    │     └── ingestion, pdfjs-dist extraction, chunking, vectorIndex, hybrid retriever
    ├── AI Gateway (src/server/aiGateway.ts -> @google/genai tools)
@@ -224,3 +225,42 @@ Express 4 API Gateway (server.ts)
 - **Server-verified authorization**: Every `/api/*` endpoint verifies Firebase ID tokens server-side and resolves roles, branch scopes, and active status from persistent server records.
 - **Strict fail-closed boundaries**: Unknown/unverified tokens receive `401`; unauthorized cross-branch requests receive `403` and record audit events; `odoo-readonly` mode never silently falls back to synthetic data on error.
 - **Firestore hardening**: [`firestore.rules`](firestore.rules) enforces default-deny across unmatched collections, blocks all browser reads/writes on Odoo operational collections, isolates AI conversations/messages by `ownerUid`, and prevents client role self-escalation or forged audit writes.
+
+---
+
+## 14. Batch 12 Integration Readiness
+
+This status is a source and local-automated-test assessment, not a claim that external services or complete business journeys were live-verified.
+
+See the [Batch 12 executive handover](./BATCH12-EXECUTIVE-HANDOVER.md) for workflow status, live-integration blockers, Odoo field readiness, data limitations, validation results, and next milestones.
+
+| Area | Status | Current evidence and boundary |
+|---|---|---|
+| Workspace authentication and server authorization | Implemented; live browser sign-in not verified | Firebase ID-token verification, server-resolved roles/branches, session guards, and auth/workspace tests exist. No live Firebase account/session was available for this audit. |
+| Product, customer, sales and inventory data | Demonstration-ready; AMU live data blocked | Default dataset is synthetic and visibly labeled. Odoo adapter and mappings exist but no staging credentials/host are configured. |
+| Demand/inventory | Implemented; live source not verified | Server-computed evidence-based endpoint and regression tests; results depend on complete dated sales history and recorded stock policy/lead-time fields. |
+| Sales Copilot and RAG | Implemented; live Gemini not verified | Deterministic Copilot fallback and lexical retrieval are available; live Gemini/embeddings require credentials. RAG citations can only support documents actually indexed and authorized. |
+| Installed assets, warranty and service | Demonstration assessment implemented; Odoo mapping unverified | Server assessment preserves unknown/missing dates and synthetic provenance. Standard Odoo maintenance models do not establish customer ownership or a complete customer service history without AMU-confirmed mappings. |
+| Odoo integration | Read-only foundation implemented; live connectivity blocked | JSON-RPC adapter and model/field registry exist; no Odoo staging URL, database, or credentials were present. No Odoo write path is enabled. |
+| End-to-end customer, inventory and management journeys | Partially automated; full UI journey not verified | Targeted API/domain tests exercise portions of the journeys. No workflow is marked verified solely because it builds or passes isolated tests. |
+
+### Odoo field readiness (mapping registry, not live field discovery)
+
+| Business domain | Odoo model(s) mapped | Main mapped fields | Unconfirmed or missing AMU fields | Status |
+|---|---|---|---|---|
+| Products | `product.product`, `product.template`, `product.supplierinfo` | IDs, name, SKU/default code, category, active, list/cost values, supplier and lead-time relations | Brand/model, discount ceiling, warranty duration, yield, duty cycle and compatibility fields | Code mapping only; staging `fields_get` not run |
+| Customers | `res.partner` | Name, company/parent/type, city, contact, customer rank | Branch ownership, consent, segment and retention fields | Code mapping only; branch custom mapping required |
+| Sales/quotations | `sale.order`, `sale.order.line` | Partner, state, date, totals, warehouse, product and quantities | Approval/lost-reason/version metadata | Standard fields mapped; not live verified |
+| Inventory | `stock.quant`, `stock.location`, `stock.warehouse`, `stock.warehouse.orderpoint` | Product/location/warehouse, quantities, reservations and reorder minimum | Lead time, average demand, safety stock and EOQ policy fields | Partial policy coverage; not live verified |
+| Installed assets/warranty | Configurable custom model or `maintenance.equipment` | Name, serial, assignment/warranty dates, technician and location (where present) | Confirmed customer ownership, branch, AMU asset identifier, SKU/brand/status and consumable compatibility | Blocked pending AMU model/field confirmation; standard vendor relation is not proof of customer ownership |
+| Service history | Configurable custom model or `maintenance.request` | Equipment, request/schedule date, stage, assigned user and description | Customer link, labor/service cost, warranty claim and parts replaced | Blocked pending AMU model/field confirmation; standard maintenance request is not a complete customer service record |
+| Manufacturer knowledge | Configurable model or platform-managed RAG | Document title/body when source model is confirmed | Model, category, product relationship, source and access metadata | Platform-managed demo supported; Odoo source unverified |
+
+The adapter associates operational records to branches through warehouse IDs and uses the platform's server-authorized branch scope. The current mapping registry does not establish an Odoo `company_id` entitlement crosswalk; company-level isolation in a multi-company Odoo instance is therefore **not verified** and must be designed and staging-tested before production use.
+
+### Data trustworthiness
+
+- Products, customers, sales, inventory, assets, warranty and service use the synthetic demonstration source by default. Synthetic values are examples, not AMU records; no live completeness or freshness percentage is asserted.
+- Manufacturer knowledge may be platform-managed demonstration content or authorized indexed documents. No live manufacturer corpus, Gemini embedding, or citation accuracy against external documents was verified.
+- Branch and role scope are enforced server-side in code and covered by automated authorization tests. Live identity-provider, multi-tab refresh, and browser session-expiry behavior require an authorized browser account to verify.
+- Firestore emulator rules were not executable in the inspected environment because Firebase CLI and Java were unavailable.

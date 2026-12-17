@@ -10,10 +10,7 @@ import {
   isRequestedBranchPermitted,
 } from '../src/lib/sessionGuard.ts';
 import { analyzeInventoryItem } from '../src/engines/forecasting.ts';
-import {
-  calculateQuotationDeterministic,
-  evaluateAssetLifecycle,
-} from '../src/engines/pricingAndAssets.ts';
+import { calculateQuotationDeterministic, type InstalledBaseIntelligence } from '../src/engines/pricingAndAssets.ts';
 import { executeAiTool, type AiInteractionClient } from '../src/server/aiGateway.ts';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
@@ -409,14 +406,16 @@ test('Batch 2C.3: Role, field-level, branch-level, advisory/draft, and synthetic
       assert.equal('laborCost' in srv, false);
       assert.equal('serviceCost' in srv, false);
     }
-    const servicedAsset = wsAsset.assets.find((a) =>
-      wsAsset.serviceRecords.some((s) => s.assetId === a.id || s.serialNumber === a.serialNumber),
-    );
-    assert.ok(servicedAsset, 'Expected at least one asset with service records in Addis HQ');
-    const lifecycle = evaluateAssetLifecycle(servicedAsset, wsAsset.serviceRecords);
-    assert.ok(lifecycle.serviceCount > 0);
-    assert.equal(lifecycle.totalServiceCost, undefined);
-    assert.equal(/\$\d+/.test(lifecycle.refreshReason), false);
+    const rInstalledBase = await fetch(`${baseUrl}/api/installed-base/intelligence`, {
+      headers: { Authorization: 'Bearer tok-asset' },
+    });
+    assert.equal(rInstalledBase.status, 200);
+    const installedBase = (await rInstalledBase.json()) as InstalledBaseIntelligence;
+    const servicedAsset = installedBase.assets.find((asset) => asset.serviceCount > 0);
+    assert.ok(servicedAsset, 'Expected at least one assessed asset with service records in Addis HQ');
+    assert.equal(servicedAsset.customerName, 'Customer PII restricted');
+    assert.equal(servicedAsset.location, 'Location restricted');
+    assert.equal('totalServiceCost' in servicedAsset, false);
 
     // 5. Auditor, Warehouse Officer, and Finance Officer redactions match matrix
     for (const tok of ['tok-auditor', 'tok-warehouse']) {

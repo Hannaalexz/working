@@ -14,7 +14,10 @@ import {
   setServerUserAssignment,
   type VerifiedTokenClaims,
 } from '../src/server/authMiddleware.ts';
-import { defaultDomainDataSource } from '../src/server/domainDataSource.ts';
+import {
+  defaultDomainDataSource,
+  filterWorkspaceDataset,
+} from '../src/server/domainDataSource.ts';
 import { EnterpriseRole } from '../src/types/enterprise.ts';
 
 process.env.AMU_SKIP_SERVER_LISTEN = '1';
@@ -327,6 +330,11 @@ async function runBatch2BTests() {
     const financeCtx = resolveServerAuthContext(tokenMap.get('token-finance')!);
     const assetCtx = resolveServerAuthContext(tokenMap.get('token-asset-mgr')!);
     const domainData = await defaultDomainDataSource.loadDomainDataset(adminCtx);
+    const assetWorkspace = filterWorkspaceDataset(domainData, assetCtx);
+    assert.ok(assetWorkspace.assets.length > 0);
+    assert.equal(assetWorkspace.assets[0].customerName, 'Customer PII restricted');
+    assert.equal(assetWorkspace.assets[0].installationLocation, 'Location restricted');
+    assert.equal(assetWorkspace.serviceRecords[0].customerName, 'Customer PII restricted');
 
     // Verify propose_purchase_order is removed from ASSISTANT_TOOLS and disabled if called
     assert.equal(
@@ -449,7 +457,31 @@ async function runBatch2BTests() {
     ) as Array<Record<string, unknown>>;
     assert.ok(refreshAssetMgr.length > 0);
     assert.equal('totalServiceCost' in refreshAssetMgr[0], false);
-    assert.equal(/\$\d+/.test(String(refreshAssetMgr[0].refreshReason ?? '')), false);
+    assert.equal('refreshScore' in refreshAssetMgr[0], false);
+    assert.equal('evidence' in refreshAssetMgr[0], true);
+
+    const assetsAssetMgr = executeAiTool(
+      'search_assets',
+      {},
+      assetCtx,
+      domainData,
+    ) as Array<Record<string, unknown>>;
+    assert.ok(assetsAssetMgr.length > 0);
+    assert.equal(assetsAssetMgr[0].customerName, 'Customer PII restricted');
+    assert.equal(assetsAssetMgr[0].location, 'Location restricted');
+    assert.equal('installationLocation' in assetsAssetMgr[0], false);
+
+    const warrantyAssetMgr = executeAiTool(
+      'get_warranty_expiries',
+      {},
+      assetCtx,
+      domainData,
+    ) as Array<Record<string, unknown>>;
+    assert.ok(
+      warrantyAssetMgr.every(
+        (asset) => !['unknown', 'missing', 'invalid'].includes(String(asset.warrantyStatus)),
+      ),
+    );
 
     // propose_quotation_draft: Sales Rep cannot see estimatedMarginPct or exact margin % in approvalReasons
     const proposalsRep: Array<{ payload: Record<string, unknown> }> = [];

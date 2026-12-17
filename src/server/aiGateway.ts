@@ -3,7 +3,10 @@ import {
   analyzeInventoryItem,
   buildDemandInventoryIntelligence,
 } from '../engines/forecasting.ts';
-import { calculateQuotationDeterministic, evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
+import {
+  buildInstalledBaseIntelligence,
+  calculateQuotationDeterministic,
+} from '../engines/pricingAndAssets.ts';
 import { validateSolutionCompatibility } from '../engines/productIntelligence.ts';
 import type { AuthContext, KnowledgeCategory, KnowledgeDoc, PendingAiProposal } from '../types/enterprise.ts';
 import type { CitationReference, KnowledgeChunk, KnowledgeRetriever, RetrievedContext } from '../rag/interfaces.ts';
@@ -15,7 +18,6 @@ import {
   filterCustomerForPermissions,
   filterDatasetByBranchScope,
   filterInventoryHealthForPermissions,
-  filterLifecycleEvaluationForPermissions,
   filterPricingResultForPermissions,
   filterProductForPermissions,
   filterWorkspaceDataset,
@@ -543,6 +545,20 @@ export function executeAiTool(
     effectiveBranch || undefined,
   );
   const filteredWorkspace = filterWorkspaceDataset(scopedDataset, authContext);
+  let installedBase: ReturnType<typeof buildInstalledBaseIntelligence> | undefined;
+  const getInstalledBase = () => {
+    if (!installedBase) {
+      installedBase = buildInstalledBaseIntelligence({
+        assets: scopedDataset.assets,
+        serviceRecords: filteredWorkspace.serviceRecords,
+        products: filteredWorkspace.products,
+        customers: filteredWorkspace.customers,
+        provenance: scopedDataset.provenance,
+        permissions: perms,
+      });
+    }
+    return installedBase;
+  };
 
   switch (name) {
     case 'get_inventory_levels': {
@@ -701,13 +717,13 @@ export function executeAiTool(
         .map((c) => ({
           ...filterCustomerForPermissions(c, perms),
           piiRedacted: !perms.viewCustomerPii,
-          installedDevices: scopedDataset.assets
-            .filter((a) => a.customerId === c.id)
+          installedDevices: getInstalledBase().assets
+            .filter((asset) => asset.customerId === c.id)
             .map((a) => ({
               serialNumber: a.serialNumber,
               model: a.model,
               warrantyExpiry: a.warrantyExpiry,
-              status: a.status,
+              status: a.assetStatus,
             })),
         }));
     }
@@ -727,36 +743,30 @@ export function executeAiTool(
 
     case 'search_assets': {
       const q = String(args.query ?? '').toLowerCase();
-      return scopedDataset.assets
+      return getInstalledBase().assets
         .filter(
           (a) =>
             !q ||
-            `${a.serialNumber} ${a.assetTag} ${a.model} ${a.customerName} ${a.installationLocation}`
+            `${a.serialNumber ?? ''} ${a.assetTag ?? ''} ${a.model} ${a.customerName} ${a.location}`
               .toLowerCase()
               .includes(q),
         )
-        .slice(0, 20)
-        .map((a) => ({
-          ...a,
-          lifecycle: filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }));
+        .slice(0, 20);
     }
 
     case 'get_warranty_expiries': {
       const within = typeof args.withinDays === 'number' ? args.withinDays : 90;
-      return scopedDataset.assets
-        .map((a) => ({
-          asset: a,
-          eval: filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }))
-        .filter((x) => x.eval.daysUntilExpiry <= within)
-        .sort((a, b) => a.eval.daysUntilExpiry - b.eval.daysUntilExpiry)
+      return getInstalledBase().assets
+        .filter(
+          (asset) =>
+            asset.daysUntilWarrantyExpiry !== null &&
+            asset.daysUntilWarrantyExpiry <= within,
+        )
+        .sort(
+          (a, b) =>
+            (a.daysUntilWarrantyExpiry ?? Number.POSITIVE_INFINITY) -
+            (b.daysUntilWarrantyExpiry ?? Number.POSITIVE_INFINITY),
+        )
         .slice(0, 20);
     }
 
@@ -773,18 +783,17 @@ export function executeAiTool(
     }
 
     case 'identify_hardware_refresh_opportunities': {
-      return scopedDataset.assets
-        .map((a) => ({
-          assetTag: a.assetTag,
-          model: a.model,
-          customerName: a.customerName,
-          ...filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }))
-        .filter((r) => r.refreshPriority === 'Urgent Refresh' || r.refreshPriority === 'Plan Upgrade')
-        .sort((a, b) => b.refreshScore - a.refreshScore);
+      return getInstalledBase().opportunities
+        .filter((opportunity) =>
+          [
+            'replacement-planning',
+            'end-of-sale-review',
+            'end-of-support-review',
+            'deprecated-product-review',
+            'repeat-service-review',
+          ].includes(opportunity.opportunityType),
+        )
+        .slice(0, 20);
     }
 
     case 'search_knowledge_base': {
@@ -1313,7 +1322,6 @@ export async function generateExecutiveBriefing(params: {
   const inventoryPool = scopedDataset.inventory;
   const salesOrdersPool = filteredWorkspace.salesOrders;
   const quotationsPool = filteredWorkspace.quotations;
-  const assetsPool = filteredWorkspace.assets;
 
   const inventoryAnalyses = inventoryPool.map((i) =>
     filterInventoryHealthForPermissions(
@@ -1330,15 +1338,14 @@ export async function generateExecutiveBriefing(params: {
       a.healthStatus === 'Slow-Moving' ||
       a.healthStatus === 'Dead Stock',
   );
-  const warrantyAlerts = assetsPool
-    .map((a) => ({
-      asset: a,
-      eval: filterLifecycleEvaluationForPermissions(
-        evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-        perms,
-      ),
-    }))
-    .filter((x) => x.eval.daysUntilExpiry <= 90 || x.eval.refreshPriority !== 'Healthy');
+  const installedBase = buildInstalledBaseIntelligence({
+    assets: scopedDataset.assets,
+    serviceRecords: filteredWorkspace.serviceRecords,
+    products: filteredWorkspace.products,
+    customers: filteredWorkspace.customers,
+    provenance: scopedDataset.provenance,
+    permissions: perms,
+  });
 
   const summaryPayload = {
     provenance: scopedDataset.provenance,
@@ -1382,11 +1389,15 @@ export async function generateExecutiveBriefing(params: {
       expectedDate: r.expectedDate,
       basis: r.predictionBasis,
     })),
-    warrantyAndRefreshAlerts: warrantyAlerts.slice(0, 5).map((w) => ({
-      serial: w.asset.serialNumber,
-      customer: w.asset.customerName,
-      daysUntilExpiry: w.eval.daysUntilExpiry,
-      refreshPriority: w.eval.refreshPriority,
+    installedBaseSummary: installedBase.summary,
+    warrantyAndLifecycleFollowUps: installedBase.opportunities.slice(0, 5).map((opportunity) => ({
+      serial: opportunity.serialNumber,
+      customer: opportunity.customerName,
+      opportunityType: opportunity.opportunityType,
+      evidence: opportunity.evidence,
+      recommendedNextAction: opportunity.recommendedNextAction,
+      evidenceQuality: opportunity.evidenceQuality,
+      missingInformation: opportunity.missingInformation,
     })),
   };
 

@@ -129,105 +129,6 @@ export function calculateQuotationDeterministic(
   };
 }
 
-export interface WarrantyEvaluation {
-  assetId: string;
-  serialNumber: string;
-  daysUntilExpiry: number;
-  alertTier: 'Expired' | '7-Day Critical' | '30-Day Urgent' | '60-Day Upcoming' | '90-Day Watch' | 'Active';
-  serviceCount: number;
-  totalServiceCost?: number;
-  ageYears: number;
-  refreshScore: number;
-  refreshPriority: 'Urgent Refresh' | 'Plan Upgrade' | 'Monitor' | 'Healthy';
-  refreshReason: string;
-}
-
-export function evaluateAssetLifecycle(
-  asset: Asset,
-  records: Array<ServiceRecord | FilteredServiceRecord>,
-  referenceDate = new Date('2026-12-15T00:00:00Z'),
-): WarrantyEvaluation {
-  const expiryMs = new Date(asset.warrantyExpiry).getTime();
-  const installMs = new Date(asset.installationDate).getTime();
-  const refMs = referenceDate.getTime();
-
-  const daysUntilExpiry = Number.isNaN(expiryMs)
-    ? 0
-    : Math.round((expiryMs - refMs) / (1000 * 60 * 60 * 24));
-  const ageYears = Number.isNaN(installMs)
-    ? 1
-    : Math.max(0.1, Math.round(((refMs - installMs) / (1000 * 60 * 60 * 24 * 365)) * 10) / 10);
-
-  let alertTier: WarrantyEvaluation['alertTier'] = 'Active';
-  if (daysUntilExpiry < 0) alertTier = 'Expired';
-  else if (daysUntilExpiry <= 7) alertTier = '7-Day Critical';
-  else if (daysUntilExpiry <= 30) alertTier = '30-Day Urgent';
-  else if (daysUntilExpiry <= 60) alertTier = '60-Day Upcoming';
-  else if (daysUntilExpiry <= 90) alertTier = '90-Day Watch';
-
-  const assetServices = records.filter((r) => r.assetId === asset.id || r.serialNumber === asset.serialNumber);
-  const serviceCount = assetServices.length;
-  const hasVisibleServiceCosts =
-    serviceCount === 0 ||
-    assetServices.every(
-      (r) => typeof r.laborCost === 'number' && typeof r.serviceCost === 'number',
-    );
-  const totalServiceCost = hasVisibleServiceCosts
-    ? Math.round(
-        assetServices.reduce((acc, r) => acc + (r.laborCost ?? 0) + (r.serviceCost ?? 0), 0) * 100,
-      ) / 100
-    : undefined;
-
-  let refreshScore = 0;
-  const reasons: string[] = [];
-
-  if (ageYears >= 5) {
-    refreshScore += 40;
-    reasons.push(`${ageYears} yrs old (exceeds 5-yr lifecycle)`);
-  } else if (ageYears >= 3.5) {
-    refreshScore += 20;
-    reasons.push(`${ageYears} yrs in service`);
-  }
-
-  if (daysUntilExpiry < 0) {
-    refreshScore += 25;
-    reasons.push('Out of warranty');
-  } else if (daysUntilExpiry <= 60) {
-    refreshScore += 12;
-  }
-
-  if (serviceCount >= 3) {
-    refreshScore += 30;
-    reasons.push(`${serviceCount} recurring service tickets`);
-  } else if (serviceCount === 2) {
-    refreshScore += 15;
-    reasons.push('2 service interventions');
-  }
-
-  if (totalServiceCost !== undefined && totalServiceCost >= 600) {
-    refreshScore += 20;
-    reasons.push(`$${totalServiceCost.toLocaleString()} cumulative repair cost`);
-  }
-
-  let refreshPriority: WarrantyEvaluation['refreshPriority'] = 'Healthy';
-  if (refreshScore >= 65) refreshPriority = 'Urgent Refresh';
-  else if (refreshScore >= 40) refreshPriority = 'Plan Upgrade';
-  else if (refreshScore >= 20) refreshPriority = 'Monitor';
-
-  return {
-    assetId: asset.id,
-    serialNumber: asset.serialNumber,
-    daysUntilExpiry,
-    alertTier,
-    serviceCount,
-    ...(totalServiceCost !== undefined ? { totalServiceCost } : {}),
-    ageYears,
-    refreshScore,
-    refreshPriority,
-    refreshReason: reasons.length > 0 ? reasons.join(' · ') : 'Operating within nominal lifecycle bounds',
-  };
-}
-
 export type WarrantyStatus =
   | 'active'
   | 'approaching-expiry'
@@ -282,7 +183,9 @@ export interface InstalledBaseOpportunity {
   opportunityType:
     | 'warranty-follow-up'
     | 'replacement-planning'
+    | 'end-of-sale-review'
     | 'end-of-support-review'
+    | 'deprecated-product-review'
     | 'consumables-review'
     | 'repeat-service-review';
   evidence: string[];
@@ -302,7 +205,8 @@ export interface InstalledBaseIntelligence {
   };
   summary: {
     assetCount: number;
-    verifiedCustomerAssetCount: number;
+    customerLinkedAssetCount: number;
+    activeWarrantyCount: number;
     unknownWarrantyCount: number;
     approachingWarrantyCount: number;
     expiredWarrantyCount: number;
@@ -365,6 +269,9 @@ export function buildInstalledBaseIntelligence(params: {
   for (const asset of params.assets) {
     const serial = meaningfulText(asset.serialNumber);
     const assetTag = meaningfulText(asset.assetTag);
+    const rawInstallDate = meaningfulText(asset.installationDate);
+    const rawWarrantyStart = meaningfulText(asset.warrantyStart);
+    const rawWarrantyExpiry = meaningfulText(asset.warrantyExpiry);
     const installDate = normalizeDate(asset.installationDate);
     const warrantyStart = normalizeDate(asset.warrantyStart);
     const warrantyExpiry = normalizeDate(asset.warrantyExpiry);
@@ -376,18 +283,34 @@ export function buildInstalledBaseIntelligence(params: {
         : 'Customer PII restricted';
     const missingInformation: string[] = [];
 
-    if (!serial) missingInformation.push('Verified serial number.');
+    if (!serial) missingInformation.push('Serial number is missing or unverified.');
     if (!assetTag) missingInformation.push('Asset identifier.');
-    if (!installDate) missingInformation.push('Verified installation/acquisition date.');
-    if (!warrantyExpiry) missingInformation.push('Verified warranty expiry date.');
-    if (!customer) missingInformation.push('Confirmed customer ownership.');
+    if (!installDate) {
+      missingInformation.push(
+        rawInstallDate
+          ? 'Recorded installation/acquisition date is invalid.'
+          : 'Installation/acquisition date is missing.',
+      );
+    }
+    if (!warrantyExpiry) {
+      missingInformation.push(
+        rawWarrantyExpiry ? 'Recorded warranty expiry date is invalid.' : 'Warranty expiry date is missing.',
+      );
+    }
+    if (!customer) missingInformation.push('Customer ownership is missing or unconfirmed.');
     if (!product) missingInformation.push('Confirmed catalog/product relationship.');
+    const invalidWarrantyStart = rawWarrantyStart !== null && warrantyStart === null;
+    if (invalidWarrantyStart) {
+      missingInformation.push('Recorded warranty start date is invalid.');
+    }
 
     let warrantyStatus: WarrantyStatus = 'missing';
     let daysUntilWarrantyExpiry: number | null = null;
     if (warrantyExpiry) {
       const expiryTime = Date.parse(`${warrantyExpiry}T00:00:00Z`);
       if (!Number.isFinite(expiryTime)) {
+        warrantyStatus = 'invalid';
+      } else if (invalidWarrantyStart) {
         warrantyStatus = 'invalid';
       } else if (warrantyStart && Date.parse(`${warrantyStart}T00:00:00Z`) > expiryTime) {
         warrantyStatus = 'invalid';
@@ -401,25 +324,31 @@ export function buildInstalledBaseIntelligence(params: {
               ? 'approaching-expiry'
               : 'active';
       }
-    } else if (!meaningfulText(asset.warrantyExpiry)) {
+    } else if (!rawWarrantyExpiry) {
       warrantyStatus = 'unknown';
+    } else {
+      warrantyStatus = 'invalid';
     }
 
     const lifecycleStatus: InstalledLifecycleStatus =
-      product?.lifecycleStatus === 'End of Sale'
-        ? 'end-of-sale'
-        : product?.lifecycleStatus === 'End of Support'
-          ? 'end-of-support'
-          : product?.lifecycleStatus === 'Deprecated'
-            ? 'deprecated'
-            : 'active';
+      !product || !product.lifecycleStatus || product.lifecycleStatus === 'Unknown'
+        ? 'unknown'
+        : product.lifecycleStatus === 'End of Sale'
+          ? 'end-of-sale'
+          : product.lifecycleStatus === 'End of Support'
+            ? 'end-of-support'
+            : product.lifecycleStatus === 'Deprecated'
+              ? 'deprecated'
+              : 'active';
     const lifecycleEvidence: string[] = [];
-    if (product?.lifecycleStatus && product.lifecycleStatus !== 'Active' && product.lifecycleStatus !== 'Unknown') {
+    if (!product) {
+      lifecycleEvidence.push('Catalog relationship is unconfirmed; lifecycle status is unavailable.');
+    } else if (product.lifecycleStatus && product.lifecycleStatus !== 'Active' && product.lifecycleStatus !== 'Unknown') {
       lifecycleEvidence.push(`Catalog lifecycle status: ${product.lifecycleStatus}.`);
-    } else if (product?.lifecycleStatus === 'Unknown') {
+    } else if (!product.lifecycleStatus || product.lifecycleStatus === 'Unknown') {
       lifecycleEvidence.push('Catalog lifecycle status is unknown.');
     } else {
-      lifecycleEvidence.push('No end-of-sale, end-of-support, or deprecated lifecycle status is documented.');
+      lifecycleEvidence.push('Catalog lifecycle status: Active.');
     }
 
     let equipmentAgeYears: number | null = null;
@@ -507,6 +436,12 @@ export function buildInstalledBaseIntelligence(params: {
       });
     }
     if (lifecycleStatus === 'end-of-sale' || lifecycleStatus === 'end-of-support' || lifecycleStatus === 'deprecated') {
+      const opportunityType: InstalledBaseOpportunity['opportunityType'] =
+        lifecycleStatus === 'end-of-sale'
+          ? 'end-of-sale-review'
+          : lifecycleStatus === 'end-of-support'
+            ? 'end-of-support-review'
+            : 'deprecated-product-review';
       opportunities.push({
         id: `lifecycle-${asset.id}`,
         customerId: position.customerId,
@@ -514,7 +449,7 @@ export function buildInstalledBaseIntelligence(params: {
         assetId: asset.id,
         serialNumber: serial,
         branchId: asset.branchId,
-        opportunityType: 'end-of-support-review',
+        opportunityType,
         evidence: lifecycleEvidence,
         recommendedNextAction: 'Review the documented lifecycle status and suitable successor or support options with the customer.',
         evidenceQuality: 'moderate',
@@ -549,9 +484,8 @@ export function buildInstalledBaseIntelligence(params: {
   ).length;
   const summary = {
     assetCount: assets.length,
-    verifiedCustomerAssetCount: assets.filter((asset) =>
-      asset.customerId !== '' && asset.serialNumber !== null,
-    ).length,
+    customerLinkedAssetCount: assets.filter((asset) => asset.customerId !== '').length,
+    activeWarrantyCount: assets.filter((asset) => asset.warrantyStatus === 'active').length,
     unknownWarrantyCount,
     approachingWarrantyCount: assets.filter((asset) => asset.warrantyStatus === 'approaching-expiry').length,
     expiredWarrantyCount: assets.filter((asset) => asset.warrantyStatus === 'expired').length,
@@ -564,12 +498,14 @@ export function buildInstalledBaseIntelligence(params: {
 
   if (params.provenance.isSynthetic) {
     warnings.add('Synthetic demonstration assets are not authoritative AMU installed-base records.');
+  } else {
+    warnings.add('The asset model has no per-record verification field; imported records require confirmation before being treated as installed equipment.');
   }
   if (assets.some((asset) => asset.customerId === '')) {
     warnings.add('One or more asset records lack confirmed customer ownership.');
   }
   if (assets.some((asset) => asset.serialNumber === null)) {
-    warnings.add('One or more asset records lack a verified serial number.');
+    warnings.add('One or more asset records lack a serial number or serial verification.');
   }
 
   return {
@@ -579,56 +515,5 @@ export function buildInstalledBaseIntelligence(params: {
     assets,
     opportunities,
     missingDataWarnings: Array.from(warnings),
-  };
-}
-
-export function predictCustomerConsumablesWindow(
-  customer: Customer | FilteredCustomer,
-  customerAssets: Asset[],
-  products: Array<Product | FilteredProduct>,
-  referenceDate = new Date('2026-12-15T00:00:00Z'),
-): {
-  recommendedConsumable: Product | FilteredProduct | undefined;
-  expectedDate: string;
-  daysRemaining: number;
-  basis: 'Device Telemetry' | 'Historical Interval' | 'Estimated Volume';
-  confidencePct: number;
-  recommendedQty: number;
-} {
-  const consumables = products.filter(
-    (p) => p.category === 'Toner Cartridge' || p.category === 'Ink & Supplies',
-  );
-  let matchedConsumable = consumables[0];
-  let basis: 'Device Telemetry' | 'Historical Interval' | 'Estimated Volume' = 'Historical Interval';
-
-  if (customerAssets.length > 0) {
-    const firstAsset = customerAssets[0];
-    const compatSku = firstAsset.compatibleConsumableSkus?.[0];
-    const found = consumables.find((c) => c.sku === compatSku);
-    if (found) matchedConsumable = found;
-    if ((firstAsset.monthlyPageVolume ?? 0) > 0) {
-      basis = 'Estimated Volume';
-    }
-  }
-
-  const lastPurchaseMs = customer.lastPurchaseDate
-    ? new Date(customer.lastPurchaseDate).getTime()
-    : referenceDate.getTime() - 45 * 86400000;
-  const nextMs = lastPurchaseMs + customer.purchaseFrequencyDays * 86400000;
-  const daysRemaining = Math.round((nextMs - referenceDate.getTime()) / 86400000);
-  const expectedDate = new Date(nextMs).toISOString().slice(0, 10);
-
-  const totalMonthlyPages = customerAssets.reduce((sum, a) => sum + (a.monthlyPageVolume ?? 2500), 0);
-  const yieldPages = matchedConsumable?.yieldPages ?? 8500;
-  const recommendedQty = Math.max(1, Math.min(12, Math.ceil((totalMonthlyPages * 2) / yieldPages)));
-  const confidencePct = basis === 'Estimated Volume' ? 86 : 78;
-
-  return {
-    recommendedConsumable: matchedConsumable,
-    expectedDate,
-    daysRemaining,
-    basis,
-    confidencePct,
-    recommendedQty,
   };
 }
