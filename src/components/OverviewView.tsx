@@ -15,7 +15,7 @@ import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
-import { PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
+import { EmptyState, PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface BriefingData {
   headline: string;
@@ -88,18 +88,19 @@ export const OverviewView: React.FC<Props> = ({
   }, [branchFilter]);
 
   const summary = useMemo(() => {
+    const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
     // Prefer server-computed canonical summary when viewing unscoped/loaded scope,
     // or recompute deterministically over branch-filtered slices via the same domain engine.
-    if (data.metricsSummary && !branchFilter) {
+    if (data.metricsSummary && allBranches) {
       return data.metricsSummary;
     }
-    const filteredOrders = data.salesOrders.filter((o) => !branchFilter || o.branchId === branchFilter);
-    const filteredInventory = data.inventory.filter((i) => !branchFilter || i.branchId === branchFilter);
-    const filteredAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
-    const filteredQuotes = data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter);
-    const filteredCustomers = data.customers.filter((c) => !branchFilter || c.branchId === branchFilter);
-    const assetIds = new Set(filteredAssets.map((a) => a.id));
-    const filteredServices = data.serviceRecords.filter((s) => !branchFilter || assetIds.has(s.assetId));
+    const filteredOrders = data.salesOrders.filter((o) => allBranches || o.branchId === branchFilter);
+    const filteredInventory = data.inventory.filter((i) => allBranches || i.branchId === branchFilter);
+    const filteredAssets = data.assets.filter((a) => allBranches || a.branchId === branchFilter);
+    const filteredQuotes = data.quotations.filter((q) => allBranches || q.branchId === branchFilter);
+    const filteredCustomers = data.customers.filter((c) => allBranches || c.branchId === branchFilter);
+    const filteredAssetIds = new Set(filteredAssets.map((asset) => asset.id));
+    const filteredServices = data.serviceRecords.filter((service) => allBranches || filteredAssetIds.has(service.assetId));
 
     return computeEnterpriseMetricsSummary(
       {
@@ -117,23 +118,26 @@ export const OverviewView: React.FC<Props> = ({
   }, [data, branchFilter, perms]);
 
   const metrics = useMemo(() => {
-    const filteredQuotes = data.quotations.filter((q) => !branchFilter || q.branchId === branchFilter);
+    const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
+    const filteredQuotes = data.quotations.filter((q) => allBranches || q.branchId === branchFilter);
     const customerBranchById = new Map(data.customers.map((customer) => [customer.id, customer.branchId]));
     const dueReplenishment = data.replenishmentOpportunities.filter(
       (r) =>
-        (!branchFilter ||
-          branchFilter === 'ALL' ||
+        (allBranches ||
           customerBranchById.get(r.customerId) === branchFilter) &&
         ['Identified', 'Queued for Approval'].includes(r.status),
     ).length;
 
     return {
       totalRevenue: summary.sales.revenue,
-      avgOrderValue: summary.sales.averageOrderValue ?? 0,
+      avgOrderValue: summary.sales.averageOrderValue,
       quotesCount: filteredQuotes.length,
-      conversionRate: summary.sales.quotationConversionPct ?? 0,
+      conversionRate: summary.sales.quotationConversionPct,
       totalInventoryValue: summary.inventory.stockValuation,
       totalInventoryUnits: summary.inventory.totalStockOnHand,
+      inventoryRecordCount: data.inventory.filter(
+        (item) => allBranches || item.branchId === branchFilter,
+      ).length,
       stockoutRiskCount:
         summary.inventory.potentialStockoutCount + summary.inventory.reorderRiskCount,
       excessValue: summary.inventory.excessCapital,
@@ -141,11 +145,56 @@ export const OverviewView: React.FC<Props> = ({
       atRiskCount: summary.customers.decliningCustomers,
       dueReplenishment,
     };
-  }, [summary, data.quotations, data.customers, data.replenishmentOpportunities, branchFilter]);
+  }, [summary, data.inventory, data.quotations, data.customers, data.replenishmentOpportunities, branchFilter]);
+
+  const attentionItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      detail: string;
+      count: number;
+      destination: string;
+      tone: 'warning' | 'danger' | 'info';
+    }> = [];
+    if (metrics.stockoutRiskCount > 0) {
+      items.push({
+        id: 'inventory',
+        title: 'Review inventory risk',
+        detail: 'Potential shortage and recorded reorder signals need review.',
+        count: metrics.stockoutRiskCount,
+        destination: 'inventory',
+        tone: 'danger',
+      });
+    }
+    if (metrics.atRiskCount > 0) {
+      items.push({
+        id: 'customers',
+        title: 'Follow up on declining customer activity',
+        detail: 'The signal is based on observed purchasing intervals, not a churn prediction.',
+        count: metrics.atRiskCount,
+        destination: 'retention',
+        tone: 'warning',
+      });
+    }
+    const warrantyFollowUps =
+      (installedBase?.summary.approachingWarrantyCount ?? 0) +
+      (installedBase?.summary.expiredWarrantyCount ?? 0);
+    if (warrantyFollowUps > 0) {
+      items.push({
+        id: 'warranty',
+        title: 'Review recorded warranty dates',
+        detail: 'Follow-up is limited to assets with recorded warranty evidence.',
+        count: warrantyFollowUps,
+        destination: 'warranty',
+        tone: 'warning',
+      });
+    }
+    return items;
+  }, [metrics.stockoutRiskCount, metrics.atRiskCount, installedBase]);
 
   const branchSalesChart = useMemo(() => {
     return data.branches
-      .filter((branch) => !branchFilter || branchFilter === 'ALL' || branch.id === branchFilter)
+      .filter((branch) => !branchFilter || branchFilter.toLowerCase() === 'all' || branch.id === branchFilter)
       .map((b) => {
         const rev = data.salesOrders
           .filter((o) => o.branchId === b.id)
@@ -180,7 +229,7 @@ export const OverviewView: React.FC<Props> = ({
     try {
       const json = await apiRequestJson<{ briefing: BriefingData }>('/api/ai/briefing', {
         method: 'POST',
-        body: JSON.stringify(branchFilter ? { branchFilter } : {}),
+        body: JSON.stringify(branchFilter && branchFilter.toLowerCase() !== 'all' ? { branchFilter } : {}),
       });
       setBriefing(json.briefing);
     } catch (err) {
@@ -246,6 +295,12 @@ export const OverviewView: React.FC<Props> = ({
           {installedBase.missingDataWarnings.join(' · ')}
         </SystemNotice>
       ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <span>
+          Observed sales window: {summary.sales.periodRange.start ?? 'No dated orders'} to {summary.sales.periodRange.end ?? 'No dated orders'}
+        </span>
+        <span>Reference date: {summary.provenance.referenceDate} · Scope: {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All authorized branches' : branchFilter}</span>
+      </div>
 
       {showDefinitions && (
         <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
@@ -286,24 +341,25 @@ export const OverviewView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('sales')}
-          className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors"
+          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Sales &amp; Quotations</span>
+            <span>Observed Sales</span>
             <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            ${metrics.totalRevenue.toLocaleString()}
+            {summary.sales.orderCount > 0 ? `$${metrics.totalRevenue.toLocaleString()}` : 'No recorded sales'}
           </div>
           <div className="mt-2 text-xs text-slate-500 tabular-nums">
-            {metrics.quotesCount} quotes · {metrics.conversionRate}% win rate · Avg ${Math.round(metrics.avgOrderValue).toLocaleString()}
+            {metrics.quotesCount} quotes ·                         {metrics.conversionRate === null ? 'Conversion unavailable' : `${metrics.conversionRate}% conversion`}
+            {' · '}Avg {metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('inventory')}
-          className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors"
+          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Inventory Health</span>
@@ -312,7 +368,9 @@ export const OverviewView: React.FC<Props> = ({
           <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
             {metrics.totalInventoryValue !== null
               ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
-              : `${metrics.totalInventoryUnits.toLocaleString()} Units`}
+              : metrics.inventoryRecordCount > 0
+                ? `${metrics.totalInventoryUnits.toLocaleString()} Units`
+                : 'No inventory records'}
           </div>
           <div className="mt-2 text-xs tabular-nums">
             <span className={metrics.stockoutRiskCount > 0 ? 'text-red-700 font-medium' : 'text-emerald-700 font-medium'}>
@@ -322,7 +380,7 @@ export const OverviewView: React.FC<Props> = ({
             <span className="text-slate-500">
               {metrics.excessValue !== null
                 ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
-                : 'Cost valuation restricted'}
+                : 'Valuation unavailable or restricted'}
             </span>
           </div>
         </button>
@@ -330,7 +388,7 @@ export const OverviewView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('replenishment')}
-          className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors"
+          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Customer Retention</span>
@@ -343,7 +401,7 @@ export const OverviewView: React.FC<Props> = ({
             <span className="text-slate-600">{metrics.activeCustomers} active accounts</span>
             <span className="text-slate-400"> · </span>
             <span className={metrics.atRiskCount > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
-              {metrics.atRiskCount} at-risk/inactive
+              {metrics.atRiskCount} declining activity
             </span>
           </div>
         </button>
@@ -351,7 +409,7 @@ export const OverviewView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('assets')}
-          className="text-left bg-white border border-slate-200 rounded-lg p-5 hover:border-slate-300 transition-colors"
+          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Hardware &amp; Assets</span>
@@ -379,6 +437,41 @@ export const OverviewView: React.FC<Props> = ({
           </div>
         </button>
       </div>
+
+      <section className="rounded-md border border-slate-200 bg-white">
+        <div className="border-b border-slate-100 px-4 py-3">
+          <h2 className="text-sm font-semibold text-slate-900">Management attention</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Follow-up signals from the current authorized snapshot; no deal values or outcome probabilities are inferred.
+          </p>
+        </div>
+        {attentionItems.length === 0 ? (
+          <p className="px-4 py-4 text-xs text-slate-500">
+            {installedBaseLoading
+              ? 'Checking recorded warranty follow-up signals…'
+              : installedBaseError
+                ? 'No inventory or customer-activity follow-ups are available. Warranty indicators could not be loaded.'
+                : 'No inventory, customer-activity, or recorded warranty follow-up signals are available in this snapshot.'}
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {attentionItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.destination)}
+                className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+              >
+                <span>
+                  <span className="block text-sm font-medium text-slate-900">{item.title}</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
+                </span>
+                <StatusBadge tone={item.tone}>{item.count} to review</StatusBadge>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* AI Business Intelligence Briefing */}
       <section className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
@@ -468,7 +561,7 @@ export const OverviewView: React.FC<Props> = ({
 
       {/* Visualizations */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white border border-slate-200 rounded-lg p-5">
+        <div className="bg-white border border-slate-200 rounded-md p-4">
           <div className="flex items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold text-slate-900">Revenue Trend (Observed)</h3>
             <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'info' : 'warning'}>
@@ -495,9 +588,10 @@ export const OverviewView: React.FC<Props> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-4">Category Performance (Revenue)</h3>
+          <h3 className="text-sm font-semibold text-slate-900 mb-1">Category Performance (Revenue)</h3>
+          <p className="text-xs text-slate-500 mb-3">Observed revenue in the current authorized scope.</p>
           <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
+            {categoryChart.length > 0 ? <ResponsiveContainer width="100%" height="100%">
               <BarChart data={categoryChart}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#64748b' }} />
@@ -505,14 +599,15 @@ export const OverviewView: React.FC<Props> = ({
                 <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
                 <Bar dataKey="revenue" fill="#0284c7" radius={[4, 4, 0, 0]} />
               </BarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer> : <EmptyState title="No category data">No category revenue is available for this scope.</EmptyState>}
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-5">
           <h3 className="text-sm font-semibold text-slate-900 mb-4">Customer Retention Segments</h3>
+          <p className="text-xs text-slate-500 -mt-3 mb-3">Classification counts are based on recorded customer purchase history.</p>
           <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
+            {retentionChart.length > 0 ? <ResponsiveContainer width="100%" height="100%">
               <BarChart data={retentionChart}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="tier" tick={{ fontSize: 12, fill: '#64748b' }} />
@@ -535,7 +630,7 @@ export const OverviewView: React.FC<Props> = ({
                   ))}
                 </Bar>
               </BarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer> : <EmptyState title="No retention data">No customer retention classifications are available.</EmptyState>}
           </div>
         </div>
       </div>

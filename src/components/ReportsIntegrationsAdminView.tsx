@@ -66,20 +66,27 @@ function IntegrationStatusCard({
 }
 
 const REPORT_CATALOG = [
-  { id: 'exec', title: 'Executive Business Performance Report', desc: 'Cross-module revenue, inventory health, retention, and asset summary.' },
-  { id: 'sales', title: 'Sales Performance Report', desc: 'Historical sales orders by customer, branch, SKU, and revenue.' },
-  { id: 'forecast', title: 'Product Demand Forecast Report', desc: 'Server-computed 30-day SKU outlooks, observed trend, reliability, and backtest error.' },
-  { id: 'inv_opt', title: 'Inventory Position Report', desc: 'Branch stock positions, recorded policy thresholds, and supported days of cover.' },
-  { id: 'reorder', title: 'Stock Review Report', desc: 'Items with observed stock risks against recorded inventory policies.' },
-  { id: 'slow', title: 'Slow-Moving & High-Cover Report', desc: 'Inventory positions flagged by observed 90-day sales history or supported high-stock-cover signals.' },
-  { id: 'cust_hist', title: 'Customer Purchase History Report', desc: 'Customer lifetime value, average order value, and cadence.' },
-  { id: 'cust_replenish', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
-  { id: 'cust_retention', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
-  { id: 'quote_perf', title: 'Quotation Performance Report', desc: 'Quotation pipeline, discounts, totals, and approval statuses.' },
-  { id: 'asset_reg', title: 'Installed-Base Register', desc: 'Authorized asset details, provenance, and missing-data indicators.' },
-  { id: 'warranty', title: 'Warranty Status Report', desc: 'Recorded warranty status, verified expiry dates, and unknown or invalid fields.' },
-  { id: 'service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
-  { id: 'refresh', title: 'Installed-Base Follow-Up Report', desc: 'Evidence-backed warranty, lifecycle, and repeat-service follow-ups; no estimated deal values.' },
+  { id: 'exec', category: 'Executive', title: 'Executive Business Performance Report', desc: 'Cross-module revenue, inventory health, retention, and asset summary.' },
+  { id: 'sales', category: 'Sales', title: 'Sales Performance Report', desc: 'Historical sales orders by customer, branch, SKU, and revenue.' },
+  { id: 'quote_perf', category: 'Sales', title: 'Quotation Performance Report', desc: 'Quotation pipeline, discounts, totals, and approval statuses.' },
+  { id: 'forecast', category: 'Demand & inventory', title: 'Product Demand Forecast Report', desc: 'Server-computed 30-day SKU outlooks, observed trend, reliability, and backtest error.' },
+  { id: 'inv_opt', category: 'Demand & inventory', title: 'Inventory Position Report', desc: 'Branch stock positions, recorded policy thresholds, and supported days of cover.' },
+  { id: 'reorder', category: 'Demand & inventory', title: 'Stock Review Report', desc: 'Items with observed stock risks against recorded inventory policies.' },
+  { id: 'slow', category: 'Demand & inventory', title: 'Slow-Moving & High-Cover Report', desc: 'Inventory positions flagged by observed 90-day sales history or supported high-stock-cover signals.' },
+  { id: 'cust_hist', category: 'Customer intelligence', title: 'Customer Purchase History Report', desc: 'Customer lifetime value, average order value, and cadence.' },
+  { id: 'cust_replenish', category: 'Customer intelligence', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
+  { id: 'cust_retention', category: 'Customer intelligence', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
+  { id: 'asset_reg', category: 'Installed base & service', title: 'Installed-Base Register', desc: 'Authorized asset details, provenance, and missing-data indicators.' },
+  { id: 'warranty', category: 'Installed base & service', title: 'Warranty Status Report', desc: 'Recorded warranty status, verified expiry dates, and unknown or invalid fields.' },
+  { id: 'service', category: 'Installed base & service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
+  { id: 'refresh', category: 'Installed base & service', title: 'Installed-Base Follow-Up Report', desc: 'Evidence-backed warranty, lifecycle, and repeat-service follow-ups; no estimated deal values.' },
+] as const;
+const REPORT_CATEGORIES = [
+  'Executive',
+  'Sales',
+  'Demand & inventory',
+  'Customer intelligence',
+  'Installed base & service',
 ] as const;
 
 interface DemandInventoryReportData {
@@ -130,6 +137,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   const [diagError, setDiagError] = useState('');
   const [exportingReport, setExportingReport] = useState('');
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+  const allBranches = !branchFilter || branchFilter.trim().toLowerCase() === 'all';
 
   const loadDiagnostics = useCallback(
     async (probe = false) => {
@@ -182,52 +190,56 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
     switch (reportId) {
       case 'exec': {
         const installedBase = await loadInstalledBaseReportData();
-        const summary =
-          data.metricsSummary ??
-          computeEnterpriseMetricsSummary(
-            {
-              provenance: data.provenance,
-              products: data.products,
-              inventory: data.inventory,
-              customers: data.customers,
-              quotations: data.quotations,
-              salesOrders: data.salesOrders,
-              assets: data.assets,
-              serviceRecords: data.serviceRecords,
-            },
-            perms,
-          );
+        const scopedCustomers = data.customers.filter((customer) => allBranches || customer.branchId === branchFilter);
+        const scopedAssets = data.assets.filter((asset) => allBranches || asset.branchId === branchFilter);
+        const scopedAssetIds = new Set(scopedAssets.map((asset) => asset.id));
+        const scopedSummary =
+          data.metricsSummary && allBranches
+            ? data.metricsSummary
+            : computeEnterpriseMetricsSummary(
+                {
+                  provenance: data.provenance,
+                  products: data.products,
+                  inventory: data.inventory.filter((item) => allBranches || item.branchId === branchFilter),
+                  customers: scopedCustomers,
+                  quotations: data.quotations.filter((quote) => allBranches || quote.branchId === branchFilter),
+                  salesOrders: data.salesOrders.filter((order) => allBranches || order.branchId === branchFilter),
+                  assets: scopedAssets,
+                  serviceRecords: data.serviceRecords.filter((record) => allBranches || scopedAssetIds.has(record.assetId)),
+                },
+                perms,
+              );
         return [
           {
             Domain: 'Sales',
             Metric: 'Realized Revenue',
-            Value: `$${summary.sales.revenue.toLocaleString()}`,
-            Detail: `${summary.sales.orderCount} orders · AOV ${summary.sales.averageOrderValue !== null ? `$${summary.sales.averageOrderValue.toLocaleString()}` : 'N/A'}`,
+            Value: `$${scopedSummary.sales.revenue.toLocaleString()}`,
+            Detail: `${scopedSummary.sales.orderCount} orders · AOV ${scopedSummary.sales.averageOrderValue !== null ? `$${scopedSummary.sales.averageOrderValue.toLocaleString()}` : 'N/A'}`,
           },
           {
             Domain: 'Sales',
             Metric: 'Open Quotations',
-            Value: `$${summary.sales.openQuotationsValue.toLocaleString()}`,
-            Detail: `${summary.sales.openQuotationsCount} open quotes · Conversion ${summary.sales.quotationConversionPct ?? 0}%`,
+            Value: `$${scopedSummary.sales.openQuotationsValue.toLocaleString()}`,
+            Detail: `${scopedSummary.sales.openQuotationsCount} open quotes · Conversion ${scopedSummary.sales.quotationConversionPct === null ? 'unavailable' : `${scopedSummary.sales.quotationConversionPct}%`}`,
           },
           {
             Domain: 'Customers',
             Metric: 'Customer Activity',
-            Value: `${summary.customers.activeCustomers} active / ${summary.customers.totalCustomers} total`,
-            Detail: `${summary.customers.repeatCustomers} repeat · ${summary.customers.newCustomers} new · ${summary.customers.decliningCustomers} declining`,
+            Value: `${scopedSummary.customers.activeCustomers} active / ${scopedSummary.customers.totalCustomers} total`,
+            Detail: `${scopedSummary.customers.repeatCustomers} repeat · ${scopedSummary.customers.newCustomers} new · ${scopedSummary.customers.decliningCustomers} declining`,
           },
           {
             Domain: 'Inventory',
             Metric: 'Stock Health',
-            Value: `${summary.inventory.totalNetAvailable} net avail (${summary.inventory.totalStockOnHand} on-hand)`,
-            Detail: `${summary.inventory.potentialStockoutCount} stockout risk · ${summary.inventory.reorderRiskCount} recorded reorder alerts · ${summary.inventory.insufficientDataCount} positions with insufficient demand/policy data · Valuation ${summary.inventory.stockValuation !== null ? `$${summary.inventory.stockValuation.toLocaleString()}` : 'Restricted'}`,
+            Value: `${scopedSummary.inventory.totalNetAvailable} net avail (${scopedSummary.inventory.totalStockOnHand} on-hand)`,
+            Detail: `${scopedSummary.inventory.potentialStockoutCount} stockout risk · ${scopedSummary.inventory.reorderRiskCount} recorded reorder alerts · ${scopedSummary.inventory.insufficientDataCount} positions with insufficient demand/policy data · Valuation ${scopedSummary.inventory.stockValuation !== null ? `$${scopedSummary.inventory.stockValuation.toLocaleString()}` : 'unavailable or restricted'}`,
           },
           {
             Domain: 'Products',
             Metric: 'Catalog & Best Seller',
-            Value: `${summary.products.activeCatalogProducts} active SKUs`,
-            Detail: summary.products.bestSellingProducts[0]
-              ? `Top SKU: ${summary.products.bestSellingProducts[0].sku} ($${summary.products.bestSellingProducts[0].revenue.toLocaleString()})`
+            Value: `${scopedSummary.products.activeCatalogProducts} active SKUs`,
+            Detail: scopedSummary.products.bestSellingProducts[0]
+              ? `Top SKU: ${scopedSummary.products.bestSellingProducts[0].sku} ($${scopedSummary.products.bestSellingProducts[0].revenue.toLocaleString()})`
               : 'No recorded SKU sales',
           },
           {
@@ -239,7 +251,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
         ];
       }
       case 'sales':
-        return data.salesOrders.map((o) => ({
+        return data.salesOrders
+          .filter((order) => allBranches || order.branchId === branchFilter)
+          .map((o) => ({
           OrderNumber: o.orderNumber,
           Date: o.orderDate,
           Customer: o.customerName,
@@ -247,7 +261,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           SKU: o.sku,
           Quantity: o.quantity,
           TotalAmount: o.totalAmount,
-        }));
+          }));
       case 'forecast':
         {
           const intelligence = await loadDemandInventoryReportData();
@@ -317,7 +331,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
       }
       case 'cust_hist':
       case 'cust_retention':
-        return data.customers.map((c) => ({
+        return data.customers
+          .filter((customer) => allBranches || customer.branchId === branchFilter)
+          .map((c) => ({
           Customer: c.name,
           Segment: c.segment,
           City: c.city,
@@ -325,9 +341,12 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           LifetimeValue: c.lifetimeValue,
           FrequencyDays: c.purchaseFrequencyDays,
           LastPurchase: c.lastPurchaseDate || 'N/A',
-        }));
-      case 'cust_replenish':
-        return data.replenishmentOpportunities.map((opportunity) => ({
+          }));
+      case 'cust_replenish': {
+        const customerBranchById = new Map(data.customers.map((customer) => [customer.id, customer.branchId]));
+        return data.replenishmentOpportunities
+          .filter((opportunity) => allBranches || customerBranchById.get(opportunity.customerId) === branchFilter)
+          .map((opportunity) => ({
           Customer: opportunity.customerName,
           ConsumableSKU: opportunity.consumableSku,
           Basis: opportunity.predictionBasis,
@@ -335,16 +354,19 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           RecommendedQty: opportunity.recommendedQty,
           ConfidencePct: opportunity.confidencePct,
           Status: opportunity.status,
-        }));
+          }));
+      }
       case 'quote_perf':
-        return data.quotations.map((q) => ({
+        return data.quotations
+          .filter((quote) => allBranches || quote.branchId === branchFilter)
+          .map((q) => ({
           QuoteNumber: q.quoteNumber,
           Version: q.version,
           Customer: q.customerName,
           Status: q.status,
           DiscountPct: q.discountPct,
           TotalAmount: q.totalAmount,
-        }));
+          }));
       case 'asset_reg':
         {
           const installedBase = await loadInstalledBaseReportData();
@@ -389,7 +411,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
         }));
       }
       case 'service':
-        return data.serviceRecords.map((s) => ({
+        {
+          const scopedAssetIds = new Set(
+            data.assets
+              .filter((asset) => allBranches || asset.branchId === branchFilter)
+              .map((asset) => asset.id),
+          );
+        return data.serviceRecords
+          .filter((record) => allBranches || scopedAssetIds.has(record.assetId))
+          .map((s) => ({
           Date: s.serviceDate,
           SerialNumber: s.serialNumber,
           Customer: s.customerName,
@@ -402,7 +432,8 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             typeof s.serviceCost === 'number'
               ? s.laborCost + s.serviceCost
               : 'Restricted',
-        }));
+          }));
+        }
       default:
         return [];
     }
@@ -423,7 +454,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
         return;
       }
       const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
-      const branchLabel = branchFilter || 'All Authorized Branches';
+      const branchLabel = allBranches ? 'All Authorized Branches' : branchFilter;
       const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
       if (format === 'csv') exportRowsToCsv(slug, rows);
       else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
@@ -449,19 +480,17 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             ? 'Export reports from the currently authorized data scope.'
             : 'Server-reported integration status. Unreported states remain explicitly unverified.'
         }
-        badge={mode === 'integrations' ? <StatusBadge tone="neutral">Read-only</StatusBadge> : undefined}
+        badge={
+          mode === 'integrations'
+            ? <StatusBadge tone="neutral">Read-only</StatusBadge>
+            : <StatusBadge tone={data.provenance?.isSynthetic ? 'warning' : 'info'}>
+                {data.provenance?.isSynthetic ? 'Synthetic demo data' : 'Authorized workspace data'}
+              </StatusBadge>
+        }
       />
 
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-          {error}
-        </div>
-      )}
-      {feedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-800">
-          {feedback}
-        </div>
-      )}
+      {error && <SystemNotice tone="error" title="Unable to prepare report">{error}</SystemNotice>}
+      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {mode === 'reports' && (
         <div className="space-y-4">
@@ -471,48 +500,49 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               <span>Report exports are restricted for role {role}.</span>
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {REPORT_CATALOG.map((rep) => (
-              <div
-                key={rep.id}
-                className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between gap-4"
-              >
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">{rep.title}</h3>
-                  <p className="text-xs text-slate-500 mt-1">{rep.desc}</p>
+          <div className="text-xs text-slate-500">{REPORT_CATALOG.length} generated report types · Exports use the current authorized scope.</div>
+          {REPORT_CATEGORIES.map((category) => {
+            const reports = REPORT_CATALOG.filter((report) => report.category === category);
+            return (
+              <section key={category} className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-semibold text-slate-900">{category}</h2>
+                  <StatusBadge tone="neutral">{reports.length} reports</StatusBadge>
                 </div>
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports || exportingReport === rep.id}
-                    onClick={() => void handleExport(rep.id, rep.title, 'pdf')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    {exportingReport === rep.id ? 'Building…' : 'PDF'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports || exportingReport === rep.id}
-                    onClick={() => void handleExport(rep.id, rep.title, 'xlsx')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    {exportingReport === rep.id ? 'Building…' : 'Excel (.xlsx)'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports || exportingReport === rep.id}
-                    onClick={() => void handleExport(rep.id, rep.title, 'csv')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    {exportingReport === rep.id ? 'Building…' : 'CSV'}
-                  </button>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {reports.map((rep) => (
+                    <article
+                      key={rep.id}
+                      className="flex min-w-0 flex-col justify-between gap-3 rounded-md border border-slate-200 bg-white p-4"
+                    >
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">{rep.title}</h3>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-600">{rep.desc}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                        {(['pdf', 'xlsx', 'csv'] as const).map((format) => (
+                          <button
+                            key={format}
+                            type="button"
+                            disabled={!perms.exportReports || exportingReport === rep.id}
+                            onClick={() => void handleExport(rep.id, rep.title, format)}
+                            className={`inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                              format === 'pdf'
+                                ? 'bg-blue-700 text-white hover:bg-blue-800'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            <Download className="h-3 w-3" />
+                            {exportingReport === rep.id ? 'Building…' : format === 'xlsx' ? 'Excel' : format.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </article>
+                  ))}
                 </div>
-              </div>
-            ))}
-          </div>
+              </section>
+            );
+          })}
         </div>
       )}
 
@@ -533,7 +563,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               </span>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div className="rounded-md border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -572,7 +602,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
               {diagnostics && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Data Source Mode</div>
                       <div className="font-mono font-semibold text-slate-900 mt-1">
@@ -672,17 +702,17 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                             <td className="py-2.5 px-3 font-medium text-slate-900">{m.domain}</td>
                             <td className="py-2.5 px-3 font-mono text-slate-700">{m.odooModel}</td>
                             <td className="py-2.5 px-3">
-                              <span
-                                className={`font-medium ${
+                              <StatusBadge
+                                tone={
                                   m.status === 'mapped-standard'
-                                    ? 'text-emerald-700'
+                                    ? 'success'
                                     : m.status === 'missing-in-odoo'
-                                      ? 'text-red-700'
-                                      : 'text-amber-700'
-                                }`}
+                                      ? 'danger'
+                                      : 'warning'
+                                }
                               >
                                 {m.status}
-                              </span>
+                              </StatusBadge>
                             </td>
                             <td className="py-2.5 px-3 text-slate-600">
                               {m.missingOrUnconfirmedFields.length > 0

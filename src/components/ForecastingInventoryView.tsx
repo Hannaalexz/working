@@ -4,12 +4,12 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Boxes, CircleHelp } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
@@ -21,7 +21,15 @@ import type {
   InventoryAttentionStatus,
   ProductDemandAnalysis,
 } from '../engines/forecasting.ts';
-import { SystemNotice } from './ui/WorkspacePrimitives.tsx';
+import {
+  EmptyState,
+  FilterSelect,
+  KpiCard,
+  PageHeader,
+  StatusBadge,
+  SystemNotice,
+  ViewTabs,
+} from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   mode: 'forecasting' | 'inventory';
@@ -58,14 +66,6 @@ function statusLabel(status: InventoryAttentionStatus): string {
     'insufficient-data': 'Insufficient data',
   };
   return labels[status];
-}
-
-function statusTone(status: InventoryAttentionStatus): string {
-  if (status === 'potential-shortage') return 'bg-red-100 text-red-800';
-  if (status === 'slow-moving' || status === 'high-stock-cover') return 'bg-amber-100 text-amber-800';
-  if (status === 'rising-demand') return 'bg-blue-100 text-blue-800';
-  if (status === 'insufficient-data') return 'bg-slate-100 text-slate-700';
-  return 'bg-emerald-100 text-emerald-800';
 }
 
 function forecastTitle(result: ProductDemandAnalysis | CategoryDemandAnalysis): string {
@@ -155,26 +155,21 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {mode === 'forecasting' ? 'Demand Forecasting' : 'Inventory & Reordering'}
-          </h1>
-          <p className="mt-1 max-w-3xl text-sm text-slate-600">
-            Evidence-led product demand, stock exposure, and data sufficiency. Forecasts and actions are advisory; operational inventory changes remain in Odoo.
-          </p>
-        </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          Forecast horizon
-          <select
-            value={horizon}
-            onChange={(event) => setHorizon(Number(event.target.value) as ForecastHorizon)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-2"
-          >
-            {HORIZONS.map((days) => <option key={days} value={days}>{days} days</option>)}
-          </select>
-        </label>
-      </header>
+      <PageHeader
+        title={mode === 'forecasting' ? 'Demand Forecasting' : 'Inventory & Reordering'}
+        subtitle="Evidence-led demand and stock signals from authorized records. Forecasts are advisory; inventory actions remain in Odoo."
+        actions={
+          <div className="flex items-center gap-2 text-sm text-slate-700">
+            <span>Forecast horizon</span>
+            <FilterSelect
+              label="Forecast horizon"
+              value={String(horizon)}
+              onChange={(value) => setHorizon(Number(value) as ForecastHorizon)}
+              options={HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }))}
+            />
+          </div>
+        }
+      />
 
       {analysis?.provenance?.isSynthetic && (
         <SystemNotice tone="info">
@@ -197,32 +192,38 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
         </details>
       )}
       {error && <SystemNotice tone="error">{error}</SystemNotice>}
-      {loading && <div className="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-600">Loading authorized demand and inventory data…</div>}
+      {loading && <div className="rounded-md border border-slate-200 bg-white p-5 text-sm text-slate-600" role="status">Loading authorized demand and inventory data…</div>}
       {!loading && !error && analysis && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            <Kpi label="Rising demand" value={analysis.summary.increasingDemandProductCount} detail="Products with sufficient 6-month trend evidence" icon={<ArrowUpRight className="h-4 w-4" />} />
-            <Kpi label="Potential shortages" value={analysis.summary.potentialShortageCount} detail="Zero available stock or known policy/lead-time trigger" icon={<AlertTriangle className="h-4 w-4" />} />
-            <Kpi label="Slow-moving" value={analysis.summary.slowMovingCount} detail="Stock on hand and no sale observed for 90+ days" icon={<ArrowDownRight className="h-4 w-4" />} />
-            <Kpi label="Forecastable products" value={analysis.summary.forecastableProductCount} detail={`At least 6 contiguous months; ${horizon}-day horizon`} icon={<Boxes className="h-4 w-4" />} />
-            <Kpi label="Insufficient history" value={analysis.summary.insufficientHistoryProductCount} detail="Forecast withheld rather than estimated from assumed demand" icon={<CircleHelp className="h-4 w-4" />} />
-          </div>
+          <section aria-label={tab === 'inventory' ? 'Inventory summary' : 'Demand summary'} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {tab === 'inventory' ? (
+              <>
+                <KpiCard label="Positions in scope" value={analysis.summary.inventoryPositionCount} subtext="Authorized inventory snapshot records" />
+                <KpiCard label="Potential shortages" value={analysis.summary.potentialShortageCount} subtext="Observed stock or recorded policy triggers" tone="danger" />
+                <KpiCard label="Slow-moving" value={analysis.summary.slowMovingCount} subtext="No sale observed for 90+ days where history supports it" tone="warning" />
+                <KpiCard label="High stock cover" value={analysis.summary.highStockCoverCount} subtext="Recorded maximum or supported cover threshold" tone="warning" />
+              </>
+            ) : (
+              <>
+                <KpiCard label="Products in scope" value={analysis.summary.productCount} subtext="Authorized catalog and sales scope" />
+                <KpiCard label="Forecastable products" value={analysis.summary.forecastableProductCount} subtext={`At least six contiguous months · ${horizon}-day horizon`} tone="info" />
+                <KpiCard label="Rising demand" value={analysis.summary.increasingDemandProductCount} subtext="Products with sufficient trend evidence" />
+                <KpiCard label="Insufficient history" value={analysis.summary.insufficientHistoryProductCount} subtext="Forecast withheld rather than inferred" tone="warning" />
+              </>
+            )}
+          </section>
 
-          <div className="flex flex-wrap gap-2 border-b border-slate-200">
-            {([
-              ['products', 'Product demand'],
-              ['categories', 'Category demand'],
-              ['inventory', 'Inventory attention'],
-            ] as const).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`border-b-2 px-3 py-2 text-sm font-medium ${tab === id ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <ViewTabs
+              label="Demand and inventory views"
+              activeId={tab}
+              onChange={setTab}
+              items={[
+                { id: 'products', label: 'Product demand' },
+                { id: 'categories', label: 'Category demand' },
+                { id: 'inventory', label: 'Inventory attention' },
+              ]}
+            />
             <span className="ml-auto self-center text-xs text-slate-500">
               As of {analysis.referenceDate} · {analysis.provenance?.label ?? 'Source provenance unavailable'}
             </span>
@@ -281,12 +282,16 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                           <XAxis dataKey="period" tick={{ fontSize: 11 }} />
                           <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                           <Tooltip />
+                          <Legend />
                           <Area dataKey="actual" name="Observed units" type="monotone" stroke="#1d4ed8" fill="#dbeafe" connectNulls={false} />
                           <Line dataKey="backtest" name="Backtest forecast" type="monotone" stroke="#d97706" strokeDasharray="4 4" connectNulls={false} />
                         </ComposedChart>
                       </ResponsiveContainer>
-                    ) : <EmptyState>No valid dated sales are available for this product.</EmptyState>}
+                    ) : <EmptyState title="History unavailable">No valid dated sales are available for this product.</EmptyState>}
                   </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    The line compares observed monthly units with historical backtest forecasts. The {horizon}-day outlook is an aggregate estimate, not a month-by-month plan.
+                  </p>
                   {selectedProduct?.backtest && (
                     <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
                       Recent backtest: MAE {selectedProduct.backtest.meanAbsoluteError} units
@@ -318,7 +323,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                     </button>
                   ))}
                   {analysis.products.every((product) => product.trendDirection === 'stable') && (
-                    <EmptyState>No increasing or declining product trends can be established from the available history.</EmptyState>
+                    <EmptyState title="No demand trend to review">No increasing or declining product trends can be established from the available history.</EmptyState>
                   )}
                 </div>
               </div>
@@ -350,6 +355,9 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                         <td className="px-4 py-3">{reliabilityLabel(category.reliability)}</td>
                       </tr>
                     ))}
+                    {analysis.categories.length === 0 && (
+                      <tr><td colSpan={6}><EmptyState title="No category data">No authorized category demand records are available.</EmptyState></td></tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -406,9 +414,19 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                           {position.daysOfCover === null ? 'Unavailable' : `${position.daysOfCover} days`}
                         </td>
                         <td className="px-4 py-3">
-                          <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${statusTone(position.status)}`}>
+                          <StatusBadge tone={
+                            position.status === 'potential-shortage'
+                              ? 'danger'
+                              : position.status === 'slow-moving' || position.status === 'high-stock-cover'
+                                ? 'warning'
+                                : position.status === 'insufficient-data'
+                                  ? 'neutral'
+                                  : position.status === 'rising-demand'
+                                    ? 'info'
+                                    : 'success'
+                          }>
                             {statusLabel(position.status)}
-                          </span>
+                          </StatusBadge>
                           <div className="mt-1 text-xs text-slate-500">{reliabilityLabel(position.reliability)} evidence</div>
                         </td>
                         <td className="max-w-md px-4 py-3 text-xs leading-relaxed text-slate-600">
@@ -432,29 +450,3 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
     </div>
   );
 };
-
-function Kpi({
-  label,
-  value,
-  detail,
-  icon,
-}: {
-  label: string;
-  value: number;
-  detail: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <div className="flex items-center justify-between text-xs text-slate-600">
-        {label}<span className="text-slate-400">{icon}</span>
-      </div>
-      <div className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">{value}</div>
-      <p className="mt-1 text-xs text-slate-500">{detail}</p>
-    </div>
-  );
-}
-
-function EmptyState({ children }: { children: React.ReactNode }) {
-  return <div className="p-5 text-sm text-slate-500">{children}</div>;
-}

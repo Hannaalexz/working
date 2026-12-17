@@ -4,7 +4,6 @@ import {
   ChevronRight,
   RefreshCw,
   Save,
-  Search,
   UserRoundCog,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -21,8 +20,10 @@ import {
 } from '../types/enterprise.ts';
 import {
   EmptyState,
+  FilterSelect,
   KpiCard,
   PageHeader,
+  SearchField,
   StatusBadge,
   SystemNotice,
 } from './ui/WorkspacePrimitives.tsx';
@@ -383,31 +384,26 @@ function UserManagementView({
         <KpiCard label="Inactive accounts" value={users.filter((user) => !user.active).length} tone="warning" />
       </div>
 
-      <section className="rounded-lg border border-slate-200 bg-white">
+      <section className="rounded-md border border-slate-200 bg-white">
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative min-w-0 flex-1 sm:max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search name, email, role, or branch"
-              aria-label="Search users"
-              className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900"
-            />
-          </div>
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            Account status
-            <select
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-800"
-            >
-              <option value="all">All</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <SearchField
+            label="Search users"
+            value={search}
+            onChange={setSearch}
+            placeholder="Search name, email, role, or branch"
+            className="min-w-0 flex-1 sm:max-w-md"
+          />
+          <FilterSelect
+            label="Filter by account status"
+            value={statusFilter}
+            onChange={(value) => setStatusFilter(value as typeof statusFilter)}
+            options={[
+              { value: 'all', label: 'All account statuses' },
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+            ]}
+            className="sm:w-52"
+          />
         </div>
 
         {loading ? (
@@ -588,7 +584,7 @@ function RolesPermissionsView({ role }: { role: EnterpriseRole }) {
         The current policy has no dedicated permission flags for the executive overview, catalog browsing, or
         read-only AI tools. Those pages use authenticated, branch-scoped data and server-side field redaction.
       </SystemNotice>
-      <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <section className="overflow-hidden rounded-md border border-slate-200 bg-white">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1050px] border-collapse text-left text-xs">
             <thead className="bg-slate-50 text-slate-500">
@@ -707,6 +703,7 @@ function AuditLogsView({
     const query = search.trim().toLowerCase();
     const from = dateFrom ? Date.parse(`${dateFrom}T00:00:00`) : null;
     const to = dateTo ? Date.parse(`${dateTo}T00:00:00`) + 24 * 60 * 60 * 1000 : null;
+    const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
     return logs.filter((log) => {
       const timestamp = isValidDate(log.createdAt) ? Date.parse(log.createdAt) : null;
       const matchesQuery =
@@ -723,7 +720,7 @@ function AuditLogsView({
         (!actorUid || log.actorUid === actorUid) &&
         (!category || log.category === category) &&
         (!outcome || log.outcome === outcome) &&
-        (!branchFilter || log.branchId === branchFilter)
+        (allBranches || log.branchId === branchFilter)
       );
     });
   }, [actorUid, branchFilter, category, dateFrom, dateTo, logs, outcome, search]);
@@ -765,54 +762,40 @@ function AuditLogsView({
       {error && <SystemNotice tone="error" title="Audit records unavailable">{error}</SystemNotice>}
       {refreshedAt && <p className="text-xs text-slate-500">Last loaded: {refreshedAt}</p>}
 
-      <section className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
-        <label className="space-y-1 text-xs font-medium text-slate-700">
-          Search events
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Actor, action, resource, or summary"
-            className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal"
-          />
-        </label>
-        <label className="space-y-1 text-xs font-medium text-slate-700">
-          User
-          <select
-            value={actorUid}
-            onChange={(event) => setActorUid(event.target.value)}
-            className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All returned users</option>
-            {actors.map((actor) => <option key={actor.uid} value={actor.uid}>{actor.label}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs font-medium text-slate-700">
-          Event category
-          <select
-            value={category}
-            onChange={(event) => setCategory(event.target.value as AuditEventCategory | '')}
-            className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All categories</option>
-            {(['AUTH', 'AUTHZ', 'ADMIN', 'BRANCH', 'SYSTEM'] as const).map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs font-medium text-slate-700">
-          Outcome
-          <select
-            value={outcome}
-            onChange={(event) => setOutcome(event.target.value as AuditEventOutcome | '')}
-            className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All outcomes</option>
-            {(['SUCCESS', 'DENIED', 'ERROR'] as const).map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-        </label>
+      <section className="grid gap-3 rounded-md border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
+        <SearchField
+          label="Search audit events"
+          value={search}
+          onChange={setSearch}
+          placeholder="Actor, action, resource, or summary"
+        />
+        <FilterSelect
+          label="Filter by user"
+          value={actorUid}
+          onChange={setActorUid}
+          options={[
+            { value: '', label: 'All returned users' },
+            ...actors.map((actor) => ({ value: actor.uid, label: actor.label })),
+          ]}
+        />
+        <FilterSelect
+          label="Filter by event category"
+          value={category}
+          onChange={(value) => setCategory(value as AuditEventCategory | '')}
+          options={[
+            { value: '', label: 'All categories' },
+            ...(['AUTH', 'AUTHZ', 'ADMIN', 'BRANCH', 'SYSTEM'] as const).map((value) => ({ value, label: value })),
+          ]}
+        />
+        <FilterSelect
+          label="Filter by outcome"
+          value={outcome}
+          onChange={(value) => setOutcome(value as AuditEventOutcome | '')}
+          options={[
+            { value: '', label: 'All outcomes' },
+            ...(['SUCCESS', 'DENIED', 'ERROR'] as const).map((value) => ({ value, label: value })),
+          ]}
+        />
         <label className="space-y-1 text-xs font-medium text-slate-700">
           From date
           <input
@@ -836,7 +819,9 @@ function AuditLogsView({
       <SystemNotice tone="info">
         The endpoint returns at most 150 recent records. Filters and pagination apply to that authorized result set;
         the server remains responsible for role, branch, and administrative-event restrictions.
-        {branchFilter ? ` Current branch view: ${branchFilter}.` : ' Current branch view: all server-authorized branches.'}
+        {branchFilter && branchFilter.toLowerCase() !== 'all'
+          ? ` Current branch view: ${branchFilter}.`
+          : ' Current branch view: all server-authorized branches.'}
       </SystemNotice>
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">

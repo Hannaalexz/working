@@ -43,6 +43,14 @@ import {
   type ProductType,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import {
+  EmptyState,
+  FilterSelect,
+  PageHeader,
+  SearchField,
+  StatusBadge,
+  ViewTabs,
+} from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   mode: 'catalog' | 'solutions';
@@ -439,135 +447,79 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Header + Sub-Navigation */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              {activeTab === 'catalog' ? 'Product Intelligence' : 'Solution Builder'}
-            </h1>
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                catalogProvenance.isSynthetic
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              }`}
-            >
-              {catalogProvenance.isSynthetic
-                ? 'Synthetic Demo Catalog (Non-Authoritative)'
-                : 'Odoo 18 Catalog'}
-            </span>
-          </div>
-          <p className="text-sm text-slate-600">
-            {activeTab === 'catalog'
-              ? 'Search multi-category IT infrastructure products, inspect structured technical specs, compare SKUs, and review lifecycle/provenance.'
-              : 'Assemble grouped IT infrastructure bundles, run deterministic compatibility checks, and export an advisory summary (Odoo 18 owns official quotes).'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl self-start">
-          <button
-            type="button"
-            onClick={() => setActiveTab('catalog')}
-            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 ${
-              activeTab === 'catalog'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Package className="w-4 h-4" />
-            Product Catalog ({data.products.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('solutions')}
-            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 ${
-              activeTab === 'solutions'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            Solution Builder ({draft.items.reduce((s, i) => s + i.quantity, 0)})
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={activeTab === 'catalog' ? 'Product Intelligence' : 'Solution Builder'}
+        subtitle={
+          activeTab === 'catalog'
+            ? 'Search the authorized catalog, inspect specifications, compare products, and review lifecycle evidence.'
+            : 'Build a grouped technical proposal, validate deterministic compatibility, and export an advisory summary.'
+        }
+        badge={
+          <StatusBadge tone={catalogProvenance.isSynthetic ? 'warning' : 'info'}>
+            {catalogProvenance.isSynthetic ? 'Synthetic demo catalog' : 'Odoo 18 catalog'}
+          </StatusBadge>
+        }
+        actions={
+          <ViewTabs
+            label="Product workspaces"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            items={[
+              { id: 'catalog', label: <> <Package className="h-4 w-4" /> Catalog ({data.products.length})</> },
+              { id: 'solutions', label: <> <Layers className="h-4 w-4" /> Solution ({draft.items.reduce((sum, item) => sum + item.quantity, 0)})</> },
+            ]}
+          />
+        }
+      />
 
       {activeTab === 'catalog' ? (
         <div className="space-y-6">
           {/* Search & Multi-Facet Filter Bar */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          <div className="rounded-md border border-slate-200 bg-white p-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
-              <div className="lg:col-span-2 relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search SKU, name, brand, standard, interface..."
-                  className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <select
+              <SearchField
+                label="Search products"
+                value={query}
+                onChange={setQuery}
+                placeholder="Search SKU, name, brand, standard, interface..."
+                className="lg:col-span-2"
+              />
+              <FilterSelect
+                label="Filter by category"
                 value={categoryFilter}
-                onChange={(e) =>
-                  setCategoryFilter(e.target.value as ProductCategory | 'ALL')
-                }
-                aria-label="Filter by Category"
-                className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="ALL">All Categories ({PRODUCT_CATEGORIES.length})</option>
-                {PRODUCT_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-
-              <select
+                onChange={(value) => setCategoryFilter(value as ProductCategory | 'ALL')}
+                options={[
+                  { value: 'ALL', label: `All Categories (${PRODUCT_CATEGORIES.length})` },
+                  ...PRODUCT_CATEGORIES.map((category) => ({ value: category, label: category })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by brand"
                 value={brandFilter}
-                onChange={(e) => setBrandFilter(e.target.value)}
-                aria-label="Filter by Brand"
-                className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="ALL">All Brands ({brands.length})</option>
-                {brands.map((brand) => (
-                  <option key={brand} value={brand}>
-                    {brand}
-                  </option>
-                ))}
-              </select>
-
-              <select
+                onChange={setBrandFilter}
+                options={[
+                  { value: 'ALL', label: `All Brands (${brands.length})` },
+                  ...brands.map((brand) => ({ value: brand, label: brand })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by lifecycle status"
                 value={lifecycleFilter}
-                onChange={(e) =>
-                  setLifecycleFilter(e.target.value as ProductLifecycleStatus | 'ALL')
-                }
-                aria-label="Filter by Lifecycle Status"
-                className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="ALL">All Lifecycle States</option>
-                <option value="Active">Active</option>
-                <option value="End of Sale">End of Sale</option>
-                <option value="End of Support">End of Support</option>
-                <option value="Deprecated">Deprecated</option>
-              </select>
-
-              <select
+                onChange={(value) => setLifecycleFilter(value as ProductLifecycleStatus | 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All Lifecycle States' },
+                  ...(['Active', 'End of Sale', 'End of Support', 'Deprecated'] as const).map((status) => ({ value: status, label: status })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by product type"
                 value={productTypeFilter}
-                onChange={(e) =>
-                  setProductTypeFilter(e.target.value as ProductType | 'ALL')
-                }
-                aria-label="Filter by Product Type"
-                className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="ALL">All Product Types</option>
-                <option value="Hardware">Hardware</option>
-                <option value="Infrastructure">Infrastructure</option>
-                <option value="Accessory">Accessory</option>
-                <option value="Consumable">Consumable</option>
-                <option value="Software">Software</option>
-              </select>
+                onChange={(value) => setProductTypeFilter(value as ProductType | 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All Product Types' },
+                  ...(['Hardware', 'Infrastructure', 'Accessory', 'Consumable', 'Software'] as const).map((type) => ({ value: type, label: type })),
+                ]}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
@@ -603,9 +555,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
             {/* Catalog Cards */}
             <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredProducts.length === 0 ? (
-                <div className="md:col-span-2 bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-500 text-sm">
-                  No catalog products match the active search and filters.
-                </div>
+                <EmptyState
+                  className="md:col-span-2"
+                  title="No products found"
+                  description="No catalog products match the current search and filters."
+                />
               ) : (
                 filteredProducts.map((item) => {
                   const p = item.product;
@@ -614,16 +568,21 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   const isCompared = compareIds.includes(p.id);
 
                   return (
-                    <div
+                    <article
                       key={p.id}
-                      onClick={() => setSelectedProductId(p.id)}
-                      className={`bg-white rounded-2xl border p-4 cursor-pointer transition-all flex flex-col justify-between gap-3 ${
+                      className={`flex flex-col justify-between gap-3 rounded-lg border bg-white p-4 transition-colors ${
                         isSelected
-                          ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm'
+                          ? 'border-blue-600 bg-blue-50/20 ring-1 ring-blue-600/20'
                           : 'border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div className="space-y-2">
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        aria-label={`View ${p.name} product details`}
+                        onClick={() => setSelectedProductId(p.id)}
+                        className="w-full space-y-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <span className="text-[11px] font-mono font-semibold text-slate-500">
@@ -669,7 +628,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             Structured specifications unavailable — verify manually
                           </div>
                         )}
-                      </div>
+                      </button>
 
                       <div className="pt-2 border-t border-slate-100 space-y-2">
                         <div className="flex items-center justify-between text-xs">
@@ -696,16 +655,13 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           </span>
                         </div>
 
-                        <div
-                          className="flex items-center gap-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => toggleCompare(p.id)}
                             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
                               isCompared
-                                ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                                ? 'bg-blue-50 border-blue-300 text-blue-800'
                                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                             }`}
                           >
@@ -717,21 +673,21 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                               addProductToSolution(p, 1);
                               setActiveTab('solutions');
                             }}
-                            className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 transition-colors inline-flex items-center justify-center gap-1"
+                            className="flex-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-800"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             Solution
                           </button>
                         </div>
                       </div>
-                    </div>
+                    </article>
                   );
                 })
               )}
             </div>
 
             {/* Product Detail Panel */}
-            <div className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-5 xl:sticky xl:top-6">
+            <div className="xl:sticky xl:top-6 xl:col-span-5 space-y-5 rounded-lg border border-slate-200 bg-white p-5">
               {!selectedNormalized ? (
                 <p className="text-sm text-slate-500">Select a product to inspect specifications.</p>
               ) : (

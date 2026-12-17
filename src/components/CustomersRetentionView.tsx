@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowRight, Lightbulb, PackageCheck, RefreshCw, Search, Users } from 'lucide-react';
+import { Activity, ArrowRight, Lightbulb, PackageCheck, RefreshCw, Users } from 'lucide-react';
 import {
   apiRequestJson,
 } from '../lib/firebase.ts';
@@ -11,6 +11,16 @@ import type {
   ReplenishmentRecommendation,
   RetentionClassification,
 } from '../engines/customerIntelligence.ts';
+import {
+  EmptyState,
+  FilterSelect,
+  KpiCard,
+  PageHeader,
+  SearchField,
+  StatusBadge,
+  ViewTabs,
+  type BadgeTone,
+} from './ui/WorkspacePrimitives.tsx';
 
 type CustomerViewMode = 'customers' | 'replenishment' | 'retention' | 'opportunities';
 type CustomerIntelligenceTab = CustomerViewMode;
@@ -56,26 +66,33 @@ function retentionLabel(classification: RetentionClassification): string {
     : classification[0].toUpperCase() + classification.slice(1);
 }
 
-function retentionTone(classification: RetentionClassification): string {
+function retentionTone(classification: RetentionClassification): BadgeTone {
   switch (classification) {
     case 'healthy':
-      return 'bg-emerald-50 text-emerald-800';
+      return 'success';
     case 'monitor':
-      return 'bg-blue-50 text-blue-800';
+      return 'info';
     case 'declining':
-      return 'bg-amber-50 text-amber-800';
+      return 'warning';
     case 'inactive':
-      return 'bg-red-50 text-red-800';
+      return 'danger';
     default:
-      return 'bg-slate-100 text-slate-700';
+      return 'neutral';
   }
 }
 
-function priorityTone(priority: string): string {
-  if (priority === 'high') return 'bg-red-50 text-red-800';
-  if (priority === 'medium') return 'bg-amber-50 text-amber-800';
-  if (priority === 'low') return 'bg-blue-50 text-blue-800';
-  return 'bg-slate-100 text-slate-700';
+function priorityTone(priority: string): BadgeTone {
+  if (priority === 'high') return 'danger';
+  if (priority === 'medium') return 'warning';
+  if (priority === 'low') return 'info';
+  return 'neutral';
+}
+
+function relationshipTone(classification: string): BadgeTone {
+  if (classification === 'repeat') return 'success';
+  if (classification === 'new') return 'info';
+  if (classification === 'inactive') return 'warning';
+  return 'neutral';
 }
 
 function formatCurrency(value: number | null | undefined): string {
@@ -246,21 +263,21 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{pageTitle}</h1>
-          <p className="mt-1 text-sm text-slate-600">{pageDescription}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadIntelligence()}
-          disabled={loading}
-          className="inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
-      </header>
+      <PageHeader
+        title={pageTitle}
+        subtitle={pageDescription}
+        actions={
+          <button
+            type="button"
+            onClick={() => void loadIntelligence()}
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        }
+      />
 
       {result.provenance.isSynthetic && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
@@ -278,24 +295,15 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
         </div>
       )}
 
-      <nav className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" aria-label="Customer intelligence views">
-        {TAB_LABELS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            aria-current={activeTab === tab.id ? 'page' : undefined}
-            className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
-              activeTab === tab.id
-                ? 'bg-blue-700 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      <ViewTabs
+        label="Customer intelligence views"
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={TAB_LABELS.map((tab) => ({
+          id: tab.id,
+          label: <>{tab.icon}{tab.label}</>,
+        }))}
+      />
 
       {noCustomers ? (
         <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
@@ -306,13 +314,13 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
           {activeTab === 'customers' && (
             <section className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricCard label="Customers in scope" value={result.summary.customerCount} />
-                <MetricCard label="With order history" value={result.summary.customersWithOrderHistory} />
-                <MetricCard
+                <KpiCard label="Customers in scope" value={result.summary.customerCount} />
+                <KpiCard label="With order history" value={result.summary.customersWithOrderHistory} />
+                <KpiCard
                   label="Repeat customers"
                   value={`${result.summary.repeatCustomerCount} (${result.summary.repeatCustomerRatePct ?? '—'}%)`}
                 />
-                <MetricCard
+                <KpiCard
                   label="Observed revenue"
                   value={
                     result.redactions?.customerFinancialsRedacted
@@ -325,16 +333,13 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]">
                 <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
                   <div className="flex flex-col gap-3 border-b border-slate-200 p-4 md:flex-row">
-                    <label className="relative min-w-0 flex-1">
-                      <span className="sr-only">Search customers</span>
-                      <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                      <input
-                        value={customerSearch}
-                        onChange={(event) => setCustomerSearch(event.target.value)}
-                        placeholder="Search name, segment, branch, or product"
-                        className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
-                      />
-                    </label>
+                    <SearchField
+                      label="Search customers"
+                      value={customerSearch}
+                      onChange={setCustomerSearch}
+                      placeholder="Search name, segment, branch, or product"
+                      className="flex-1"
+                    />
                     <select
                       value={relationshipFilter}
                       onChange={(event) => setRelationshipFilter(event.target.value)}
@@ -388,9 +393,9 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                                 <div className="mt-0.5 text-slate-400">{profile.branchName ?? profile.city}</div>
                               </td>
                               <td className="px-3 py-3">
-                                <span className={`rounded-full px-2 py-1 font-medium ${retentionTone(profile.retentionClassification)}`}>
+                                <StatusBadge tone={relationshipTone(profile.relationshipClassification)}>
                                   {profile.relationshipClassification.replace('-', ' ')}
-                                </span>
+                                </StatusBadge>
                               </td>
                               <td className="px-3 py-3 text-right tabular-nums">{profile.purchaseCount}</td>
                               <td className="px-3 py-3 text-slate-600">{profile.lastPurchaseDate ?? 'Unknown'}</td>
@@ -420,21 +425,18 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
             <section className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 {RETENTION_STATUSES.map((status) => (
-                  <MetricCard key={status} label={retentionLabel(status)} value={counts[status]} />
+                  <KpiCard key={status} label={retentionLabel(status)} value={counts[status]} tone={retentionTone(status)} />
                 ))}
               </div>
               <div className="rounded-lg border border-slate-200 bg-white">
                 <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row">
-                  <label className="relative min-w-0 flex-1">
-                    <span className="sr-only">Search retention list</span>
-                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                    <input
-                      value={customerSearch}
-                      onChange={(event) => setCustomerSearch(event.target.value)}
-                      placeholder="Search customers"
-                      className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
-                    />
-                  </label>
+                  <SearchField
+                    label="Search retention list"
+                    value={customerSearch}
+                    onChange={setCustomerSearch}
+                    placeholder="Search customers"
+                    className="flex-1"
+                  />
                   <select
                     value={retentionFilter}
                     onChange={(event) => setRetentionFilter(event.target.value)}
@@ -562,23 +564,6 @@ function priorityOrder(priority: string): number {
   return 3;
 }
 
-function MetricCard({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{value}</div>
-    </div>
-  );
-}
-
-function EmptyState({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-      {children}
-    </div>
-  );
-}
-
 function FilterBar({
   search,
   onSearch,
@@ -598,27 +583,22 @@ function FilterBar({
 }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:flex-row">
-      <label className="relative min-w-0 flex-1">
-        <span className="sr-only">{placeholder}</span>
-        <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-        <input
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          placeholder={placeholder}
-          className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
-        />
-      </label>
-      <select
+      <SearchField
+        label={placeholder}
+        value={search}
+        onChange={onSearch}
+        placeholder={placeholder}
+        className="flex-1"
+      />
+      <FilterSelect
+        label={`Filter by ${filterLabel}`}
         value={filter}
-        onChange={(event) => onFilter(event.target.value)}
-        aria-label={`Filter by ${filterLabel}`}
-        className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
-      >
-        <option value="all">All {filterLabel}</option>
-        {options.map(([value, label]) => (
-          <option key={value} value={value}>{label}</option>
-        ))}
-      </select>
+        onChange={onFilter}
+        options={[
+          { value: 'all', label: `All ${filterLabel}` },
+          ...options.map(([value, label]) => ({ value, label })),
+        ]}
+      />
     </div>
   );
 }
@@ -669,9 +649,9 @@ function CustomerDetail({
 
       <div>
         <h3 className="text-sm font-semibold text-slate-800">Activity assessment</h3>
-        <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${retentionTone(customer.retentionClassification)}`}>
+        <StatusBadge className="mt-2" tone={retentionTone(customer.retentionClassification)}>
           {retentionLabel(customer.retentionClassification)}
-        </span>
+        </StatusBadge>
         <p className="mt-2 text-xs leading-relaxed text-slate-700">{customer.retentionExplanation}</p>
         <p className="mt-1 text-xs text-slate-500">{customer.activityExplanation}</p>
       </div>
@@ -779,9 +759,9 @@ function ReplenishmentCard({
           <h3 className="mt-1 text-sm font-semibold text-slate-900">{recommendation.productName}</h3>
           <p className="font-mono text-xs text-slate-500">{recommendation.productSku} · {recommendation.category}</p>
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(recommendation.priority)}`}>
+        <StatusBadge tone={priorityTone(recommendation.priority)}>
           {recommendation.priority} priority
-        </span>
+        </StatusBadge>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
         <div><dt className="text-slate-500">Last purchase</dt><dd className="mt-0.5 font-medium">{recommendation.lastPurchaseDate}</dd></div>
@@ -818,9 +798,9 @@ function OpportunityCard({
             {opportunity.suggestedProductSku} · {opportunity.suggestedCategory}
           </p>
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(opportunity.priority)}`}>
+        <StatusBadge tone={priorityTone(opportunity.priority)}>
           {opportunity.priority} priority
-        </span>
+        </StatusBadge>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-full bg-slate-100 px-2 py-1 capitalize text-slate-700">
