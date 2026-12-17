@@ -285,3 +285,128 @@ test('client deterministic engines omit cost/margin totals cleanly when restrict
   assert.equal(lifecycle.serviceCount, 1);
   assert.equal(lifecycle.refreshReason.includes('NaN'), false);
 });
+
+test('apiRequestJson detects HTML SPA fallback on 200 OK, HTML error responses, malformed JSON, and network outages cleanly', async () => {
+  const tokenProvider = {
+    waitForReady: async () => {},
+    hasUser: () => true,
+    getIdToken: async () => 'secret-firebase-id-token-should-not-leak',
+  };
+
+  // Case 1: Vite SPA fallback returning 200 text/html for /api/auth/me
+  const html200Client = createAuthenticatedApiClient(
+    tokenProvider,
+    async () =>
+      new Response('<!doctype html><html><body><div id="root"></div></body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }),
+  );
+  await assert.rejects(
+    () => fetchServerAuthContextWithClient(html200Client.apiRequestJson),
+    (err: unknown) => {
+      assert(err instanceof ApiRequestError);
+      assert.equal(err.status, 502);
+      assert.equal(err.code, 'INVALID_API_RESPONSE');
+      assert.equal(err.message.includes('HTML instead of JSON'), true);
+      assert.equal(err.message.includes('secret-firebase-id-token-should-not-leak'), false);
+      return true;
+    },
+  );
+
+  // Case 2: Non-200 HTML error page (e.g. proxy 502)
+  const html502Client = createAuthenticatedApiClient(
+    tokenProvider,
+    async () =>
+      new Response('<html><body>502 Bad Gateway</body></html>', {
+        status: 502,
+        headers: { 'content-type': 'text/html' },
+      }),
+  );
+  await assert.rejects(
+    () => html502Client.apiRequestJson('/api/workspace'),
+    (err: unknown) => {
+      assert(err instanceof ApiRequestError);
+      assert.equal(err.status, 502);
+      assert.equal(err.code, 'BACKEND_HTML_ERROR');
+      return true;
+    },
+  );
+
+  // Case 3: Malformed JSON body
+  const badJsonClient = createAuthenticatedApiClient(
+    tokenProvider,
+    async () =>
+      new Response('{not valid json', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
+  await assert.rejects(
+    () => badJsonClient.apiRequestJson('/api/auth/me'),
+    (err: unknown) => {
+      assert(err instanceof ApiRequestError);
+      assert.equal(err.status, 502);
+      assert.equal(err.code, 'INVALID_JSON_RESPONSE');
+      return true;
+    },
+  );
+
+  // Case 4: Backend network unreachable
+  const offlineClient = createAuthenticatedApiClient(tokenProvider, async () => {
+    throw new TypeError('fetch failed');
+  });
+  await assert.rejects(
+    () => offlineClient.apiRequestJson('/api/auth/me'),
+    (err: unknown) => {
+      assert(err instanceof ApiRequestError);
+      assert.equal(err.status, 503);
+      assert.equal(err.code, 'BACKEND_UNREACHABLE');
+      return true;
+    },
+  );
+});
+
+test('Express registerApiFallbackHandlers prevents HTML responses for unmatched /api routes and bad JSON', async () => {
+  process.env.AMU_SKIP_SERVER_LISTEN = '1';
+  const express = (await import('express')).default;
+  const { registerApiFallbackHandlers, resolveServerPort } = await import('../server.ts');
+
+  assert.equal(resolveServerPort({}), 3000);
+  assert.equal(resolveServerPort({ PORT: '3188' }), 3188);
+  assert.equal(resolveServerPort({ PORT: 'invalid' }), 3000);
+
+  const app = express();
+  app.use(express.json());
+  app.post('/api/echo', (req, res) => {
+    res.json({ received: req.body });
+  });
+  registerApiFallbackHandlers(app);
+
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+
+  try {
+    const notFoundRes = await fetch(`http://127.0.0.1:${port}/api/does-not-exist`);
+    assert.equal(notFoundRes.status, 404);
+    assert.equal((notFoundRes.headers.get('content-type') || '').includes('application/json'), true);
+    const notFoundJson = (await notFoundRes.json()) as { code: string };
+    assert.equal(notFoundJson.code, 'API_NOT_FOUND');
+
+    const badJsonRes = await fetch(`http://127.0.0.1:${port}/api/echo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"broken":',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.equal((badJsonRes.headers.get('content-type') || '').includes('application/json'), true);
+    const badJsonBody = (await badJsonRes.json()) as { code: string };
+    assert.equal(badJsonBody.code, 'BAD_JSON');
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+});

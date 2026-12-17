@@ -160,7 +160,12 @@ function AmuWorkspace() {
   }, []);
 
   const loadDataForContext = useCallback(
-    async (ctx: AuthContext, requestedBranch: string | undefined, sessionSeq: number) => {
+    async (
+      ctx: AuthContext,
+      requestedBranch: string | undefined,
+      sessionSeq: number,
+      treatFailureAsSessionError = false,
+    ): Promise<boolean> => {
       const workspaceSeq = sessionGuardRef.current.beginWorkspaceRequest();
       setLoadingData(true);
       setDataError('');
@@ -175,7 +180,7 @@ function AmuWorkspace() {
             auth.currentUser?.uid ?? null,
           )
         ) {
-          return;
+          return false;
         }
         setDataset(next);
         setAuthorizedBranches((prev) => {
@@ -188,6 +193,7 @@ function AmuWorkspace() {
           }
           return Array.from(byId.values());
         });
+        return true;
       } catch (err) {
         if (
           !sessionGuardRef.current.isCurrentWorkspaceRequest(
@@ -197,20 +203,22 @@ function AmuWorkspace() {
             auth.currentUser?.uid ?? null,
           )
         ) {
-          return;
+          return false;
         }
-        if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
-          setDataError(err.message);
-          if (err.status === 401) {
-            setAuthContext(null);
-            setDataset(EMPTY_DATASET);
-            setAuthorizedBranches([]);
-            setAuthError(err.message);
-            setAuthStatusCode(401);
-          }
+        const message =
+          err instanceof Error ? err.message : 'Unable to load workspace dataset.';
+        const statusCode = err instanceof ApiRequestError ? err.status : 503;
+
+        if (statusCode === 401 || treatFailureAsSessionError) {
+          setAuthContext(null);
+          setDataset(EMPTY_DATASET);
+          setAuthorizedBranches([]);
+          setAuthError(message);
+          setAuthStatusCode(statusCode);
         } else {
-          setDataError(err instanceof Error ? err.message : 'Unable to load workspace dataset.');
+          setDataError(message);
         }
+        return false;
       } finally {
         if (
           sessionGuardRef.current.isCurrentSession(
@@ -250,6 +258,25 @@ function AmuWorkspace() {
           return;
         }
 
+        const initialBranch =
+          !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
+            ? serverContext.allowedBranchIds[0]
+            : '';
+
+        const workspaceLoaded = await loadDataForContext(
+          serverContext,
+          initialBranch || undefined,
+          seq,
+          true,
+        );
+        if (
+          !workspaceLoaded ||
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+        ) {
+          setAuthReady(true);
+          return;
+        }
+
         // Sync non-authoritative user profile metadata in background (display purposes only)
         void ensureUserProfile(
           user.uid,
@@ -258,15 +285,9 @@ function AmuWorkspace() {
           user.emailVerified,
         ).catch(() => {});
 
-        const initialBranch =
-          !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
-            ? serverContext.allowedBranchIds[0]
-            : '';
-
         setAuthContext(serverContext);
         setBranchFilter(initialBranch);
         setAuthReady(true);
-        await loadDataForContext(serverContext, initialBranch || undefined, seq);
       } catch (err) {
         if (
           !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
@@ -280,6 +301,7 @@ function AmuWorkspace() {
           setAuthStatusCode(err.status);
           setAuthError(err.message);
         } else {
+          setAuthStatusCode(503);
           setAuthError(
             err instanceof Error
               ? err.message
@@ -455,7 +477,9 @@ function AmuWorkspace() {
               <h2 className="text-base font-semibold text-slate-900">
                 {authStatusCode === 403
                   ? 'Access Restricted'
-                  : 'Session Verification Required'}
+                  : authStatusCode === 502 || authStatusCode === 503
+                    ? 'Backend API Connection Error'
+                    : 'Session Verification Required'}
               </h2>
               <p className="text-xs text-slate-600 leading-relaxed">
                 {authError ||

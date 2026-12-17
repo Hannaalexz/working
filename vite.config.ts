@@ -5,6 +5,11 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawPort = Number(process.env.PORT);
+  const backendPort = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 3000;
+  const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || `http://127.0.0.1:${backendPort}`;
+  const isMiddleware = process.env.AMU_VITE_MIDDLEWARE === '1';
+
   return {
     plugins: [
       react(),
@@ -39,6 +44,22 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      proxy: isMiddleware
+        ? undefined
+        : {
+            '/api': {
+              target: apiProxyTarget,
+              changeOrigin: true,
+            },
+          },
+    },
+    preview: {
+      proxy: {
+        '/api': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
+      },
     },
   };
 });
