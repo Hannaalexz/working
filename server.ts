@@ -12,8 +12,7 @@ import {
 } from './src/engines/customerIntelligence.ts';
 import {
   analyzeInventoryItem,
-  runProductDemandForecast,
-  type ForecastAlgorithm,
+  buildDemandInventoryIntelligence,
   type ForecastHorizon,
 } from './src/engines/forecasting.ts';
 import { calculateQuotationDeterministic } from './src/engines/pricingAndAssets.ts';
@@ -951,6 +950,71 @@ export function registerSecuredApiRoutes(
     },
   );
 
+  app.get(
+    '/api/analytics/demand-inventory',
+    authMiddleware,
+    requireAnyPermission(
+      'manageInventory',
+      'approvePurchaseOrders',
+      'createQuotations',
+      'approveQuotations',
+    ),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const horizonValue = req.query.horizonDays;
+        const horizonDays = horizonValue === undefined ? 30 : Number(horizonValue);
+        if (![7, 30, 60, 90, 180].includes(horizonDays)) {
+          res.status(400).json({ error: 'horizonDays must be one of 7, 30, 60, 90, or 180.' });
+          return;
+        }
+        const rawBranchId = req.query.branchId;
+        if (rawBranchId !== undefined && typeof rawBranchId !== 'string') {
+          res.status(400).json({ error: 'branchId must be a single string when provided.' });
+          return;
+        }
+        const branchId =
+          typeof rawBranchId === 'string' && rawBranchId.trim()
+            ? rawBranchId.trim()
+            : undefined;
+        if (branchId && !isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({
+            error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.`,
+          });
+          return;
+        }
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scopedDataset = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+        const intelligence = buildDemandInventoryIntelligence(
+          scopedDataset,
+          horizonDays as ForecastHorizon,
+          new Date().toISOString().slice(0, 10),
+          branchId,
+        );
+        res.json(intelligence);
+      } catch (error) {
+        if (error instanceof BranchAccessDeniedError) {
+          res.status(403).json({ error: error.message });
+          return;
+        }
+        if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
+          res.status(error.statusCode || 503).json({
+            error: sanitizeServerOdooError(error),
+            code: error.code,
+            mode: 'odoo-readonly',
+          });
+          return;
+        }
+        console.error('Demand and inventory intelligence failed:', error);
+        res.status(500).json({ error: 'Failed to compute authorized demand and inventory intelligence.' });
+      }
+    },
+  );
+
   app.post(
     '/api/analytics/forecast',
     authMiddleware,
@@ -1003,16 +1067,14 @@ export function registerSecuredApiRoutes(
           validHorizon = hNum as ForecastHorizon;
         }
 
-        let validAlgorithm: ForecastAlgorithm | undefined;
         if (algorithm !== undefined) {
           if (
             typeof algorithm !== 'string' ||
-            !['SES', 'SMA', 'LinearTrend', 'HoltWinters'].includes(algorithm)
+            !['SMA'].includes(algorithm)
           ) {
             res.status(400).json({ error: 'Invalid forecast algorithm.' });
             return;
           }
-          validAlgorithm = algorithm as ForecastAlgorithm;
         }
 
         if (branchId !== undefined && typeof branchId !== 'string') {
@@ -1040,16 +1102,21 @@ export function registerSecuredApiRoutes(
           return;
         }
 
-        const scopedOrders = scopedDataset.salesOrders;
         const scopedInventory = scopedDataset.inventory;
 
-        const forecast = runProductDemandForecast(
-          targetProduct,
-          scopedOrders,
-          scopedInventory,
+        const demandInventory = buildDemandInventoryIntelligence(
+          scopedDataset,
           validHorizon,
-          validAlgorithm,
+          new Date().toISOString().slice(0, 10),
+          cleanBranchId,
         );
+        const forecast = demandInventory.products.find(
+          (analysis) => analysis.productId === targetProduct.id,
+        );
+        if (!forecast) {
+          res.status(404).json({ error: 'Product demand history was not found in authorized scope.' });
+          return;
+        }
 
         const branchHealth = scopedInventory
           .filter((i) => i.productId === targetProduct.id)

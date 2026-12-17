@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, Info, Lock, RefreshCw, Shield } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
-import { analyzeInventoryItem, runProductDemandForecast } from '../engines/forecasting.ts';
 import { evaluateAssetLifecycle, predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -26,10 +25,10 @@ interface Props {
 const REPORT_CATALOG = [
   { id: 'exec', title: 'Executive Business Performance Report', desc: 'Cross-module revenue, inventory health, retention, and asset summary.' },
   { id: 'sales', title: 'Sales Performance Report', desc: 'Historical sales orders by customer, branch, SKU, and revenue.' },
-  { id: 'forecast', title: 'Product Demand Forecast Report', desc: '30-day SKU demand predictions, confidence intervals, and WAPE metrics.' },
-  { id: 'inv_opt', title: 'Inventory Optimization Report', desc: 'Branch stock positions, EOQ, ROP, safety stock, and days of inventory.' },
-  { id: 'reorder', title: 'Reorder Recommendation Report', desc: 'Items below reorder point with recommended order quantities.' },
-  { id: 'slow', title: 'Slow-Moving & Dead Stock Report', desc: 'Inventory items exceeding 60+ days without sales movement.' },
+  { id: 'forecast', title: 'Product Demand Forecast Report', desc: 'Server-computed 30-day SKU outlooks, observed trend, reliability, and backtest error.' },
+  { id: 'inv_opt', title: 'Inventory Position Report', desc: 'Branch stock positions, recorded policy thresholds, and supported days of cover.' },
+  { id: 'reorder', title: 'Stock Review Report', desc: 'Items with observed stock risks against recorded inventory policies.' },
+  { id: 'slow', title: 'Slow-Moving & High-Cover Report', desc: 'Inventory positions flagged by observed 90-day sales history or supported high-stock-cover signals.' },
   { id: 'cust_hist', title: 'Customer Purchase History Report', desc: 'Customer lifetime value, average order value, and cadence.' },
   { id: 'cust_replenish', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
   { id: 'cust_retention', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
@@ -39,6 +38,39 @@ const REPORT_CATALOG = [
   { id: 'service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
   { id: 'refresh', title: 'Hardware Refresh Recommendation Report', desc: 'Deterministic lifecycle replacement priority & cost analysis.' },
 ] as const;
+
+interface DemandInventoryReportData {
+  products: Array<{
+    sku: string;
+    productName: string;
+    forecastMethod: string | null;
+    trendDirection: string;
+    predictedTotalUnits: number | null;
+    predictedDailyRate: number | null;
+    reliability: string;
+    backtest: { weightedAbsolutePercentageError: number | null } | null;
+    missingPeriods: string[];
+  }>;
+  inventoryPositions: Array<{
+    sku: string;
+    productName: string;
+    category: string | null;
+    branchId: string;
+    availableQty: number;
+    netAvailableQty: number;
+    onOrderQty: number;
+    dailySalesVelocity: number | null;
+    daysOfCover: number | null;
+    daysSinceLastSale: number | null;
+    maxStockLevel: number | null;
+    excessUnits: number | null;
+    status: string;
+    reliability: string;
+    reason: string;
+    evidence: string[];
+    missingInformation: string[];
+  }>;
+}
 
 export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   mode,
@@ -52,6 +84,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   const [diagnostics, setDiagnostics] = useState<IntegrationDiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [diagError, setDiagError] = useState('');
+  const [exportingReport, setExportingReport] = useState('');
   const perms = permissions ?? ROLE_PERMISSIONS[role];
 
   const loadDiagnostics = useCallback(
@@ -79,7 +112,18 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
     }
   }, [mode, perms.manageUsersAndIntegrations, loadDiagnostics]);
 
-  function buildReportRows(reportId: string): Array<Record<string, unknown>> {
+  async function loadDemandInventoryReportData(): Promise<DemandInventoryReportData> {
+    const query = new URLSearchParams({ horizonDays: '30' });
+    if (branchFilter && branchFilter.trim().toLowerCase() !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    return apiRequestJson<DemandInventoryReportData>(
+      `/api/analytics/demand-inventory?${query.toString()}`,
+      { method: 'GET' },
+    );
+  }
+
+  async function buildReportRows(reportId: string): Promise<Array<Record<string, unknown>>> {
     switch (reportId) {
       case 'exec': {
         const summary =
@@ -120,7 +164,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             Domain: 'Inventory',
             Metric: 'Stock Health',
             Value: `${summary.inventory.totalNetAvailable} net avail (${summary.inventory.totalStockOnHand} on-hand)`,
-            Detail: `${summary.inventory.potentialStockoutCount} stockout risk · ${summary.inventory.reorderRiskCount} reorder alerts · Valuation ${summary.inventory.stockValuation !== null ? `$${summary.inventory.stockValuation.toLocaleString()}` : 'Restricted'}`,
+            Detail: `${summary.inventory.potentialStockoutCount} stockout risk · ${summary.inventory.reorderRiskCount} recorded reorder alerts · ${summary.inventory.insufficientDataCount} positions with insufficient demand/policy data · Valuation ${summary.inventory.stockValuation !== null ? `$${summary.inventory.stockValuation.toLocaleString()}` : 'Restricted'}`,
           },
           {
             Domain: 'Products',
@@ -149,61 +193,72 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           TotalAmount: o.totalAmount,
         }));
       case 'forecast':
-        return data.products.map((p) => {
-          const f = runProductDemandForecast(p, data.salesOrders, data.inventory, 30);
-          const best = f.metrics.find((m) => m.algorithm === f.bestAlgorithm);
-          return {
-            SKU: p.sku,
-            Product: p.name,
-            Algorithm: f.bestAlgorithm,
+        {
+          const intelligence = await loadDemandInventoryReportData();
+          return intelligence.products.map((f) => ({
+            SKU: f.sku,
+            Product: f.productName,
+            Method: f.forecastMethod ?? 'Unavailable',
             Trend: f.trendDirection,
-            Forecast30dUnits: f.predictedTotalUnits,
+            Forecast30dUnits: f.predictedTotalUnits ?? 'Insufficient history',
             DailyRate: f.predictedDailyRate,
-            WAPE_Pct: best?.wape ?? 0,
-          };
-        });
-      case 'inv_opt':
-        return data.inventory.map((i) => {
-          const a = analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId));
-          return {
-            SKU: a.sku,
-            Branch: a.branchId,
-            NetAvailable: a.netAvailableQty,
-            ReorderPoint: a.reorderPoint,
-            SafetyStock: a.safetyStock,
-            EOQ: a.eoq,
-            DaysOnHand: a.daysOfInventoryOnHand,
-            Status: a.healthStatus,
-          };
-        });
-      case 'reorder':
-        return data.inventory
-          .map((i) => analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)))
-          .filter((a) => a.recommendedOrderQty > 0)
-          .map((a) => ({
-            SKU: a.sku,
-            Branch: a.branchId,
-            NetAvailable: a.netAvailableQty,
-            ReorderPoint: a.reorderPoint,
-            RecommendedOrderQty: a.recommendedOrderQty,
-            Status: a.healthStatus,
+            Reliability: f.reliability,
+            WAPE_Pct: f.backtest?.weightedAbsolutePercentageError ?? 'Unavailable',
+            MissingMonths: f.missingPeriods.join(', '),
           }));
-      case 'slow':
-        return data.inventory
-          .map((i) => analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)))
-          .filter(
-            (a) =>
-              a.healthStatus === 'Slow-Moving' ||
-              a.healthStatus === 'Dead Stock' ||
-              a.healthStatus === 'Excess Stock',
-          )
-          .map((a) => ({
-            SKU: a.sku,
-            Branch: a.branchId,
-            AvailableQty: a.availableQty,
-            DaysOnHand: a.daysOfInventoryOnHand,
-            Classification: a.healthStatus,
+        }
+      case 'inv_opt': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions.map((position) => ({
+          SKU: position.sku,
+          Product: position.productName,
+          Category: position.category ?? 'Unknown',
+          Branch: position.branchId,
+          AvailableQty: position.availableQty,
+          NetAvailable: position.netAvailableQty,
+          OnOrder: position.onOrderQty,
+          DailySalesVelocity: position.dailySalesVelocity ?? 'Insufficient history',
+          DaysOfCover: position.daysOfCover ?? 'Unavailable',
+          Status: position.status,
+          Reliability: position.reliability,
+          MissingInformation: position.missingInformation.join('; '),
+        }));
+      }
+      case 'reorder': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions
+          .filter((position) => position.status === 'potential-shortage')
+          .map((position) => ({
+            SKU: position.sku,
+            Product: position.productName,
+            Branch: position.branchId,
+            AvailableQty: position.availableQty,
+            NetAvailable: position.netAvailableQty,
+            OnOrder: position.onOrderQty,
+            Reason: position.reason,
+            Evidence: position.evidence.join('; '),
+            Action: 'Review recorded stock policy and supplier information',
+            Reliability: position.reliability,
+            MissingInformation: position.missingInformation.join('; '),
           }));
+      }
+      case 'slow': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions
+          .filter((position) => position.status === 'slow-moving' || position.status === 'high-stock-cover')
+          .map((position) => ({
+            SKU: position.sku,
+            Product: position.productName,
+            Branch: position.branchId,
+            AvailableQty: position.availableQty,
+            DaysSinceLastSale: position.daysSinceLastSale ?? 'No observed sale',
+            ExcessUnits: position.excessUnits ?? 'Not established',
+            Classification: position.status,
+            Reason: position.reason,
+            Evidence: position.evidence.join('; '),
+            Reliability: position.reliability,
+          }));
+      }
       case 'cust_hist':
       case 'cust_retention':
         return data.customers.map((c) => ({
@@ -288,25 +343,36 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
     }
   }
 
-  function handleExport(reportId: string, title: string, format: 'csv' | 'xlsx' | 'pdf') {
+  async function handleExport(reportId: string, title: string, format: 'csv' | 'xlsx' | 'pdf') {
     if (!perms.exportReports) {
       setError(`Role ${role} is not permitted to export enterprise reports.`);
       return;
     }
     setError('');
     setFeedback('');
-    const rows = buildReportRows(reportId);
-    if (rows.length === 0) {
-      setError(`No records are available in the current scope to export "${title}".`);
-      return;
+    setExportingReport(reportId);
+    try {
+      const rows = await buildReportRows(reportId);
+      if (rows.length === 0) {
+        setError(`No records are available in the current scope to export "${title}".`);
+        return;
+      }
+      const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
+      const branchLabel = branchFilter || 'All Authorized Branches';
+      const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
+      if (format === 'csv') exportRowsToCsv(slug, rows);
+      else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
+      else exportTableToPdf(slug, title, subtitle, rows);
+      setFeedback(`Exported "${title}" (${rows.length} rows, ${format.toUpperCase()}).`);
+    } catch (exportError) {
+      setError(
+        exportError instanceof Error
+          ? exportError.message
+          : `Unable to build authorized "${title}".`,
+      );
+    } finally {
+      setExportingReport('');
     }
-    const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
-    const branchLabel = branchFilter || 'All Authorized Branches';
-    const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
-    if (format === 'csv') exportRowsToCsv(slug, rows);
-    else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
-    else exportTableToPdf(slug, title, subtitle, rows);
-    setFeedback(`Exported "${title}" (${rows.length} rows, ${format.toUpperCase()}).`);
   }
 
   return (
@@ -360,30 +426,30 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'pdf')}
+                    disabled={!perms.exportReports || exportingReport === rep.id}
+                    onClick={() => void handleExport(rep.id, rep.title, 'pdf')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
-                    PDF
+                    {exportingReport === rep.id ? 'Building…' : 'PDF'}
                   </button>
                   <button
                     type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'xlsx')}
+                    disabled={!perms.exportReports || exportingReport === rep.id}
+                    onClick={() => void handleExport(rep.id, rep.title, 'xlsx')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
-                    Excel (.xlsx)
+                    {exportingReport === rep.id ? 'Building…' : 'Excel (.xlsx)'}
                   </button>
                   <button
                     type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'csv')}
+                    disabled={!perms.exportReports || exportingReport === rep.id}
+                    onClick={() => void handleExport(rep.id, rep.title, 'csv')}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
-                    CSV
+                    {exportingReport === rep.id ? 'Building…' : 'CSV'}
                   </button>
                 </div>
               </div>

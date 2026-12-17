@@ -485,6 +485,7 @@ export function aggregateOdooQuantsToInventory(params: {
   internalLocationsById: Map<string, InternalLocationInfo>;
   productsByVariantId: Map<string, Product>;
   orderpointsByVariantWarehouse: Map<string, number>;
+  maxStockByVariantWarehouse?: Map<string, number>;
   incomingByVariantWarehouse: Map<string, number>;
   leadTimeByVariantId: Map<string, number>;
   warnings: Set<string>;
@@ -494,6 +495,7 @@ export function aggregateOdooQuantsToInventory(params: {
     internalLocationsById,
     productsByVariantId,
     orderpointsByVariantWarehouse,
+    maxStockByVariantWarehouse,
     incomingByVariantWarehouse,
     leadTimeByVariantId,
     warnings,
@@ -547,16 +549,28 @@ export function aggregateOdooQuantsToInventory(params: {
     existing.committedQty += asNumber(raw.reserved_quantity, 0);
 
     if (raw.x_lead_time_days !== undefined && existing.leadTimeDays === undefined) {
-      existing.leadTimeDays = Math.max(1, Math.round(asNumber(raw.x_lead_time_days, 10)));
+      const leadTimeDays = Number(raw.x_lead_time_days);
+      if (Number.isFinite(leadTimeDays) && leadTimeDays >= 0) {
+        existing.leadTimeDays = Math.round(leadTimeDays);
+      }
     }
     if (raw.x_avg_daily_demand !== undefined && existing.avgDailyDemand === undefined) {
-      existing.avgDailyDemand = Math.max(0, asNumber(raw.x_avg_daily_demand, 0));
+      const avgDailyDemand = Number(raw.x_avg_daily_demand);
+      if (Number.isFinite(avgDailyDemand) && avgDailyDemand >= 0) {
+        existing.avgDailyDemand = avgDailyDemand;
+      }
     }
     if (raw.x_safety_stock !== undefined && existing.safetyStock === undefined) {
-      existing.safetyStock = Math.max(0, Math.round(asNumber(raw.x_safety_stock, 2)));
+      const safetyStock = Number(raw.x_safety_stock);
+      if (Number.isFinite(safetyStock) && safetyStock >= 0) {
+        existing.safetyStock = Math.round(safetyStock);
+      }
     }
     if (raw.x_eoq !== undefined && existing.eoq === undefined) {
-      existing.eoq = Math.max(1, Math.round(asNumber(raw.x_eoq, 10)));
+      const eoq = Number(raw.x_eoq);
+      if (Number.isFinite(eoq) && eoq >= 0) {
+        existing.eoq = Math.round(eoq);
+      }
     }
 
     grouped.set(key, existing);
@@ -593,12 +607,16 @@ export function aggregateOdooQuantsToInventory(params: {
   for (const entry of grouped.values()) {
     const matchedProd = productsByVariantId.get(entry.variantOdooId);
     const opKey = entry.warehouseOdooId ? `${entry.variantOdooId}::${entry.warehouseOdooId}` : '';
-    const rop = opKey && orderpointsByVariantWarehouse.has(opKey)
+    const reorderPoint = opKey && orderpointsByVariantWarehouse.has(opKey)
       ? Math.max(0, Math.round(orderpointsByVariantWarehouse.get(opKey)!))
-      : 0;
+      : undefined;
     const incoming = opKey && incomingByVariantWarehouse.has(opKey)
       ? Math.max(0, Math.round(incomingByVariantWarehouse.get(opKey)!))
       : 0;
+    const maxStockLevel =
+      opKey && maxStockByVariantWarehouse?.has(opKey)
+        ? Math.max(0, Math.round(maxStockByVariantWarehouse.get(opKey)!))
+        : undefined;
     const supplierLeadTime = leadTimeByVariantId.get(entry.variantOdooId);
 
     items.push({
@@ -609,11 +627,14 @@ export function aggregateOdooQuantsToInventory(params: {
       availableQty: Math.max(0, Math.round(entry.availableQty)),
       committedQty: Math.max(0, Math.round(entry.committedQty)),
       onOrderQty: incoming,
-      leadTimeDays: entry.leadTimeDays ?? supplierLeadTime ?? 10,
-      avgDailyDemand: entry.avgDailyDemand ?? 0,
-      reorderPoint: rop,
-      safetyStock: entry.safetyStock ?? 0,
-      eoq: entry.eoq ?? 1,
+      ...(entry.leadTimeDays !== undefined || supplierLeadTime !== undefined
+        ? { leadTimeDays: entry.leadTimeDays ?? supplierLeadTime }
+        : {}),
+      ...(entry.avgDailyDemand !== undefined ? { avgDailyDemand: entry.avgDailyDemand } : {}),
+      ...(reorderPoint !== undefined ? { reorderPoint } : {}),
+      ...(maxStockLevel !== undefined ? { maxStockLevel } : {}),
+      ...(entry.safetyStock !== undefined ? { safetyStock: entry.safetyStock } : {}),
+      ...(entry.eoq !== undefined ? { eoq: entry.eoq } : {}),
       updatedBy: 'odoo-18-readonly',
     });
   }

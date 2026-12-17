@@ -1,5 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
-import { analyzeInventoryItem, runProductDemandForecast } from '../engines/forecasting.ts';
+import {
+  analyzeInventoryItem,
+  buildDemandInventoryIntelligence,
+} from '../engines/forecasting.ts';
 import { calculateQuotationDeterministic, evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
 import { validateSolutionCompatibility } from '../engines/productIntelligence.ts';
 import type { AuthContext, KnowledgeCategory, KnowledgeDoc, PendingAiProposal } from '../types/enterprise.ts';
@@ -577,8 +580,7 @@ export function executeAiTool(
         .filter(
           (a) =>
             a.healthStatus === 'Critical Stockout Risk' ||
-            a.healthStatus === 'Reorder Now' ||
-            a.recommendedOrderQty > 0,
+            a.healthStatus === 'Reorder Now',
         )
         .slice(0, 20);
     }
@@ -595,9 +597,14 @@ export function executeAiTool(
             p.name.toLowerCase().includes(q),
         ) ?? scopedDataset.products[0];
       if (!prod) return { error: 'No matching product found in catalog.' };
+      const forecast = buildDemandInventoryIntelligence(
+        scopedDataset,
+        horizon,
+      ).products.find((analysis) => analysis.productId === prod.id);
+      if (!forecast) return { error: 'No authorized product demand analysis is available.' };
       return {
         provenance: scopedDataset.provenance,
-        ...runProductDemandForecast(prod, scopedDataset.salesOrders, scopedDataset.inventory, horizon),
+        ...forecast,
       };
     }
 

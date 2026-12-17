@@ -1074,6 +1074,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
 
       // Build orderpoint map (product_min_qty per variant + warehouse)
       const orderpointsByVariantWarehouse = new Map<string, number>();
+      const maxStockByVariantWarehouse = new Map<string, number>();
       for (const op of rawOrderpoints) {
         const variantId = extractMany2OneId(op.product_id);
         const locId = extractMany2OneId(op.location_id);
@@ -1087,6 +1088,13 @@ export class Odoo18DomainDataSource implements DomainDataSource {
             key,
             Math.max(orderpointsByVariantWarehouse.get(key) ?? 0, minQty),
           );
+          const maxQty = Number(op.product_max_qty);
+          if (Number.isFinite(maxQty) && maxQty >= 0) {
+            maxStockByVariantWarehouse.set(
+              key,
+              Math.max(maxStockByVariantWarehouse.get(key) ?? 0, maxQty),
+            );
+          }
         }
       }
 
@@ -1095,6 +1103,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         internalLocationsById,
         productsByVariantId,
         orderpointsByVariantWarehouse,
+        maxStockByVariantWarehouse,
         incomingByVariantWarehouse,
         leadTimeByVariantId,
         warnings,

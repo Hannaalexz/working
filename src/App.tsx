@@ -762,11 +762,7 @@ function AmuWorkspace() {
             <ForecastingInventoryView
               mode={activeNav}
               data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
               branchFilter={branchFilter}
-              onRefreshData={handleRefresh}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}
 

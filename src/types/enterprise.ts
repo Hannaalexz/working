@@ -429,12 +429,13 @@ export interface InventoryItem {
   availableQty: number;
   committedQty: number;
   onOrderQty: number;
-  leadTimeDays: number;
-  avgDailyDemand: number;
+  leadTimeDays?: number;
+  avgDailyDemand?: number;
   demandStdDev?: number;
-  reorderPoint: number;
-  safetyStock: number;
-  eoq: number;
+  reorderPoint?: number;
+  safetyStock?: number;
+  eoq?: number;
+  maxStockLevel?: number;
   daysSinceLastSale?: number;
   updatedBy: string;
 }
@@ -811,8 +812,8 @@ export interface ReplenishmentPriorityMetric {
   productName: string;
   branchId: string;
   netAvailable: number;
-  reorderPoint: number;
-  safetyStock: number;
+  reorderPoint: number | null;
+  safetyStock: number | null;
   onOrderQty: number;
   daysOfCover: number | null;
   urgency: 'Stockout Risk' | 'Reorder Now' | 'Watch';
@@ -863,6 +864,7 @@ export interface EnterpriseMetricsSummary {
     excessCapital: number | null;
     costsRedacted: boolean;
     healthyStockCount: number;
+    insufficientDataCount: number;
     reorderRiskCount: number;
     potentialStockoutCount: number;
     slowMovingCount: number;

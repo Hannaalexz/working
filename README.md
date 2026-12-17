@@ -10,7 +10,7 @@ The **AMU Sales Intelligence Platform** equips AMU sales, inventory, asset manag
 
 - **Executive Operations Overview & Canonical Metrics**: Branch-scoped revenue, order volume, AOV, chronological revenue trends, category performance, best-selling SKUs, customer retention indicators, and stock risk summaries defined deterministically in [`src/engines/businessMetrics.ts`](src/engines/businessMetrics.ts) and served from `GET /api/analytics/summary`.
 - **Product Intelligence & Deterministic Solution Builder**: Catalog search across AMU IT infrastructure categories, side-by-side specification comparisons, alternative/related product discovery, and deterministic compatibility checks (interfaces, power budgets, form factor, required accessories, software dependencies) via [`src/engines/productIntelligence.ts`](src/engines/productIntelligence.ts).
-- **Demand Forecasting & Inventory Optimization**: Multi-model backtesting (`SES`, `SMA`, `LinearTrend`, `HoltWinters`), EOQ, safety stock, reorder point (`ROP`), days of cover, slow/dead stock alerts, and server verification via `POST /api/analytics/forecast`.
+- **Demand & Inventory Intelligence**: Server-computed product/category demand, trailing-average forecasts with rolling backtests, stock availability, evidence-based shortage/slow-moving/high-cover flags, and explicit data sufficiency through `GET /api/analytics/demand-inventory`.
 - **Advisory Quotation & Policy Validation**: Deterministic tax, discount ceiling, gross-margin visibility, stock warnings, approval flagging, session draft management, PDF quotation export, and server verification via `POST /api/pricing/calculate`. (Official quotations remain in Odoo 18.)
 - **Customer 360, Retention & Opportunity Intelligence**: Server-computed purchase history, explainable retention signals, repeat-purchase replenishment recommendations, and catalog/lifecycle-backed advisory opportunities via `GET /api/customer-intelligence`.
 - **Hardware Assets & Service**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware outreach windows, and service/warranty claim filtering.
@@ -149,7 +149,24 @@ Customer intelligence is computed on the server from the authorized, branch-scop
 
 ---
 
-## 10. Architecture Overview
+## 10. Demand & Inventory Intelligence Definitions
+
+Demand and stock assessments are calculated server-side from the authorized branch scope. Product and category sales quantities come from dated sales-order lines; inventory positions come from the current authorized stock snapshot. No purchase orders, stock transfers, or inventory adjustments are created.
+
+- **Forecast eligibility**: Requires at least six contiguous monthly observations, valid quantities and dates, and a source not marked partial. Months with no sales are represented as zero only within the observed span of a complete source; gaps in partial data remain missing. Forecasts are withheld for incomplete history.
+- **Demand forecast**: The mean unit sales of the latest three complete months, scaled by the selected horizon divided by 30. Rolling holdout MAE and WAPE compare these simple forecasts with the latest up to six actual months. Reliability remains limited unless there are at least 12 months and six backtest periods; higher reliability requires 36 months and WAPE at or below 25%. This is a planning signal, not a commitment or market prediction.
+- **Trend**: Compares the latest three-month average with the preceding three-month average. At least six contiguous months are required; a difference of at least 10% is called increasing or declining. This does not establish cause.
+- **Seasonality**: Not assessed until 36 contiguous months are available. A possible recurring pattern requires at least 25% variation among month-of-year averages and correlation of at least 0.5 between each of three annual cycles. The signal does not change the baseline forecast.
+- **Sales velocity and cover**: Branch-specific trailing-90-day units divided by 90, only when authorized sales history spans the full period and is not partial. Days of cover is net available stock divided by positive observed velocity. Zero velocity, short coverage, or incomplete data yields unavailable cover.
+- **Stock shortage**: Flagged for zero net available stock, stock at/below a recorded safety-stock level, inventory position (net available plus confirmed on-order units) at/below a recorded reorder point, or measured cover at/below an available supplier lead time. Missing policy values or lead times are not defaulted.
+- **Slow-moving and excess indicators**: Stock is slow-moving when units remain and no valid sale is observed for at least 90 days in a supported window. High stock cover is indicated by exceeding a recorded warehouse maximum or at least 180 days of supported cover. Neither flag implies a financial loss.
+- **Valuation and action**: The demand/inventory endpoint returns no product costs, valuation, or purchase quantity. Existing valuation summaries remain permission-gated; reports do not calculate EOQ or recommend a quantity from assumed ordering/holding costs. Review and execution remain in Odoo 18.
+
+The current demonstration data is synthetic and sparse; products without six months of evidence correctly show “insufficient history.” A live AMU/Odoo deployment needs confirmed sales-history completeness, warehouse inventory policy, and supplier lead-time fields before stronger operational decisions are possible.
+
+---
+
+## 11. Architecture Overview
 
 ```text
 React 19 + Vite Frontend (src/App.tsx, src/components/*)
@@ -162,7 +179,7 @@ Express 4 API Gateway (server.ts)
    │     ├── businessMetrics.ts     (canonical KPI definitions & summaries)
    │     ├── customerIntelligence.ts (purchase history, retention & advisory opportunities)
    │     ├── productIntelligence.ts (catalog & deterministic compatibility)
-   │     ├── forecasting.ts         (SES, SMA, Linear, Holt-Winters, EOQ/ROP)
+   │     ├── forecasting.ts         (observed demand, rolling backtests & stock intelligence)
    │     └── pricingAndAssets.ts    (pricing policy, asset lifecycle, cadence)
    ├── Knowledge Intelligence / RAG (src/rag/*)
    │     └── ingestion, pdfjs-dist extraction, chunking, vectorIndex, hybrid retriever
