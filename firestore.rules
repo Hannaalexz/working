@@ -27,15 +27,38 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    // Server-managed admin authorization only (no hardcoded personal email; /admins/{uid} is read-only from client)
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'hannaalexz12@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function validStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidListItemStr(val, idx) {
+      return val.size() <= idx || (val[idx] is string && val[idx].size() >= 1 && val[idx].size() <= 500);
+    }
+
+    function isBoundedStringList15(val) {
+      return val is list
+        && val.size() <= 15
+        && isValidListItemStr(val, 0)
+        && isValidListItemStr(val, 1)
+        && isValidListItemStr(val, 2)
+        && isValidListItemStr(val, 3)
+        && isValidListItemStr(val, 4)
+        && isValidListItemStr(val, 5)
+        && isValidListItemStr(val, 6)
+        && isValidListItemStr(val, 7)
+        && isValidListItemStr(val, 8)
+        && isValidListItemStr(val, 9)
+        && isValidListItemStr(val, 10)
+        && isValidListItemStr(val, 11)
+        && isValidListItemStr(val, 12)
+        && isValidListItemStr(val, 13)
+        && isValidListItemStr(val, 14);
     }
 
     function isValidUserDisplayProfile(data, userId) {
@@ -62,10 +85,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidConversation(data) {
+    function isValidConversation(data, convId) {
       return data.keys().hasAll(['id', 'ownerUid', 'title', 'moduleContext', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'ownerUid', 'title', 'moduleContext', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
+        && data.id == convId
         && data.ownerUid == request.auth.uid
         && validStr(data.title, 1, 160)
         && validStr(data.moduleContext, 1, 64)
@@ -73,24 +97,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAiMessage(data) {
+    function isValidAiMessage(data, msgId) {
       return data.keys().hasAll(['id', 'ownerUid', 'role', 'content', 'createdAt'])
         && data.keys().hasOnly(['id', 'ownerUid', 'role', 'content', 'toolCalls', 'citations', 'tokenEstimate', 'createdAt'])
         && isValidId(data.id)
+        && data.id == msgId
         && data.ownerUid == request.auth.uid
         && data.role in ['user', 'assistant']
         && validStr(data.content, 1, 12000)
-        && (!('toolCalls' in data) || (data.toolCalls is list && data.toolCalls.size() <= 15 && (data.toolCalls.size() == 0 || data.toolCalls[0] is string)))
-        && (!('citations' in data) || (data.citations is list && data.citations.size() <= 15 && (data.citations.size() == 0 || data.citations[0] is string)))
+        && (!('toolCalls' in data) || isBoundedStringList15(data.toolCalls))
+        && (!('citations' in data) || isBoundedStringList15(data.citations))
         && (!('tokenEstimate' in data) || (data.tokenEstimate is int && data.tokenEstimate >= 0 && data.tokenEstimate <= 100000))
         && data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
-    // 1. Connectivity probe (minimal verified check for Firebase client SDK)
+    // 1. Connectivity probe (verified-authentication check for Firebase client SDK)
     // -------------------------------------------------------------------------
     match /test/{docId} {
-      allow get: if request.auth != null && docId == 'connection';
+      allow get: if isSignedIn() && docId == 'connection';
       allow list, create, update, delete: if false;
     }
 
@@ -150,9 +175,9 @@ service cloud.firestore {
     match /aiConversations/{convId} {
       allow get: if isSignedIn() && isValidId(convId) && existing().ownerUid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid && request.query.limit <= 50;
-      allow create: if isSignedIn() && isValidId(convId) && isValidConversation(incoming())
+      allow create: if isSignedIn() && isValidId(convId) && isValidConversation(incoming(), convId)
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming())
+      allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming(), convId)
         && existing().ownerUid == request.auth.uid
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
@@ -169,7 +194,7 @@ service cloud.firestore {
           && request.query.limit <= 100
           && get(/databases/$(database)/documents/aiConversations/$(convId)).data.ownerUid == request.auth.uid;
         allow create: if isSignedIn() && isValidId(convId) && isValidId(msgId)
-          && isValidAiMessage(incoming())
+          && isValidAiMessage(incoming(), msgId)
           && get(/databases/$(database)/documents/aiConversations/$(convId)).data.ownerUid == request.auth.uid
           && incoming().createdAt == request.time;
         allow update, delete: if false;
@@ -178,9 +203,9 @@ service cloud.firestore {
 
     // -------------------------------------------------------------------------
     // 5. Audit logs & shared company knowledge (browser writes disabled)
-    //    Browser auditLog creation is disabled; trusted audit events belong on
-    //    the Express server / backend store. Legacy auditLogs & knowledgeDocs
-    //    are read-only for verified System Admin only (ordinary users served via Express).
+    //    Primary audit log access flows through Express GET /api/audit-logs.
+    //    Legacy Firestore auditLogs & knowledgeDocs are read-only for server-marked
+    //    /admins/{uid} only (no browser writes, no hardcoded personal email).
     // -------------------------------------------------------------------------
     match /auditLogs/{logId} {
       allow get: if isAdmin() && isValidId(logId);

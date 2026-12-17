@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Info, PackagePlus, Upload } from 'lucide-react';
+import { Info, ShieldCheck, Sparkles, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   analyzeInventoryItem,
@@ -17,12 +17,14 @@ import {
   type ForecastAlgorithm,
   type ForecastHorizon,
 } from '../engines/forecasting.ts';
+import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
   ROLE_PERMISSIONS,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import { StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   mode: 'forecasting' | 'inventory';
@@ -48,6 +50,11 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   const [horizon, setHorizon] = useState<ForecastHorizon>(30);
   const [algorithm, setAlgorithm] = useState<ForecastAlgorithm | 'auto'>('auto');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [serverForecastLoading, setServerForecastLoading] = useState(false);
+  const [serverForecastStatus, setServerForecastStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // Read-only CSV/Excel schema preview modal state (no Firestore write)
   const [showImport, setShowImport] = useState(false);
@@ -160,6 +167,37 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     reader.readAsArrayBuffer(file);
   }
 
+  async function handleVerifyForecastOnServer() {
+    if (!activeProduct) return;
+    setServerForecastLoading(true);
+    setServerForecastStatus(null);
+    try {
+      const res = await apiRequestJson<{
+        forecast: { predictedTotalUnits: number; bestAlgorithm: string; predictedDailyRate: number };
+      }>('/api/analytics/forecast', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: activeProduct.id,
+          sku: activeProduct.sku,
+          ...(branchFilter ? { branchId: branchFilter } : {}),
+          horizonDays: horizon,
+          ...(algorithm !== 'auto' ? { algorithm } : {}),
+        }),
+      });
+      setServerForecastStatus({
+        ok: true,
+        message: `Server verification matched: ${res.forecast.predictedTotalUnits} units (${res.forecast.predictedDailyRate}/day via ${res.forecast.bestAlgorithm}).`,
+      });
+    } catch (err) {
+      setServerForecastStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to verify forecast on server.',
+      });
+    } finally {
+      setServerForecastLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -176,7 +214,18 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'forecasting' && activeProduct && (
+            <button
+              type="button"
+              disabled={serverForecastLoading}
+              onClick={() => void handleVerifyForecastOnServer()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap disabled:opacity-50"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+              {serverForecastLoading ? 'Verifying...' : 'Verify on Server'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowImport(true)}
@@ -198,6 +247,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {mode === 'forecasting' && serverForecastStatus && (
+        <SystemNotice tone={serverForecastStatus.ok ? 'success' : 'error'}>
+          {serverForecastStatus.message}
+        </SystemNotice>
+      )}
 
       {mode === 'forecasting' ? (
         <div className="space-y-6">
@@ -516,17 +571,26 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                         </td>
                         <td className="py-3 px-4 text-right">
                           {a.recommendedOrderQty > 0 ? (
-                            <button
-                              type="button"
-                              disabled
-                              title="Recommendation only — create Purchase Orders in Odoo 18"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap"
-                            >
-                              <PackagePlus className="w-3.5 h-3.5" />
-                              Recommend {a.recommendedOrderQty} (Odoo 18)
-                            </button>
+                            <div className="inline-flex items-center gap-2 justify-end">
+                              <StatusBadge tone="warning">
+                                Odoo 18 PO: +{a.recommendedOrderQty}
+                              </StatusBadge>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenAiWithPrompt(
+                                    `Analyze replenishment urgency for ${a.sku} (${a.productName}) with ${a.netAvailableQty} net available vs ROP ${a.reorderPoint}.`,
+                                  )
+                                }
+                                title="Ask Copilot for replenishment summary"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200"
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                Brief
+                              </button>
+                            </div>
                           ) : (
-                            <span className="text-slate-400">Optimal</span>
+                            <StatusBadge tone="success">Optimal</StatusBadge>
                           )}
                         </td>
                       </tr>

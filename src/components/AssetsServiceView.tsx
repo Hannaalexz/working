@@ -9,6 +9,7 @@ import {
   type Asset,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import { KpiCard, StatusBadge } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   mode: 'assets' | 'warranty' | 'service';
@@ -30,10 +31,37 @@ export const AssetsServiceView: React.FC<Props> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [warrantyTierFilter, setWarrantyTierFilter] = useState<string>('all');
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [serviceClaimFilter, setServiceClaimFilter] = useState<string>('all');
   const [qrAsset, setQrAsset] = useState<{ asset: Asset; dataUrl: string } | null>(null);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
 
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+
+  const warrantyTierCounts = useMemo(() => {
+    const branchAssets = data.assets.filter((a) => !branchFilter || a.branchId === branchFilter);
+    const evals = branchAssets.map((asset) => evaluateAssetLifecycle(asset, data.serviceRecords));
+    return {
+      expired: evals.filter((e) => e.alertTier === 'Expired').length,
+      critical7: evals.filter((e) => e.alertTier === '7-Day Critical').length,
+      urgent30: evals.filter((e) => e.alertTier === '30-Day Urgent').length,
+      upcoming60: evals.filter((e) => e.alertTier === '60-Day Upcoming' || e.alertTier === '90-Day Watch').length,
+      active: evals.filter((e) => e.alertTier === 'Active').length,
+    };
+  }, [data.assets, data.serviceRecords, branchFilter]);
+
+  const filteredServiceRecords = useMemo(() => {
+    const q = serviceSearch.toLowerCase();
+    return data.serviceRecords.filter((srv) => {
+      const matchClaim = serviceClaimFilter === 'all' || srv.warrantyClaimStatus === serviceClaimFilter;
+      const matchQ =
+        !q ||
+        `${srv.serialNumber} ${srv.customerName} ${srv.faultDescription} ${srv.technicianName}`
+          .toLowerCase()
+          .includes(q);
+      return matchClaim && matchQ;
+    });
+  }, [data.serviceRecords, serviceSearch, serviceClaimFilter]);
 
   const evaluatedAssets = useMemo(() => {
     const q = search.toLowerCase();
@@ -101,14 +129,7 @@ export const AssetsServiceView: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled
-            title="Hardware asset registration and service logs are managed in Odoo 18"
-            className="px-3 py-2 text-xs font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap"
-          >
-            Maintenance in Odoo 18
-          </button>
+          <StatusBadge tone="neutral">Records Managed in Odoo 18</StatusBadge>
           <button
             type="button"
             onClick={() =>
@@ -130,6 +151,16 @@ export const AssetsServiceView: React.FC<Props> = ({
           <strong>Read-Only Intelligence View:</strong> Registering hardware assets, logging service tickets, and closing maintenance work orders execute in <strong>Odoo 18</strong>.
         </span>
       </div>
+
+      {mode === 'warranty' && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <KpiCard label="Expired" value={warrantyTierCounts.expired} tone="danger" />
+          <KpiCard label="7-Day Critical" value={warrantyTierCounts.critical7} tone="danger" />
+          <KpiCard label="30-Day Urgent" value={warrantyTierCounts.urgent30} tone="warning" />
+          <KpiCard label="60-90 Day Watch" value={warrantyTierCounts.upcoming60} tone="info" />
+          <KpiCard label="Active Coverage" value={warrantyTierCounts.active} tone="success" />
+        </div>
+      )}
 
       {mode !== 'service' && (
         <div className="space-y-4">
@@ -314,59 +345,85 @@ export const AssetsServiceView: React.FC<Props> = ({
       )}
 
       {mode === 'service' && (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                  <th className="py-3 px-4 font-medium">Date</th>
-                  <th className="py-3 px-3 font-medium">Serial #</th>
-                  <th className="py-3 px-3 font-medium">Customer</th>
-                  <th className="py-3 px-3 font-medium">Fault &amp; Diagnosis</th>
-                  <th className="py-3 px-3 font-medium">Technician</th>
-                  <th className="py-3 px-3 font-medium">Warranty Claim</th>
-                  <th className="py-3 px-4 font-medium text-right">Total Cost</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.serviceRecords.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                      No service records available in the current branch scope.
-                    </td>
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={serviceSearch}
+                onChange={(e) => setServiceSearch(e.target.value)}
+                placeholder="Search service records by serial number, customer, fault, or technician..."
+                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+              />
+            </div>
+            <select
+              value={serviceClaimFilter}
+              onChange={(e) => setServiceClaimFilter(e.target.value)}
+              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+            >
+              <option value="all">All Claim Statuses</option>
+              <option value="Covered Under Warranty">Covered Under Warranty</option>
+              <option value="Out of Warranty">Out of Warranty</option>
+              <option value="Claim Pending">Claim Pending</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    <th className="py-3 px-4 font-medium">Date</th>
+                    <th className="py-3 px-3 font-medium">Serial #</th>
+                    <th className="py-3 px-3 font-medium">Customer</th>
+                    <th className="py-3 px-3 font-medium">Fault &amp; Diagnosis</th>
+                    <th className="py-3 px-3 font-medium">Technician</th>
+                    <th className="py-3 px-3 font-medium">Warranty Claim</th>
+                    <th className="py-3 px-4 font-medium text-right">Total Cost</th>
                   </tr>
-                ) : (
-                  data.serviceRecords.map((srv) => (
-                    <tr key={srv.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-mono tabular-nums">{srv.serviceDate}</td>
-                      <td className="py-3 px-3 font-mono font-semibold text-slate-900">{srv.serialNumber}</td>
-                      <td className="py-3 px-3 font-medium text-slate-800">{srv.customerName}</td>
-                      <td className="py-3 px-3 max-w-md">
-                        <div className="font-medium text-slate-900">{srv.faultDescription}</div>
-                        <div className="text-slate-500">{srv.diagnosis} · Parts: {srv.partsReplaced}</div>
-                      </td>
-                      <td className="py-3 px-3 text-slate-600">{srv.technicianName}</td>
-                      <td className="py-3 px-3">
-                        <span
-                          className={`font-medium ${
-                            srv.warrantyClaimStatus === 'Out of Warranty' ? 'text-amber-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {srv.warrantyClaimStatus}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
-                        {perms.viewCostsAndMargins &&
-                        typeof srv.laborCost === 'number' &&
-                        typeof srv.serviceCost === 'number'
-                          ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
-                          : 'Restricted'}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredServiceRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
+                        No service records match the selected branch, search, or claim filter.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    filteredServiceRecords.map((srv) => (
+                      <tr key={srv.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono tabular-nums">{srv.serviceDate}</td>
+                        <td className="py-3 px-3 font-mono font-semibold text-slate-900">{srv.serialNumber}</td>
+                        <td className="py-3 px-3 font-medium text-slate-800">{srv.customerName}</td>
+                        <td className="py-3 px-3 max-w-md">
+                          <div className="font-medium text-slate-900">{srv.faultDescription}</div>
+                          <div className="text-slate-500">{srv.diagnosis} · Parts: {srv.partsReplaced}</div>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600">{srv.technicianName}</td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`font-medium ${
+                              srv.warrantyClaimStatus === 'Out of Warranty' ? 'text-amber-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {srv.warrantyClaimStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
+                          {perms.viewCostsAndMargins &&
+                          typeof srv.laborCost === 'number' &&
+                          typeof srv.serviceCost === 'number'
+                            ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
+                            : 'Restricted'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -389,7 +446,7 @@ export const AssetsServiceView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setQrAsset(null)}
-              className="w-full px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md"
+              className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
             >
               Done
             </button>

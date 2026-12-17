@@ -11,9 +11,11 @@ import {
   FileSpreadsheet,
   FileText,
   History,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
+  Package,
   RefreshCw,
   ShieldCheck,
   TrendingUp,
@@ -28,6 +30,7 @@ import { CustomersRetentionView } from './components/CustomersRetentionView.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
+import { ProductIntelligenceView } from './components/ProductIntelligenceView.tsx';
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
 import { ApiRequestError, auth, logOut, signInWithGoogle } from './lib/firebase.ts';
@@ -49,6 +52,8 @@ type NavKey =
   | 'assistant'
   | 'forecasting'
   | 'inventory'
+  | 'products'
+  | 'solutions'
   | 'sales'
   | 'customers'
   | 'replenishment'
@@ -76,6 +81,8 @@ const NAV_GROUPS: Array<{
     items: [
       { key: 'forecasting', title: 'Demand Forecasting', icon: TrendingUp },
       { key: 'inventory', title: 'Inventory & Reordering', icon: Boxes },
+      { key: 'products', title: 'Product Intelligence', icon: Package },
+      { key: 'solutions', title: 'Solution Builder', icon: Layers },
       { key: 'sales', title: 'Sales & Quotations', icon: FileText },
     ],
   },
@@ -368,43 +375,43 @@ function AmuWorkspace() {
 
   if (!firebaseUser) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-lg">
-          <div className="lg:col-span-3 bg-slate-900 text-white p-8 flex flex-col justify-between space-y-8">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-5 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+          <div className="lg:col-span-3 bg-slate-50/70 border-b lg:border-b-0 lg:border-r border-slate-200 text-slate-900 p-8 flex flex-col justify-between space-y-8">
             <div className="space-y-4">
-              <div className="flex items-center gap-2.5 text-sm font-semibold tracking-wide text-blue-400">
+              <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wider text-blue-700 uppercase">
                 <BarChart3 className="w-5 h-5" />
-                <span>AMU SALES INTELLIGENCE PLATFORM</span>
+                <span>AMU Sales Intelligence Platform</span>
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight leading-snug">
-                Unified Commercial Intelligence for Office Equipment, IT Hardware &amp; Consumables Distribution
+              <h1 className="text-2xl font-semibold tracking-tight leading-snug text-slate-900">
+                Commercial &amp; Product Intelligence for Office Equipment, IT Infrastructure &amp; Consumables
               </h1>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                Coordinating demand forecasting, EOQ procurement, margin-governed quoting, proactive consumables replenishment, and serial-level warranty intelligence across branches.
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Unifying demand forecasting, EOQ inventory analysis, policy-governed quoting, deterministic solution compatibility, and RAG-grounded technical guidance across AMU branches.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-800 text-xs text-slate-300">
-              <div>
-                <div className="font-semibold text-white">Forecasting &amp; EOQ</div>
-                <div className="mt-0.5 text-slate-400">SES, SMA, Holt-Winters &amp; ROP engine</div>
+            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-200 text-xs">
+              <div className="p-3 rounded-lg bg-white border border-slate-200">
+                <div className="font-semibold text-slate-900">Forecasting &amp; EOQ</div>
+                <div className="mt-0.5 text-slate-500">SES, SMA, Holt-Winters &amp; ROP</div>
               </div>
-              <div>
-                <div className="font-semibold text-white">Sales &amp; Quoting Copilot</div>
-                <div className="mt-0.5 text-slate-400">Policy-gated discounts &amp; PDF quotes</div>
+              <div className="p-3 rounded-lg bg-white border border-slate-200">
+                <div className="font-semibold text-slate-900">Product &amp; Solution Builder</div>
+                <div className="mt-0.5 text-slate-500">Rule-checked configurations</div>
               </div>
-              <div>
-                <div className="font-semibold text-white">Auto-Replenishment</div>
-                <div className="mt-0.5 text-slate-400">Consent-checked retention outreach</div>
+              <div className="p-3 rounded-lg bg-white border border-slate-200">
+                <div className="font-semibold text-slate-900">Sales &amp; Quoting Copilot</div>
+                <div className="mt-0.5 text-slate-500">Margin caps &amp; draft quotes</div>
               </div>
-              <div>
-                <div className="font-semibold text-white">Asset &amp; Warranty Control</div>
-                <div className="mt-0.5 text-slate-400">Serial QR labels &amp; refresh scoring</div>
+              <div className="p-3 rounded-lg bg-white border border-slate-200">
+                <div className="font-semibold text-slate-900">Knowledge RAG</div>
+                <div className="mt-0.5 text-slate-500">Source-cited technical answers</div>
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2 p-8 flex flex-col justify-center space-y-6">
+          <div className="lg:col-span-2 p-8 flex flex-col justify-center space-y-6 bg-white">
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Sign in to Workspace</h2>
               <p className="text-xs text-slate-500 mt-1">
@@ -467,7 +474,7 @@ function AmuWorkspace() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md"
+              className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
             >
               Sign Out
             </button>
@@ -485,53 +492,63 @@ function AmuWorkspace() {
   const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
   const singleBranchLocked = !authContext.allowAllBranches && authContext.allowedBranchIds.length <= 1;
 
+  const renderNavSections = () => (
+    <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label}>
+          <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            {group.label}
+          </div>
+          <div className="space-y-0.5">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeNav === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => handleSelectNav(item.key)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-md transition-colors border ${
+                    active
+                      ? 'bg-blue-50 text-blue-700 border-blue-200 font-semibold'
+                      : 'text-slate-600 border-transparent font-medium hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
+                  <span className="truncate">{item.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+
   return (
     <div key={authContext.uid} className="min-h-screen bg-slate-50 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 bg-slate-900 text-slate-200 shrink-0">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-800">
-          <BarChart3 className="w-5 h-5 text-blue-400 shrink-0" />
-          <span className="text-sm font-semibold tracking-tight text-white truncate">
-            AMU Intelligence
-          </span>
+      {/* Desktop Light Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col w-64 bg-white border-r border-slate-200 text-slate-700 shrink-0">
+        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200">
+          <div className="w-7 h-7 rounded-md bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <BarChart3 className="w-4 h-4 text-blue-700" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold tracking-tight text-slate-900 truncate">
+              AMU Intelligence
+            </div>
+            <div className="text-[10px] text-slate-500 truncate">Sales &amp; Operations</div>
+          </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {group.label}
-              </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeNav === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => handleSelectNav(item.key)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-md transition-colors ${
-                        active
-                          ? 'bg-blue-700 text-white'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
+        {renderNavSections()}
 
-        <div className="p-4 border-t border-slate-800 text-xs space-y-1">
-          <div className="font-medium text-white truncate">
+        <div className="p-4 border-t border-slate-200 bg-slate-50/70 text-xs space-y-1">
+          <div className="font-semibold text-slate-900 truncate">
             {authContext.displayName || firebaseUser.email}
           </div>
-          <div className="text-slate-400 truncate">{activeRole}</div>
+          <div className="text-slate-600 truncate">{activeRole}</div>
           {!authContext.allowAllBranches && (
             <div className="text-[11px] text-slate-500 truncate">
               Scope: {authContext.allowedBranchIds.join(', ')}
@@ -543,51 +560,23 @@ function AmuWorkspace() {
       {/* Mobile Sidebar Overlay */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-900/60" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-64 max-w-[80vw] bg-slate-900 text-slate-200 flex flex-col h-full z-10">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-800">
+          <div className="fixed inset-0 bg-slate-900/35" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative w-64 max-w-[80vw] bg-white border-r border-slate-200 text-slate-700 flex flex-col h-full z-10 shadow-lg">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
               <div className="flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-blue-400" />
-                <span className="text-sm font-semibold text-white">AMU Intelligence</span>
+                <BarChart3 className="w-5 h-5 text-blue-700" />
+                <span className="text-sm font-semibold text-slate-900">AMU Intelligence</span>
               </div>
               <button
                 type="button"
+                aria-label="Close navigation menu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1 text-slate-400 hover:text-white"
+                className="p-1 text-slate-500 hover:text-slate-900 rounded"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-              {NAV_GROUPS.map((group) => (
-                <div key={group.label}>
-                  <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    {group.label}
-                  </div>
-                  <div className="space-y-0.5">
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeNav === item.key;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => handleSelectNav(item.key)}
-                          className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-md ${
-                            active
-                              ? 'bg-blue-700 text-white'
-                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 shrink-0" />
-                          <span>{item.title}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </nav>
+            {renderNavSections()}
           </aside>
         </div>
       )}
@@ -598,6 +587,7 @@ function AmuWorkspace() {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
+              aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
               className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 rounded-md hover:bg-slate-100"
             >
@@ -756,6 +746,17 @@ function AmuWorkspace() {
             />
           )}
 
+          {(activeNav === 'products' || activeNav === 'solutions') && (
+            <ProductIntelligenceView
+              mode={activeNav === 'solutions' ? 'solutions' : 'catalog'}
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
           {activeNav === 'sales' && (
             <SalesQuotationsView
               data={dataset}
@@ -802,6 +803,7 @@ function AmuWorkspace() {
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
+              branchFilter={branchFilter}
               onRefreshData={handleRefresh}
             />
           )}

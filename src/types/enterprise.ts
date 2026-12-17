@@ -212,6 +212,8 @@ export interface DataProvenance {
   note: string;
   retrievedAt?: string;
   mappingWarnings?: string[];
+  partialDataset?: boolean;
+  truncatedDomains?: string[];
 }
 
 export interface OdooModelMappingSummary {
@@ -232,15 +234,23 @@ export interface IntegrationDiagnosticsResponse {
   connectionStatus:
     | 'standby-synthetic'
     | 'not-configured'
+    | 'configured-unprobed'
     | 'connected'
     | 'auth-failed'
+    | 'access-denied'
+    | 'timeout'
+    | 'network-error'
     | 'unavailable';
   authenticationStatus: 'not-attempted' | 'authenticated' | 'failed';
   lastSuccessfulHealthCheckAt: string | null;
   lastRetrievalAt: string | null;
   latencyMs: number | null;
   serverVersion: string | null;
+  errorCode: string | null;
   errorSummary: string | null;
+  partialDataset?: boolean;
+  truncatedDomains?: string[];
+  warnings?: string[];
   readOnlyEnforced: true;
   mappingStatus: OdooModelMappingSummary[];
   missingRequiredModels: string[];
@@ -261,7 +271,72 @@ export type ProductCategory =
   | 'Scanner'
   | 'Toner Cartridge'
   | 'Ink & Supplies'
-  | 'Maintenance Kit';
+  | 'Maintenance Kit'
+  | 'Computers & Laptops'
+  | 'Servers & Storage'
+  | 'Networking Equipment'
+  | 'Monitors & Displays'
+  | 'Power Protection & UPS'
+  | 'Software & Licensing'
+  | 'Accessories & Peripherals'
+  | 'Infrastructure Components';
+
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  'Multifunction Printer',
+  'Office Printer',
+  'IT Hardware',
+  'Scanner',
+  'Toner Cartridge',
+  'Ink & Supplies',
+  'Maintenance Kit',
+  'Computers & Laptops',
+  'Servers & Storage',
+  'Networking Equipment',
+  'Monitors & Displays',
+  'Power Protection & UPS',
+  'Software & Licensing',
+  'Accessories & Peripherals',
+  'Infrastructure Components',
+];
+
+export type ProductType =
+  | 'Hardware'
+  | 'Consumable'
+  | 'Accessory'
+  | 'Software'
+  | 'Infrastructure'
+  | 'Unknown';
+
+export type ProductLifecycleStatus =
+  | 'Active'
+  | 'End of Sale'
+  | 'End of Support'
+  | 'Deprecated'
+  | 'Unknown';
+
+export interface ProductSpecifications {
+  interfaces?: string[];
+  connectivity?: string[];
+  ports?: Record<string, number>;
+  formFactor?: string;
+  capacity?: string;
+  rackUnits?: number;
+  powerRequirementWatts?: number;
+  powerOutputWatts?: number;
+  voltage?: string;
+  supportedStandards?: string[];
+  requiredAccessories?: string[];
+  softwareDependencies?: string[];
+  compatibleWithSkus?: string[];
+  customAttributes?: Record<string, string | number | boolean>;
+}
+
+export interface ProductRecordProvenance {
+  source: 'synthetic-demo' | 'odoo-live';
+  isSynthetic: boolean;
+  authoritativeForBusinessOps: boolean;
+  label: string;
+}
 
 export type CustomerSegment =
   | 'Corporate Enterprise'
@@ -322,8 +397,13 @@ export interface Product {
   sku: string;
   name: string;
   brand: string;
+  manufacturer?: string;
   model: string;
+  variant?: string;
   category: ProductCategory;
+  subcategory?: string;
+  productType?: ProductType;
+  lifecycleStatus?: ProductLifecycleStatus;
   sellingPrice: number;
   costPrice: number;
   maxDiscountPct: number;
@@ -335,6 +415,8 @@ export interface Product {
   supplierName: string;
   specsSummary: string;
   compatibleSkus?: string[];
+  specifications?: ProductSpecifications;
+  provenance?: ProductRecordProvenance;
   active: boolean;
 }
 
@@ -497,12 +579,59 @@ export interface ServiceRecord {
   createdByUid: string;
 }
 
+export type KnowledgeCategory =
+  | 'Product Manual'
+  | 'Warranty Policy'
+  | 'Pricing Policy'
+  | 'Service SOP'
+  | 'Sales Playbook'
+  | 'Product Datasheet'
+  | 'Installation Guide'
+  | 'Troubleshooting Guide'
+  | 'Product Catalogue';
+
+export type KnowledgeDocStatus = 'indexed' | 'pending' | 'failed' | 'outdated';
+
+export type KnowledgeDocProvenance =
+  | 'platform-managed'
+  | 'amu-uploaded'
+  | 'odoo-live';
+
+export type KnowledgeSourceUrlType =
+  | 'direct-pdf'
+  | 'manufacturer-page'
+  | 'internal-upload';
+
 export interface KnowledgeDoc {
   id: string;
   title: string;
-  category: 'Product Manual' | 'Warranty Policy' | 'Pricing Policy' | 'Service SOP' | 'Sales Playbook';
+  category: KnowledgeCategory;
   contentText: string;
   uploadedByUid: string;
+  manufacturer?: string;
+  productSku?: string;
+  model?: string;
+  sourceFilename?: string;
+  sourceUrl?: string;
+  sourceUrlType?: KnowledgeSourceUrlType;
+  mimeType?: string;
+  provenance?: KnowledgeDocProvenance;
+  version?: string;
+  contentHash?: string;
+  sourceFileHash?: string;
+  status?: KnowledgeDocStatus;
+  errorMessage?: string;
+  pageCount?: number;
+  chunkCount?: number;
+  embeddingModel?: string;
+  embeddingDimensions?: number;
+  embeddingIndexVersion?: number;
+  retrievedAt?: string;
+  ingestedAt?: string;
+  updatedAt?: string;
+  allowedRoles?: EnterpriseRole[];
+  allowedBranchIds?: string[];
+  isBuiltIn?: boolean;
 }
 
 export interface AiConversation {
@@ -534,15 +663,23 @@ export interface IntegrationConfig {
   updatedByUid: string;
 }
 
+export type AuditEventCategory = 'AUTH' | 'AUTHZ' | 'ADMIN' | 'BRANCH' | 'SYSTEM';
+export type AuditEventOutcome = 'SUCCESS' | 'DENIED' | 'ERROR';
+
 export interface AuditLog {
   id: string;
   actorUid: string;
   actorEmail: string;
   actorRole: string;
+  targetUid?: string;
+  category?: AuditEventCategory;
   action: string;
+  outcome?: AuditEventOutcome;
   entityType: string;
   entityId: string;
+  branchId?: string;
   summary: string;
+  metadata?: Record<string, string | number | boolean>;
   createdAt?: unknown;
 }
 
@@ -609,5 +746,134 @@ export interface FilteredWorkspacePayload {
   serviceRecords: FilteredServiceRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: FilteredIntegrationConfig[];
+  metricsSummary?: EnterpriseMetricsSummary;
+}
+
+export type BusinessMetricCategory = 'Sales' | 'Customers' | 'Inventory' | 'Products';
+
+export interface MetricDefinition {
+  id: string;
+  category: BusinessMetricCategory;
+  name: string;
+  businessMeaning: string;
+  sourceFields: string[];
+  calculation: string;
+  timePeriod: string;
+  missingDataBehavior: string;
+}
+
+export interface RevenueTrendPoint {
+  period: string;
+  revenue: number;
+  orderCount: number;
+}
+
+export interface CustomerContributionMetric {
+  customerId: string;
+  customerName: string;
+  revenue: number;
+  orderCount: number;
+  sharePct: number;
+}
+
+export interface BestSellingProductMetric {
+  productId: string;
+  sku: string;
+  name: string;
+  category: string;
+  unitsSold: number;
+  revenue: number;
+  orderCount: number;
+}
+
+export interface CategoryPerformanceMetric {
+  category: string;
+  catalogCount: number;
+  unitsSold: number;
+  revenue: number;
+  stockOnHand: number;
+}
+
+export interface ReplenishmentPriorityMetric {
+  inventoryId: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  branchId: string;
+  netAvailable: number;
+  reorderPoint: number;
+  safetyStock: number;
+  onOrderQty: number;
+  daysOfCover: number | null;
+  urgency: 'Stockout Risk' | 'Reorder Now' | 'Watch';
+}
+
+export interface EnterpriseMetricsSummary {
+  provenance: {
+    source: 'synthetic-demo' | 'odoo-live';
+    isSynthetic: boolean;
+    label: string;
+    referenceDate: string;
+    missingDataWarnings: string[];
+  };
+  sales: {
+    revenue: number;
+    orderCount: number;
+    averageOrderValue: number | null;
+    revenueTrend: RevenueTrendPoint[];
+    trendStatus: 'sufficient' | 'insufficient-history';
+    periodRange: {
+      start: string | null;
+      end: string | null;
+      monthsCovered: number;
+    };
+    customerContribution: CustomerContributionMetric[];
+    openQuotationsValue: number;
+    openQuotationsCount: number;
+    quotationConversionPct: number | null;
+  };
+  customers: {
+    totalCustomers: number;
+    activeCustomers: number;
+    newCustomers: number;
+    repeatCustomers: number;
+    decliningCustomers: number;
+    averagePurchaseFrequencyDays: number | null;
+    customersWithOrderHistory: number;
+    retentionDistribution: Array<{ tier: RetentionTier; count: number; totalLtv: number }>;
+    segmentDistribution: Array<{ segment: CustomerSegment; count: number; totalLtv: number }>;
+  };
+  inventory: {
+    totalSkusTracked: number;
+    totalStockOnHand: number;
+    totalNetAvailable: number;
+    totalCommitted: number;
+    totalOnOrder: number;
+    stockValuation: number | null;
+    excessCapital: number | null;
+    costsRedacted: boolean;
+    healthyStockCount: number;
+    reorderRiskCount: number;
+    potentialStockoutCount: number;
+    slowMovingCount: number;
+    replenishmentPriority: ReplenishmentPriorityMetric[];
+  };
+  products: {
+    totalCatalogProducts: number;
+    activeCatalogProducts: number;
+    bestSellingProducts: BestSellingProductMetric[];
+    categoryPerformance: CategoryPerformanceMetric[];
+    lifecycleDistribution: Array<{ status: ProductLifecycleStatus; count: number }>;
+    productsWithSpecsCount: number;
+    productsWithRelatedSkusCount: number;
+  };
+  assetsAndService: {
+    totalAssets: number;
+    activeAssets: number;
+    serviceRequiredAssets: number;
+    openServiceRecords: number;
+    outOfWarrantyServiceCount: number;
+  };
+  definitions: MetricDefinition[];
 }
 

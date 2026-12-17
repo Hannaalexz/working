@@ -10,6 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import { apiRequestJson, auth, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import {
   EnterpriseRole,
@@ -20,6 +21,7 @@ import {
   type AuthContext,
   type Branch,
   type DataProvenance,
+  type EnterpriseMetricsSummary,
   type FilteredCustomer,
   type FilteredIntegrationConfig,
   type FilteredProduct,
@@ -54,6 +56,7 @@ export interface WorkspaceDataset {
   integrations: FilteredIntegrationConfig[];
   auditLogs: AuditLog[];
   users: UserProfile[];
+  metricsSummary?: EnterpriseMetricsSummary;
 }
 
 export function makeId(prefix: string): string {
@@ -86,12 +89,11 @@ export async function ensureUserProfile(
     }
     const cleanEmail = email.slice(0, 160);
     const cleanDisplayName = (displayName || cleanEmail.split('@')[0] || 'User').slice(0, 120);
-    const isBootstrapAdmin = emailVerified && cleanEmail.toLowerCase() === 'hannaalexz12@gmail.com';
     const profile: UserProfile = {
       uid,
       email: cleanEmail,
       displayName: cleanDisplayName,
-      role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
+      role: EnterpriseRole.AUDITOR,
       branchId: 'branch_addis_hq',
       active: true,
     };
@@ -120,26 +122,38 @@ export async function writeAuditLog(_params: {
   // Intentionally disabled on client; browser must not forge audit records.
 }
 
-async function safeGetCollection<T>(colName: string, maxRows = 100): Promise<T[]> {
-  try {
-    const q = query(collection(db, colName), limit(maxRows));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as T);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, colName);
-  }
-}
-
 export async function loadWorkspaceDataset(
   authContext: AuthContext,
   branchId?: string,
 ): Promise<WorkspaceDataset> {
   const serverWorkspace = await loadWorkspacePayloadWithClient(apiRequestJson, branchId);
 
+  let metricsSummary: EnterpriseMetricsSummary | undefined;
+  try {
+    const querySuffix =
+      branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    const summaryPayload = await apiRequestJson<{ summary?: EnterpriseMetricsSummary }>(
+      `/api/analytics/summary${querySuffix}`,
+      { method: 'GET' },
+    );
+    if (summaryPayload?.summary) {
+      metricsSummary = summaryPayload.summary;
+    }
+  } catch {
+    metricsSummary = undefined;
+  }
+
+  if (!metricsSummary) {
+    metricsSummary = computeEnterpriseMetricsSummary(serverWorkspace, authContext.permissions);
+  }
+
   let auditLogs: AuditLog[] = [];
-  if (authContext.role === EnterpriseRole.SYSTEM_ADMIN && authContext.permissions.viewAuditLogs) {
+  if (authContext.permissions.viewAuditLogs) {
     try {
-      auditLogs = await safeGetCollection<AuditLog>('auditLogs', 80);
+      const auditPayload = await apiRequestJson<{ auditLogs?: AuditLog[] }>('/api/audit-logs', {
+        method: 'GET',
+      });
+      auditLogs = Array.isArray(auditPayload?.auditLogs) ? auditPayload.auditLogs : [];
     } catch {
       auditLogs = [];
     }
@@ -148,7 +162,10 @@ export async function loadWorkspaceDataset(
   let users: UserProfile[] = [];
   if (authContext.role === EnterpriseRole.SYSTEM_ADMIN) {
     try {
-      users = await safeGetCollection<UserProfile>('users', 50);
+      const userPayload = await apiRequestJson<{ users?: UserProfile[] }>('/api/admin/users', {
+        method: 'GET',
+      });
+      users = Array.isArray(userPayload?.users) ? userPayload.users : [];
     } catch {
       users = [];
     }
@@ -172,74 +189,112 @@ export async function loadWorkspaceDataset(
     integrations: serverWorkspace.integrations,
     auditLogs,
     users,
+    metricsSummary,
   };
 }
 
-export async function loadUserConversations(uid: string): Promise<AiConversation[]> {
-  try {
-    const q = query(collection(db, 'aiConversations'), where('ownerUid', '==', uid), limit(25));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as AiConversation);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'aiConversations');
-  }
+export interface ConversationHistoryRepository {
+  loadUserConversations(uid: string): Promise<AiConversation[]>;
+  loadConversationMessages(convId: string, uid: string): Promise<AiMessage[]>;
+  appendMessage(params: {
+    convId: string;
+    title: string;
+    moduleContext: string;
+    message: Omit<AiMessage, 'id' | 'ownerUid'>;
+  }): Promise<void>;
 }
 
-export async function loadConversationMessages(convId: string, uid: string): Promise<AiMessage[]> {
-  try {
-    const q = query(
-      collection(db, 'aiConversations', convId, 'messages'),
-      where('ownerUid', '==', uid),
-      limit(60),
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as AiMessage);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `aiConversations/${convId}/messages`);
-  }
+/**
+ * Current Firebase/Firestore demonstration adapter for per-user AI conversation history.
+ * Future PostgreSQL deployments can swap this adapter for an Express HTTP repository
+ * without changing AiAssistantView.tsx or conversation data models.
+ */
+export const firestoreConversationHistoryRepository: ConversationHistoryRepository = {
+  async loadUserConversations(uid: string): Promise<AiConversation[]> {
+    try {
+      const q = query(collection(db, 'aiConversations'), where('ownerUid', '==', uid), limit(25));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => d.data() as AiConversation);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'aiConversations');
+    }
+  },
+
+  async loadConversationMessages(convId: string, uid: string): Promise<AiMessage[]> {
+    try {
+      const q = query(
+        collection(db, 'aiConversations', convId, 'messages'),
+        where('ownerUid', '==', uid),
+        limit(60),
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => d.data() as AiMessage);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `aiConversations/${convId}/messages`);
+    }
+  },
+
+  async appendMessage(params): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) return;
+    const convRef = doc(db, 'aiConversations', params.convId);
+    try {
+      const convSnap = await getDoc(convRef);
+      if (!convSnap.exists()) {
+        await setDoc(convRef, {
+          id: params.convId,
+          ownerUid: user.uid,
+          title: params.title.slice(0, 150),
+          moduleContext: params.moduleContext,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(convRef, {
+          ownerUid: user.uid,
+          title: params.title.slice(0, 150),
+          moduleContext: params.moduleContext,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const msgId = makeId('msg');
+      await setDoc(doc(db, 'aiConversations', params.convId, 'messages', msgId), {
+        id: msgId,
+        ownerUid: user.uid,
+        role: params.message.role,
+        content: params.message.content.slice(0, 11500),
+        toolCalls: (params.message.toolCalls ?? []).slice(0, 15),
+        citations: (params.message.citations ?? []).slice(0, 15),
+        tokenEstimate: params.message.tokenEstimate ?? Math.ceil(params.message.content.length / 4),
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `aiConversations/${params.convId}`);
+    }
+  },
+};
+
+let activeConversationRepository: ConversationHistoryRepository =
+  firestoreConversationHistoryRepository;
+
+export function setConversationHistoryRepository(repo: ConversationHistoryRepository): void {
+  activeConversationRepository = repo;
 }
 
-export async function appendAiConversationMessage(params: {
+export function loadUserConversations(uid: string): Promise<AiConversation[]> {
+  return activeConversationRepository.loadUserConversations(uid);
+}
+
+export function loadConversationMessages(convId: string, uid: string): Promise<AiMessage[]> {
+  return activeConversationRepository.loadConversationMessages(convId, uid);
+}
+
+export function appendAiConversationMessage(params: {
   convId: string;
   title: string;
   moduleContext: string;
   message: Omit<AiMessage, 'id' | 'ownerUid'>;
 }): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
-  const convRef = doc(db, 'aiConversations', params.convId);
-  try {
-    const convSnap = await getDoc(convRef);
-    if (!convSnap.exists()) {
-      await setDoc(convRef, {
-        id: params.convId,
-        ownerUid: user.uid,
-        title: params.title.slice(0, 150),
-        moduleContext: params.moduleContext,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(convRef, {
-        ownerUid: user.uid,
-        title: params.title.slice(0, 150),
-        moduleContext: params.moduleContext,
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    const msgId = makeId('msg');
-    await setDoc(doc(db, 'aiConversations', params.convId, 'messages', msgId), {
-      id: msgId,
-      ownerUid: user.uid,
-      role: params.message.role,
-      content: params.message.content.slice(0, 11500),
-      toolCalls: (params.message.toolCalls ?? []).slice(0, 15),
-      citations: (params.message.citations ?? []).slice(0, 15),
-      tokenEstimate: params.message.tokenEstimate ?? Math.ceil(params.message.content.length / 4),
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `aiConversations/${params.convId}`);
-  }
+  return activeConversationRepository.appendMessage(params);
 }

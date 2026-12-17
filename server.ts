@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import { computeEnterpriseMetricsSummary } from './src/engines/businessMetrics.ts';
 import {
   analyzeInventoryItem,
   runProductDemandForecast,
@@ -28,25 +29,83 @@ import {
   type DomainDataSource,
 } from './src/server/domainDataSource.ts';
 import { OdooConnectionError } from './src/server/odooClient.ts';
-import { OdooConfigError, sanitizeOdooErrorText } from './src/server/odooConfig.ts';
+import {
+  extractSanitizationHintsFromEnv,
+  OdooConfigError,
+  sanitizeOdooErrorText,
+} from './src/server/odooConfig.ts';
 import {
   buildIntegrationDiagnostics,
   createConfiguredDomainDataSource,
 } from './src/server/odooDataSource.ts';
 import {
+  AuthActionError,
+  AuthPersistenceUnavailableError,
+  bootstrapSystemAdminWithSecret,
+  getAuthPersistenceStatus,
   isBranchAuthorized,
+  listServerUserDirectoryAsync,
+  queryServerAuthAuditEvents,
   recordBranchDenialAudit,
+  recordSecurityAuditEvent,
   requireAnyPermission,
   requireAuth,
   requirePermission,
+  requireRole,
+  setServerUserAssignmentAsync,
   type AuthRequest,
 } from './src/server/authMiddleware.ts';
+import {
+  DocumentExtractionError,
+  DocumentValidationError,
+} from './src/rag/ingestion.ts';
+import {
+  isDocumentAuthorized,
+  KnowledgeConflictError,
+  type KnowledgeService,
+} from './src/rag/knowledgeService.ts';
+import { getServerKnowledgeService } from './src/rag/runtimeKnowledgeStore.ts';
+import {
+  EnterpriseRole,
+  type KnowledgeCategory,
+  type KnowledgeDoc,
+} from './src/types/enterprise.ts';
+
+const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
+  'Product Manual',
+  'Warranty Policy',
+  'Pricing Policy',
+  'Service SOP',
+  'Sales Playbook',
+  'Product Datasheet',
+  'Installation Guide',
+  'Troubleshooting Guide',
+  'Product Catalogue',
+];
 
 dotenv.config();
+
+function sanitizeServerOdooError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? 'Odoo connection error');
+  return sanitizeOdooErrorText(raw, extractSanitizationHintsFromEnv(process.env));
+}
 
 function findUnexpectedFields(body: Record<string, unknown>, allowedKeys: readonly string[]): string[] {
   const allowed = new Set(allowedKeys);
   return Object.keys(body).filter((key) => !allowed.has(key));
+}
+
+function decodeBase64Payload(raw: unknown): Buffer | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string') {
+    throw new DocumentValidationError('fileBase64 must be a base64-encoded string.');
+  }
+  const cleanB64 = raw.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+  if (!cleanB64) return undefined;
+  if (cleanB64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanB64)) {
+    throw new DocumentValidationError('Malformed base64 file payload.');
+  }
+  return Buffer.from(cleanB64, 'base64');
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -58,11 +117,22 @@ export function registerAuthAndWorkspaceRoutes(
   deps: {
     authMiddleware?: express.RequestHandler;
     dataSource?: DomainDataSource;
+    bootstrapLimiter?: express.RequestHandler;
+    knowledgeService?: KnowledgeService;
   } = {},
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
   const resolveDataSource = (): DomainDataSource =>
     deps.dataSource ?? createConfiguredDomainDataSource(defaultDomainDataSource);
+  const bootstrapLimiter =
+    deps.bootstrapLimiter ??
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 5,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: 'Too many administrator bootstrap attempts. Please wait before retrying.' },
+    });
 
   app.get('/api/auth/me', authMiddleware, (req: AuthRequest, res) => {
     if (!req.authContext) {
@@ -72,31 +142,66 @@ export function registerAuthAndWorkspaceRoutes(
     res.json({ authContext: req.authContext });
   });
 
+  async function loadAuthorizedFilteredDataset(
+    req: AuthRequest,
+    rawBranch: unknown,
+    includeManagedKnowledge: boolean,
+  ): Promise<{ authContext: NonNullable<AuthRequest['authContext']>; filtered: ReturnType<typeof filterWorkspaceDataset> } | { status: number; body: Record<string, unknown> }> {
+    if (!req.authContext) {
+      return { status: 401, body: { error: 'Unauthorized: Verified server auth context missing.' } };
+    }
+    if (rawBranch !== undefined && typeof rawBranch !== 'string') {
+      return { status: 400, body: { error: 'branchId query parameter must be a string.' } };
+    }
+    const requestedBranchId = typeof rawBranch === 'string' && rawBranch.trim() ? rawBranch.trim() : undefined;
+    if (requestedBranchId && !isBranchAuthorized(req.authContext, requestedBranchId)) {
+      recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, requestedBranchId);
+      return {
+        status: 403,
+        body: {
+          error: `Forbidden: Branch '${requestedBranchId}' is outside your authorized branch scope.`,
+        },
+      };
+    }
+
+    const activeSource = resolveDataSource();
+    const dataset = await activeSource.loadDomainDataset(req.authContext);
+    let mergedDataset = dataset;
+    if (includeManagedKnowledge) {
+      const knowledgeSvc = await (deps.knowledgeService
+        ? Promise.resolve(deps.knowledgeService)
+        : getServerKnowledgeService());
+      if (dataset.knowledgeDocs.length > 0 && !dataset.provenance.isSynthetic) {
+        await knowledgeSvc.syncOdooKnowledgeDocs(dataset.knowledgeDocs);
+      }
+      const managedDocs = await knowledgeSvc.listAuthorizedDocuments(
+        req.authContext,
+        requestedBranchId,
+      );
+      const mergedById = new Map<string, KnowledgeDoc>();
+      for (const doc of managedDocs) mergedById.set(doc.id, doc);
+      for (const doc of dataset.knowledgeDocs) {
+        if (!mergedById.has(doc.id)) mergedById.set(doc.id, doc);
+      }
+      mergedDataset = {
+        ...dataset,
+        knowledgeDocs: Array.from(mergedById.values()),
+      };
+    }
+
+    const scoped = filterDatasetByBranchScope(mergedDataset, req.authContext, requestedBranchId);
+    const filtered = filterWorkspaceDataset(scoped, req.authContext);
+    return { authContext: req.authContext, filtered };
+  }
+
   app.get('/api/workspace', authMiddleware, async (req: AuthRequest, res) => {
     try {
-      if (!req.authContext) {
-        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, true);
+      if ('status' in resolved) {
+        res.status(resolved.status).json(resolved.body);
         return;
       }
-      const rawBranch = req.query.branchId;
-      if (rawBranch !== undefined && typeof rawBranch !== 'string') {
-        res.status(400).json({ error: 'branchId query parameter must be a string.' });
-        return;
-      }
-      const requestedBranchId = typeof rawBranch === 'string' && rawBranch.trim() ? rawBranch.trim() : undefined;
-      if (requestedBranchId && !isBranchAuthorized(req.authContext, requestedBranchId)) {
-        recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, requestedBranchId);
-        res.status(403).json({
-          error: `Forbidden: Branch '${requestedBranchId}' is outside your authorized branch scope.`,
-        });
-        return;
-      }
-
-      const activeSource = resolveDataSource();
-      const dataset = await activeSource.loadDomainDataset(req.authContext);
-      const scoped = filterDatasetByBranchScope(dataset, req.authContext, requestedBranchId);
-      const filtered = filterWorkspaceDataset(scoped, req.authContext);
-      res.json(filtered);
+      res.json(resolved.filtered);
     } catch (error) {
       if (error instanceof BranchAccessDeniedError) {
         res.status(403).json({ error: error.message });
@@ -104,7 +209,7 @@ export function registerAuthAndWorkspaceRoutes(
       }
       if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
         res.status(error.statusCode || 503).json({
-          error: sanitizeOdooErrorText(error.message),
+          error: sanitizeServerOdooError(error),
           code: error.code,
           mode: 'odoo-readonly',
         });
@@ -112,6 +217,236 @@ export function registerAuthAndWorkspaceRoutes(
       }
       console.error('Failed to load filtered workspace data:', error);
       res.status(500).json({ error: 'Failed to load authorized workspace data.' });
+    }
+  });
+
+  app.get('/api/analytics/summary', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, false);
+      if ('status' in resolved) {
+        res.status(resolved.status).json(resolved.body);
+        return;
+      }
+      const summary = computeEnterpriseMetricsSummary(
+        resolved.filtered,
+        resolved.authContext.permissions,
+      );
+      res.json({
+        branchScope: typeof req.query.branchId === 'string' && req.query.branchId.trim()
+          ? req.query.branchId.trim()
+          : 'all-authorized',
+        viewerRole: resolved.authContext.role,
+        summary,
+      });
+    } catch (error) {
+      if (error instanceof BranchAccessDeniedError) {
+        res.status(403).json({ error: error.message });
+        return;
+      }
+      if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
+        res.status(error.statusCode || 503).json({
+          error: sanitizeServerOdooError(error),
+          code: error.code,
+          mode: 'odoo-readonly',
+        });
+        return;
+      }
+      console.error('Failed to compute analytics summary:', error);
+      res.status(500).json({ error: 'Failed to compute analytics summary.' });
+    }
+  });
+
+  app.get(
+    '/api/audit-logs',
+    authMiddleware,
+    requirePermission('viewAuditLogs'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const events = await queryServerAuthAuditEvents({
+          authContext: req.authContext,
+          limit: 150,
+        });
+        const persistence = getAuthPersistenceStatus();
+        res.json({
+          auditLogs: events.map((ev) => ({
+            id: ev.id,
+            actorUid: ev.actorUid,
+            actorEmail: ev.actorEmail,
+            actorRole: ev.actorRole,
+            targetUid: ev.targetUid,
+            category: ev.category,
+            action: ev.action,
+            outcome: ev.outcome,
+            entityType: ev.category,
+            entityId: ev.resourceId || ev.path,
+            branchId: ev.branchId,
+            summary: ev.detail,
+            metadata: ev.metadata,
+            createdAt: ev.timestamp,
+          })),
+          source: 'server-security-audit',
+          persistence,
+        });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to query server audit logs:', error);
+        res.status(500).json({ error: 'Failed to load server security audit logs.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/admin/users',
+    authMiddleware,
+    requireRole(EnterpriseRole.SYSTEM_ADMIN),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const users = await listServerUserDirectoryAsync(200);
+        res.json({
+          users,
+          persistence: getAuthPersistenceStatus(),
+        });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to load server user directory:', error);
+        res.status(500).json({ error: 'Failed to load server user directory.' });
+      }
+    },
+  );
+
+  app.put(
+    '/api/admin/users/:uid/assignment',
+    authMiddleware,
+    requireRole(EnterpriseRole.SYSTEM_ADMIN),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'email',
+          'displayName',
+          'role',
+          'branchId',
+          'allowedBranchIds',
+          'active',
+          'reason',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({
+            error: `Unsupported request field(s): ${unexpected.join(', ')}.`,
+          });
+          return;
+        }
+
+        const targetUid = String(req.params.uid || '').trim();
+        const { email, displayName, role, branchId, allowedBranchIds, active, reason } = req.body;
+        if (!targetUid || typeof email !== 'string' || !email.trim()) {
+          res.status(400).json({ error: 'Target uid and email are required.' });
+          return;
+        }
+        if (typeof role !== 'string' || !Object.values(EnterpriseRole).includes(role as EnterpriseRole)) {
+          res.status(400).json({ error: 'Valid enterprise role is required.' });
+          return;
+        }
+        if (typeof reason !== 'string' || reason.trim().length < 3) {
+          res.status(400).json({ error: 'A clear audit reason (min 3 characters) is required.' });
+          return;
+        }
+        if (branchId !== undefined && typeof branchId !== 'string') {
+          res.status(400).json({ error: 'branchId must be a string.' });
+          return;
+        }
+        if (
+          allowedBranchIds !== undefined &&
+          (!Array.isArray(allowedBranchIds) || allowedBranchIds.some((b) => typeof b !== 'string'))
+        ) {
+          res.status(400).json({ error: 'allowedBranchIds must be an array of strings.' });
+          return;
+        }
+        if (active !== undefined && typeof active !== 'boolean') {
+          res.status(400).json({ error: 'active must be a boolean.' });
+          return;
+        }
+
+        const updated = await setServerUserAssignmentAsync({
+          uid: targetUid,
+          email,
+          displayName: typeof displayName === 'string' ? displayName : undefined,
+          role: role as EnterpriseRole,
+          branchId: typeof branchId === 'string' ? branchId : undefined,
+          allowedBranchIds: allowedBranchIds as string[] | undefined,
+          active: typeof active === 'boolean' ? active : undefined,
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          reason,
+        });
+        res.json({ assignment: updated });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        if (error instanceof AuthActionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to update user role assignment:', error);
+        res.status(500).json({ error: 'Failed to update server user assignment.' });
+      }
+    },
+  );
+
+  app.post('/api/admin/bootstrap', bootstrapLimiter, authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (!req.authContext) {
+        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+        return;
+      }
+      const headerSecret = req.headers['x-admin-bootstrap-secret'];
+      const suppliedSecret = typeof headerSecret === 'string' ? headerSecret : '';
+      if (!suppliedSecret.trim()) {
+        res.status(400).json({ error: 'Missing X-Admin-Bootstrap-Secret header.' });
+        return;
+      }
+
+      const assignment = await bootstrapSystemAdminWithSecret({
+        uid: req.authContext.uid,
+        email: req.authContext.email,
+        displayName: req.authContext.displayName,
+        suppliedSecret,
+      });
+      res.json({ assignment });
+    } catch (error) {
+      if (error instanceof AuthPersistenceUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      if (error instanceof AuthActionError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      console.error('Admin bootstrap failed:', error);
+      res.status(500).json({ error: 'Administrator bootstrap failed.' });
     }
   });
 
@@ -132,7 +467,7 @@ export function registerAuthAndWorkspaceRoutes(
       } catch (error) {
         if (error instanceof OdooConfigError || error instanceof OdooConnectionError) {
           res.status(error.statusCode || 503).json({
-            error: sanitizeOdooErrorText(error.message),
+            error: sanitizeServerOdooError(error),
             code: error.code,
           });
           return;
@@ -151,13 +486,417 @@ export function registerSecuredApiRoutes(
     dataSource?: DomainDataSource;
     aiLimiter?: express.RequestHandler;
     aiClientOverride?: AiInteractionClient;
+    knowledgeService?: KnowledgeService;
   } = {},
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
   const resolveDataSource = (): DomainDataSource =>
     deps.dataSource ?? createConfiguredDomainDataSource(defaultDomainDataSource);
+  const resolveKnowledgeService = (): Promise<KnowledgeService> =>
+    deps.knowledgeService ? Promise.resolve(deps.knowledgeService) : getServerKnowledgeService();
   const aiLimiterMiddleware: express.RequestHandler =
     deps.aiLimiter ?? ((_req, _res, next) => next());
+
+  app.get('/api/knowledge/documents', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (!req.authContext) {
+        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+        return;
+      }
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const category =
+        typeof req.query.category === 'string' && req.query.category.trim()
+          ? (req.query.category.trim() as KnowledgeCategory)
+          : undefined;
+      const productSku =
+        typeof req.query.sku === 'string' && req.query.sku.trim()
+          ? req.query.sku.trim()
+          : undefined;
+      const manufacturer =
+        typeof req.query.manufacturer === 'string' && req.query.manufacturer.trim()
+          ? req.query.manufacturer.trim()
+          : undefined;
+      const branchFilter =
+        typeof req.query.branchFilter === 'string' && req.query.branchFilter.trim()
+          ? req.query.branchFilter.trim()
+          : undefined;
+
+      if (branchFilter && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
+        recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
+        res.status(403).json({
+          error: `Forbidden: Branch '${branchFilter}' is outside your authorized branch scope.`,
+        });
+        return;
+      }
+
+      const svc = await resolveKnowledgeService();
+      const authorizedDocs = await svc.listAuthorizedDocuments(req.authContext, branchFilter);
+      const filteredDocs = authorizedDocs
+        .filter((d) => (!category || d.category === category))
+        .filter((d) => (!productSku || (d.productSku || '').toLowerCase() === productSku.toLowerCase()))
+        .filter((d) => (!manufacturer || (d.manufacturer || '').toLowerCase() === manufacturer.toLowerCase()))
+        .filter((d) => isDocumentAuthorized(d, req.authContext, branchFilter));
+
+      const retrieval = q
+        ? await svc.retrieve({
+            query: q,
+            authContext: req.authContext,
+            branchFilter,
+            category,
+            productSku,
+            manufacturer,
+            topK: 8,
+          })
+        : null;
+
+      const indexConfig = await svc.vectorIndex.getConfig();
+      const vectorCount = await svc.vectorIndex.count();
+
+      res.json({
+        documents: filteredDocs,
+        retrieval,
+        indexStatus: {
+          embeddingConfigured: Boolean(svc.embeddingProvider?.isAvailable()),
+          embeddingModel: indexConfig?.modelId ?? svc.embeddingProvider?.config.modelId ?? null,
+          embeddingDimensions: indexConfig?.dimensions ?? svc.embeddingProvider?.config.dimensions ?? null,
+          embeddingIndexVersion: indexConfig?.indexVersion ?? svc.embeddingProvider?.config.indexVersion ?? 1,
+          vectorCount,
+        },
+        canManageKnowledge: Boolean(req.authContext.permissions.manageUsersAndIntegrations),
+      });
+    } catch (error) {
+      console.error('Failed to load or search knowledge documents:', error);
+      res.status(500).json({ error: 'Failed to retrieve authorized knowledge documents.' });
+    }
+  });
+
+  app.post(
+    '/api/knowledge/documents',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'id',
+          'title',
+          'category',
+          'sourceFilename',
+          'sourceUrl',
+          'sourceUrlType',
+          'mimeType',
+          'fileBase64',
+          'textContent',
+          'manufacturer',
+          'productSku',
+          'model',
+          'version',
+          'retrievedAt',
+          'allowedRoles',
+          'allowedBranchIds',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({
+            error: `Unsupported request field(s): ${unexpected.join(', ')}.`,
+          });
+          return;
+        }
+
+        const {
+          id,
+          title,
+          category,
+          sourceFilename,
+          sourceUrl,
+          sourceUrlType,
+          mimeType,
+          fileBase64,
+          textContent,
+          manufacturer,
+          productSku,
+          model,
+          version,
+          retrievedAt,
+          allowedRoles,
+          allowedBranchIds,
+        } = req.body;
+
+        if (typeof title !== 'string' || !title.trim()) {
+          res.status(400).json({ error: 'title is required.' });
+          return;
+        }
+        if (
+          typeof category !== 'string' ||
+          !VALID_KNOWLEDGE_CATEGORIES.includes(category as KnowledgeCategory)
+        ) {
+          res.status(400).json({ error: 'Valid knowledge document category is required.' });
+          return;
+        }
+        if (typeof sourceFilename !== 'string' || !sourceFilename.trim()) {
+          res.status(400).json({ error: 'sourceFilename is required.' });
+          return;
+        }
+        if (typeof mimeType !== 'string' || !mimeType.trim()) {
+          res.status(400).json({ error: 'mimeType is required.' });
+          return;
+        }
+        if (
+          allowedRoles !== undefined &&
+          (!Array.isArray(allowedRoles) ||
+            allowedRoles.some((r) => !Object.values(EnterpriseRole).includes(r as EnterpriseRole)))
+        ) {
+          res.status(400).json({ error: 'allowedRoles must be valid EnterpriseRole values.' });
+          return;
+        }
+        if (
+          allowedBranchIds !== undefined &&
+          (!Array.isArray(allowedBranchIds) ||
+            allowedBranchIds.some((b) => typeof b !== 'string' || !b.trim()))
+        ) {
+          res.status(400).json({ error: 'allowedBranchIds must be non-empty strings.' });
+          return;
+        }
+
+        const buffer = decodeBase64Payload(fileBase64);
+
+        const svc = await resolveKnowledgeService();
+        const result = await svc.ingestDocument({
+          id: typeof id === 'string' ? id.trim() : undefined,
+          title: title.trim(),
+          category: category as KnowledgeCategory,
+          sourceFilename: sourceFilename.trim(),
+          sourceUrl: typeof sourceUrl === 'string' ? sourceUrl.trim() : undefined,
+          sourceUrlType:
+            sourceUrlType === 'direct-pdf' ||
+            sourceUrlType === 'manufacturer-page' ||
+            sourceUrlType === 'internal-upload'
+              ? sourceUrlType
+              : undefined,
+          mimeType: mimeType.trim(),
+          buffer,
+          textContent: typeof textContent === 'string' ? textContent : undefined,
+          manufacturer: typeof manufacturer === 'string' ? manufacturer.trim() : undefined,
+          productSku: typeof productSku === 'string' ? productSku.trim() : undefined,
+          model: typeof model === 'string' ? model.trim() : undefined,
+          version: typeof version === 'string' ? version.trim() : undefined,
+          retrievedAt: typeof retrievedAt === 'string' ? retrievedAt.trim() : undefined,
+          provenance: 'amu-uploaded',
+          uploadedByUid: req.authContext.uid,
+          allowedRoles: allowedRoles as EnterpriseRole[] | undefined,
+          allowedBranchIds: allowedBranchIds as string[] | undefined,
+        });
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_DOCUMENT_INGEST',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: result.document.id,
+          branchId: req.authContext.branchId,
+          detail: `Ingested knowledge document "${result.document.title}" (${result.chunksCreated} chunks, status=${result.status}).`,
+        });
+
+        res.status(201).json(result);
+      } catch (error) {
+        if (error instanceof DocumentValidationError) {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+        if (error instanceof DocumentExtractionError) {
+          if (req.authContext) {
+            await recordSecurityAuditEvent({
+              actorUid: req.authContext.uid,
+              actorEmail: req.authContext.email,
+              actorRole: req.authContext.role,
+              category: 'SYSTEM',
+              action: 'KNOWLEDGE_DOCUMENT_INGEST',
+              outcome: 'ERROR',
+              path: req.originalUrl || req.path,
+              detail: error.message,
+            });
+          }
+          res.status(422).json({ error: error.message });
+          return;
+        }
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Knowledge document ingestion error:', error);
+        res.status(500).json({ error: 'Failed to ingest knowledge document.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/reprocess',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId) {
+          res.status(400).json({ error: 'Document ID is required.' });
+          return;
+        }
+        const body = isPlainObject(req.body) ? req.body : {};
+        const unexpected = findUnexpectedFields(body, [
+          'version',
+          'textContent',
+          'fileBase64',
+          'manufacturer',
+          'productSku',
+          'model',
+          'sourceUrl',
+          'sourceUrlType',
+          'retrievedAt',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+        const buffer = decodeBase64Payload(body.fileBase64);
+
+        const svc = await resolveKnowledgeService();
+        const result = await svc.reprocessDocument(docId, {
+          version: typeof body.version === 'string' ? body.version : undefined,
+          textContent: typeof body.textContent === 'string' ? body.textContent : undefined,
+          buffer,
+          manufacturer: typeof body.manufacturer === 'string' ? body.manufacturer : undefined,
+          productSku: typeof body.productSku === 'string' ? body.productSku : undefined,
+          model: typeof body.model === 'string' ? body.model : undefined,
+          sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : undefined,
+          sourceUrlType:
+            body.sourceUrlType === 'direct-pdf' ||
+            body.sourceUrlType === 'manufacturer-page' ||
+            body.sourceUrlType === 'internal-upload'
+              ? body.sourceUrlType
+              : undefined,
+          retrievedAt: typeof body.retrievedAt === 'string' ? body.retrievedAt : undefined,
+          uploadedByUid: req.authContext.uid,
+        });
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_DOCUMENT_REPROCESS',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: docId,
+          detail: `Reprocessed knowledge document "${result.document.title}" (${result.chunksCreated} chunks, status=${result.status}).`,
+        });
+
+        res.json(result);
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        if (error instanceof DocumentValidationError || error instanceof DocumentExtractionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to reprocess knowledge document:', error);
+        res.status(500).json({ error: 'Failed to reprocess knowledge document.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/knowledge/reindex',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const svc = await resolveKnowledgeService();
+        const summary = await svc.reindexAllDocuments();
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_INDEX_REBUILD',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          detail: `Reindexed ${summary.reindexedDocs} document(s) into ${summary.totalVectors} vectors (${summary.indexConfig.modelId} ${summary.indexConfig.dimensions}d v${summary.indexConfig.indexVersion ?? 1}).`,
+        });
+        res.json(summary);
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to reindex knowledge documents:', error);
+        res.status(500).json({ error: 'Failed to rebuild vector index.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/knowledge/documents/:id',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId) {
+          res.status(400).json({ error: 'Document ID is required.' });
+          return;
+        }
+        const svc = await resolveKnowledgeService();
+        const deleted = await svc.deleteDocument(docId);
+        if (!deleted) {
+          res.status(404).json({ error: `Knowledge document '${docId}' not found.` });
+          return;
+        }
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_DOCUMENT_DELETE',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: docId,
+          detail: `Deleted knowledge document '${docId}' and removed indexed chunks/vectors.`,
+        });
+
+        res.json({ deleted: true, id: docId });
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to delete knowledge document:', error);
+        res.status(500).json({ error: 'Failed to delete knowledge document.' });
+      }
+    },
+  );
 
   app.post(
     '/api/analytics/forecast',
@@ -280,7 +1019,7 @@ export function registerSecuredApiRoutes(
         }
         if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
           res.status(error.statusCode || 503).json({
-            error: sanitizeOdooErrorText(error.message),
+            error: sanitizeServerOdooError(error),
             code: error.code,
           });
           return;
@@ -423,7 +1162,7 @@ export function registerSecuredApiRoutes(
         }
         if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
           res.status(error.statusCode || 503).json({
-            error: sanitizeOdooErrorText(error.message),
+            error: sanitizeServerOdooError(error),
             code: error.code,
           });
           return;
@@ -492,6 +1231,10 @@ export function registerSecuredApiRoutes(
       }
 
       const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+      const knowledgeSvc = await resolveKnowledgeService();
+      if (dataset.knowledgeDocs.length > 0 && !dataset.provenance.isSynthetic) {
+        await knowledgeSvc.syncOdooKnowledgeDocs(dataset.knowledgeDocs);
+      }
       const response = await runEnterpriseAssistantChat({
         prompt,
         history: cleanHistory,
@@ -499,6 +1242,7 @@ export function registerSecuredApiRoutes(
         dataset,
         branchFilter: cleanBranchFilter,
         aiClientOverride: deps.aiClientOverride,
+        knowledgeRetriever: knowledgeSvc,
       });
       res.json(response);
     } catch (error: unknown) {
@@ -508,7 +1252,7 @@ export function registerSecuredApiRoutes(
       }
       if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
         res.status(error.statusCode || 503).json({
-          error: sanitizeOdooErrorText(error.message),
+          error: sanitizeServerOdooError(error),
           code: error.code,
         });
         return;
@@ -570,7 +1314,7 @@ export function registerSecuredApiRoutes(
       }
       if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
         res.status(error.statusCode || 503).json({
-          error: sanitizeOdooErrorText(error.message),
+          error: sanitizeServerOdooError(error),
           code: error.code,
         });
         return;
@@ -703,7 +1447,7 @@ export function registerSecuredApiRoutes(
       } catch (error: unknown) {
         if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
           res.status(error.statusCode || 503).json({
-            error: sanitizeOdooErrorText(error.message),
+            error: sanitizeServerOdooError(error),
             code: error.code,
           });
           return;
@@ -731,7 +1475,7 @@ async function startServer() {
     }),
   );
 
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,

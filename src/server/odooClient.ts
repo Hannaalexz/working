@@ -1,13 +1,25 @@
+import http from 'node:http';
+import https from 'node:https';
+import type { LookupAddress } from 'node:dns';
 import {
+  OdooConfigError,
   sanitizeOdooErrorText,
+  validateResolvedOdooDestination,
+  type DnsLookupFn,
   type OdooAuthMethod,
   type OdooRuntimeConfig,
+  type ValidatedOdooDestination,
 } from './odooConfig.ts';
 
 export type OdooErrorCode =
   | 'CONFIG_MISSING'
   | 'AUTH_FAILED'
+  | 'ACCESS_DENIED'
+  | 'MODEL_NOT_FOUND'
+  | 'FIELD_NOT_FOUND'
+  | 'INVALID_QUERY'
   | 'TIMEOUT'
+  | 'NETWORK_ERROR'
   | 'UNAVAILABLE'
   | 'RPC_ERROR'
   | 'WRITE_FORBIDDEN';
@@ -64,6 +76,12 @@ export interface OdooReadOnlyClient {
     fields: string[],
     options?: { limit?: number; offset?: number; order?: string },
   ): Promise<T[]>;
+  searchCount?(model: string, domain: unknown[]): Promise<number>;
+  read?<T extends Record<string, unknown>>(
+    model: string,
+    ids: number[],
+    fields: string[],
+  ): Promise<T[]>;
   fieldsGet(model: string, attributes?: string[]): Promise<Record<string, OdooFieldMetadata>>;
 }
 
@@ -83,15 +101,187 @@ interface JsonRpcResponse<T> {
 
 const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
 
+export function classifyOdooJsonRpcError(
+  errorObj: NonNullable<JsonRpcResponse<unknown>['error']>,
+  config?: Partial<Pick<OdooRuntimeConfig, 'secret' | 'baseUrl' | 'username' | 'db'>>,
+): OdooConnectionError {
+  const odooErrName = (errorObj.data?.name || '').toLowerCase();
+  const rawMsg = errorObj.data?.message || errorObj.message || 'Odoo JSON-RPC error';
+  const cleanMsg = sanitizeOdooErrorText(rawMsg, config);
+
+  if (
+    odooErrName.includes('accessdenied') ||
+    /\baccess denied\b|invalid login|authentication failed|wrong login|bad username/i.test(rawMsg)
+  ) {
+    return new OdooConnectionError(
+      'AUTH_FAILED',
+      'Odoo 18 rejected service account credentials.',
+      false,
+      502,
+    );
+  }
+
+  if (
+    odooErrName.includes('accesserror') ||
+    /you are not allowed to|not allowed to access|permission denied|read access.*denied/i.test(rawMsg)
+  ) {
+    return new OdooConnectionError('ACCESS_DENIED', cleanMsg, false, 502);
+  }
+
+  if (
+    /model .* does not exist|unknown model|object .* doesn't exist|object .* does not exist/i.test(rawMsg) ||
+    (odooErrName.includes('keyerror') && !/field/i.test(rawMsg))
+  ) {
+    return new OdooConnectionError('MODEL_NOT_FOUND', cleanMsg, false, 502);
+  }
+
+  if (/invalid field|unknown field|field .* does not exist/i.test(rawMsg)) {
+    return new OdooConnectionError('FIELD_NOT_FOUND', cleanMsg, false, 502);
+  }
+
+  if (/invalid domain|invalid leaf|invalid order|cannot parse.*domain/i.test(rawMsg)) {
+    return new OdooConnectionError('INVALID_QUERY', cleanMsg, false, 502);
+  }
+
+  return new OdooConnectionError('RPC_ERROR', cleanMsg, false, 502);
+}
+
+export interface OdooJsonRpcClientOptions {
+  verifyDns?: boolean;
+  dnsLookup?: DnsLookupFn;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function createPinnedFetch(validatedDest: ValidatedOdooDestination): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const isHttps = url.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
+    const bodyText = typeof init?.body === 'string' ? init.body : '';
+    const headers: Record<string, string> = {};
+    if (init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)) {
+      for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
+        headers[k] = v;
+      }
+    }
+    if (bodyText) {
+      headers['Content-Length'] = String(Buffer.byteLength(bodyText, 'utf8'));
+    }
+
+    const pinnedLookup = (
+      _hostname: string,
+      opts: unknown,
+      cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+    ) => {
+      const wantsAll = typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all === true;
+      if (wantsAll) {
+        cb(null, [{ address: validatedDest.address, family: validatedDest.family }]);
+      } else {
+        cb(null, validatedDest.address, validatedDest.family);
+      }
+    };
+
+    return new Promise<Response>((resolve, reject) => {
+      const req = transport.request(
+        {
+          protocol: url.protocol,
+          hostname: url.hostname,
+          port,
+          path: url.pathname + url.search,
+          method: init?.method || 'POST',
+          headers,
+          lookup: pinnedLookup as unknown as http.RequestOptions['lookup'],
+          ...(isHttps ? { servername: url.hostname, rejectUnauthorized: true } : {}),
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const status = res.statusCode ?? 502;
+            const resHeaders = new Headers();
+            for (const [hk, hv] of Object.entries(res.headers)) {
+              if (typeof hv === 'string') resHeaders.set(hk, hv);
+              else if (Array.isArray(hv)) resHeaders.set(hk, hv.join(', '));
+            }
+            resolve(new Response(raw, { status, headers: resHeaders }));
+          });
+          res.on('error', reject);
+        },
+      );
+
+      const signal = init?.signal;
+      if (signal) {
+        if (signal.aborted) {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          req.destroy(abortErr);
+          reject(abortErr);
+          return;
+        }
+        const onAbort = () => {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          req.destroy(abortErr);
+          reject(abortErr);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        req.on('close', () => signal.removeEventListener('abort', onAbort));
+      }
+
+      req.on('error', reject);
+      if (bodyText) {
+        req.write(bodyText, 'utf8');
+      }
+      req.end();
+    });
+  }) as typeof fetch;
+}
+
 export class OdooJsonRpcClient implements OdooReadOnlyClient {
   private readonly config: OdooRuntimeConfig;
   private readonly fetchFn: typeof fetch;
+  private readonly usePinnedTransport: boolean;
+  private readonly verifyDns: boolean;
+  private readonly dnsLookup?: DnsLookupFn;
+  private readonly env: NodeJS.ProcessEnv;
   private cachedUid: number | null = null;
   private rpcIdSeq = 1;
 
-  constructor(config: OdooRuntimeConfig, fetchFn: typeof fetch = fetch) {
+  constructor(
+    config: OdooRuntimeConfig,
+    fetchFn: typeof fetch = fetch,
+    options: OdooJsonRpcClientOptions = {},
+  ) {
     this.config = config;
     this.fetchFn = fetchFn;
+    this.usePinnedTransport = fetchFn === fetch;
+    this.verifyDns = options.verifyDns ?? fetchFn === fetch;
+    this.dnsLookup = options.dnsLookup;
+    this.env = options.env ?? process.env;
+  }
+
+  private async verifyDestinationAndResolveFetch(): Promise<typeof fetch> {
+    if (!this.verifyDns) return this.fetchFn;
+    try {
+      const validatedDest = await validateResolvedOdooDestination(
+        this.config.baseUrl,
+        this.env,
+        this.dnsLookup,
+      );
+      return this.usePinnedTransport ? createPinnedFetch(validatedDest) : this.fetchFn;
+    } catch (err) {
+      if (err instanceof OdooConfigError) {
+        throw err;
+      }
+      throw new OdooConnectionError(
+        'NETWORK_ERROR',
+        `Odoo 18 DNS lookup failed: ${sanitizeOdooErrorText(err instanceof Error ? err.message : String(err), this.config)}`,
+        false,
+        503,
+      );
+    }
   }
 
   private async postJsonRpc<T>(
@@ -99,6 +289,8 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
     method: string,
     args: unknown[],
   ): Promise<T> {
+    const activeFetch = await this.verifyDestinationAndResolveFetch();
+
     const endpoint = `${this.config.baseUrl}/jsonrpc`;
     let lastError: OdooConnectionError | null = null;
 
@@ -107,7 +299,7 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
       const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
       try {
-        const response = await this.fetchFn(endpoint, {
+        const response = await activeFetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -159,28 +351,19 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
 
         const payload = (await response.json()) as JsonRpcResponse<T>;
         if (payload.error) {
-          const odooErrName = payload.error.data?.name || '';
-          const odooErrMsg = sanitizeOdooErrorText(
-            payload.error.data?.message || payload.error.message || 'Odoo JSON-RPC error',
-            this.config,
-          );
-          if (
-            odooErrName.includes('AccessDenied') ||
-            /access denied|invalid login|authentication/i.test(odooErrMsg)
-          ) {
-            throw new OdooConnectionError(
-              'AUTH_FAILED',
-              'Odoo 18 rejected service account credentials.',
-              false,
-              502,
-            );
+          const classified = classifyOdooJsonRpcError(payload.error, this.config);
+          if (classified.code === 'AUTH_FAILED') {
+            this.cachedUid = null;
           }
-          throw new OdooConnectionError('RPC_ERROR', odooErrMsg, false, 502);
+          throw classified;
         }
 
         return payload.result as T;
       } catch (err) {
         clearTimeout(timer);
+        if (err instanceof OdooConfigError) {
+          throw err;
+        }
         if (err instanceof OdooConnectionError) {
           if (err.retryable && attempt < this.config.maxRetries) {
             lastError = err;
@@ -189,12 +372,14 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
           throw err;
         }
 
-        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        const isTimeout =
+          (err instanceof Error && err.name === 'AbortError') ||
+          (typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError');
         const wrapped = new OdooConnectionError(
-          isTimeout ? 'TIMEOUT' : 'UNAVAILABLE',
+          isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
           isTimeout
             ? `Odoo 18 request timed out after ${this.config.timeoutMs}ms.`
-            : `Odoo 18 connection unavailable: ${sanitizeOdooErrorText(err instanceof Error ? err.message : String(err), this.config)}`,
+            : `Odoo 18 network error: ${sanitizeOdooErrorText(err instanceof Error ? err.message : String(err), this.config)}`,
           true,
           503,
         );
@@ -245,7 +430,7 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
     if (!READ_ONLY_ORM_METHODS.has(ormMethod)) {
       throw new OdooConnectionError(
         'WRITE_FORBIDDEN',
-        `Odoo write/mutation method '${ormMethod}' on '${model}' is forbidden in Batch 3A read-only mode.`,
+        `Odoo write/mutation method '${ormMethod}' on '${model}' is forbidden in read-only mode.`,
         false,
         403,
       );
@@ -288,7 +473,7 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
         err instanceof OdooConnectionError
           ? err
           : new OdooConnectionError(
-              'UNAVAILABLE',
+              err instanceof OdooConfigError ? 'CONFIG_MISSING' : 'UNAVAILABLE',
               sanitizeOdooErrorText(err instanceof Error ? err.message : String(err), this.config),
               false,
             );
@@ -323,6 +508,21 @@ export class OdooJsonRpcClient implements OdooReadOnlyClient {
     }
 
     const rows = await this.executeReadOnlyKw<unknown>('' + model, 'search_read', [domain], kwargs);
+    return Array.isArray(rows) ? (rows as T[]) : [];
+  }
+
+  async searchCount(model: string, domain: unknown[]): Promise<number> {
+    const count = await this.executeReadOnlyKw<unknown>(model, 'search_count', [domain], {});
+    return typeof count === 'number' && Number.isFinite(count) ? count : 0;
+  }
+
+  async read<T extends Record<string, unknown>>(
+    model: string,
+    ids: number[],
+    fields: string[],
+  ): Promise<T[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.executeReadOnlyKw<unknown>(model, 'read', [ids], { fields });
     return Array.isArray(rows) ? (rows as T[]) : [];
   }
 

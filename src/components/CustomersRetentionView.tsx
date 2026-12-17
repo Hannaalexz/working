@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Info, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Info, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import { predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -10,6 +11,7 @@ import {
   type FilteredReplenishmentOpportunity,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import { KpiCard, StatusBadge } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   mode: 'customers' | 'replenishment' | 'retention';
@@ -40,6 +42,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
 }) => {
   const [tierFilter, setTierFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [oppSearch, setOppSearch] = useState('');
+  const [oppStatusFilter, setOppStatusFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -48,6 +52,38 @@ export const CustomersRetentionView: React.FC<Props> = ({
   const perms = permissions ?? ROLE_PERMISSIONS[role];
   const canDraftOutreach =
     perms.viewCustomerPii && (perms.createQuotations || perms.approveOutreach);
+
+  const metricsSummary = useMemo(
+    () =>
+      data.metricsSummary ??
+      computeEnterpriseMetricsSummary(
+        {
+          provenance: data.provenance,
+          products: data.products,
+          inventory: data.inventory,
+          customers: data.customers,
+          quotations: data.quotations,
+          salesOrders: data.salesOrders,
+          assets: data.assets,
+          serviceRecords: data.serviceRecords,
+        },
+        perms,
+      ),
+    [data, perms],
+  );
+
+  const filteredReplenishments = useMemo(() => {
+    const q = oppSearch.toLowerCase();
+    return data.replenishmentOpportunities.filter((opp) => {
+      const matchStatus = oppStatusFilter === 'all' || opp.status === oppStatusFilter;
+      const matchQuery =
+        !q ||
+        `${opp.customerName} ${opp.consumableSku} ${opp.consumableName} ${opp.channel}`
+          .toLowerCase()
+          .includes(q);
+      return matchStatus && matchQuery;
+    });
+  }, [data.replenishmentOpportunities, oppSearch, oppStatusFilter]);
 
   const filteredCustomers = useMemo(() => {
     const q = search.toLowerCase();
@@ -148,14 +184,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
         <div className="flex items-center gap-3">
           {mode === 'customers' && (
-            <button
-              type="button"
-              disabled
-              title="Customer master records are managed in Odoo 18"
-              className="px-3 py-2 text-xs font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap"
-            >
-              Customer Master in Odoo 18
-            </button>
+            <StatusBadge tone="neutral">Master in Odoo 18</StatusBadge>
           )}
           <button
             type="button"
@@ -418,13 +447,37 @@ export const CustomersRetentionView: React.FC<Props> = ({
                 Campaign dispatch &amp; order conversion happen in Odoo 18
               </span>
             </div>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={oppSearch}
+                  onChange={(e) => setOppSearch(e.target.value)}
+                  placeholder="Search opportunities by customer, consumable SKU, or channel..."
+                  className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                />
+              </div>
+              <select
+                value={oppStatusFilter}
+                onChange={(e) => setOppStatusFilter(e.target.value)}
+                className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+              >
+                <option value="all">All Statuses</option>
+                <option value="Identified">Identified</option>
+                <option value="Queued for Approval">Queued for Approval</option>
+                <option value="Approved & Sent">Approved &amp; Sent</option>
+                <option value="Converted">Converted</option>
+                <option value="Dismissed">Dismissed</option>
+              </select>
+            </div>
             <div className="divide-y divide-slate-100">
-              {data.replenishmentOpportunities.length === 0 ? (
+              {filteredReplenishments.length === 0 ? (
                 <p className="py-4 text-xs text-slate-500">
-                  No replenishment opportunities in the current branch scope.
+                  No replenishment opportunities match the current search or status filter.
                 </p>
               ) : (
-                data.replenishmentOpportunities.map((opp) => (
+                filteredReplenishments.map((opp) => (
                   <div key={opp.id} className="py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                     <div className="space-y-1 max-w-3xl">
                       <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -468,6 +521,36 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
       {mode === 'retention' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard
+              label="Active Accounts"
+              value={metricsSummary.customers.activeCustomers}
+              subtext={`Of ${metricsSummary.customers.totalCustomers} in scope`}
+              tone="info"
+            />
+            <KpiCard
+              label="Repeat Customers"
+              value={metricsSummary.customers.repeatCustomers}
+              subtext="2+ recorded sales orders"
+              tone="success"
+            />
+            <KpiCard
+              label="Declining Activity"
+              value={metricsSummary.customers.decliningCustomers}
+              subtext="At-Risk, Inactive, or overdue cadence"
+              tone="warning"
+            />
+            <KpiCard
+              label="Avg Purchase Frequency"
+              value={
+                metricsSummary.customers.averagePurchaseFrequencyDays !== null
+                  ? `${metricsSummary.customers.averagePurchaseFrequencyDays} days`
+                  : 'N/A'
+              }
+              subtext={`${metricsSummary.customers.newCustomers} new account(s)`}
+            />
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             {(['High-Value', 'Loyal', 'At-Risk', 'Inactive'] as const).map((tier) => {
               const matching = data.customers.filter((c) => c.retentionTier === tier);

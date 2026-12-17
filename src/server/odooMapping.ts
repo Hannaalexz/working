@@ -10,16 +10,21 @@ import type {
   OdooModelMappingSummary,
   Product,
   ProductCategory,
+  ProductLifecycleStatus,
+  ProductRecordProvenance,
+  ProductType,
   PurchaseOrder,
   PurchaseOrderStatus,
   Quotation,
   QuotationItem,
   QuotationStatus,
   ReplenishmentOpportunity,
+  ReplenishmentStatus,
   RetentionTier,
   SalesOrder,
   ServiceRecord,
 } from '../types/enterprise.ts';
+import { UNASSIGNED_BRANCH_ID } from './domainDataSource.ts';
 import type { OdooCustomModelOverrides } from './odooConfig.ts';
 
 export interface OdooMappingSpec {
@@ -39,59 +44,86 @@ export function getOdooMappingRegistry(
     {
       domain: 'branches',
       odooModel: 'stock.warehouse',
-      standardFields: ['id', 'name', 'code', 'partner_id'],
-      customOrUnconfirmedFields: ['x_manager_name'],
+      standardFields: ['id', 'name', 'code', 'partner_id', 'lot_stock_id'],
+      customOrUnconfirmedFields: ['x_city', 'x_manager_name'],
       confirmationRequired: false,
-      notes: 'Uses Odoo warehouses as branch depots; warehouse manager name needs confirmation (`partner_id` vs custom field).',
+      notes: 'Uses Odoo warehouses (`stock.warehouse`) joined with `partner_id` (`res.partner.city`) for branch location; manager name requires custom field confirmation.',
     },
     {
       domain: 'products',
-      odooModel: 'product.template',
-      standardFields: ['id', 'default_code', 'name', 'categ_id', 'list_price', 'standard_price', 'description_sale', 'active'],
-      customOrUnconfirmedFields: ['x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
+      odooModel: 'product.product',
+      fallbackModel: 'product.template',
+      standardFields: [
+        'id',
+        'product_tmpl_id',
+        'default_code',
+        'name',
+        'display_name',
+        'categ_id',
+        'lst_price',
+        'standard_price',
+        'active',
+      ],
+      customOrUnconfirmedFields: [
+        'x_brand',
+        'x_model',
+        'x_max_discount_pct',
+        'x_warranty_months',
+        'x_yield_pages',
+        'x_monthly_duty_cycle',
+        'x_compatible_skus',
+      ],
       confirmationRequired: true,
-      notes: 'Core pricing/cost (`list_price`, `standard_price`) & SKU (`default_code`) are standard; hardware attributes, brand, and max discount policy likely reside in custom `x_*` fields or product attributes.',
+      notes: 'Canonical catalog maps `product.product` variants joined to `product.template` and `product.supplierinfo` (vendor + lead time). Hardware custom `x_*` fields require AMU confirmation.',
     },
     {
       domain: 'inventory',
       odooModel: 'stock.quant',
       fallbackModel: 'stock.warehouse.orderpoint',
       standardFields: ['id', 'product_id', 'location_id', 'warehouse_id', 'quantity', 'reserved_quantity'],
-      customOrUnconfirmedFields: ['lead_time_days', 'avg_daily_demand', 'reorder_point', 'safety_stock', 'eoq'],
+      customOrUnconfirmedFields: [
+        'x_lead_time_days',
+        'x_avg_daily_demand',
+        'x_safety_stock',
+        'x_eoq',
+      ],
       confirmationRequired: true,
-      notes: 'Stock positions use `stock.quant` + `stock.warehouse.orderpoint`; statistical demand/EOQ metrics are derived in AMU analytics engines unless custom Odoo fields exist.',
+      notes: 'Internal stock positions (`stock.location.usage = internal`) aggregated by `(product.product, warehouse)` and joined with `stock.warehouse.orderpoint` (`product_min_qty`).',
     },
     {
       domain: 'purchaseOrders',
       odooModel: 'purchase.order',
-      standardFields: ['id', 'name', 'partner_id', 'state', 'date_planned', 'order_line', 'user_id', 'picking_type_id'],
+      fallbackModel: 'purchase.order.line',
+      standardFields: ['id', 'name', 'partner_id', 'state', 'date_order', 'date_planned', 'amount_total', 'order_line', 'user_id', 'picking_type_id'],
       customOrUnconfirmedFields: ['x_rationale'],
       confirmationRequired: false,
-      notes: 'Standard Odoo Purchasing (`purchase.order` + `purchase.order.line`); unit/total cost remains gated by `viewCostsAndMargins`.',
+      notes: 'Hydrates `purchase.order` + `purchase.order.line` via `order_id`, deriving warehouse ownership via `picking_type_id -> stock.picking.type.warehouse_id`.',
     },
     {
       domain: 'customers',
       odooModel: 'res.partner',
-      standardFields: ['id', 'name', 'city', 'email', 'phone', 'user_id', 'category_id', 'customer_rank'],
-      customOrUnconfirmedFields: ['x_segment', 'x_branch_id', 'x_consent_email', 'x_consent_sms', 'x_consent_whatsapp', 'x_retention_tier'],
+      standardFields: ['id', 'name', 'is_company', 'parent_id', 'type', 'city', 'email', 'phone', 'user_id', 'category_id', 'customer_rank'],
+      customOrUnconfirmedFields: ['total_invoiced', 'x_segment', 'x_branch_id', 'x_consent_email', 'x_consent_sms', 'x_consent_whatsapp', 'x_retention_tier'],
       confirmationRequired: true,
-      notes: 'Standard `res.partner` lacks native SMS/WhatsApp consent flags and AMU retention tiers; requires confirmation of custom fields or tags.',
+      notes: 'Includes active customers (`customer_rank > 0`) and prospects referenced on `sale.order`. Standard `res.partner` lacks branch, consent flags, and retention tiers.',
     },
     {
       domain: 'quotations',
       odooModel: 'sale.order',
+      fallbackModel: 'sale.order.line',
       standardFields: ['id', 'name', 'partner_id', 'state', 'order_line', 'amount_untaxed', 'amount_tax', 'amount_total', 'warehouse_id', 'payment_term_id', 'user_id', 'note'],
       customOrUnconfirmedFields: ['x_quote_version', 'x_lost_reason', 'x_approved_by'],
       confirmationRequired: false,
-      notes: 'Mapped from `sale.order` in states `draft` / `sent` / `cancel`; line discounts and margin estimates checked via `sale.order.line`.',
+      notes: 'Mapped from `sale.order` in states `draft` / `sent` / `cancel` with real `sale.order.line` hydration via `order_id`.',
     },
     {
       domain: 'salesOrders',
       odooModel: 'sale.order',
+      fallbackModel: 'sale.order.line',
       standardFields: ['id', 'name', 'partner_id', 'state', 'order_line', 'amount_total', 'date_order', 'warehouse_id', 'user_id'],
       customOrUnconfirmedFields: [],
       confirmationRequired: false,
-      notes: 'Mapped from confirmed `sale.order` (`state in [sale, done]`) and `sale.order.line` for deterministic forecasting.',
+      notes: 'Mapped from confirmed `sale.order` (`state = sale`) hydrated with `sale.order.line` product, SKU, and quantities for deterministic forecasting.',
     },
     {
       domain: 'replenishmentOpportunities',
@@ -100,18 +132,18 @@ export function getOdooMappingRegistry(
       customOrUnconfirmedFields: ['customerId', 'consumableSku', 'predictionBasis', 'expectedDate', 'recommendedQty', 'confidencePct', 'status'],
       confirmationRequired: true,
       notes: customModels.replenishmentModel
-        ? `Configured custom model '${customModels.replenishmentModel}'; schema still requires verification against Odoo fields.`
-        : 'No standard Odoo 18 model maps directly to consumables replenishment opportunities; computed by AMU intelligence or awaiting AMU custom model name.',
+        ? `Configured custom model '${customModels.replenishmentModel}'; queried read-only and verified via fields_get.`
+        : 'No standard Odoo 18 model maps directly to consumables replenishment opportunities; awaiting AMU custom model name.',
     },
     {
       domain: 'assets',
       odooModel: customModels.assetModel || 'maintenance.equipment',
-      standardFields: ['id', 'name', 'serial_no', 'partner_id', 'assign_date', 'warranty_date', 'technician_user_id', 'location'],
-      customOrUnconfirmedFields: ['x_asset_tag', 'x_monthly_page_volume', 'x_compatible_consumable_skus', 'x_branch_id'],
+      standardFields: ['id', 'name', 'serial_no', 'assign_date', 'warranty_date', 'technician_user_id', 'location'],
+      customOrUnconfirmedFields: ['x_customer_id', 'x_branch_id', 'x_asset_tag', 'x_sku', 'x_brand', 'x_status', 'x_monthly_page_volume', 'x_compatible_consumable_skus'],
       confirmationRequired: true,
       notes: customModels.assetModel
-        ? `Using configured Odoo asset model '${customModels.assetModel}'; verify warranty, serial, and customer ownership fields.`
-        : 'Assumes Odoo `maintenance.equipment` (or `stock.lot` / custom installed-base model); confirm exact module installed in AMU Odoo 18.',
+        ? `Using configured Odoo asset model '${customModels.assetModel}'; verify customer ownership, branch, and serial fields.`
+        : 'Standard `maintenance.equipment` tracks internal equipment (`partner_id` is Vendor, not Customer); confirm AMU installed-base/customer-asset model.',
     },
     {
       domain: 'serviceRecords',
@@ -121,15 +153,17 @@ export function getOdooMappingRegistry(
       confirmationRequired: true,
       notes: customModels.serviceModel
         ? `Using configured Odoo service model '${customModels.serviceModel}'; verify cost and warranty claim fields.`
-        : 'Assumes `maintenance.request` (could be `helpdesk.ticket` or `repair.order` in AMU Odoo 18); financial costs gated by `viewCostsAndMargins`.',
+        : 'Standard `maintenance.request` has no `partner_id` customer link (could be `helpdesk.ticket` or `repair.order` in AMU Odoo 18); financial costs gated by `viewCostsAndMargins`.',
     },
     {
       domain: 'knowledgeDocs',
-      odooModel: 'app_native_or_knowledge.article',
+      odooModel: customModels.knowledgeModel || 'app_native_or_knowledge.article',
       standardFields: ['id', 'name', 'body'],
       customOrUnconfirmedFields: ['category'],
-      confirmationRequired: true,
-      notes: 'Odoo Enterprise `knowledge.article` is optional; read-only sales playbooks may remain platform-managed.',
+      confirmationRequired: !customModels.knowledgeModel,
+      notes: customModels.knowledgeModel
+        ? `Using configured Odoo knowledge model '${customModels.knowledgeModel}'.`
+        : 'Platform-managed knowledge playbooks are preserved in Odoo mode unless ODOO_MODEL_KNOWLEDGE is configured.',
     },
   ];
 }
@@ -190,7 +224,6 @@ export function evaluateMappingRegistryStatus(
       continue;
     }
 
-    // No live probe performed yet (e.g. standby synthetic mode) -> report static contract readiness
     mappingStatus.push({
       domain: spec.domain,
       odooModel: spec.odooModel,
@@ -206,14 +239,19 @@ export function evaluateMappingRegistryStatus(
 }
 
 export function extractMany2OneId(val: unknown): string {
-  if (Array.isArray(val) && val.length >= 1) return String(val[0]);
-  if (typeof val === 'number' || typeof val === 'string') return String(val);
+  if (Array.isArray(val) && val.length >= 1 && val[0] !== false && val[0] !== null) {
+    return String(val[0]);
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  if (typeof val === 'string' && val.trim()) return val.trim();
   return '';
 }
 
 export function extractMany2OneName(val: unknown, fallback = ''): string {
-  if (Array.isArray(val) && val.length >= 2 && typeof val[1] === 'string') return val[1];
-  if (typeof val === 'string') return val;
+  if (Array.isArray(val) && val.length >= 2 && typeof val[1] === 'string' && val[1].trim()) {
+    return val[1].trim();
+  }
+  if (typeof val === 'string' && val.trim()) return val.trim();
   return fallback;
 }
 
@@ -226,7 +264,7 @@ function asString(val: unknown, fallback = ''): string {
   return typeof val === 'string' && val.trim() ? val.trim() : fallback;
 }
 
-function normalizeCategory(raw: string): ProductCategory {
+export function normalizeCategory(raw: string): ProductCategory {
   const lower = raw.toLowerCase();
   if (lower.includes('multifunction') || lower.includes('mfp')) return 'Multifunction Printer';
   if (lower.includes('scanner')) return 'Scanner';
@@ -234,8 +272,58 @@ function normalizeCategory(raw: string): ProductCategory {
   if (lower.includes('ink')) return 'Ink & Supplies';
   if (lower.includes('kit') || lower.includes('maintenance')) return 'Maintenance Kit';
   if (lower.includes('printer')) return 'Office Printer';
+  if (lower.includes('laptop') || lower.includes('notebook') || lower.includes('desktop') || lower.includes('workstation') || lower.includes('computer')) {
+    return 'Computers & Laptops';
+  }
+  if (lower.includes('server') || lower.includes('storage') || lower.includes('nas') || lower.includes('san')) {
+    return 'Servers & Storage';
+  }
+  if (lower.includes('network') || lower.includes('switch') || lower.includes('router') || lower.includes('firewall') || lower.includes('access point') || lower.includes('wifi')) {
+    return 'Networking Equipment';
+  }
+  if (lower.includes('monitor') || lower.includes('display') || lower.includes('screen')) {
+    return 'Monitors & Displays';
+  }
+  if (lower.includes('ups') || lower.includes('power') || lower.includes('pdu') || lower.includes('inverter')) {
+    return 'Power Protection & UPS';
+  }
+  if (lower.includes('software') || lower.includes('license') || lower.includes('subscription') || lower.includes('os')) {
+    return 'Software & Licensing';
+  }
+  if (lower.includes('accessor') || lower.includes('peripheral') || lower.includes('dock') || lower.includes('keyboard') || lower.includes('mouse') || lower.includes('cable')) {
+    return 'Accessories & Peripherals';
+  }
+  if (lower.includes('infrastructure') || lower.includes('rack') || lower.includes('cabinet') || lower.includes('patch panel')) {
+    return 'Infrastructure Components';
+  }
   return 'IT Hardware';
 }
+
+function deriveProductTypeFromCategory(category: ProductCategory): ProductType {
+  switch (category) {
+    case 'Toner Cartridge':
+    case 'Ink & Supplies':
+    case 'Maintenance Kit':
+      return 'Consumable';
+    case 'Software & Licensing':
+      return 'Software';
+    case 'Accessories & Peripherals':
+      return 'Accessory';
+    case 'Infrastructure Components':
+    case 'Networking Equipment':
+    case 'Power Protection & UPS':
+      return 'Infrastructure';
+    default:
+      return 'Hardware';
+  }
+}
+
+const ODOO_PRODUCT_PROVENANCE: ProductRecordProvenance = {
+  source: 'odoo-live',
+  isSynthetic: false,
+  authoritativeForBusinessOps: true,
+  label: 'Odoo 18 Authoritative Catalog',
+};
 
 function normalizePoState(state: string): PurchaseOrderStatus {
   switch (state) {
@@ -246,7 +334,8 @@ function normalizePoState(state: string): PurchaseOrderStatus {
     case 'cancel':
       return 'Cancelled';
     case 'to approve':
-      return 'Pending Approval';
+    case 'draft':
+    case 'sent':
     default:
       return 'Pending Approval';
   }
@@ -257,7 +346,6 @@ function normalizeQuotationState(state: string): QuotationStatus {
     case 'sent':
       return 'Sent';
     case 'sale':
-    case 'done':
       return 'Converted';
     case 'cancel':
       return 'Rejected';
@@ -275,200 +363,535 @@ function normalizeSegment(raw: string): CustomerSegment {
   return 'Corporate Enterprise';
 }
 
-export function mapOdooWarehouseToBranch(raw: Record<string, unknown>): Branch {
-  const id = `odoo_wh_${asString(String(raw.id ?? ''), '0')}`;
+export function mapOdooWarehouseToBranch(
+  raw: Record<string, unknown>,
+  partnerCityByOdooId: Map<string, string> = new Map(),
+): Branch {
+  const rawId = asString(String(raw.id ?? ''), '0');
+  const id = `odoo_wh_${rawId}`;
   const code = asString(raw.code, 'ODOO-WH');
+  const partnerId = extractMany2OneId(raw.partner_id);
+  const partnerCity = partnerId ? partnerCityByOdooId.get(partnerId) : undefined;
   return {
     id,
     name: asString(raw.name, `Warehouse ${code}`),
-    city: asString(raw.x_city, extractMany2OneName(raw.partner_id, code)),
+    city: asString(raw.x_city, partnerCity || 'Unconfirmed'),
     warehouseCode: code,
-    managerName: asString(raw.x_manager_name, 'Assigned in Odoo 18'),
+    managerName: asString(raw.x_manager_name, 'Unassigned in Odoo'),
   };
 }
 
-export function mapOdooProductToDto(
-  raw: Record<string, unknown>,
+export interface SupplierInfoMatch {
+  supplierName: string;
+  delayDays?: number;
+}
+
+export function mapOdooVariantToProduct(
+  variant: Record<string, unknown>,
+  template: Record<string, unknown> | undefined,
+  supplier: SupplierInfoMatch | undefined,
   warnings: Set<string>,
 ): Product {
-  const id = `odoo_prod_${String(raw.id ?? '0')}`;
-  const sku = asString(raw.default_code, `ODOO-SKU-${String(raw.id ?? '0')}`);
-  const categoryName = extractMany2OneName(raw.categ_id, 'IT Hardware');
-  if (raw.standard_price === undefined) {
-    warnings.add('product.template.standard_price missing in Odoo response');
+  const variantId = String(variant.id ?? '0');
+  const id = `odoo_prod_${variantId}`;
+  const sku =
+    asString(variant.default_code, '') ||
+    asString(template?.default_code, '') ||
+    `ODOO-SKU-${variantId}`;
+  const name =
+    asString(variant.display_name, '') ||
+    asString(variant.name, '') ||
+    asString(template?.name, sku);
+  const categoryName = extractMany2OneName(
+    variant.categ_id ?? template?.categ_id,
+    'IT Hardware',
+  );
+  const sellingPrice = Math.max(
+    0,
+    asNumber(variant.lst_price ?? template?.list_price, 0),
+  );
+  const rawCost = variant.standard_price ?? template?.standard_price;
+  if (rawCost === undefined) {
+    warnings.add('product.product.standard_price missing in Odoo response');
   }
+
+  const brandSource = variant.x_brand ?? template?.x_brand;
+  const modelSource = variant.x_model ?? template?.x_model;
+  const maxDiscSource = variant.x_max_discount_pct ?? template?.x_max_discount_pct;
+  const warrantySource = variant.x_warranty_months ?? template?.x_warranty_months;
+  const yieldSource = variant.x_yield_pages ?? template?.x_yield_pages;
+  const dutySource = variant.x_monthly_duty_cycle ?? template?.x_monthly_duty_cycle;
+  const compatSource = variant.x_compatible_skus ?? template?.x_compatible_skus;
+
+  if (brandSource === undefined) {
+    warnings.add('Odoo product custom attributes (`x_brand`, `x_model`, `x_max_discount_pct`) unconfirmed; using safe defaults.');
+  }
+
+  const category = normalizeCategory(categoryName);
+  const brand = asString(brandSource, 'Unconfirmed (Odoo)');
+  const active = variant.active !== false && template?.active !== false;
+  const lifecycleStatus: ProductLifecycleStatus = active ? 'Active' : 'End of Sale';
+  const variantDisplay = asString(variant.display_name, '');
+  const templateName = asString(template?.name, '');
+  const variantLabel =
+    variantDisplay && templateName && variantDisplay !== templateName
+      ? variantDisplay
+      : undefined;
+
   return {
     id,
     sku,
-    name: asString(raw.name, sku),
-    brand: asString(raw.x_brand, 'Unmapped (Odoo)'),
-    model: asString(raw.x_model, sku),
-    category: normalizeCategory(categoryName),
-    sellingPrice: Math.max(0, asNumber(raw.list_price, 0)),
-    costPrice: Math.max(0, asNumber(raw.standard_price, 0)),
-    maxDiscountPct: Math.max(0, Math.min(50, asNumber(raw.x_max_discount_pct, 10))),
-    warrantyMonths: Math.max(0, Math.round(asNumber(raw.x_warranty_months, 12))),
-    yieldPages: asNumber(raw.x_yield_pages, 0) || undefined,
-    monthlyDutyCycle: asNumber(raw.x_monthly_duty_cycle, 0) || undefined,
-    supplierName: extractMany2OneName(raw.seller_ids, 'Odoo Vendor'),
-    specsSummary: asString(raw.description_sale, asString(raw.name, sku)).slice(0, 500),
-    compatibleSkus: Array.isArray(raw.x_compatible_skus)
-      ? raw.x_compatible_skus.map((s) => String(s)).slice(0, 15)
+    name,
+    brand,
+    manufacturer: brandSource ? brand : undefined,
+    model: asString(modelSource, sku),
+    variant: variantLabel,
+    category,
+    subcategory: categoryName !== category ? categoryName : undefined,
+    productType: deriveProductTypeFromCategory(category),
+    lifecycleStatus,
+    sellingPrice,
+    costPrice: Math.max(0, asNumber(rawCost, 0)),
+    maxDiscountPct: Math.max(0, Math.min(50, asNumber(maxDiscSource, 10))),
+    warrantyMonths: Math.max(0, Math.round(asNumber(warrantySource, 12))),
+    yieldPages: asNumber(yieldSource, 0) || undefined,
+    monthlyDutyCycle: asNumber(dutySource, 0) || undefined,
+    supplierName: supplier?.supplierName || 'Unassigned Vendor',
+    specsSummary: asString(
+      template?.description_sale ?? variant.description_sale,
+      name,
+    ).slice(0, 500),
+    compatibleSkus: Array.isArray(compatSource)
+      ? compatSource.map((s) => String(s)).slice(0, 15)
       : undefined,
-    active: raw.active !== false,
+    specifications: Array.isArray(compatSource)
+      ? {
+          compatibleWithSkus: compatSource.map((s) => String(s)).slice(0, 15),
+        }
+      : undefined,
+    provenance: { ...ODOO_PRODUCT_PROVENANCE },
+    active,
   };
 }
 
-export function mapOdooQuantToInventory(
-  raw: Record<string, unknown>,
-  productsByOdooId: Map<string, Product>,
-  defaultBranchId: string,
-): InventoryItem {
-  const odooProdId = extractMany2OneId(raw.product_id);
-  const matchedProd = productsByOdooId.get(`odoo_prod_${odooProdId}`);
-  const warehouseOdooId = extractMany2OneId(raw.warehouse_id);
-  const branchId = warehouseOdooId ? `odoo_wh_${warehouseOdooId}` : defaultBranchId;
-
-  return {
-    id: `odoo_inv_${String(raw.id ?? '0')}`,
-    productId: matchedProd?.id || `odoo_prod_${odooProdId || '0'}`,
-    sku: matchedProd?.sku || asString(raw.default_code, `ODOO-${odooProdId || '0'}`),
-    branchId,
-    availableQty: Math.max(0, Math.round(asNumber(raw.quantity, 0))),
-    committedQty: Math.max(0, Math.round(asNumber(raw.reserved_quantity, 0))),
-    onOrderQty: Math.max(0, Math.round(asNumber(raw.incoming_qty, 0))),
-    leadTimeDays: Math.max(1, Math.round(asNumber(raw.x_lead_time_days, 10))),
-    avgDailyDemand: Math.max(0, asNumber(raw.x_avg_daily_demand, 0)),
-    reorderPoint: Math.max(0, Math.round(asNumber(raw.product_min_qty, 5))),
-    safetyStock: Math.max(0, Math.round(asNumber(raw.x_safety_stock, 2))),
-    eoq: Math.max(1, Math.round(asNumber(raw.x_eoq, 10))),
-    updatedBy: 'odoo-18-readonly',
-  };
+export interface InternalLocationInfo {
+  id: string;
+  warehouseId: string | null;
+  completeName: string;
 }
 
-export function mapOdooPurchaseOrderToDto(
-  raw: Record<string, unknown>,
-  defaultBranchId: string,
-): PurchaseOrder {
-  const poNum = asString(raw.name, `ODOO-PO-${String(raw.id ?? '0')}`);
-  const warehouseId = extractMany2OneId(raw.warehouse_id);
-  const prodName = extractMany2OneName(raw.product_id, 'Odoo Purchase Line');
-  const qty = Math.max(1, Math.round(asNumber(raw.product_qty, 1)));
-  const unitCost = Math.max(0, asNumber(raw.price_unit, 0));
+export function aggregateOdooQuantsToInventory(params: {
+  quants: Array<Record<string, unknown>>;
+  internalLocationsById: Map<string, InternalLocationInfo>;
+  productsByVariantId: Map<string, Product>;
+  orderpointsByVariantWarehouse: Map<string, number>;
+  incomingByVariantWarehouse: Map<string, number>;
+  leadTimeByVariantId: Map<string, number>;
+  warnings: Set<string>;
+}): InventoryItem[] {
+  const {
+    quants,
+    internalLocationsById,
+    productsByVariantId,
+    orderpointsByVariantWarehouse,
+    incomingByVariantWarehouse,
+    leadTimeByVariantId,
+    warnings,
+  } = params;
+
+  const grouped = new Map<
+    string,
+    {
+      variantOdooId: string;
+      branchId: string;
+      warehouseOdooId: string | null;
+      availableQty: number;
+      committedQty: number;
+      leadTimeDays?: number;
+      avgDailyDemand?: number;
+      safetyStock?: number;
+      eoq?: number;
+    }
+  >();
+
+  let excludedNonInternalCount = 0;
+  let unassignedBranchQuantCount = 0;
+
+  for (const raw of quants) {
+    const locId = extractMany2OneId(raw.location_id);
+    const locInfo = locId ? internalLocationsById.get(locId) : undefined;
+    if (!locInfo) {
+      excludedNonInternalCount += 1;
+      continue;
+    }
+
+    const variantOdooId = extractMany2OneId(raw.product_id);
+    if (!variantOdooId) continue;
+
+    const quantWhId = extractMany2OneId(raw.warehouse_id) || locInfo.warehouseId || '';
+    const branchId = quantWhId ? `odoo_wh_${quantWhId}` : UNASSIGNED_BRANCH_ID;
+    if (!quantWhId) {
+      unassignedBranchQuantCount += 1;
+    }
+
+    const key = `${variantOdooId}::${branchId}`;
+    const existing = grouped.get(key) ?? {
+      variantOdooId,
+      branchId,
+      warehouseOdooId: quantWhId || null,
+      availableQty: 0,
+      committedQty: 0,
+    };
+
+    existing.availableQty += asNumber(raw.quantity, 0);
+    existing.committedQty += asNumber(raw.reserved_quantity, 0);
+
+    if (raw.x_lead_time_days !== undefined && existing.leadTimeDays === undefined) {
+      existing.leadTimeDays = Math.max(1, Math.round(asNumber(raw.x_lead_time_days, 10)));
+    }
+    if (raw.x_avg_daily_demand !== undefined && existing.avgDailyDemand === undefined) {
+      existing.avgDailyDemand = Math.max(0, asNumber(raw.x_avg_daily_demand, 0));
+    }
+    if (raw.x_safety_stock !== undefined && existing.safetyStock === undefined) {
+      existing.safetyStock = Math.max(0, Math.round(asNumber(raw.x_safety_stock, 2)));
+    }
+    if (raw.x_eoq !== undefined && existing.eoq === undefined) {
+      existing.eoq = Math.max(1, Math.round(asNumber(raw.x_eoq, 10)));
+    }
+
+    grouped.set(key, existing);
+  }
+
+  if (excludedNonInternalCount > 0) {
+    warnings.add(
+      `Excluded ${excludedNonInternalCount} stock.quant record(s) outside confirmed internal warehouse locations.`,
+    );
+  }
+  if (unassignedBranchQuantCount > 0) {
+    warnings.add(
+      `${unassignedBranchQuantCount} internal stock.quant record(s) had no confirmed warehouse ownership and were scoped to '${UNASSIGNED_BRANCH_ID}'.`,
+    );
+  }
+
+  // Ensure orderpoint-only (0 stock) warehouse positions are represented too
+  for (const [opKey] of orderpointsByVariantWarehouse.entries()) {
+    const [variantOdooId, whOdooId] = opKey.split('::');
+    const branchId = whOdooId ? `odoo_wh_${whOdooId}` : UNASSIGNED_BRANCH_ID;
+    const aggKey = `${variantOdooId}::${branchId}`;
+    if (!grouped.has(aggKey)) {
+      grouped.set(aggKey, {
+        variantOdooId,
+        branchId,
+        warehouseOdooId: whOdooId || null,
+        availableQty: 0,
+        committedQty: 0,
+      });
+    }
+  }
+
+  const items: InventoryItem[] = [];
+  for (const entry of grouped.values()) {
+    const matchedProd = productsByVariantId.get(entry.variantOdooId);
+    const opKey = entry.warehouseOdooId ? `${entry.variantOdooId}::${entry.warehouseOdooId}` : '';
+    const rop = opKey && orderpointsByVariantWarehouse.has(opKey)
+      ? Math.max(0, Math.round(orderpointsByVariantWarehouse.get(opKey)!))
+      : 0;
+    const incoming = opKey && incomingByVariantWarehouse.has(opKey)
+      ? Math.max(0, Math.round(incomingByVariantWarehouse.get(opKey)!))
+      : 0;
+    const supplierLeadTime = leadTimeByVariantId.get(entry.variantOdooId);
+
+    items.push({
+      id: `odoo_inv_${entry.variantOdooId}_${entry.branchId}`,
+      productId: matchedProd?.id || `odoo_prod_${entry.variantOdooId}`,
+      sku: matchedProd?.sku || `ODOO-SKU-${entry.variantOdooId}`,
+      branchId: entry.branchId,
+      availableQty: Math.max(0, Math.round(entry.availableQty)),
+      committedQty: Math.max(0, Math.round(entry.committedQty)),
+      onOrderQty: incoming,
+      leadTimeDays: entry.leadTimeDays ?? supplierLeadTime ?? 10,
+      avgDailyDemand: entry.avgDailyDemand ?? 0,
+      reorderPoint: rop,
+      safetyStock: entry.safetyStock ?? 0,
+      eoq: entry.eoq ?? 1,
+      updatedBy: 'odoo-18-readonly',
+    });
+  }
+
+  return items;
+}
+
+export function mapOdooPurchaseOrderLineToDto(params: {
+  po: Record<string, unknown>;
+  line: Record<string, unknown>;
+  warehouseIdByPickingTypeId: Map<string, string>;
+  productsByVariantId: Map<string, Product>;
+  warnings: Set<string>;
+}): PurchaseOrder | null {
+  const { po, line, warehouseIdByPickingTypeId, productsByVariantId, warnings } = params;
+  if (line.display_type && line.display_type !== false) {
+    return null;
+  }
+
+  const variantId = extractMany2OneId(line.product_id);
+  if (!variantId) {
+    return null;
+  }
+
+  const matchedProd = productsByVariantId.get(variantId);
+  const pickingTypeId = extractMany2OneId(po.picking_type_id);
+  const derivedWhId =
+    (pickingTypeId ? warehouseIdByPickingTypeId.get(pickingTypeId) : undefined) ||
+    extractMany2OneId(po.warehouse_id);
+
+  const branchId = derivedWhId ? `odoo_wh_${derivedWhId}` : UNASSIGNED_BRANCH_ID;
+  if (!derivedWhId) {
+    warnings.add(
+      'One or more purchase.order records lack confirmed picking_type_id warehouse ownership and were scoped to unassigned.',
+    );
+  }
+
+  const poNum = asString(po.name, `ODOO-PO-${String(po.id ?? '0')}`);
+  const qty = Math.max(0, Math.round(asNumber(line.product_qty, 0)));
+  const unitCost = Math.max(0, asNumber(line.price_unit, 0));
+  const totalCost = Math.max(0, asNumber(line.price_subtotal, qty * unitCost));
+
   return {
-    id: `odoo_po_${String(raw.id ?? '0')}`,
+    id: `odoo_po_${String(po.id ?? '0')}_line_${String(line.id ?? '0')}`,
     poNumber: poNum,
-    productId: `odoo_prod_${extractMany2OneId(raw.product_id) || '0'}`,
-    sku: asString(raw.x_sku, poNum),
-    productName: prodName,
-    branchId: warehouseId ? `odoo_wh_${warehouseId}` : defaultBranchId,
-    supplierName: extractMany2OneName(raw.partner_id, 'Odoo Supplier'),
+    productId: matchedProd?.id || `odoo_prod_${variantId}`,
+    sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
+    productName: matchedProd?.name || extractMany2OneName(line.product_id, asString(line.name, poNum)),
+    branchId,
+    supplierName: extractMany2OneName(po.partner_id, 'Odoo Supplier'),
     quantity: qty,
     unitCost,
-    totalCost: Math.max(0, asNumber(raw.amount_total, qty * unitCost)),
-    status: normalizePoState(asString(raw.state, 'draft')),
-    rationale: asString(raw.x_rationale, 'Read-only purchase order from Odoo 18.'),
-    requestedByUid: extractMany2OneId(raw.user_id) || 'odoo',
+    totalCost,
+    status: normalizePoState(asString(po.state, 'draft')),
+    rationale: asString(po.x_rationale, 'Read-only purchase order line from Odoo 18.'),
+    requestedByUid: extractMany2OneId(po.user_id) || 'odoo',
   };
 }
 
-export function mapOdooPartnerToCustomer(
-  raw: Record<string, unknown>,
-  defaultBranchId: string,
-  warnings: Set<string>,
-): Customer {
-  if (raw.x_consent_email === undefined) {
-    warnings.add('res.partner missing x_consent_email/sms/whatsapp flags (defaulting false for safety)');
-  }
+export interface PartnerOrderStats {
+  lastOrderDate?: string;
+  orderCount: number;
+  confirmedTotal: number;
+}
+
+export function mapOdooPartnerToCustomer(params: {
+  raw: Record<string, unknown>;
+  primaryContactName?: string;
+  orderStats?: PartnerOrderStats;
+  warnings: Set<string>;
+}): Customer {
+  const { raw, primaryContactName, orderStats, warnings } = params;
   const branchRaw = extractMany2OneId(raw.x_branch_id);
+  const branchId = branchRaw ? `odoo_wh_${branchRaw}` : UNASSIGNED_BRANCH_ID;
+  if (!branchRaw) {
+    warnings.add(
+      'res.partner lacks confirmed branch ownership (`x_branch_id` absent); customer records scoped to unassigned until confirmed.',
+    );
+  }
+  if (raw.x_consent_email === undefined) {
+    warnings.add('res.partner missing consent flags (`x_consent_email/sms/whatsapp`); defaulting to false.');
+  }
+
   const tierRaw = asString(raw.x_retention_tier, 'Loyal');
   const retentionTier: RetentionTier =
     tierRaw === 'High-Value' || tierRaw === 'At-Risk' || tierRaw === 'Inactive'
       ? tierRaw
       : 'Loyal';
 
+  const lifetimeValue =
+    raw.total_invoiced !== undefined
+      ? Math.max(0, asNumber(raw.total_invoiced, 0))
+      : Math.max(0, orderStats?.confirmedTotal ?? 0);
+
   return {
     id: `odoo_cust_${String(raw.id ?? '0')}`,
     name: asString(raw.name, `Partner ${String(raw.id ?? '0')}`),
     segment: normalizeSegment(asString(raw.x_segment, '')),
     city: asString(raw.city, 'Unknown'),
-    branchId: branchRaw ? `odoo_wh_${branchRaw}` : defaultBranchId,
-    contactName: asString(raw.x_contact_name, asString(raw.name, 'Primary Contact')),
+    branchId,
+    contactName: asString(
+      raw.x_contact_name,
+      primaryContactName || asString(raw.name, 'Primary Contact'),
+    ),
     contactEmail: asString(raw.email, ''),
-    contactPhone: asString(raw.phone, '') || undefined,
+    contactPhone: asString(raw.phone, asString(raw.mobile, '')) || undefined,
     consentEmail: raw.x_consent_email === true,
     consentSms: raw.x_consent_sms === true,
     consentWhatsapp: raw.x_consent_whatsapp === true,
-    lifetimeValue: Math.max(0, asNumber(raw.total_invoiced, 0)),
+    lifetimeValue,
     purchaseFrequencyDays: Math.max(1, Math.round(asNumber(raw.x_purchase_frequency_days, 45))),
-    lastPurchaseDate: asString(raw.x_last_purchase_date, '') || undefined,
+    lastPurchaseDate:
+      asString(raw.x_last_purchase_date, orderStats?.lastOrderDate || '') || undefined,
     retentionTier,
   };
 }
 
-export function mapOdooSaleOrderToQuotation(
-  raw: Record<string, unknown>,
-  defaultBranchId: string,
-): Quotation {
-  const warehouseId = extractMany2OneId(raw.warehouse_id);
-  const items: QuotationItem[] = Array.isArray(raw.mapped_items)
-    ? (raw.mapped_items as QuotationItem[])
-    : [
-        {
-          productId: 'odoo_line_summary',
-          sku: asString(raw.name, 'ODOO-LINE'),
-          name: 'Odoo Quotation Line Summary',
-          quantity: 1,
-          unitPrice: Math.max(0, asNumber(raw.amount_untaxed, 0)),
-          lineTotal: Math.max(0, asNumber(raw.amount_untaxed, 0)),
-        },
-      ];
+export function mapOdooSaleOrderToQuotation(params: {
+  order: Record<string, unknown>;
+  lines: Array<Record<string, unknown>>;
+  productsByVariantId: Map<string, Product>;
+  warnings: Set<string>;
+}): Quotation {
+  const { order, lines, productsByVariantId, warnings } = params;
+  const warehouseId = extractMany2OneId(order.warehouse_id);
+  const branchId = warehouseId ? `odoo_wh_${warehouseId}` : UNASSIGNED_BRANCH_ID;
+  if (!warehouseId) {
+    warnings.add(
+      'One or more sale.order quotations lack confirmed warehouse_id and were scoped to unassigned.',
+    );
+  }
+
+  let grossTotal = 0;
+  let netTotal = 0;
+  const items: QuotationItem[] = [];
+
+  for (const line of lines) {
+    if (line.display_type && line.display_type !== false) continue;
+    const variantId = extractMany2OneId(line.product_id);
+    if (!variantId) continue;
+
+    const matchedProd = productsByVariantId.get(variantId);
+    const qty = Math.max(0, asNumber(line.product_uom_qty, 0));
+    if (qty <= 0) continue;
+    const unitPrice = Math.max(0, asNumber(line.price_unit, matchedProd?.sellingPrice ?? 0));
+    const discountPct = Math.max(0, Math.min(100, asNumber(line.discount, 0)));
+    const grossLine = qty * unitPrice;
+    const lineTotal = Math.max(
+      0,
+      asNumber(line.price_subtotal, grossLine * (1 - discountPct / 100)),
+    );
+
+    grossTotal += grossLine;
+    netTotal += lineTotal;
+
+    items.push({
+      productId: matchedProd?.id || `odoo_prod_${variantId}`,
+      sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
+      name: matchedProd?.name || extractMany2OneName(line.product_id, asString(line.name, 'Product')),
+      quantity: Math.round(qty),
+      unitPrice,
+      lineTotal: Math.round(lineTotal * 100) / 100,
+    });
+  }
+
+  const computedDiscountPct =
+    order.x_discount_pct !== undefined
+      ? Math.max(0, Math.min(50, asNumber(order.x_discount_pct, 0)))
+      : grossTotal > 0
+        ? Math.max(0, Math.min(50, Math.round(((grossTotal - netTotal) / grossTotal) * 1000) / 10))
+        : 0;
 
   return {
-    id: `odoo_qt_${String(raw.id ?? '0')}`,
-    quoteNumber: asString(raw.name, `SO-${String(raw.id ?? '0')}`),
-    version: Math.max(1, Math.round(asNumber(raw.x_quote_version, 1))),
-    customerId: `odoo_cust_${extractMany2OneId(raw.partner_id) || '0'}`,
-    customerName: extractMany2OneName(raw.partner_id, 'Odoo Customer'),
-    branchId: warehouseId ? `odoo_wh_${warehouseId}` : defaultBranchId,
-    status: normalizeQuotationState(asString(raw.state, 'draft')),
+    id: `odoo_qt_${String(order.id ?? '0')}`,
+    quoteNumber: asString(order.name, `SO-${String(order.id ?? '0')}`),
+    version: Math.max(1, Math.round(asNumber(order.x_quote_version, 1))),
+    customerId: `odoo_cust_${extractMany2OneId(order.partner_id) || '0'}`,
+    customerName: extractMany2OneName(order.partner_id, 'Odoo Customer'),
+    branchId,
+    status: normalizeQuotationState(asString(order.state, 'draft')),
     items,
-    subtotal: Math.max(0, asNumber(raw.amount_untaxed, 0)),
-    discountPct: Math.max(0, Math.min(50, asNumber(raw.x_discount_pct, 0))),
-    taxAmount: Math.max(0, asNumber(raw.amount_tax, 0)),
-    totalAmount: Math.max(0, asNumber(raw.amount_total, 0)),
-    paymentTerms: extractMany2OneName(raw.payment_term_id, '') || undefined,
-    notes: asString(raw.note, '') || undefined,
-    createdByUid: extractMany2OneId(raw.user_id) || 'odoo',
+    subtotal: Math.max(0, asNumber(order.amount_untaxed, netTotal)),
+    discountPct: computedDiscountPct,
+    taxAmount: Math.max(0, asNumber(order.amount_tax, 0)),
+    totalAmount: Math.max(0, asNumber(order.amount_total, netTotal)),
+    paymentTerms: extractMany2OneName(order.payment_term_id, '') || undefined,
+    notes: asString(order.note, '') || undefined,
+    createdByUid: extractMany2OneId(order.user_id) || 'odoo',
   };
 }
 
-export function mapOdooSaleOrderToSalesOrder(
-  raw: Record<string, unknown>,
-  defaultBranchId: string,
-): SalesOrder {
-  const warehouseId = extractMany2OneId(raw.warehouse_id);
-  const dateRaw = asString(raw.date_order, new Date().toISOString().slice(0, 10));
+export function mapOdooSaleOrderLineToSalesOrder(params: {
+  order: Record<string, unknown>;
+  line: Record<string, unknown>;
+  productsByVariantId: Map<string, Product>;
+  warnings: Set<string>;
+}): SalesOrder | null {
+  const { order, line, productsByVariantId, warnings } = params;
+  if (line.display_type && line.display_type !== false) return null;
+
+  const variantId = extractMany2OneId(line.product_id);
+  if (!variantId) return null;
+
+  const matchedProd = productsByVariantId.get(variantId);
+  const warehouseId = extractMany2OneId(order.warehouse_id);
+  const branchId = warehouseId ? `odoo_wh_${warehouseId}` : UNASSIGNED_BRANCH_ID;
+  if (!warehouseId) {
+    warnings.add(
+      'One or more confirmed sale.order records lack warehouse_id and were scoped to unassigned.',
+    );
+  }
+
+  const qty = Math.max(1, Math.round(asNumber(line.product_uom_qty, 1)));
+  const lineTotal = Math.max(
+    0,
+    asNumber(line.price_subtotal, qty * asNumber(line.price_unit, matchedProd?.sellingPrice ?? 0)),
+  );
+  const dateRaw = asString(order.date_order, new Date().toISOString().slice(0, 10));
+
   return {
-    id: `odoo_so_${String(raw.id ?? '0')}`,
-    orderNumber: asString(raw.name, `SO-${String(raw.id ?? '0')}`),
-    customerId: `odoo_cust_${extractMany2OneId(raw.partner_id) || '0'}`,
-    customerName: extractMany2OneName(raw.partner_id, 'Odoo Customer'),
-    branchId: warehouseId ? `odoo_wh_${warehouseId}` : defaultBranchId,
-    productId: `odoo_prod_${extractMany2OneId(raw.product_id) || '0'}`,
-    sku: asString(raw.x_sku, asString(raw.name, 'ODOO-SKU')),
-    quantity: Math.max(1, Math.round(asNumber(raw.product_uom_qty, 1))),
-    totalAmount: Math.max(0, asNumber(raw.amount_total, 0)),
+    id: `odoo_so_${String(order.id ?? '0')}_line_${String(line.id ?? '0')}`,
+    orderNumber: asString(order.name, `SO-${String(order.id ?? '0')}`),
+    customerId: `odoo_cust_${extractMany2OneId(order.partner_id) || '0'}`,
+    customerName: extractMany2OneName(order.partner_id, 'Odoo Customer'),
+    branchId,
+    productId: matchedProd?.id || `odoo_prod_${variantId}`,
+    sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
+    quantity: qty,
+    totalAmount: Math.round(lineTotal * 100) / 100,
     orderDate: dateRaw.slice(0, 10),
-    createdByUid: extractMany2OneId(raw.user_id) || 'odoo',
+    createdByUid: extractMany2OneId(order.user_id) || 'odoo',
   };
 }
 
-export function mapOdooEquipmentToAsset(
-  raw: Record<string, unknown>,
-  defaultBranchId: string,
-): Asset {
+export function mapOdooEquipmentToAsset(params: {
+  raw: Record<string, unknown>;
+  isCustomAssetModel: boolean;
+  discoveredFields: Set<string> | null | undefined;
+  productsByVariantId: Map<string, Product>;
+  warnings: Set<string>;
+}): Asset {
+  const { raw, isCustomAssetModel, discoveredFields, productsByVariantId, warnings } = params;
+
   const branchRaw = extractMany2OneId(raw.x_branch_id);
+  const branchId = branchRaw ? `odoo_wh_${branchRaw}` : UNASSIGNED_BRANCH_ID;
+  if (!branchRaw) {
+    warnings.add(
+      'Asset records lack confirmed branch field (`x_branch_id`); scoped to unassigned until confirmed.',
+    );
+  }
+
+  // In standard maintenance.equipment, partner_id is Vendor (not Customer).
+  // Only use customer ownership if a confirmed custom customer field or custom asset model explicitly provides it.
+  const hasExplicitCustomerField =
+    Boolean(discoveredFields?.has('x_customer_id')) ||
+    (isCustomAssetModel && Boolean(discoveredFields?.has('partner_id')));
+  const customerRawVal = discoveredFields?.has('x_customer_id')
+    ? raw.x_customer_id
+    : hasExplicitCustomerField
+      ? raw.partner_id
+      : undefined;
+  const customerOdooId = extractMany2OneId(customerRawVal);
+  const customerName = extractMany2OneName(
+    customerRawVal,
+    hasExplicitCustomerField ? 'Unassigned Customer' : 'Unconfirmed (Odoo Internal Equipment)',
+  );
+
+  if (!hasExplicitCustomerField) {
+    warnings.add(
+      'maintenance.equipment.partner_id represents Vendor in standard Odoo 18; customer ownership omitted pending custom asset model confirmation.',
+    );
+  }
+
+  const productVariantId = discoveredFields?.has('product_id')
+    ? extractMany2OneId(raw.product_id)
+    : '';
+  const matchedProd = productVariantId ? productsByVariantId.get(productVariantId) : undefined;
+
   const statusRaw = asString(raw.x_status, 'Active');
   const status: AssetStatus =
     statusRaw === 'Service Required' ||
@@ -478,18 +901,19 @@ export function mapOdooEquipmentToAsset(
       : 'Active';
   const installDate = asString(raw.assign_date, '2024-01-01').slice(0, 10);
   const warrantyDate = asString(raw.warranty_date, '2026-01-01').slice(0, 10);
+
   return {
     id: `odoo_ast_${String(raw.id ?? '0')}`,
     assetTag: asString(raw.x_asset_tag, `ODOO-AST-${String(raw.id ?? '0')}`),
     serialNumber: asString(raw.serial_no, `UNSET-SN-${String(raw.id ?? '0')}`),
-    productId: `odoo_prod_${extractMany2OneId(raw.product_id) || '0'}`,
-    sku: asString(raw.x_sku, 'UNMAPPED-SKU'),
-    brand: asString(raw.x_brand, 'Odoo Asset'),
-    model: asString(raw.name, 'Hardware Asset'),
-    customerId: `odoo_cust_${extractMany2OneId(raw.partner_id) || '0'}`,
-    customerName: extractMany2OneName(raw.partner_id, 'Odoo Customer'),
-    branchId: branchRaw ? `odoo_wh_${branchRaw}` : defaultBranchId,
-    installationLocation: asString(raw.location, 'Customer Site'),
+    productId: matchedProd?.id || (productVariantId ? `odoo_prod_${productVariantId}` : ''),
+    sku: matchedProd?.sku || asString(raw.x_sku, 'UNMAPPED-SKU'),
+    brand: matchedProd?.brand || asString(raw.x_brand, 'Unconfirmed (Odoo)'),
+    model: asString(raw.name, matchedProd?.model || 'Hardware Asset'),
+    customerId: customerOdooId ? `odoo_cust_${customerOdooId}` : '',
+    customerName,
+    branchId,
+    installationLocation: asString(raw.location, 'Unconfirmed Location'),
     installationDate: installDate,
     warrantyStart: installDate,
     warrantyExpiry: warrantyDate,
@@ -503,9 +927,13 @@ export function mapOdooEquipmentToAsset(
   };
 }
 
-export function mapOdooServiceToRecord(
-  raw: Record<string, unknown>,
-): ServiceRecord {
+export function mapOdooServiceToRecord(params: {
+  raw: Record<string, unknown>;
+  assetsById: Map<string, Asset>;
+  discoveredFields: Set<string> | null | undefined;
+  warnings: Set<string>;
+}): ServiceRecord {
+  const { raw, assetsById, discoveredFields, warnings } = params;
   const stageName = extractMany2OneName(raw.stage_id, 'Open').toLowerCase();
   const resolutionStatus: ServiceRecord['resolutionStatus'] =
     stageName.includes('done') || stageName.includes('repaired') || stageName.includes('resolved')
@@ -514,12 +942,43 @@ export function mapOdooServiceToRecord(
         ? 'In Progress'
         : 'Open';
 
+  const equipmentId = extractMany2OneId(raw.equipment_id);
+  const assetId = equipmentId ? `odoo_ast_${equipmentId}` : '';
+  const linkedAsset = assetId ? assetsById.get(assetId) : undefined;
+
+  const hasCustomerField =
+    Boolean(discoveredFields?.has('x_customer_id')) ||
+    Boolean(discoveredFields?.has('partner_id'));
+  const customerRaw = discoveredFields?.has('x_customer_id')
+    ? raw.x_customer_id
+    : hasCustomerField
+      ? raw.partner_id
+      : undefined;
+
+  const customerOdooId = extractMany2OneId(customerRaw);
+  const customerId = customerOdooId
+    ? `odoo_cust_${customerOdooId}`
+    : linkedAsset?.customerId || '';
+  const customerName = extractMany2OneName(
+    customerRaw,
+    linkedAsset?.customerName || 'Unconfirmed (Odoo Maintenance)',
+  );
+
+  if (!hasCustomerField && !linkedAsset?.customerId) {
+    warnings.add(
+      'maintenance.request has no standard customer field (`partner_id` omitted); customer association remains unconfirmed.',
+    );
+  }
+
   return {
     id: `odoo_srv_${String(raw.id ?? '0')}`,
-    assetId: `odoo_ast_${extractMany2OneId(raw.equipment_id) || '0'}`,
-    serialNumber: asString(raw.x_serial_no, `SN-${extractMany2OneId(raw.equipment_id) || '0'}`),
-    customerId: `odoo_cust_${extractMany2OneId(raw.partner_id) || '0'}`,
-    customerName: extractMany2OneName(raw.partner_id, 'Odoo Customer'),
+    assetId,
+    serialNumber: asString(
+      raw.x_serial_no,
+      linkedAsset?.serialNumber || (equipmentId ? `EQ-${equipmentId}` : 'UNCONFIRMED-SN'),
+    ),
+    customerId,
+    customerName,
     faultDescription: asString(raw.name, 'Maintenance request'),
     diagnosis: asString(raw.description, '') || undefined,
     partsReplaced: asString(raw.x_parts_replaced, '') || undefined,
@@ -531,6 +990,72 @@ export function mapOdooServiceToRecord(
     nextMaintenanceDate: asString(raw.schedule_date, '')?.slice(0, 10) || undefined,
     resolutionStatus,
     createdByUid: 'odoo',
+  };
+}
+
+export function mapOdooCustomReplenishment(
+  raw: Record<string, unknown>,
+  warnings: Set<string>,
+): ReplenishmentOpportunity | null {
+  const custId = extractMany2OneId(raw.customer_id ?? raw.partner_id ?? raw.customerId);
+  const sku = asString(raw.consumable_sku ?? raw.consumableSku ?? raw.sku, '');
+  if (!custId || !sku) {
+    warnings.add('Custom replenishment record skipped due to missing customer or consumable SKU.');
+    return null;
+  }
+
+  const rawStatus = asString(raw.status ?? raw.state, 'Identified');
+  const status: ReplenishmentStatus =
+    rawStatus === 'Queued for Approval' ||
+    rawStatus === 'Approved & Sent' ||
+    rawStatus === 'Converted' ||
+    rawStatus === 'Dismissed'
+      ? rawStatus
+      : 'Identified';
+
+  return {
+    id: `odoo_rep_${String(raw.id ?? '0')}`,
+    customerId: `odoo_cust_${custId}`,
+    customerName: extractMany2OneName(
+      raw.customer_id ?? raw.partner_id,
+      asString(raw.customerName, 'Odoo Customer'),
+    ),
+    consumableSku: sku,
+    consumableName: asString(
+      raw.consumable_name ?? raw.consumableName,
+      sku,
+    ),
+    installedModel: asString(raw.installed_model ?? raw.installedModel, '') || undefined,
+    predictionBasis: 'Historical Interval',
+    expectedDate: asString(
+      raw.expected_date ?? raw.expectedDate,
+      new Date().toISOString().slice(0, 10),
+    ).slice(0, 10),
+    recommendedQty: Math.max(1, Math.round(asNumber(raw.recommended_qty ?? raw.recommendedQty, 1))),
+    confidencePct: Math.max(0, Math.min(100, Math.round(asNumber(raw.confidence_pct ?? raw.confidencePct, 75)))),
+    estimatedValue: asNumber(raw.estimated_value ?? raw.estimatedValue, 0) || undefined,
+    channel: 'Email',
+    status,
+    ownerUid: extractMany2OneId(raw.user_id) || 'odoo',
+  };
+}
+
+export function mapOdooKnowledgeDoc(raw: Record<string, unknown>): KnowledgeDoc {
+  const rawCat = asString(raw.category ?? raw.x_category, 'Sales Playbook');
+  const category: KnowledgeDoc['category'] =
+    rawCat === 'Product Manual' ||
+    rawCat === 'Warranty Policy' ||
+    rawCat === 'Pricing Policy' ||
+    rawCat === 'Service SOP'
+      ? rawCat
+      : 'Sales Playbook';
+
+  return {
+    id: `odoo_kb_${String(raw.id ?? '0')}`,
+    title: asString(raw.name ?? raw.title, `Knowledge Doc ${String(raw.id ?? '0')}`),
+    category,
+    contentText: asString(raw.body ?? raw.content_text ?? raw.description, '').slice(0, 12000),
+    uploadedByUid: 'odoo',
   };
 }
 
