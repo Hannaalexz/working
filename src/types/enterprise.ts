@@ -260,6 +260,7 @@ export interface IntegrationDiagnosticsResponse {
 export interface WorkspaceRedactions {
   costsAndMarginsRedacted: boolean;
   customerPiiRedacted: boolean;
+  customerFinancialsRedacted: boolean;
   serviceCostsRedacted: boolean;
   integrationEndpointsRedacted: boolean;
 }
@@ -700,10 +701,19 @@ export type FilteredPurchaseOrder = Omit<PurchaseOrder, 'unitCost' | 'totalCost'
   totalCost?: number;
 };
 
-export type FilteredCustomer = Omit<Customer, 'contactName' | 'contactEmail' | 'contactPhone'> & {
+export type FilteredCustomer = Omit<
+  Customer,
+  'contactName' | 'contactEmail' | 'contactPhone' | 'lifetimeValue' | 'avgOrderValue'
+> & {
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;
+  lifetimeValue?: number;
+  avgOrderValue?: number;
+};
+
+export type FilteredSalesOrder = Omit<SalesOrder, 'totalAmount'> & {
+  totalAmount?: number;
 };
 
 export type FilteredQuotation = Quotation & {
@@ -740,7 +750,7 @@ export interface FilteredWorkspacePayload {
   purchaseOrders: FilteredPurchaseOrder[];
   customers: FilteredCustomer[];
   quotations: FilteredQuotation[];
-  salesOrders: SalesOrder[];
+  salesOrders: FilteredSalesOrder[];
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
@@ -840,8 +850,8 @@ export interface EnterpriseMetricsSummary {
     decliningCustomers: number;
     averagePurchaseFrequencyDays: number | null;
     customersWithOrderHistory: number;
-    retentionDistribution: Array<{ tier: RetentionTier; count: number; totalLtv: number }>;
-    segmentDistribution: Array<{ segment: CustomerSegment; count: number; totalLtv: number }>;
+    retentionDistribution: Array<{ tier: RetentionTier; count: number; totalLtv?: number }>;
+    segmentDistribution: Array<{ segment: CustomerSegment; count: number; totalLtv?: number }>;
   };
   inventory: {
     totalSkusTracked: number;

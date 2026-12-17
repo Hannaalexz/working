@@ -10,6 +10,7 @@ import type {
   FilteredCustomer,
   FilteredProduct,
   FilteredQuotation,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   InventoryItem,
   MetricDefinition,
@@ -18,7 +19,6 @@ import type {
   RetentionTier,
   RevenueTrendPoint,
   RolePermissions,
-  SalesOrder,
 } from '../types/enterprise';
 import { analyzeInventoryItem } from './forecasting';
 
@@ -28,7 +28,7 @@ export interface MetricsSourceInput {
   inventory: InventoryItem[];
   customers: FilteredCustomer[];
   quotations: FilteredQuotation[];
-  salesOrders: SalesOrder[];
+  salesOrders: FilteredSalesOrder[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
 }
@@ -258,9 +258,10 @@ function daysBetweenIso(earlierIso: string | undefined, laterIso: string): numbe
 }
 
 function computeSalesSummary(
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   quotations: FilteredQuotation[],
   missingDataWarnings: string[],
+  permissions: RolePermissions,
 ): EnterpriseMetricsSummary['sales'] {
   const revenue = Math.round(salesOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0));
   const orderCount = salesOrders.length;
@@ -319,16 +320,18 @@ function computeSalesSummary(
     });
   }
 
-  const customerContribution: CustomerContributionMetric[] = Array.from(custRevMap.entries())
-    .map(([customerId, info]) => ({
-      customerId,
-      customerName: info.customerName,
-      revenue: Math.round(info.revenue),
-      orderCount: info.orderCount,
-      sharePct: revenue > 0 ? Number(((info.revenue / revenue) * 100).toFixed(1)) : 0,
-    }))
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, 10);
+  const customerContribution: CustomerContributionMetric[] = permissions.viewCostsAndMargins
+    ? Array.from(custRevMap.entries())
+        .map(([customerId, info]) => ({
+          customerId,
+          customerName: info.customerName,
+          revenue: Math.round(info.revenue),
+          orderCount: info.orderCount,
+          sharePct: revenue > 0 ? Number(((info.revenue / revenue) * 100).toFixed(1)) : 0,
+        }))
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 10)
+    : [];
 
   const openQuotes = quotations.filter((q) =>
     ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status),
@@ -362,9 +365,10 @@ function computeSalesSummary(
 
 function computeCustomersSummary(
   customers: FilteredCustomer[],
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   referenceDate: string,
   missingDataWarnings: string[],
+  permissions: RolePermissions,
 ): EnterpriseMetricsSummary['customers'] {
   const ordersByCustomer = new Map<string, number>();
   for (const order of salesOrders) {
@@ -437,16 +441,20 @@ function computeCustomersSummary(
   const orderedTiers: RetentionTier[] = ['High-Value', 'Loyal', 'At-Risk', 'Inactive'];
   const retentionDistribution = orderedTiers.map((tier) => {
     const val = retentionMap.get(tier) ?? { count: 0, totalLtv: 0 };
-    return { tier, count: val.count, totalLtv: Math.round(val.totalLtv) };
+    return {
+      tier,
+      count: val.count,
+      ...(permissions.viewCostsAndMargins ? { totalLtv: Math.round(val.totalLtv) } : {}),
+    };
   });
 
   const segmentDistribution = Array.from(segmentMap.entries())
     .map(([segment, val]) => ({
       segment,
       count: val.count,
-      totalLtv: Math.round(val.totalLtv),
+      ...(permissions.viewCostsAndMargins ? { totalLtv: Math.round(val.totalLtv) } : {}),
     }))
-    .sort((a, b) => b.totalLtv - a.totalLtv);
+    .sort((a, b) => (b.totalLtv ?? 0) - (a.totalLtv ?? 0));
 
   return {
     totalCustomers: customers.length,
@@ -579,7 +587,7 @@ function computeInventorySummary(
 
 function computeProductsSummary(
   products: FilteredProduct[],
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   inventory: InventoryItem[],
 ): EnterpriseMetricsSummary['products'] {
   const byProductId = new Map<string, FilteredProduct>();
@@ -708,12 +716,18 @@ export function computeEnterpriseMetricsSummary(
   const missingDataWarnings: string[] = [];
   const referenceDate = resolveReferenceDate(dataset, referenceDateOverride);
 
-  const sales = computeSalesSummary(dataset.salesOrders, dataset.quotations, missingDataWarnings);
+  const sales = computeSalesSummary(
+    dataset.salesOrders,
+    dataset.quotations,
+    missingDataWarnings,
+    permissions,
+  );
   const customers = computeCustomersSummary(
     dataset.customers,
     dataset.salesOrders,
     referenceDate,
     missingDataWarnings,
+    permissions,
   );
   const inventory = computeInventorySummary(dataset.inventory, dataset.products, permissions);
   const products = computeProductsSummary(dataset.products, dataset.salesOrders, dataset.inventory);

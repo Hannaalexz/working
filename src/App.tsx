@@ -797,11 +797,8 @@ function AmuWorkspace() {
             activeNav === 'retention') && (
             <CustomersRetentionView
               mode={activeNav}
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              onRefreshData={handleRefresh}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+              branchFilter={branchFilter}
+              authUid={authContext.uid}
             />
           )}
 

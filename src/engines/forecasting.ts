@@ -76,7 +76,7 @@ function round2(n: number): number {
  */
 export function buildHistoricalWeeklySeries(
   product: Product | FilteredProduct,
-  orders: SalesOrder[],
+  orders: Pick<SalesOrder, 'productId' | 'sku' | 'quantity' | 'orderDate'>[],
   invItems: InventoryItem[],
 ): number[] {
   const matchingOrders = orders.filter((o) => o.productId === product.id || o.sku === product.sku);
@@ -198,7 +198,7 @@ function computeAccuracy(actual: number[], predicted: number[], algorithm: Forec
 
 export function runProductDemandForecast(
   product: Product | FilteredProduct,
-  orders: SalesOrder[],
+  orders: Pick<SalesOrder, 'productId' | 'sku' | 'quantity' | 'orderDate'>[],
   invItems: InventoryItem[],
   horizonDays: ForecastHorizon,
   forcedAlgorithm?: ForecastAlgorithm,

@@ -7,6 +7,10 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { computeEnterpriseMetricsSummary } from './src/engines/businessMetrics.ts';
 import {
+  buildCustomerIntelligence,
+  filterCustomerIntelligenceForPermissions,
+} from './src/engines/customerIntelligence.ts';
+import {
   analyzeInventoryItem,
   runProductDemandForecast,
   type ForecastAlgorithm,
@@ -27,6 +31,7 @@ import {
   filterInventoryHealthForPermissions,
   filterPricingResultForPermissions,
   filterWorkspaceDataset,
+  type DomainDataset,
   type DomainDataSource,
 } from './src/server/domainDataSource.ts';
 import { OdooConnectionError } from './src/server/odooClient.ts';
@@ -147,7 +152,11 @@ export function registerAuthAndWorkspaceRoutes(
     req: AuthRequest,
     rawBranch: unknown,
     includeManagedKnowledge: boolean,
-  ): Promise<{ authContext: NonNullable<AuthRequest['authContext']>; filtered: ReturnType<typeof filterWorkspaceDataset> } | { status: number; body: Record<string, unknown> }> {
+  ): Promise<{
+    authContext: NonNullable<AuthRequest['authContext']>;
+    filtered: ReturnType<typeof filterWorkspaceDataset>;
+    scoped: DomainDataset;
+  } | { status: number; body: Record<string, unknown> }> {
     if (!req.authContext) {
       return { status: 401, body: { error: 'Unauthorized: Verified server auth context missing.' } };
     }
@@ -192,7 +201,7 @@ export function registerAuthAndWorkspaceRoutes(
 
     const scoped = filterDatasetByBranchScope(mergedDataset, req.authContext, requestedBranchId);
     const filtered = filterWorkspaceDataset(scoped, req.authContext);
-    return { authContext: req.authContext, filtered };
+    return { authContext: req.authContext, filtered, scoped };
   }
 
   app.get('/api/workspace', authMiddleware, async (req: AuthRequest, res) => {
@@ -202,7 +211,13 @@ export function registerAuthAndWorkspaceRoutes(
         res.status(resolved.status).json(resolved.body);
         return;
       }
-      res.json(resolved.filtered);
+      res.json({
+        ...resolved.filtered,
+        metricsSummary: computeEnterpriseMetricsSummary(
+          resolved.scoped,
+          resolved.authContext.permissions,
+        ),
+      });
     } catch (error) {
       if (error instanceof BranchAccessDeniedError) {
         res.status(403).json({ error: error.message });
@@ -221,6 +236,43 @@ export function registerAuthAndWorkspaceRoutes(
     }
   });
 
+  app.get('/api/customer-intelligence', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, false);
+      if ('status' in resolved) {
+        res.status(resolved.status).json(resolved.body);
+        return;
+      }
+
+      const intelligence = buildCustomerIntelligence(resolved.scoped);
+      res.json({
+        ...filterCustomerIntelligenceForPermissions(
+          intelligence,
+          resolved.authContext.permissions,
+        ),
+        redactions: {
+          customerPiiRedacted: !resolved.authContext.permissions.viewCustomerPii,
+          customerFinancialsRedacted: !resolved.authContext.permissions.viewCostsAndMargins,
+        },
+      });
+    } catch (error) {
+      if (error instanceof BranchAccessDeniedError) {
+        res.status(403).json({ error: error.message });
+        return;
+      }
+      if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
+        res.status(error.statusCode || 503).json({
+          error: sanitizeServerOdooError(error),
+          code: error.code,
+          mode: 'odoo-readonly',
+        });
+        return;
+      }
+      console.error('Failed to build customer intelligence:', error);
+      res.status(500).json({ error: 'Failed to build authorized customer intelligence.' });
+    }
+  });
+
   app.get('/api/analytics/summary', authMiddleware, async (req: AuthRequest, res) => {
     try {
       const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, false);
@@ -229,7 +281,7 @@ export function registerAuthAndWorkspaceRoutes(
         return;
       }
       const summary = computeEnterpriseMetricsSummary(
-        resolved.filtered,
+        resolved.scoped,
         resolved.authContext.permissions,
       );
       res.json({

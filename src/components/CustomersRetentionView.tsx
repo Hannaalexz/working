@@ -1,615 +1,827 @@
-import React, { useMemo, useState } from 'react';
-import { Copy, Info, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
-import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
-import { predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
-import { apiRequestJson } from '../lib/firebase.ts';
-import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, ArrowRight, Lightbulb, PackageCheck, RefreshCw, Search, Users } from 'lucide-react';
 import {
-  EnterpriseRole,
-  ROLE_PERMISSIONS,
-  type FilteredCustomer,
-  type FilteredReplenishmentOpportunity,
-  type RolePermissions,
-} from '../types/enterprise.ts';
-import { KpiCard, StatusBadge } from './ui/WorkspacePrimitives.tsx';
+  apiRequestJson,
+} from '../lib/firebase.ts';
+import type {
+  Customer360Profile,
+  CustomerIntelligenceResult,
+  CustomerOpportunity,
+  CustomerOpportunityType,
+  ReplenishmentRecommendation,
+  RetentionClassification,
+} from '../engines/customerIntelligence.ts';
+
+type CustomerViewMode = 'customers' | 'replenishment' | 'retention';
+type CustomerIntelligenceTab = CustomerViewMode | 'opportunities';
 
 interface Props {
-  mode: 'customers' | 'replenishment' | 'retention';
-  data: WorkspaceDataset;
-  role: EnterpriseRole;
-  permissions?: RolePermissions;
-  onRefreshData: () => Promise<void>;
-  onOpenAiWithPrompt: (prompt: string) => void;
+  mode: CustomerViewMode;
+  branchFilter: string;
+  authUid: string;
 }
 
-interface SessionOutreachDraft {
-  id: string;
-  customerId: string;
-  customerName: string;
-  consumableSku: string;
-  channel: FilteredReplenishmentOpportunity['channel'];
-  recommendedQty: number;
-  expectedDate: string;
-  message: string;
+interface CustomerIntelligenceResponse extends CustomerIntelligenceResult {
+  redactions: {
+    customerPiiRedacted: boolean;
+    customerFinancialsRedacted: boolean;
+  };
 }
 
-export const CustomersRetentionView: React.FC<Props> = ({
-  mode,
-  data,
-  role,
-  permissions,
-  onOpenAiWithPrompt,
-}) => {
-  const [tierFilter, setTierFilter] = useState<string>('all');
-  const [search, setSearch] = useState('');
-  const [oppSearch, setOppSearch] = useState('');
-  const [oppStatusFilter, setOppStatusFilter] = useState<string>('all');
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
+const RETENTION_STATUSES: RetentionClassification[] = [
+  'healthy',
+  'monitor',
+  'declining',
+  'inactive',
+  'insufficient-history',
+];
+
+const OPPORTUNITY_TYPES: CustomerOpportunityType[] = [
+  'cross-sell',
+  'up-sell',
+  'replacement',
+  'category-expansion',
+];
+
+const TAB_LABELS: Array<{ id: CustomerIntelligenceTab; label: string; icon: React.ReactNode }> = [
+  { id: 'customers', label: 'Customer 360°', icon: <Users className="h-4 w-4" /> },
+  { id: 'retention', label: 'Retention', icon: <Activity className="h-4 w-4" /> },
+  { id: 'replenishment', label: 'Replenishment', icon: <PackageCheck className="h-4 w-4" /> },
+  { id: 'opportunities', label: 'Opportunities', icon: <Lightbulb className="h-4 w-4" /> },
+];
+
+function retentionLabel(classification: RetentionClassification): string {
+  return classification === 'insufficient-history'
+    ? 'Insufficient history'
+    : classification[0].toUpperCase() + classification.slice(1);
+}
+
+function retentionTone(classification: RetentionClassification): string {
+  switch (classification) {
+    case 'healthy':
+      return 'bg-emerald-50 text-emerald-800';
+    case 'monitor':
+      return 'bg-blue-50 text-blue-800';
+    case 'declining':
+      return 'bg-amber-50 text-amber-800';
+    case 'inactive':
+      return 'bg-red-50 text-red-800';
+    default:
+      return 'bg-slate-100 text-slate-700';
+  }
+}
+
+function priorityTone(priority: string): string {
+  if (priority === 'high') return 'bg-red-50 text-red-800';
+  if (priority === 'medium') return 'bg-amber-50 text-amber-800';
+  if (priority === 'low') return 'bg-blue-50 text-blue-800';
+  return 'bg-slate-100 text-slate-700';
+}
+
+function formatCurrency(value: number | null | undefined): string {
+  return typeof value === 'number'
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value)
+    : 'Not available';
+}
+
+function branchQuery(branchFilter: string): string {
+  return branchFilter && branchFilter !== 'all'
+    ? `?branchId=${encodeURIComponent(branchFilter)}`
+    : '';
+}
+
+export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, authUid }) => {
+  const [activeTab, setActiveTab] = useState<CustomerIntelligenceTab>(mode);
+  const [result, setResult] = useState<CustomerIntelligenceResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [sessionDrafts, setSessionDrafts] = useState<SessionOutreachDraft[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [relationshipFilter, setRelationshipFilter] = useState('all');
+  const [retentionFilter, setRetentionFilter] = useState('all');
+  const [replenishmentSearch, setReplenishmentSearch] = useState('');
+  const [replenishmentPriority, setReplenishmentPriority] = useState('all');
+  const [opportunitySearch, setOpportunitySearch] = useState('');
+  const [opportunityType, setOpportunityType] = useState('all');
+  const requestId = useRef(0);
 
-  const perms = permissions ?? ROLE_PERMISSIONS[role];
-  const canDraftOutreach =
-    perms.viewCustomerPii && (perms.createQuotations || perms.approveOutreach);
-
-  const metricsSummary = useMemo(
-    () =>
-      data.metricsSummary ??
-      computeEnterpriseMetricsSummary(
-        {
-          provenance: data.provenance,
-          products: data.products,
-          inventory: data.inventory,
-          customers: data.customers,
-          quotations: data.quotations,
-          salesOrders: data.salesOrders,
-          assets: data.assets,
-          serviceRecords: data.serviceRecords,
-        },
-        perms,
-      ),
-    [data, perms],
-  );
-
-  const filteredReplenishments = useMemo(() => {
-    const q = oppSearch.toLowerCase();
-    return data.replenishmentOpportunities.filter((opp) => {
-      const matchStatus = oppStatusFilter === 'all' || opp.status === oppStatusFilter;
-      const matchQuery =
-        !q ||
-        `${opp.customerName} ${opp.consumableSku} ${opp.consumableName} ${opp.channel}`
-          .toLowerCase()
-          .includes(q);
-      return matchStatus && matchQuery;
-    });
-  }, [data.replenishmentOpportunities, oppSearch, oppStatusFilter]);
-
-  const filteredCustomers = useMemo(() => {
-    const q = search.toLowerCase();
-    return data.customers.filter((c) => {
-      const matchTier = tierFilter === 'all' || c.retentionTier === tierFilter;
-      const matchQ =
-        !q ||
-        `${c.name} ${c.segment} ${c.city} ${c.contactName ?? ''}`.toLowerCase().includes(q);
-      return matchTier && matchQ;
-    });
-  }, [data.customers, tierFilter, search]);
-
-  const predictions = useMemo(() => {
-    return data.customers.map((cust) => {
-      const custAssets = data.assets.filter((a) => a.customerId === cust.id);
-      const pred = predictCustomerConsumablesWindow(cust, custAssets, data.products);
-      return { customer: cust, custAssets, pred };
-    });
-  }, [data.customers, data.assets, data.products]);
-
-  async function handleGenerateOutreachDraft(
-    customer: FilteredCustomer,
-    pred: ReturnType<typeof predictCustomerConsumablesWindow>,
-  ) {
-    if (!canDraftOutreach) {
-      setError(
-        `Role ${role} requires customer PII visibility and quotation or outreach approval permissions to draft outreach.`,
-      );
-      return;
-    }
-    if (!pred.recommendedConsumable) {
-      setError('No compatible consumable found in catalog.');
-      return;
-    }
-    const channel: FilteredReplenishmentOpportunity['channel'] = customer.consentEmail
-      ? 'Email'
-      : customer.consentWhatsapp
-        ? 'WhatsApp'
-        : customer.consentSms
-          ? 'SMS'
-          : 'CRM Notification';
-
-    setBusyId(customer.id);
+  const loadIntelligence = useCallback(async () => {
+    const request = ++requestId.current;
+    setLoading(true);
     setError('');
-    setFeedback('');
     try {
-      const json = await apiRequestJson<{ message: string }>('/api/ai/outreach', {
-        method: 'POST',
-        body: JSON.stringify({
-          customerId: customer.id,
-          consumableSku: pred.recommendedConsumable.sku,
-          recommendedQty: pred.recommendedQty,
-          expectedDate: pred.expectedDate,
-          channel,
-        }),
-      });
-
-      const draft: SessionOutreachDraft = {
-        id: `draft_${customer.id}_${Date.now()}`,
-        customerId: customer.id,
-        customerName: customer.name,
-        consumableSku: pred.recommendedConsumable.sku,
-        channel,
-        recommendedQty: pred.recommendedQty,
-        expectedDate: pred.expectedDate,
-        message: json.message,
-      };
-      setSessionDrafts((prev) => [draft, ...prev]);
-      setFeedback(
-        `Generated ${channel} outreach draft for ${customer.name} in your local session (Draft Only — not queued or sent).`,
+      const payload = await apiRequestJson<CustomerIntelligenceResponse>(
+        `/api/customer-intelligence${branchQuery(branchFilter)}`,
+        { method: 'GET' },
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to generate outreach draft.');
+      if (request === requestId.current && authUid) {
+        setResult(payload);
+        setSelectedCustomerId((current) =>
+          payload.profiles.some((profile) => profile.id === current) ? current : '',
+        );
+      }
+    } catch (loadError) {
+      if (request === requestId.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Unable to load customer intelligence.');
+        setResult(null);
+      }
     } finally {
-      setBusyId(null);
+      if (request === requestId.current) setLoading(false);
     }
+  }, [authUid, branchFilter]);
+
+  useEffect(() => {
+    setActiveTab(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    void loadIntelligence();
+    return () => {
+      requestId.current += 1;
+    };
+  }, [loadIntelligence]);
+
+  const profiles = result?.profiles ?? [];
+  const selectedCustomer = profiles.find((profile) => profile.id === selectedCustomerId);
+  const categories = useMemo(
+    () => Array.from(new Set(profiles.flatMap((profile) => profile.productCategories))).sort(),
+    [profiles],
+  );
+  const matchingCustomers = useMemo(() => {
+    const query = customerSearch.trim().toLowerCase();
+    return profiles.filter((profile) => {
+      const matchesSearch =
+        !query ||
+        `${profile.name} ${profile.segment} ${profile.city} ${profile.branchName ?? ''} ${profile.productCategories.join(' ')}`
+          .toLowerCase()
+          .includes(query);
+      const matchesRelationship =
+        relationshipFilter === 'all' || profile.relationshipClassification === relationshipFilter;
+      const matchesRetention =
+        retentionFilter === 'all' || profile.retentionClassification === retentionFilter;
+      return matchesSearch && matchesRelationship && matchesRetention;
+    });
+  }, [profiles, customerSearch, relationshipFilter, retentionFilter]);
+  const retentionCustomers = useMemo(() => {
+    const query = customerSearch.trim().toLowerCase();
+    return profiles.filter((profile) => {
+      const matchesSearch =
+        !query ||
+        `${profile.name} ${profile.segment} ${profile.city} ${profile.branchName ?? ''}`
+          .toLowerCase()
+          .includes(query);
+      return matchesSearch &&
+        (retentionFilter === 'all' || profile.retentionClassification === retentionFilter) &&
+        profile.retentionClassification !== 'healthy';
+    });
+  }, [profiles, customerSearch, retentionFilter]);
+  const matchingReplenishments = useMemo(() => {
+    const query = replenishmentSearch.trim().toLowerCase();
+    return (result?.replenishmentRecommendations ?? []).filter((item) => {
+      const matchesSearch =
+        !query || `${item.customerName} ${item.productSku} ${item.productName} ${item.category}`.toLowerCase().includes(query);
+      return matchesSearch && (replenishmentPriority === 'all' || item.priority === replenishmentPriority);
+    });
+  }, [result?.replenishmentRecommendations, replenishmentSearch, replenishmentPriority]);
+  const matchingOpportunities = useMemo(() => {
+    const query = opportunitySearch.trim().toLowerCase();
+    return (result?.opportunities ?? []).filter((item) => {
+      const matchesSearch =
+        !query ||
+        `${item.customerName} ${item.suggestedProductSku} ${item.suggestedProductName} ${item.suggestedCategory}`
+          .toLowerCase()
+          .includes(query);
+      return matchesSearch && (opportunityType === 'all' || item.type === opportunityType);
+    });
+  }, [result?.opportunities, opportunitySearch, opportunityType]);
+
+  function openCustomer(customerId: string) {
+    setSelectedCustomerId(customerId);
+    setActiveTab('customers');
   }
 
+  if (loading && !result) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-600" role="status">
+        Loading server-verified customer intelligence…
+      </div>
+    );
+  }
+
+  if (error && !result) {
+    return (
+      <div className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm text-red-800" role="alert">
+        <p>{error}</p>
+        <button
+          type="button"
+          onClick={() => void loadIntelligence()}
+          className="mt-3 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-red-100"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!result) return null;
+
+  const counts = result.summary.retentionDistribution;
+  const noCustomers = profiles.length === 0;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {mode === 'customers'
-              ? 'Customer 360° & Consent Intelligence'
-              : mode === 'replenishment'
-                ? 'Consumables Replenishment Recommendations'
-                : 'Customer Retention & Lifecycle Intelligence'}
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {mode === 'customers'
-              ? 'Read-only customer intelligence, installed fleet counts, LTV, and communication consent flags.'
-              : mode === 'replenishment'
-                ? 'Replenishment window predictions and consent-checked AI outreach drafts (Draft Only).'
-                : 'Segment analytics identifying High-Value, Loyal, At-Risk, and Inactive accounts.'}
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Customer &amp; Revenue Intelligence</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Evidence-based purchase history, retention signals, replenishment, and advisory opportunities.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void loadIntelligence()}
+          disabled={loading}
+          className="inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </header>
 
-        <div className="flex items-center gap-3">
-          {mode === 'customers' && (
-            <StatusBadge tone="neutral">Master in Odoo 18</StatusBadge>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAiWithPrompt(
-                'Identify customers due for toner replenishment within 14 days and propose personalized retention strategies for At-Risk and Inactive accounts.',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Retention Copilot
-          </button>
+      {result.provenance.isSynthetic && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <strong>Synthetic demonstration data.</strong> These examples are not actual AMU customer activity or performance.
         </div>
-      </div>
-
-      <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
-        <Info className="w-4 h-4 text-slate-500 shrink-0" />
-        <span>
-          <strong>Intelligence &amp; Drafts Only:</strong> Customer master updates, replenishment conversions, and external message dispatch are executed in <strong>Odoo 18</strong> / external messaging integrations.
-        </span>
-      </div>
-
+      )}
+      {!result.provenance.isSynthetic && (
+        <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+          Source: {result.provenance.label}. Metrics reflect only the available, authorized records.
+        </div>
+      )}
       {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-          {error}
-        </div>
-      )}
-      {feedback && (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-xs text-blue-900">
-          <span>{feedback}</span>
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
+          Refresh failed: {error}
         </div>
       )}
 
-      {mode === 'customers' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search customers by name, segment, city, or contact..."
-              className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-            />
-            <select
-              value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value)}
-              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-            >
-              <option value="all">All Retention Tiers</option>
-              <option value="High-Value">High-Value</option>
-              <option value="Loyal">Loyal</option>
-              <option value="At-Risk">At-Risk</option>
-              <option value="Inactive">Inactive</option>
-            </select>
-          </div>
+      <nav className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" aria-label="Customer intelligence views">
+        {TAB_LABELS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            aria-current={activeTab === tab.id ? 'page' : undefined}
+            className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
+              activeTab === tab.id
+                ? 'bg-blue-700 text-white'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {tab.icon}
+            {tab.label}
+          </button>
+        ))}
+      </nav>
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                    <th className="py-3 px-4 font-medium">Account Name</th>
-                    <th className="py-3 px-3 font-medium">Segment / City</th>
-                    <th className="py-3 px-3 font-medium">Primary Contact</th>
-                    <th className="py-3 px-3 font-medium text-right">Devices</th>
-                    <th className="py-3 px-3 font-medium text-right">Lifetime Value</th>
-                    <th className="py-3 px-3 font-medium">Consent Channels</th>
-                    <th className="py-3 px-4 font-medium">Tier</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredCustomers.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                        No customers match the selected branch or search filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredCustomers.map((c) => {
-                      const deviceCount = data.assets.filter((a) => a.customerId === c.id).length;
-                      const channels = [
-                        c.consentEmail ? 'Email' : null,
-                        c.consentSms ? 'SMS' : null,
-                        c.consentWhatsapp ? 'WhatsApp' : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
-                      return (
-                        <tr key={c.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-semibold text-slate-900">{c.name}</td>
-                          <td className="py-3 px-3 text-slate-600">
-                            {c.segment} · {c.city}
-                          </td>
-                          <td className="py-3 px-3 text-slate-600">
-                            {perms.viewCustomerPii && (c.contactName || c.contactEmail) ? (
-                              <>
-                                <div>{c.contactName}</div>
-                                <div className="font-mono text-[11px] text-slate-400">{c.contactEmail}</div>
-                              </>
-                            ) : (
-                              <span className="text-slate-400 italic">Restricted (PII)</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">{deviceCount}</td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold">
-                            ${c.lifetimeValue.toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 text-slate-600">{channels || 'Opted Out'}</td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`font-medium ${
-                                c.retentionTier === 'At-Risk'
-                                  ? 'text-amber-700'
-                                  : c.retentionTier === 'Inactive'
-                                    ? 'text-red-700'
-                                    : 'text-emerald-700'
-                              }`}
-                            >
-                              {c.retentionTier}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+      {noCustomers ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+          No customers are available in the authorized branch scope.
         </div>
-      )}
-
-      {mode === 'replenishment' && (
-        <div className="space-y-6">
-          {/* Predictive Consumption Table */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
-                Predicted Consumables Replenishment Windows
-              </h2>
-              {!canDraftOutreach && (
-                <span className="text-xs text-slate-500">
-                  Outreach drafting restricted (requires Customer PII &amp; Quotation/Outreach permission)
-                </span>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-4 font-medium">Customer</th>
-                    <th className="py-2 px-3 font-medium">Predicted Consumable</th>
-                    <th className="py-2 px-3 font-medium">Prediction Basis</th>
-                    <th className="py-2 px-3 font-medium">Expected Window</th>
-                    <th className="py-2 px-3 font-medium text-right">Est. Qty</th>
-                    <th className="py-2 px-3 font-medium text-right">Confidence</th>
-                    <th className="py-2 pl-4 font-medium text-right">Outreach Draft</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {predictions.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-6 text-center text-slate-500">
-                        No replenishment predictions available in the current branch scope.
-                      </td>
-                    </tr>
-                  ) : (
-                    predictions.map(({ customer, pred }) => (
-                      <tr key={customer.id} className="hover:bg-slate-50">
-                        <td className="py-3 pr-4 font-semibold text-slate-900">{customer.name}</td>
-                        <td className="py-3 px-3">
-                          <div className="font-mono text-slate-800">{pred.recommendedConsumable?.sku}</div>
-                          <div className="text-slate-500">{pred.recommendedConsumable?.name}</div>
-                        </td>
-                        <td className="py-3 px-3 text-slate-600">{pred.basis}</td>
-                        <td className="py-3 px-3 font-mono tabular-nums">
-                          {pred.expectedDate}{' '}
-                          <span className={pred.daysRemaining <= 7 ? 'text-red-700 font-semibold' : 'text-slate-500'}>
-                            ({pred.daysRemaining >= 0 ? `in ${pred.daysRemaining}d` : `${Math.abs(pred.daysRemaining)}d overdue`})
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">{pred.recommendedQty}</td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">{pred.confidencePct}%</td>
-                        <td className="py-3 pl-4 text-right">
-                          <button
-                            type="button"
-                            disabled={busyId === customer.id || !canDraftOutreach}
-                            onClick={() => handleGenerateOutreachDraft(customer, pred)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <RefreshCw className={`w-3 h-3 ${busyId === customer.id ? 'animate-spin' : ''}`} />
-                            Draft AI Outreach
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {sessionDrafts.length > 0 && (
-            <div className="bg-white border border-blue-200 rounded-lg p-5 space-y-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Generated Outreach Drafts (Session Draft Only — Not Sent)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Copy and review manually. No message was dispatched and no record was written to Firestore or Odoo 18.
-                </p>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {sessionDrafts.map((draft) => (
-                  <div key={draft.id} className="py-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="font-semibold text-slate-900">
-                        {draft.customerName} · <span className="font-mono">{draft.consumableSku}</span> ·{' '}
-                        <span className="text-blue-700">{draft.channel} Draft</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(draft.message);
-                            setFeedback(`Copied ${draft.channel} draft for ${draft.customerName} to clipboard.`);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
-                        >
-                          <Copy className="w-3 h-3" />
-                          Copy Draft
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSessionDrafts((prev) => prev.filter((d) => d.id !== draft.id))}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-red-700"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md p-3">
-                      {draft.message}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Read-Only Replenishment Snapshot */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
-                Replenishment Recommendations Snapshot (Read-Only)
-              </h2>
-              <span className="text-xs text-slate-500">
-                Campaign dispatch &amp; order conversion happen in Odoo 18
-              </span>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={oppSearch}
-                  onChange={(e) => setOppSearch(e.target.value)}
-                  placeholder="Search opportunities by customer, consumable SKU, or channel..."
-                  className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+      ) : (
+        <>
+          {activeTab === 'customers' && (
+            <section className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <MetricCard label="Customers in scope" value={result.summary.customerCount} />
+                <MetricCard label="With order history" value={result.summary.customersWithOrderHistory} />
+                <MetricCard
+                  label="Repeat customers"
+                  value={`${result.summary.repeatCustomerCount} (${result.summary.repeatCustomerRatePct ?? '—'}%)`}
+                />
+                <MetricCard
+                  label="Observed revenue"
+                  value={
+                    result.redactions?.customerFinancialsRedacted
+                      ? 'Restricted'
+                      : formatCurrency(result.summary.totalObservedRevenue)
+                  }
                 />
               </div>
-              <select
-                value={oppStatusFilter}
-                onChange={(e) => setOppStatusFilter(e.target.value)}
-                className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-              >
-                <option value="all">All Statuses</option>
-                <option value="Identified">Identified</option>
-                <option value="Queued for Approval">Queued for Approval</option>
-                <option value="Approved & Sent">Approved &amp; Sent</option>
-                <option value="Converted">Converted</option>
-                <option value="Dismissed">Dismissed</option>
-              </select>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {filteredReplenishments.length === 0 ? (
-                <p className="py-4 text-xs text-slate-500">
-                  No replenishment opportunities match the current search or status filter.
-                </p>
-              ) : (
-                filteredReplenishments.map((opp) => (
-                  <div key={opp.id} className="py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                    <div className="space-y-1 max-w-3xl">
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <span className="font-semibold text-slate-900 text-sm">{opp.customerName}</span>
-                        <span>·</span>
-                        <span className="font-mono">{opp.consumableSku}</span>
-                        <span>·</span>
-                        <span>Channel: {opp.channel}</span>
-                        <span>·</span>
-                        <span
-                          className={`font-medium ${
-                            opp.status === 'Approved & Sent' || opp.status === 'Converted'
-                              ? 'text-emerald-700'
-                              : opp.status === 'Queued for Approval'
-                                ? 'text-amber-700'
-                                : 'text-blue-700'
-                          }`}
-                        >
-                          {opp.status}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md p-3">
-                        {opp.draftMessage
-                          ? opp.draftMessage
-                          : !perms.viewCustomerPii
-                            ? `Recommended ${opp.recommendedQty} units by ${opp.expectedDate} (contact outreach message restricted).`
-                            : `Recommended ${opp.recommendedQty} units by ${opp.expectedDate}.`}
-                      </p>
-                    </div>
 
-                    <div className="text-xs text-slate-500 shrink-0">
-                      Recommendation only · Execute in Odoo 18
-                    </div>
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]">
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                  <div className="flex flex-col gap-3 border-b border-slate-200 p-4 md:flex-row">
+                    <label className="relative min-w-0 flex-1">
+                      <span className="sr-only">Search customers</span>
+                      <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                      <input
+                        value={customerSearch}
+                        onChange={(event) => setCustomerSearch(event.target.value)}
+                        placeholder="Search name, segment, branch, or product"
+                        className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
+                      />
+                    </label>
+                    <select
+                      value={relationshipFilter}
+                      onChange={(event) => setRelationshipFilter(event.target.value)}
+                      aria-label="Filter by relationship status"
+                      className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="all">All relationship statuses</option>
+                      <option value="new">New</option>
+                      <option value="repeat">Repeat</option>
+                      <option value="single-purchase">Single purchase</option>
+                      <option value="inactive">Inactive purchasing</option>
+                      <option value="insufficient-history">Insufficient history</option>
+                    </select>
                   </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {mode === 'retention' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <KpiCard
-              label="Active Accounts"
-              value={metricsSummary.customers.activeCustomers}
-              subtext={`Of ${metricsSummary.customers.totalCustomers} in scope`}
-              tone="info"
-            />
-            <KpiCard
-              label="Repeat Customers"
-              value={metricsSummary.customers.repeatCustomers}
-              subtext="2+ recorded sales orders"
-              tone="success"
-            />
-            <KpiCard
-              label="Declining Activity"
-              value={metricsSummary.customers.decliningCustomers}
-              subtext="At-Risk, Inactive, or overdue cadence"
-              tone="warning"
-            />
-            <KpiCard
-              label="Avg Purchase Frequency"
-              value={
-                metricsSummary.customers.averagePurchaseFrequencyDays !== null
-                  ? `${metricsSummary.customers.averagePurchaseFrequencyDays} days`
-                  : 'N/A'
-              }
-              subtext={`${metricsSummary.customers.newCustomers} new account(s)`}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            {(['High-Value', 'Loyal', 'At-Risk', 'Inactive'] as const).map((tier) => {
-              const matching = data.customers.filter((c) => c.retentionTier === tier);
-              const ltvSum = matching.reduce((s, c) => s + c.lifetimeValue, 0);
-              return (
-                <div key={tier} className="bg-white border border-slate-200 rounded-lg p-5">
-                  <div className="text-xs font-medium text-slate-500">{tier} Segment</div>
-                  <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-slate-900">
-                    {matching.length} Accounts
-                  </div>
-                  <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                    LTV: ${ltvSum.toLocaleString()}
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[720px] text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Customer</th>
+                          <th className="px-3 py-3 font-medium">Segment / Branch</th>
+                          <th className="px-3 py-3 font-medium">Relationship</th>
+                          <th className="px-3 py-3 text-right font-medium">Orders</th>
+                          <th className="px-3 py-3 font-medium">Last purchase</th>
+                          <th className="px-4 py-3 text-right font-medium">Observed revenue</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {matchingCustomers.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                              No customers match these filters.
+                            </td>
+                          </tr>
+                        ) : (
+                          matchingCustomers.map((profile) => (
+                            <tr
+                              key={profile.id}
+                              className={selectedCustomerId === profile.id ? 'bg-blue-50/60' : 'hover:bg-slate-50'}
+                            >
+                              <td className="px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedCustomerId(profile.id)}
+                                  className="text-left font-semibold text-blue-800 hover:underline"
+                                >
+                                  {profile.name}
+                                </button>
+                              </td>
+                              <td className="px-3 py-3 text-slate-600">
+                                {profile.segment}
+                                <div className="mt-0.5 text-slate-400">{profile.branchName ?? profile.city}</div>
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className={`rounded-full px-2 py-1 font-medium ${retentionTone(profile.retentionClassification)}`}>
+                                  {profile.relationshipClassification.replace('-', ' ')}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 text-right tabular-nums">{profile.purchaseCount}</td>
+                              <td className="px-3 py-3 text-slate-600">{profile.lastPurchaseDate ?? 'Unknown'}</td>
+                              <td className="px-4 py-3 text-right font-mono tabular-nums">
+                                {result.redactions?.customerFinancialsRedacted
+                                  ? 'Restricted'
+                                  : formatCurrency(profile.totalObservedRevenue)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
-              );
-            })}
-          </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              At-Risk &amp; Inactive Customer Intervention Playbooks
-            </h2>
-            <div className="divide-y divide-slate-100">
-              {data.customers.filter((c) => c.retentionTier === 'At-Risk' || c.retentionTier === 'Inactive')
-                .length === 0 ? (
-                <p className="py-4 text-xs text-slate-500">
-                  No At-Risk or Inactive accounts in the current branch scope.
-                </p>
+                <CustomerDetail
+                  customer={selectedCustomer}
+                  financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
+                  piiRestricted={result.redactions?.customerPiiRedacted ?? false}
+                />
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'retention' && (
+            <section className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                {RETENTION_STATUSES.map((status) => (
+                  <MetricCard key={status} label={retentionLabel(status)} value={counts[status]} />
+                ))}
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white">
+                <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row">
+                  <label className="relative min-w-0 flex-1">
+                    <span className="sr-only">Search retention list</span>
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      value={customerSearch}
+                      onChange={(event) => setCustomerSearch(event.target.value)}
+                      placeholder="Search customers"
+                      className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
+                    />
+                  </label>
+                  <select
+                    value={retentionFilter}
+                    onChange={(event) => setRetentionFilter(event.target.value)}
+                    aria-label="Filter retention classification"
+                    className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="all">All retention signals</option>
+                    {RETENTION_STATUSES.map((status) => (
+                      <option key={status} value={status}>{retentionLabel(status)}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {retentionCustomers.length === 0 ? (
+                    <EmptyState>No non-healthy retention signals match the selected filters.</EmptyState>
+                  ) : (
+                    retentionCustomers
+                      .sort((a, b) => priorityOrder(a.followUpPriority) - priorityOrder(b.followUpPriority))
+                      .map((profile) => (
+                        <div key={profile.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => openCustomer(profile.id)}
+                              className="font-semibold text-blue-800 hover:underline"
+                            >
+                              {profile.name}
+                            </button>
+                            <p className="mt-1 text-sm text-slate-700">{profile.retentionExplanation}</p>
+                            <p className="mt-1 text-xs text-slate-500">{profile.activityExplanation}</p>
+                          </div>
+                          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(profile.followUpPriority)}`}>
+                            {profile.followUpPriority === 'none' ? 'No priority' : `${profile.followUpPriority} priority`}
+                          </span>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-slate-500">
+                “Inactive” is a purchasing-activity signal, not a churn claim. Classifications require at least three distinct purchase dates; customers with less history remain unclassified.
+              </p>
+            </section>
+          )}
+
+          {activeTab === 'replenishment' && (
+            <section className="space-y-4">
+              <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
+                Recommendations require repeated observed purchases and active catalog products. No order quantities or expected revenue are inferred.
+              </div>
+              <FilterBar
+                search={replenishmentSearch}
+                onSearch={setReplenishmentSearch}
+                placeholder="Search customer, product, or SKU"
+                filter={replenishmentPriority}
+                onFilter={setReplenishmentPriority}
+                filterLabel="Priority"
+                options={[
+                  ['high', 'High priority'],
+                  ['medium', 'Medium priority'],
+                  ['low', 'Low priority'],
+                ]}
+              />
+              {matchingReplenishments.length === 0 ? (
+                <EmptyState>No evidence-backed replenishment recommendations match this scope.</EmptyState>
               ) : (
-                data.customers
-                  .filter((c) => c.retentionTier === 'At-Risk' || c.retentionTier === 'Inactive')
-                  .map((c) => (
-                    <div key={c.id} className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-semibold text-slate-900">
-                          {c.name} <span className="text-xs font-medium text-red-700 ml-2">· {c.retentionTier}</span>
-                        </div>
-                        <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                          Last purchase: {c.lastPurchaseDate || 'Unknown'} · Expected cadence: every {c.purchaseFrequencyDays} days · LTV ${c.lifetimeValue.toLocaleString()}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenAiWithPrompt(
-                            `Recommend a tailored retention and cross-sell strategy for ${c.name} (${c.retentionTier}, last purchase ${c.lastPurchaseDate}, LTV $${c.lifetimeValue}).`,
-                          )
-                        }
-                        className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap self-start sm:self-center"
-                      >
-                        Generate Retention Plan
-                      </button>
-                    </div>
-                  ))
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {matchingReplenishments.map((recommendation) => (
+                    <ReplenishmentCard
+                      key={recommendation.id}
+                      recommendation={recommendation}
+                      onOpenCustomer={openCustomer}
+                    />
+                  ))}
+                </div>
               )}
-            </div>
-          </div>
-        </div>
+            </section>
+          )}
+
+          {activeTab === 'opportunities' && (
+            <section className="space-y-4">
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+                Advisory possibilities only. Suggestions are based on documented catalog relationships, structured specifications, lifecycle status, or recorded assets—not confirmed customer requirements.
+              </div>
+              <FilterBar
+                search={opportunitySearch}
+                onSearch={setOpportunitySearch}
+                placeholder="Search customer, category, product, or SKU"
+                filter={opportunityType}
+                onFilter={setOpportunityType}
+                filterLabel="Opportunity type"
+                options={OPPORTUNITY_TYPES.map((type) => [type, type.replace('-', ' ')])}
+              />
+              {matchingOpportunities.length === 0 ? (
+                <EmptyState>No evidence-backed opportunities match this scope.</EmptyState>
+              ) : (
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {matchingOpportunities.map((opportunity) => (
+                    <OpportunityCard
+                      key={opportunity.id}
+                      opportunity={opportunity}
+                      onOpenCustomer={openCustomer}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {categories.length > 0 && activeTab === 'customers' && (
+            <p className="text-xs text-slate-500">
+              Categories present in observed customer history: {categories.join(' · ')}.
+            </p>
+          )}
+        </>
       )}
     </div>
   );
 };
+
+function priorityOrder(priority: string): number {
+  if (priority === 'high') return 0;
+  if (priority === 'medium') return 1;
+  if (priority === 'low') return 2;
+  return 3;
+}
+
+function MetricCard({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{value}</div>
+    </div>
+  );
+}
+
+function EmptyState({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+      {children}
+    </div>
+  );
+}
+
+function FilterBar({
+  search,
+  onSearch,
+  placeholder,
+  filter,
+  onFilter,
+  filterLabel,
+  options,
+}: {
+  search: string;
+  onSearch: (value: string) => void;
+  placeholder: string;
+  filter: string;
+  onFilter: (value: string) => void;
+  filterLabel: string;
+  options: Array<[string, string]>;
+}) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:flex-row">
+      <label className="relative min-w-0 flex-1">
+        <span className="sr-only">{placeholder}</span>
+        <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+        <input
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          placeholder={placeholder}
+          className="w-full rounded-md border border-slate-300 py-2 pl-9 pr-3 text-sm"
+        />
+      </label>
+      <select
+        value={filter}
+        onChange={(event) => onFilter(event.target.value)}
+        aria-label={`Filter by ${filterLabel}`}
+        className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+      >
+        <option value="all">All {filterLabel}</option>
+        {options.map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function CustomerDetail({
+  customer,
+  financialsRestricted,
+  piiRestricted,
+}: {
+  customer?: Customer360Profile;
+  financialsRestricted: boolean;
+  piiRestricted: boolean;
+}) {
+  if (!customer) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+        Select a customer to review purchase and product history.
+      </div>
+    );
+  }
+
+  return (
+    <article className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+      <header className="border-b border-slate-100 pb-3">
+        <h2 className="text-lg font-semibold text-slate-900">{customer.name}</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          {customer.segment} · {customer.branchName ?? customer.city} · CRM tier: {customer.crmRetentionTier}
+        </p>
+      </header>
+
+      <div className="grid grid-cols-2 gap-3">
+        <DetailMetric label="First purchase" value={customer.firstPurchaseDate ?? 'Unknown'} />
+        <DetailMetric label="Most recent purchase" value={customer.lastPurchaseDate ?? 'Unknown'} />
+        <DetailMetric label="Recorded orders" value={customer.purchaseCount} />
+        <DetailMetric
+          label="Average order value"
+          value={financialsRestricted ? 'Restricted' : formatCurrency(customer.averageOrderValue)}
+        />
+        <DetailMetric
+          label="Historical interval"
+          value={customer.purchaseFrequencyDays === null ? 'Insufficient history' : `${customer.purchaseFrequencyDays} days`}
+        />
+        <DetailMetric
+          label="Last-purchase recency"
+          value={customer.recencyDays === null ? 'Unknown' : `${customer.recencyDays} days`}
+        />
+      </div>
+
+      <div>
+        <h3 className="text-sm font-semibold text-slate-800">Activity assessment</h3>
+        <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${retentionTone(customer.retentionClassification)}`}>
+          {retentionLabel(customer.retentionClassification)}
+        </span>
+        <p className="mt-2 text-xs leading-relaxed text-slate-700">{customer.retentionExplanation}</p>
+        <p className="mt-1 text-xs text-slate-500">{customer.activityExplanation}</p>
+      </div>
+
+      <div>
+        <h3 className="text-sm font-semibold text-slate-800">Product interests</h3>
+        {customer.productInterests.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500">No product history is available.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {customer.productInterests.map((interest) => (
+              <li key={interest.productId} className="flex justify-between gap-3 text-xs">
+                <span className="min-w-0">
+                  <span className="font-medium text-slate-800">{interest.name}</span>
+                  <span className="ml-1 font-mono text-slate-500">{interest.sku}</span>
+                  <span className="block text-slate-500">{interest.category} · last {interest.lastPurchasedOn ?? 'date unknown'}</span>
+                </span>
+                <span className="shrink-0 text-right text-slate-600">
+                  {interest.orderCount} order(s)
+                  <span className="block">{interest.quantityPurchased} units</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div>
+        <h3 className="text-sm font-semibold text-slate-800">Purchase history</h3>
+        {customer.purchaseHistory.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500">No sales orders are available in this branch scope.</p>
+        ) : (
+          <div className="mt-2 max-h-64 overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="px-2 py-2 font-medium">Date</th>
+                  <th className="px-2 py-2 font-medium">Products</th>
+                  <th className="px-2 py-2 text-right font-medium">Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customer.purchaseHistory.map((purchase) => (
+                  <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
+                    <td className="px-2 py-2 align-top text-slate-600">{purchase.orderDate ?? 'Undated'}</td>
+                    <td className="px-2 py-2">
+                      {purchase.items.map((item) => (
+                        <div key={`${purchase.orderNumber}:${item.productId}`}>
+                          {item.productName} <span className="text-slate-500">× {item.quantity}</span>
+                        </div>
+                      ))}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono tabular-nums">
+                      {financialsRestricted ? 'Restricted' : formatCurrency(purchase.observedRevenue)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-slate-100 pt-3 text-xs text-slate-500">
+        Observed customer revenue: {financialsRestricted ? 'Restricted by role permissions.' : formatCurrency(customer.totalObservedRevenue)}.
+        {' '}Contact details: {piiRestricted ? 'restricted by role permissions.' : customer.contact?.email || 'not recorded'}.
+        {!piiRestricted && customer.contact && (
+          <div className="mt-1 text-slate-600">
+            {customer.contact.name}{customer.contact.phone ? ` · ${customer.contact.phone}` : ''}
+            {' · Consent: '}{customer.contact.consentChannels.length ? customer.contact.consentChannels.join(', ') : 'none recorded'}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function DetailMetric({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="rounded-md bg-slate-50 p-2.5">
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className="mt-0.5 text-sm font-medium text-slate-800">{value}</div>
+    </div>
+  );
+}
+
+function ReplenishmentCard({
+  recommendation,
+  onOpenCustomer,
+}: {
+  recommendation: ReplenishmentRecommendation;
+  onOpenCustomer: (customerId: string) => void;
+}) {
+  return (
+    <article className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <button
+            type="button"
+            onClick={() => onOpenCustomer(recommendation.customerId)}
+            className="font-semibold text-blue-800 hover:underline"
+          >
+            {recommendation.customerName}
+          </button>
+          <h3 className="mt-1 text-sm font-semibold text-slate-900">{recommendation.productName}</h3>
+          <p className="font-mono text-xs text-slate-500">{recommendation.productSku} · {recommendation.category}</p>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(recommendation.priority)}`}>
+          {recommendation.priority} priority
+        </span>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+        <div><dt className="text-slate-500">Last purchase</dt><dd className="mt-0.5 font-medium">{recommendation.lastPurchaseDate}</dd></div>
+        <div><dt className="text-slate-500">Historical interval</dt><dd className="mt-0.5 font-medium">{recommendation.historicalIntervalDays} days</dd></div>
+        <div><dt className="text-slate-500">Expected repeat date</dt><dd className="mt-0.5 font-medium">{recommendation.expectedNextPurchaseDate}</dd></div>
+        <div><dt className="text-slate-500">Evidence strength</dt><dd className="mt-0.5 font-medium capitalize">{recommendation.evidenceStrength}</dd></div>
+      </dl>
+      <p className="mt-3 text-xs leading-relaxed text-slate-700">{recommendation.evidence}</p>
+      <p className="mt-1 text-xs text-slate-500">{recommendation.compatibilityEvidence}</p>
+    </article>
+  );
+}
+
+function OpportunityCard({
+  opportunity,
+  onOpenCustomer,
+}: {
+  opportunity: CustomerOpportunity;
+  onOpenCustomer: (customerId: string) => void;
+}) {
+  return (
+    <article className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <button
+            type="button"
+            onClick={() => onOpenCustomer(opportunity.customerId)}
+            className="font-semibold text-blue-800 hover:underline"
+          >
+            {opportunity.customerName}
+          </button>
+          <h3 className="mt-1 text-sm font-semibold text-slate-900">{opportunity.suggestedProductName}</h3>
+          <p className="font-mono text-xs text-slate-500">
+            {opportunity.suggestedProductSku} · {opportunity.suggestedCategory}
+          </p>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(opportunity.priority)}`}>
+          {opportunity.priority} priority
+        </span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="rounded-full bg-slate-100 px-2 py-1 capitalize text-slate-700">
+          {opportunity.type.replace('-', ' ')}
+        </span>
+        <span className="text-slate-500">Evidence: {opportunity.evidenceStrength}</span>
+      </div>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-700">
+        {opportunity.evidence.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+      <p className="mt-3 text-xs leading-relaxed text-slate-600">{opportunity.rationale}</p>
+      <div className="mt-3 flex items-center gap-1 text-[11px] text-slate-500">
+        <ArrowRight className="h-3 w-3" />
+        Based on {opportunity.sourceProductSku}; no sales value is forecast.
+      </div>
+    </article>
+  );
+}

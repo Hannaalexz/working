@@ -143,6 +143,7 @@ test('fetchServerAuthContextWithClient and loadWorkspacePayloadWithClient hit /a
     redactions: {
       costsAndMarginsRedacted: true,
       customerPiiRedacted: false,
+      customerFinancialsRedacted: true,
       serviceCostsRedacted: true,
       integrationEndpointsRedacted: true,
     },

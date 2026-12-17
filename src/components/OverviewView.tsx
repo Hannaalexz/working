@@ -121,7 +121,7 @@ export const OverviewView: React.FC<Props> = ({
     return data.branches.map((b) => {
       const rev = data.salesOrders
         .filter((o) => o.branchId === b.id)
-        .reduce((s, o) => s + o.totalAmount, 0);
+        .reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
       return { branch: b.city, revenue: Math.round(rev) };
     });
   }, [data.branches, data.salesOrders]);

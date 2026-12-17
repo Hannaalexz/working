@@ -12,6 +12,7 @@ import type {
   FilteredPurchaseOrder,
   FilteredQuotation,
   FilteredReplenishmentOpportunity,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   FilteredWorkspacePayload,
   IntegrationConfig,
@@ -49,6 +50,7 @@ export type {
   FilteredPurchaseOrder,
   FilteredQuotation,
   FilteredReplenishmentOpportunity,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   FilteredWorkspacePayload,
   WorkspaceRedactions,
@@ -1193,15 +1195,40 @@ export function filterCustomerForPermissions(
   customer: Customer,
   perms: RolePermissions,
 ): FilteredCustomer {
-  const { contactName, contactEmail, contactPhone, ...nonPiiFields } = customer;
-  if (!perms.viewCustomerPii) {
-    return nonPiiFields;
-  }
-  return {
-    ...nonPiiFields,
+  const {
     contactName,
     contactEmail,
-    ...(contactPhone !== undefined ? { contactPhone } : {}),
+    contactPhone,
+    lifetimeValue,
+    avgOrderValue,
+    ...nonSensitiveFields
+  } = customer;
+  return {
+    ...nonSensitiveFields,
+    ...(perms.viewCustomerPii
+      ? {
+          contactName,
+          contactEmail,
+          ...(contactPhone !== undefined ? { contactPhone } : {}),
+        }
+      : {}),
+    ...(perms.viewCostsAndMargins
+      ? {
+          lifetimeValue,
+          ...(avgOrderValue !== undefined ? { avgOrderValue } : {}),
+        }
+      : {}),
+  };
+}
+
+export function filterSalesOrderForPermissions(
+  order: SalesOrder,
+  perms: RolePermissions,
+): FilteredSalesOrder {
+  const { totalAmount, ...nonFinancialFields } = order;
+  return {
+    ...nonFinancialFields,
+    ...(perms.viewCostsAndMargins ? { totalAmount } : {}),
   };
 }
 
@@ -1417,6 +1444,7 @@ export function filterWorkspaceDataset(
     redactions: {
       costsAndMarginsRedacted: !perms.viewCostsAndMargins,
       customerPiiRedacted: !perms.viewCustomerPii,
+      customerFinancialsRedacted: !perms.viewCostsAndMargins,
       serviceCostsRedacted: !perms.viewCostsAndMargins,
       integrationEndpointsRedacted: !perms.manageUsersAndIntegrations,
     },
@@ -1428,7 +1456,7 @@ export function filterWorkspaceDataset(
     quotations: scoped.quotations.map((q) =>
       filterQuotationForPermissions(q, scoped.products, perms),
     ),
-    salesOrders: scoped.salesOrders.map((o) => ({ ...o })),
+    salesOrders: scoped.salesOrders.map((o) => filterSalesOrderForPermissions(o, perms)),
     replenishmentOpportunities: scoped.replenishmentOpportunities.map((r) =>
       filterReplenishmentForPermissions(r, perms),
     ),

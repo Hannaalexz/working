@@ -1236,10 +1236,17 @@ export async function generateExecutiveBriefing(params: {
     provenance: scopedDataset.provenance,
     viewerRole: authContext.role,
     authorizedBranches: scopedDataset.branches.map((b) => b.id),
-    totalRevenueInDataset: salesOrdersPool.reduce((s, o) => s + o.totalAmount, 0),
-    openQuotationsValue: quotationsPool
-      .filter((q) => ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status))
-      .reduce((s, q) => s + q.totalAmount, 0),
+    ...(perms.viewCostsAndMargins
+      ? {
+          totalRevenueInDataset: salesOrdersPool.reduce(
+            (sum, order) => sum + (Number(order.totalAmount) || 0),
+            0,
+          ),
+          openQuotationsValue: quotationsPool
+            .filter((q) => ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status))
+            .reduce((sum, quote) => sum + quote.totalAmount, 0),
+        }
+      : {}),
     stockoutCount: stockoutItems.length,
     stockoutTop: stockoutItems.slice(0, 5).map((x) => ({
       sku: x.sku,

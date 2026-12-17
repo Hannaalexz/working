@@ -28,11 +28,11 @@ import {
   type FilteredPurchaseOrder,
   type FilteredQuotation,
   type FilteredReplenishmentOpportunity,
+  type FilteredSalesOrder,
   type FilteredServiceRecord,
   type FilteredWorkspacePayload,
   type InventoryItem,
   type KnowledgeDoc,
-  type SalesOrder,
   type UserProfile,
   type WorkspaceRedactions,
 } from '../types/enterprise.ts';
@@ -48,7 +48,7 @@ export interface WorkspaceDataset {
   purchaseOrders: FilteredPurchaseOrder[];
   customers: FilteredCustomer[];
   quotations: FilteredQuotation[];
-  salesOrders: SalesOrder[];
+  salesOrders: FilteredSalesOrder[];
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
@@ -128,19 +128,21 @@ export async function loadWorkspaceDataset(
 ): Promise<WorkspaceDataset> {
   const serverWorkspace = await loadWorkspacePayloadWithClient(apiRequestJson, branchId);
 
-  let metricsSummary: EnterpriseMetricsSummary | undefined;
-  try {
-    const querySuffix =
-      branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
-    const summaryPayload = await apiRequestJson<{ summary?: EnterpriseMetricsSummary }>(
-      `/api/analytics/summary${querySuffix}`,
-      { method: 'GET' },
-    );
-    if (summaryPayload?.summary) {
-      metricsSummary = summaryPayload.summary;
+  let metricsSummary: EnterpriseMetricsSummary | undefined = serverWorkspace.metricsSummary;
+  if (!metricsSummary) {
+    try {
+      const querySuffix =
+        branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
+      const summaryPayload = await apiRequestJson<{ summary?: EnterpriseMetricsSummary }>(
+        `/api/analytics/summary${querySuffix}`,
+        { method: 'GET' },
+      );
+      if (summaryPayload?.summary) {
+        metricsSummary = summaryPayload.summary;
+      }
+    } catch {
+      metricsSummary = undefined;
     }
-  } catch {
-    metricsSummary = undefined;
   }
 
   if (!metricsSummary) {

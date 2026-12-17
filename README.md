@@ -12,7 +12,8 @@ The **AMU Sales Intelligence Platform** equips AMU sales, inventory, asset manag
 - **Product Intelligence & Deterministic Solution Builder**: Catalog search across AMU IT infrastructure categories, side-by-side specification comparisons, alternative/related product discovery, and deterministic compatibility checks (interfaces, power budgets, form factor, required accessories, software dependencies) via [`src/engines/productIntelligence.ts`](src/engines/productIntelligence.ts).
 - **Demand Forecasting & Inventory Optimization**: Multi-model backtesting (`SES`, `SMA`, `LinearTrend`, `HoltWinters`), EOQ, safety stock, reorder point (`ROP`), days of cover, slow/dead stock alerts, and server verification via `POST /api/analytics/forecast`.
 - **Advisory Quotation & Policy Validation**: Deterministic tax, discount ceiling, gross-margin visibility, stock warnings, approval flagging, session draft management, PDF quotation export, and server verification via `POST /api/pricing/calculate`. (Official quotations remain in Odoo 18.)
-- **Customer 360, Consumables Replenishment & Hardware Assets**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware replenishment windows, and service/warranty claim filtering.
+- **Customer 360, Retention & Opportunity Intelligence**: Server-computed purchase history, explainable retention signals, repeat-purchase replenishment recommendations, and catalog/lifecycle-backed advisory opportunities via `GET /api/customer-intelligence`.
+- **Hardware Assets & Service**: Installed asset lifecycle alerts (`7 / 30 / 60 / 90`-day warranty expiry tiers), serial QR code generation, consent-aware outreach windows, and service/warranty claim filtering.
 - **Knowledge Intelligence & Grounded RAG**: Document upload/ingestion, PDF extraction (`pdfjs-dist` on the server), hybrid lexical + vector search, metadata/branch/role access control, prompt-injection sanitization, and citation source inspection under [`src/rag/`](src/rag/).
 - **Role-Based Security & Branch Isolation**: 12 server-enforced enterprise roles, strict branch scoping, field-level redaction (`costPrice`, margins, customer PII, service costs, integration URLs), persistent authorization/audit stores, and fail-closed production guards.
 
@@ -135,7 +136,20 @@ npm run test:rules
 
 ---
 
-## 9. Architecture Overview
+## 9. Customer Intelligence Definitions
+
+Customer intelligence is computed on the server from the authorized, branch-scoped customer, sales-order, product, asset, and service records. The interface labels synthetic data and treats every recommendation as advisory; it does not infer a confirmed need or create an order.
+
+- **Purchase history and revenue**: Distinct order references form purchases; dated purchases are grouped by order reference and date. Future-dated records are excluded. Observed revenue is the sum of valid sales-line amounts, and is reported as unavailable if any included amount is missing or invalid. Average order value is observed revenue divided by the distinct purchase count. Legacy CRM lifetime-value fields are not used for these calculations.
+- **Repeat customer**: A customer with at least two distinct observed order references. Repeat-customer rate uses all customers in the authorized dataset as its denominator.
+- **Purchase cadence and retention**: Cadence uses intervals between distinct valid purchase dates. At least three dates (two intervals) are required to compare a recent interval and classify retention. A latest interval more than 25% above the earlier average, or recency at least 1.5 times the average interval, is classified as declining. Inactive takes precedence when recency reaches the greater of 90 days or 2.5 times the average. Otherwise recency at least 1.25 times the average is monitor, and more recent activity is healthy. These are operational signals, not churn predictions.
+- **Replenishment**: Only repeated purchases of an active catalog consumable/accessory with at least two dated purchases produce a cadence-based recommendation. The expected date is the last observed purchase date plus the average interval. Catalog compatibility or installed-asset compatibility is shown when present; no quantity is recommended or implied.
+- **Opportunities**: Related products require an explicit catalog relationship; up-sell candidates require a structured improvement in a comparable specification; replacement candidates are based on catalog lifecycle or installed assets at least five years old or with at least three service records in the prior 365 days. Evidence and rationale are shown with every suggestion, and the result is advisory only.
+- **Privacy and scope**: The endpoint recomputes from server-authorized branch data and applies role-based customer contact and financial redaction before returning profiles. Client-supplied customer records, role claims, and branch scope are not trusted.
+
+---
+
+## 10. Architecture Overview
 
 ```text
 React 19 + Vite Frontend (src/App.tsx, src/components/*)
@@ -146,6 +160,7 @@ Express 4 API Gateway (server.ts)
    ├── Branch Isolation & Field Redaction (src/server/domainDataSource.ts)
    ├── Domain Engines (src/engines/*)
    │     ├── businessMetrics.ts     (canonical KPI definitions & summaries)
+   │     ├── customerIntelligence.ts (purchase history, retention & advisory opportunities)
    │     ├── productIntelligence.ts (catalog & deterministic compatibility)
    │     ├── forecasting.ts         (SES, SMA, Linear, Holt-Winters, EOQ/ROP)
    │     └── pricingAndAssets.ts    (pricing policy, asset lifecycle, cadence)
