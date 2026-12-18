@@ -659,8 +659,12 @@ test('Batch 3A/3B: Realistic Odoo 18 relationships, variant mapping, line hydrat
   assert.equal(wh1Inv.availableQty, 12);
   assert.equal(wh1Inv.committedQty, 2);
   assert.equal(wh1Inv.reorderPoint, 10);
+  assert.equal(wh1Inv.maxStockLevel, 25);
+  assert.equal(wh1Inv.avgDailyDemand, undefined);
+  assert.equal(wh1Inv.eoq, undefined);
   assert.equal(wh2Inv.availableQty, 4);
   assert.equal(wh2Inv.reorderPoint, 6);
+  assert.equal(wh2Inv.maxStockLevel, 15);
   assert.equal(wh2Inv.onOrderQty, 5); // Open PO/2026/009 via Adama picking type!
   assert.ok(dataset.inventory.every((i) => i.availableQty >= 0));
 
@@ -687,7 +691,9 @@ test('Batch 3A/3B: Realistic Odoo 18 relationships, variant mapping, line hydrat
 
   // Forecasting engine consumes hydrated SKU-level sales orders cleanly
   const forecast = runProductDemandForecast(mfp, dataset.salesOrders, dataset.inventory, 30);
-  assert.ok(forecast.predictedTotalUnits > 0);
+  assert.equal(forecast.predictedTotalUnits, null);
+  assert.equal(forecast.reliability, 'unavailable');
+  assert.match(forecast.reliabilityExplanation, /at least 6/i);
 
   // 6. Customers include prospect (customer_rank === 0) with quotation, resolve child contact name, and do NOT invent branch_addis_hq
   const prospect = dataset.customers.find((c) => c.name === 'Prospect Adama Logistics');

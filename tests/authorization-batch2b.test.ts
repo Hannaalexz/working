@@ -14,7 +14,10 @@ import {
   setServerUserAssignment,
   type VerifiedTokenClaims,
 } from '../src/server/authMiddleware.ts';
-import { defaultDomainDataSource } from '../src/server/domainDataSource.ts';
+import {
+  defaultDomainDataSource,
+  filterWorkspaceDataset,
+} from '../src/server/domainDataSource.ts';
 import { EnterpriseRole } from '../src/types/enterprise.ts';
 
 process.env.AMU_SKIP_SERVER_LISTEN = '1';
@@ -327,6 +330,11 @@ async function runBatch2BTests() {
     const financeCtx = resolveServerAuthContext(tokenMap.get('token-finance')!);
     const assetCtx = resolveServerAuthContext(tokenMap.get('token-asset-mgr')!);
     const domainData = await defaultDomainDataSource.loadDomainDataset(adminCtx);
+    const assetWorkspace = filterWorkspaceDataset(domainData, assetCtx);
+    assert.ok(assetWorkspace.assets.length > 0);
+    assert.equal(assetWorkspace.assets[0].customerName, 'Customer PII restricted');
+    assert.equal(assetWorkspace.assets[0].installationLocation, 'Location restricted');
+    assert.equal(assetWorkspace.serviceRecords[0].customerName, 'Customer PII restricted');
 
     // Verify propose_purchase_order is removed from ASSISTANT_TOOLS and disabled if called
     assert.equal(
@@ -449,7 +457,31 @@ async function runBatch2BTests() {
     ) as Array<Record<string, unknown>>;
     assert.ok(refreshAssetMgr.length > 0);
     assert.equal('totalServiceCost' in refreshAssetMgr[0], false);
-    assert.equal(/\$\d+/.test(String(refreshAssetMgr[0].refreshReason ?? '')), false);
+    assert.equal('refreshScore' in refreshAssetMgr[0], false);
+    assert.equal('evidence' in refreshAssetMgr[0], true);
+
+    const assetsAssetMgr = executeAiTool(
+      'search_assets',
+      {},
+      assetCtx,
+      domainData,
+    ) as Array<Record<string, unknown>>;
+    assert.ok(assetsAssetMgr.length > 0);
+    assert.equal(assetsAssetMgr[0].customerName, 'Customer PII restricted');
+    assert.equal(assetsAssetMgr[0].location, 'Location restricted');
+    assert.equal('installationLocation' in assetsAssetMgr[0], false);
+
+    const warrantyAssetMgr = executeAiTool(
+      'get_warranty_expiries',
+      {},
+      assetCtx,
+      domainData,
+    ) as Array<Record<string, unknown>>;
+    assert.ok(
+      warrantyAssetMgr.every(
+        (asset) => !['unknown', 'missing', 'invalid'].includes(String(asset.warrantyStatus)),
+      ),
+    );
 
     // propose_quotation_draft: Sales Rep cannot see estimatedMarginPct or exact margin % in approvalReasons
     const proposalsRep: Array<{ payload: Record<string, unknown> }> = [];
@@ -713,7 +745,7 @@ async function runBatch2BTests() {
     assert.equal(outreachJson.provenance.isSynthetic, true);
     assert.ok(outreachJson.message.length > 0);
 
-    // 10b. Verify missing GEMINI_API_KEY without override yields 503 AiConfigError on real gateway
+    // 10b. Missing GEMINI_API_KEY uses the deterministic Sales Copilot fallback instead of failing
     const prevKey = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     const appNoKey = express();
@@ -726,7 +758,7 @@ async function runBatch2BTests() {
     await new Promise<void>((resolve) => srvNoKey.once('listening', resolve));
     const noKeyPort = (srvNoKey.address() as AddressInfo).port;
     try {
-      const r503 = await fetch(`http://127.0.0.1:${noKeyPort}/api/ai/chat`, {
+      const rFallback = await fetch(`http://127.0.0.1:${noKeyPort}/api/ai/chat`, {
         method: 'POST',
         headers: {
           Authorization: 'Bearer token-sales-rep',
@@ -734,7 +766,10 @@ async function runBatch2BTests() {
         },
         body: JSON.stringify({ prompt: 'Hello' }),
       });
-      assert.equal(r503.status, 503);
+      assert.equal(rFallback.status, 200);
+      const fallbackJson = await rFallback.json() as { reply: string; model: string };
+      assert.match(fallbackJson.reply, /Deterministic AMU Sales Copilot mode/i);
+      assert.equal(fallbackJson.model, 'deterministic-sales-copilot-fallback');
     } finally {
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
       await new Promise<void>((resolve) => srvNoKey.close(() => resolve()));

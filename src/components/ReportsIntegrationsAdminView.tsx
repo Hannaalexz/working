@@ -1,49 +1,132 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Activity, Download, Info, Lock, RefreshCw, Shield } from 'lucide-react';
+import { Activity, Download, Lock, RefreshCw } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
-import { analyzeInventoryItem, runProductDemandForecast } from '../engines/forecasting.ts';
-import { evaluateAssetLifecycle, predictCustomerConsumablesWindow } from '../engines/pricingAndAssets.ts';
+import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
-  ALL_ROLES,
   EnterpriseRole,
   ROLE_PERMISSIONS,
+  type AuthContext,
   type IntegrationDiagnosticsResponse,
   type RolePermissions,
 } from '../types/enterprise.ts';
 import { exportRowsToCsv, exportRowsToExcel, exportTableToPdf } from '../utils/exportReports.ts';
+import { PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
-  mode: 'reports' | 'integrations' | 'admin';
+  mode: 'reports' | 'integrations';
   data: WorkspaceDataset;
   role: EnterpriseRole;
+  authContext: AuthContext;
   permissions?: RolePermissions;
   branchFilter?: string;
-  onRefreshData: () => Promise<void>;
+}
+
+function odooReadiness(
+  status: IntegrationDiagnosticsResponse['connectionStatus'] | undefined,
+  loading: boolean,
+  error: string,
+): { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' } {
+  if (status === 'connected') return { label: 'Connected and verified', tone: 'success' };
+  if (status === 'standby-synthetic') return { label: 'Synthetic demo mode · not live connected', tone: 'warning' };
+  if (status === 'configured-unprobed') return { label: 'Configured but unverified', tone: 'warning' };
+  if (status === 'not-configured') return { label: 'Not configured', tone: 'neutral' };
+  if (status === 'auth-failed' || status === 'access-denied') {
+    return { label: 'Integration error', tone: 'danger' };
+  }
+  if (status === 'timeout' || status === 'network-error' || status === 'unavailable') {
+    return { label: 'Temporarily unavailable', tone: 'warning' };
+  }
+  if (loading) return { label: 'Checking server diagnostics…', tone: 'neutral' };
+  if (error) return { label: 'Unable to verify', tone: 'danger' };
+  return { label: 'Not yet checked', tone: 'neutral' };
+}
+
+function IntegrationStatusCard({
+  title,
+  status,
+  tone,
+  detail,
+}: {
+  title: string;
+  status: string;
+  tone: 'neutral' | 'warning' | 'success' | 'danger' | 'info';
+  detail: string;
+}) {
+  return (
+    <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        <StatusBadge tone={tone}>{status}</StatusBadge>
+      </div>
+      <p className="text-xs leading-relaxed text-slate-600">{detail}</p>
+    </section>
+  );
 }
 
 const REPORT_CATALOG = [
-  { id: 'exec', title: 'Executive Business Performance Report', desc: 'Cross-module revenue, inventory health, retention, and asset summary.' },
-  { id: 'sales', title: 'Sales Performance Report', desc: 'Historical sales orders by customer, branch, SKU, and revenue.' },
-  { id: 'forecast', title: 'Product Demand Forecast Report', desc: '30-day SKU demand predictions, confidence intervals, and WAPE metrics.' },
-  { id: 'inv_opt', title: 'Inventory Optimization Report', desc: 'Branch stock positions, EOQ, ROP, safety stock, and days of inventory.' },
-  { id: 'reorder', title: 'Reorder Recommendation Report', desc: 'Items below reorder point with recommended order quantities.' },
-  { id: 'slow', title: 'Slow-Moving & Dead Stock Report', desc: 'Inventory items exceeding 60+ days without sales movement.' },
-  { id: 'cust_hist', title: 'Customer Purchase History Report', desc: 'Customer lifetime value, average order value, and cadence.' },
-  { id: 'cust_replenish', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
-  { id: 'cust_retention', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
-  { id: 'quote_perf', title: 'Quotation Performance Report', desc: 'Quotation pipeline, discounts, totals, and approval statuses.' },
-  { id: 'asset_reg', title: 'Hardware Asset Register', desc: 'Complete serial-level asset ownership, locations, and status.' },
-  { id: 'warranty', title: 'Warranty Expiry Report', desc: 'Days to warranty expiry grouped by 7 / 30 / 60 / 90-day tiers.' },
-  { id: 'service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
-  { id: 'refresh', title: 'Hardware Refresh Recommendation Report', desc: 'Deterministic lifecycle replacement priority & cost analysis.' },
+  { id: 'exec', category: 'Executive', title: 'Executive Business Performance Report', desc: 'Cross-module revenue, inventory health, retention, and asset summary.' },
+  { id: 'sales', category: 'Sales', title: 'Sales Performance Report', desc: 'Historical sales orders by customer, branch, SKU, and revenue.' },
+  { id: 'quote_perf', category: 'Sales', title: 'Quotation Performance Report', desc: 'Quotation pipeline, discounts, totals, and approval statuses.' },
+  { id: 'forecast', category: 'Demand & inventory', title: 'Product Demand Forecast Report', desc: 'Server-computed 30-day SKU outlooks, observed trend, reliability, and backtest error.' },
+  { id: 'inv_opt', category: 'Demand & inventory', title: 'Inventory Position Report', desc: 'Branch stock positions, recorded policy thresholds, and supported days of cover.' },
+  { id: 'reorder', category: 'Demand & inventory', title: 'Stock Review Report', desc: 'Items with observed stock risks against recorded inventory policies.' },
+  { id: 'slow', category: 'Demand & inventory', title: 'Slow-Moving & High-Cover Report', desc: 'Inventory positions flagged by observed 90-day sales history or supported high-stock-cover signals.' },
+  { id: 'cust_hist', category: 'Customer intelligence', title: 'Customer Purchase History Report', desc: 'Customer lifetime value, average order value, and cadence.' },
+  { id: 'cust_replenish', category: 'Customer intelligence', title: 'Customer Replenishment Report', desc: 'Predicted toner/ink reorder dates, confidence, and outreach status.' },
+  { id: 'cust_retention', category: 'Customer intelligence', title: 'Customer Retention Report', desc: 'Retention tier segmentation highlighting At-Risk & Inactive accounts.' },
+  { id: 'asset_reg', category: 'Installed base & service', title: 'Installed-Base Register', desc: 'Authorized asset details, provenance, and missing-data indicators.' },
+  { id: 'warranty', category: 'Installed base & service', title: 'Warranty Status Report', desc: 'Recorded warranty status, verified expiry dates, and unknown or invalid fields.' },
+  { id: 'service', category: 'Installed base & service', title: 'Service History Report', desc: 'Chronological service tickets, technicians, parts, and repair costs.' },
+  { id: 'refresh', category: 'Installed base & service', title: 'Installed-Base Follow-Up Report', desc: 'Evidence-backed warranty, lifecycle, and repeat-service follow-ups; no estimated deal values.' },
 ] as const;
+const REPORT_CATEGORIES = [
+  'Executive',
+  'Sales',
+  'Demand & inventory',
+  'Customer intelligence',
+  'Installed base & service',
+] as const;
+
+interface DemandInventoryReportData {
+  products: Array<{
+    sku: string;
+    productName: string;
+    forecastMethod: string | null;
+    trendDirection: string;
+    predictedTotalUnits: number | null;
+    predictedDailyRate: number | null;
+    reliability: string;
+    backtest: { weightedAbsolutePercentageError: number | null } | null;
+    missingPeriods: string[];
+  }>;
+  inventoryPositions: Array<{
+    sku: string;
+    productName: string;
+    category: string | null;
+    branchId: string;
+    availableQty: number;
+    netAvailableQty: number;
+    onOrderQty: number;
+    dailySalesVelocity: number | null;
+    daysOfCover: number | null;
+    daysSinceLastSale: number | null;
+    maxStockLevel: number | null;
+    excessUnits: number | null;
+    status: string;
+    reliability: string;
+    reason: string;
+    evidence: string[];
+    missingInformation: string[];
+  }>;
+}
 
 export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   mode,
   data,
   role,
+  authContext,
   permissions,
   branchFilter = '',
 }) => {
@@ -52,7 +135,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   const [diagnostics, setDiagnostics] = useState<IntegrationDiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [diagError, setDiagError] = useState('');
+  const [exportingReport, setExportingReport] = useState('');
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+  const allBranches = !branchFilter || branchFilter.trim().toLowerCase() === 'all';
 
   const loadDiagnostics = useCallback(
     async (probe = false) => {
@@ -79,67 +164,96 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
     }
   }, [mode, perms.manageUsersAndIntegrations, loadDiagnostics]);
 
-  function buildReportRows(reportId: string): Array<Record<string, unknown>> {
+  async function loadDemandInventoryReportData(): Promise<DemandInventoryReportData> {
+    const query = new URLSearchParams({ horizonDays: '30' });
+    if (branchFilter && branchFilter.trim().toLowerCase() !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    return apiRequestJson<DemandInventoryReportData>(
+      `/api/analytics/demand-inventory?${query.toString()}`,
+      { method: 'GET' },
+    );
+  }
+
+  async function loadInstalledBaseReportData(): Promise<InstalledBaseIntelligence> {
+    const query = new URLSearchParams({ attentionDays: '90' });
+    if (branchFilter && branchFilter.trim().toLowerCase() !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    return apiRequestJson<InstalledBaseIntelligence>(
+      `/api/installed-base/intelligence?${query.toString()}`,
+      { method: 'GET' },
+    );
+  }
+
+  async function buildReportRows(reportId: string): Promise<Array<Record<string, unknown>>> {
     switch (reportId) {
       case 'exec': {
-        const summary =
-          data.metricsSummary ??
-          computeEnterpriseMetricsSummary(
-            {
-              provenance: data.provenance,
-              products: data.products,
-              inventory: data.inventory,
-              customers: data.customers,
-              quotations: data.quotations,
-              salesOrders: data.salesOrders,
-              assets: data.assets,
-              serviceRecords: data.serviceRecords,
-            },
-            perms,
-          );
+        const installedBase = await loadInstalledBaseReportData();
+        const scopedCustomers = data.customers.filter((customer) => allBranches || customer.branchId === branchFilter);
+        const scopedAssets = data.assets.filter((asset) => allBranches || asset.branchId === branchFilter);
+        const scopedAssetIds = new Set(scopedAssets.map((asset) => asset.id));
+        const scopedSummary =
+          data.metricsSummary && allBranches
+            ? data.metricsSummary
+            : computeEnterpriseMetricsSummary(
+                {
+                  provenance: data.provenance,
+                  products: data.products,
+                  inventory: data.inventory.filter((item) => allBranches || item.branchId === branchFilter),
+                  customers: scopedCustomers,
+                  quotations: data.quotations.filter((quote) => allBranches || quote.branchId === branchFilter),
+                  salesOrders: data.salesOrders.filter((order) => allBranches || order.branchId === branchFilter),
+                  assets: scopedAssets,
+                  serviceRecords: data.serviceRecords.filter((record) => allBranches || scopedAssetIds.has(record.assetId)),
+                },
+                perms,
+              );
         return [
           {
             Domain: 'Sales',
             Metric: 'Realized Revenue',
-            Value: `$${summary.sales.revenue.toLocaleString()}`,
-            Detail: `${summary.sales.orderCount} orders · AOV ${summary.sales.averageOrderValue !== null ? `$${summary.sales.averageOrderValue.toLocaleString()}` : 'N/A'}`,
+            Value: `$${scopedSummary.sales.revenue.toLocaleString()}`,
+            Detail: `${scopedSummary.sales.orderCount} orders · AOV ${scopedSummary.sales.averageOrderValue !== null ? `$${scopedSummary.sales.averageOrderValue.toLocaleString()}` : 'N/A'}`,
           },
           {
             Domain: 'Sales',
             Metric: 'Open Quotations',
-            Value: `$${summary.sales.openQuotationsValue.toLocaleString()}`,
-            Detail: `${summary.sales.openQuotationsCount} open quotes · Conversion ${summary.sales.quotationConversionPct ?? 0}%`,
+            Value: `$${scopedSummary.sales.openQuotationsValue.toLocaleString()}`,
+            Detail: `${scopedSummary.sales.openQuotationsCount} open quotes · Conversion ${scopedSummary.sales.quotationConversionPct === null ? 'unavailable' : `${scopedSummary.sales.quotationConversionPct}%`}`,
           },
           {
             Domain: 'Customers',
             Metric: 'Customer Activity',
-            Value: `${summary.customers.activeCustomers} active / ${summary.customers.totalCustomers} total`,
-            Detail: `${summary.customers.repeatCustomers} repeat · ${summary.customers.newCustomers} new · ${summary.customers.decliningCustomers} declining`,
+            Value: `${scopedSummary.customers.activeCustomers} active / ${scopedSummary.customers.totalCustomers} total`,
+            Detail: `${scopedSummary.customers.repeatCustomers} repeat · ${scopedSummary.customers.newCustomers} new · ${scopedSummary.customers.decliningCustomers} declining`,
           },
           {
             Domain: 'Inventory',
             Metric: 'Stock Health',
-            Value: `${summary.inventory.totalNetAvailable} net avail (${summary.inventory.totalStockOnHand} on-hand)`,
-            Detail: `${summary.inventory.potentialStockoutCount} stockout risk · ${summary.inventory.reorderRiskCount} reorder alerts · Valuation ${summary.inventory.stockValuation !== null ? `$${summary.inventory.stockValuation.toLocaleString()}` : 'Restricted'}`,
+            Value: `${scopedSummary.inventory.totalNetAvailable} net avail (${scopedSummary.inventory.totalStockOnHand} on-hand)`,
+            Detail: `${scopedSummary.inventory.potentialStockoutCount} stockout risk · ${scopedSummary.inventory.reorderRiskCount} recorded reorder alerts · ${scopedSummary.inventory.insufficientDataCount} positions with insufficient demand/policy data · Valuation ${scopedSummary.inventory.stockValuation !== null ? `$${scopedSummary.inventory.stockValuation.toLocaleString()}` : 'unavailable or restricted'}`,
           },
           {
             Domain: 'Products',
             Metric: 'Catalog & Best Seller',
-            Value: `${summary.products.activeCatalogProducts} active SKUs`,
-            Detail: summary.products.bestSellingProducts[0]
-              ? `Top SKU: ${summary.products.bestSellingProducts[0].sku} ($${summary.products.bestSellingProducts[0].revenue.toLocaleString()})`
+            Value: `${scopedSummary.products.activeCatalogProducts} active SKUs`,
+            Detail: scopedSummary.products.bestSellingProducts[0]
+              ? `Top SKU: ${scopedSummary.products.bestSellingProducts[0].sku} ($${scopedSummary.products.bestSellingProducts[0].revenue.toLocaleString()})`
               : 'No recorded SKU sales',
           },
           {
             Domain: 'Assets & Service',
             Metric: 'Installed Base',
-            Value: `${summary.assetsAndService.totalAssets} assets (${summary.assetsAndService.activeAssets} active)`,
-            Detail: `${summary.assetsAndService.openServiceRecords} open service records · ${summary.assetsAndService.outOfWarrantyServiceCount} out-of-warranty`,
+            Value: `${installedBase.summary.assetCount} assets (${installedBase.summary.customerLinkedAssetCount} customer-linked)`,
+            Detail: `${installedBase.summary.approachingWarrantyCount} approaching expiry · ${installedBase.summary.expiredWarrantyCount} expired · ${installedBase.summary.unknownWarrantyCount} unknown/invalid warranty · ${installedBase.summary.incompleteRecordCount} incomplete records`,
           },
         ];
       }
       case 'sales':
-        return data.salesOrders.map((o) => ({
+        return data.salesOrders
+          .filter((order) => allBranches || order.branchId === branchFilter)
+          .map((o) => ({
           OrderNumber: o.orderNumber,
           Date: o.orderDate,
           Customer: o.customerName,
@@ -147,66 +261,79 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           SKU: o.sku,
           Quantity: o.quantity,
           TotalAmount: o.totalAmount,
-        }));
+          }));
       case 'forecast':
-        return data.products.map((p) => {
-          const f = runProductDemandForecast(p, data.salesOrders, data.inventory, 30);
-          const best = f.metrics.find((m) => m.algorithm === f.bestAlgorithm);
-          return {
-            SKU: p.sku,
-            Product: p.name,
-            Algorithm: f.bestAlgorithm,
+        {
+          const intelligence = await loadDemandInventoryReportData();
+          return intelligence.products.map((f) => ({
+            SKU: f.sku,
+            Product: f.productName,
+            Method: f.forecastMethod ?? 'Unavailable',
             Trend: f.trendDirection,
-            Forecast30dUnits: f.predictedTotalUnits,
+            Forecast30dUnits: f.predictedTotalUnits ?? 'Insufficient history',
             DailyRate: f.predictedDailyRate,
-            WAPE_Pct: best?.wape ?? 0,
-          };
-        });
-      case 'inv_opt':
-        return data.inventory.map((i) => {
-          const a = analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId));
-          return {
-            SKU: a.sku,
-            Branch: a.branchId,
-            NetAvailable: a.netAvailableQty,
-            ReorderPoint: a.reorderPoint,
-            SafetyStock: a.safetyStock,
-            EOQ: a.eoq,
-            DaysOnHand: a.daysOfInventoryOnHand,
-            Status: a.healthStatus,
-          };
-        });
-      case 'reorder':
-        return data.inventory
-          .map((i) => analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)))
-          .filter((a) => a.recommendedOrderQty > 0)
-          .map((a) => ({
-            SKU: a.sku,
-            Branch: a.branchId,
-            NetAvailable: a.netAvailableQty,
-            ReorderPoint: a.reorderPoint,
-            RecommendedOrderQty: a.recommendedOrderQty,
-            Status: a.healthStatus,
+            Reliability: f.reliability,
+            WAPE_Pct: f.backtest?.weightedAbsolutePercentageError ?? 'Unavailable',
+            MissingMonths: f.missingPeriods.join(', '),
           }));
-      case 'slow':
-        return data.inventory
-          .map((i) => analyzeInventoryItem(i, data.products.find((p) => p.id === i.productId)))
-          .filter(
-            (a) =>
-              a.healthStatus === 'Slow-Moving' ||
-              a.healthStatus === 'Dead Stock' ||
-              a.healthStatus === 'Excess Stock',
-          )
-          .map((a) => ({
-            SKU: a.sku,
-            Branch: a.branchId,
-            AvailableQty: a.availableQty,
-            DaysOnHand: a.daysOfInventoryOnHand,
-            Classification: a.healthStatus,
+        }
+      case 'inv_opt': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions.map((position) => ({
+          SKU: position.sku,
+          Product: position.productName,
+          Category: position.category ?? 'Unknown',
+          Branch: position.branchId,
+          AvailableQty: position.availableQty,
+          NetAvailable: position.netAvailableQty,
+          OnOrder: position.onOrderQty,
+          DailySalesVelocity: position.dailySalesVelocity ?? 'Insufficient history',
+          DaysOfCover: position.daysOfCover ?? 'Unavailable',
+          Status: position.status,
+          Reliability: position.reliability,
+          MissingInformation: position.missingInformation.join('; '),
+        }));
+      }
+      case 'reorder': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions
+          .filter((position) => position.status === 'potential-shortage')
+          .map((position) => ({
+            SKU: position.sku,
+            Product: position.productName,
+            Branch: position.branchId,
+            AvailableQty: position.availableQty,
+            NetAvailable: position.netAvailableQty,
+            OnOrder: position.onOrderQty,
+            Reason: position.reason,
+            Evidence: position.evidence.join('; '),
+            Action: 'Review recorded stock policy and supplier information',
+            Reliability: position.reliability,
+            MissingInformation: position.missingInformation.join('; '),
           }));
+      }
+      case 'slow': {
+        const { inventoryPositions } = await loadDemandInventoryReportData();
+        return inventoryPositions
+          .filter((position) => position.status === 'slow-moving' || position.status === 'high-stock-cover')
+          .map((position) => ({
+            SKU: position.sku,
+            Product: position.productName,
+            Branch: position.branchId,
+            AvailableQty: position.availableQty,
+            DaysSinceLastSale: position.daysSinceLastSale ?? 'No observed sale',
+            ExcessUnits: position.excessUnits ?? 'Not established',
+            Classification: position.status,
+            Reason: position.reason,
+            Evidence: position.evidence.join('; '),
+            Reliability: position.reliability,
+          }));
+      }
       case 'cust_hist':
       case 'cust_retention':
-        return data.customers.map((c) => ({
+        return data.customers
+          .filter((customer) => allBranches || customer.branchId === branchFilter)
+          .map((c) => ({
           Customer: c.name,
           Segment: c.segment,
           City: c.city,
@@ -214,62 +341,85 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           LifetimeValue: c.lifetimeValue,
           FrequencyDays: c.purchaseFrequencyDays,
           LastPurchase: c.lastPurchaseDate || 'N/A',
-        }));
-      case 'cust_replenish':
-        return data.customers.map((c) => {
-          const pred = predictCustomerConsumablesWindow(
-            c,
-            data.assets.filter((a) => a.customerId === c.id),
-            data.products,
-          );
-          return {
-            Customer: c.name,
-            ConsumableSKU: pred.recommendedConsumable?.sku || 'N/A',
-            Basis: pred.basis,
-            ExpectedDate: pred.expectedDate,
-            RecommendedQty: pred.recommendedQty,
-            ConfidencePct: pred.confidencePct,
-          };
-        });
+          }));
+      case 'cust_replenish': {
+        const customerBranchById = new Map(data.customers.map((customer) => [customer.id, customer.branchId]));
+        return data.replenishmentOpportunities
+          .filter((opportunity) => allBranches || customerBranchById.get(opportunity.customerId) === branchFilter)
+          .map((opportunity) => ({
+          Customer: opportunity.customerName,
+          ConsumableSKU: opportunity.consumableSku,
+          Basis: opportunity.predictionBasis,
+          ExpectedDate: opportunity.expectedDate,
+          RecommendedQty: opportunity.recommendedQty,
+          ConfidencePct: opportunity.confidencePct,
+          Status: opportunity.status,
+          }));
+      }
       case 'quote_perf':
-        return data.quotations.map((q) => ({
+        return data.quotations
+          .filter((quote) => allBranches || quote.branchId === branchFilter)
+          .map((q) => ({
           QuoteNumber: q.quoteNumber,
           Version: q.version,
           Customer: q.customerName,
           Status: q.status,
           DiscountPct: q.discountPct,
           TotalAmount: q.totalAmount,
-        }));
+          }));
       case 'asset_reg':
-        return data.assets.map((a) => ({
-          AssetTag: a.assetTag,
-          SerialNumber: a.serialNumber,
-          Model: a.model,
-          Customer: a.customerName,
-          Location: a.installationLocation,
-          WarrantyExpiry: a.warrantyExpiry,
-          Status: a.status,
+        {
+          const installedBase = await loadInstalledBaseReportData();
+          return installedBase.assets.map((asset) => ({
+            AssetId: asset.assetId,
+            AssetTag: asset.assetTag ?? 'Unavailable',
+            SerialNumber: asset.serialNumber ?? 'Unavailable',
+            Model: asset.model,
+            Customer: asset.customerName,
+            Location: asset.location,
+            Branch: asset.branchId,
+            DataSource: asset.dataSource,
+            MissingInformation: asset.missingInformation.join('; '),
+          }));
+        }
+      case 'warranty': {
+        const installedBase = await loadInstalledBaseReportData();
+        return installedBase.assets.map((asset) => ({
+          AssetId: asset.assetId,
+          SerialNumber: asset.serialNumber ?? 'Unavailable',
+          Customer: asset.customerName,
+          WarrantyStatus: asset.warrantyStatus,
+          WarrantyExpiry: asset.warrantyExpiry ?? 'Unavailable',
+          DaysToExpiry: asset.daysUntilWarrantyExpiry ?? 'Unavailable',
+          Branch: asset.branchId,
+          DataSource: asset.dataSource,
+          MissingInformation: asset.missingInformation.join('; '),
         }));
-      case 'warranty':
-      case 'refresh':
-        return data.assets.map((a) => {
-          const ev = evaluateAssetLifecycle(a, data.serviceRecords);
-          return {
-            SerialNumber: a.serialNumber,
-            Model: a.model,
-            Customer: a.customerName,
-            DaysToExpiry: ev.daysUntilExpiry,
-            WarrantyTier: ev.alertTier,
-            ServiceCount: ev.serviceCount,
-            TotalServiceCost:
-              perms.viewCostsAndMargins && typeof ev.totalServiceCost === 'number'
-                ? ev.totalServiceCost
-                : 'Restricted',
-            RefreshPriority: ev.refreshPriority,
-          };
-        });
+      }
+      case 'refresh': {
+        const installedBase = await loadInstalledBaseReportData();
+        return installedBase.opportunities.map((opportunity) => ({
+          Customer: opportunity.customerName,
+          AssetId: opportunity.assetId,
+          SerialNumber: opportunity.serialNumber ?? 'Unavailable',
+          Branch: opportunity.branchId,
+          OpportunityType: opportunity.opportunityType,
+          Evidence: opportunity.evidence.join('; '),
+          RecommendedNextAction: opportunity.recommendedNextAction,
+          EvidenceQuality: opportunity.evidenceQuality,
+          MissingInformation: opportunity.missingInformation.join('; '),
+        }));
+      }
       case 'service':
-        return data.serviceRecords.map((s) => ({
+        {
+          const scopedAssetIds = new Set(
+            data.assets
+              .filter((asset) => allBranches || asset.branchId === branchFilter)
+              .map((asset) => asset.id),
+          );
+        return data.serviceRecords
+          .filter((record) => allBranches || scopedAssetIds.has(record.assetId))
+          .map((s) => ({
           Date: s.serviceDate,
           SerialNumber: s.serialNumber,
           Customer: s.customerName,
@@ -282,62 +432,65 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             typeof s.serviceCost === 'number'
               ? s.laborCost + s.serviceCost
               : 'Restricted',
-        }));
+          }));
+        }
       default:
         return [];
     }
   }
 
-  function handleExport(reportId: string, title: string, format: 'csv' | 'xlsx' | 'pdf') {
+  async function handleExport(reportId: string, title: string, format: 'csv' | 'xlsx' | 'pdf') {
     if (!perms.exportReports) {
       setError(`Role ${role} is not permitted to export enterprise reports.`);
       return;
     }
     setError('');
     setFeedback('');
-    const rows = buildReportRows(reportId);
-    if (rows.length === 0) {
-      setError(`No records are available in the current scope to export "${title}".`);
-      return;
+    setExportingReport(reportId);
+    try {
+      const rows = await buildReportRows(reportId);
+      if (rows.length === 0) {
+        setError(`No records are available in the current scope to export "${title}".`);
+        return;
+      }
+      const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
+      const branchLabel = allBranches ? 'All Authorized Branches' : branchFilter;
+      const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
+      if (format === 'csv') exportRowsToCsv(slug, rows);
+      else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
+      else exportTableToPdf(slug, title, subtitle, rows);
+      setFeedback(`Exported "${title}" (${rows.length} rows, ${format.toUpperCase()}).`);
+    } catch (exportError) {
+      setError(
+        exportError instanceof Error
+          ? exportError.message
+          : `Unable to build authorized "${title}".`,
+      );
+    } finally {
+      setExportingReport('');
     }
-    const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
-    const branchLabel = branchFilter || 'All Authorized Branches';
-    const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
-    if (format === 'csv') exportRowsToCsv(slug, rows);
-    else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
-    else exportTableToPdf(slug, title, subtitle, rows);
-    setFeedback(`Exported "${title}" (${rows.length} rows, ${format.toUpperCase()}).`);
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          {mode === 'reports'
-            ? 'Enterprise Reports & Analytics'
-            : mode === 'integrations'
-              ? 'Integration Governance Center (Read-Only)'
-              : 'Users, Permissions & Audit Governance'}
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          {mode === 'reports'
-            ? 'Download permission-filtered analytical reports in CSV, Excel (.xlsx), or PDF formats.'
-            : mode === 'integrations'
-              ? 'Read-only status of Odoo 18, Messaging, and telemetry connector definitions.'
-              : 'Server-enforced 12-role RBAC permission matrix, read-only user directory, and app activity logs.'}
-        </p>
-      </div>
+      <PageHeader
+        title={mode === 'reports' ? 'Reports Center' : 'Integrations'}
+        subtitle={
+          mode === 'reports'
+            ? 'Export reports from the currently authorized data scope.'
+            : 'Server-reported integration status. Unreported states remain explicitly unverified.'
+        }
+        badge={
+          mode === 'integrations'
+            ? <StatusBadge tone="neutral">Read-only</StatusBadge>
+            : <StatusBadge tone={data.provenance?.isSynthetic ? 'warning' : 'info'}>
+                {data.provenance?.isSynthetic ? 'Synthetic demo data' : 'Authorized workspace data'}
+              </StatusBadge>
+        }
+      />
 
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-          {error}
-        </div>
-      )}
-      {feedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-800">
-          {feedback}
-        </div>
-      )}
+      {error && <SystemNotice tone="error" title="Unable to prepare report">{error}</SystemNotice>}
+      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {mode === 'reports' && (
         <div className="space-y-4">
@@ -347,59 +500,59 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               <span>Report exports are restricted for role {role}.</span>
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {REPORT_CATALOG.map((rep) => (
-              <div
-                key={rep.id}
-                className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between gap-4"
-              >
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">{rep.title}</h3>
-                  <p className="text-xs text-slate-500 mt-1">{rep.desc}</p>
+          <div className="text-xs text-slate-500">{REPORT_CATALOG.length} generated report types · Exports use the current authorized scope.</div>
+          {REPORT_CATEGORIES.map((category) => {
+            const reports = REPORT_CATALOG.filter((report) => report.category === category);
+            return (
+              <section key={category} className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-semibold text-slate-900">{category}</h2>
+                  <StatusBadge tone="neutral">{reports.length} reports</StatusBadge>
                 </div>
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'pdf')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    PDF
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'xlsx')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    Excel (.xlsx)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!perms.exportReports}
-                    onClick={() => handleExport(rep.id, rep.title, 'csv')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50"
-                  >
-                    <Download className="w-3 h-3" />
-                    CSV
-                  </button>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {reports.map((rep) => (
+                    <article
+                      key={rep.id}
+                      className="flex min-w-0 flex-col justify-between gap-3 rounded-md border border-slate-200 bg-white p-4"
+                    >
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">{rep.title}</h3>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-600">{rep.desc}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                        {(['pdf', 'xlsx', 'csv'] as const).map((format) => (
+                          <button
+                            key={format}
+                            type="button"
+                            disabled={!perms.exportReports || exportingReport === rep.id}
+                            onClick={() => void handleExport(rep.id, rep.title, format)}
+                            className={`inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                              format === 'pdf'
+                                ? 'bg-blue-700 text-white hover:bg-blue-800'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            <Download className="h-3 w-3" />
+                            {exportingReport === rep.id ? 'Building…' : format === 'xlsx' ? 'Excel' : format.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </article>
+                  ))}
                 </div>
-              </div>
-            ))}
-          </div>
+              </section>
+            );
+          })}
         </div>
       )}
 
       {mode === 'integrations' && (
         <div className="space-y-6">
-          <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
-            <Info className="w-4 h-4 text-slate-500 shrink-0" />
-            <span>
-              <strong>Read-Only Connector View:</strong> Integration configuration and live Odoo 18 / messaging sync triggers require server-side connectors and cannot be modified or triggered from the browser.
-            </span>
-          </div>
+          <SystemNotice tone="info" title="Connection claims require backend evidence">
+            Only Odoo exposes a connection-diagnostics endpoint. Firebase authentication reflects this verified
+            session; Firestore persistence, live Gemini credentials, and RAG retrieval health are not reported by
+            the current integration-health API.
+          </SystemNotice>
 
           {/* Permission-Gated Odoo 18 Integration Diagnostics */}
           {!perms.manageUsersAndIntegrations ? (
@@ -410,12 +563,12 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               </span>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div className="rounded-md border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                     <Activity className="w-4 h-4 text-blue-700" />
-                    Odoo 18 Integration Health &amp; Mapping Diagnostics
+                    Odoo 18 ERP · Read-Only
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Server-evaluated readiness, authentication state, and AMU custom model/field contract checks. Credentials and private URLs are never exposed.
@@ -432,6 +585,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                 </button>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone={odooReadiness(diagnostics?.connectionStatus, loadingDiag, diagError).tone}>
+                  {odooReadiness(diagnostics?.connectionStatus, loadingDiag, diagError).label}
+                </StatusBadge>
+                <span className="text-xs text-slate-500">
+                  {diagnostics?.readOnlyEnforced ? 'Mutations disabled by server' : 'Waiting for server diagnostics'}
+                </span>
+              </div>
+
               {diagError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
                   {diagError}
@@ -440,7 +602,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
               {diagnostics && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Data Source Mode</div>
                       <div className="font-mono font-semibold text-slate-900 mt-1">
@@ -455,18 +617,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                     </div>
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Connection Status</div>
-                      <div
-                        className={`font-semibold mt-1 ${
-                          diagnostics.connectionStatus === 'connected'
-                            ? 'text-emerald-700'
-                            : diagnostics.connectionStatus === 'standby-synthetic' ||
-                                diagnostics.connectionStatus === 'configured-unprobed'
-                              ? 'text-amber-700'
-                              : 'text-red-700'
-                        }`}
-                      >
-                        {diagnostics.connectionStatus}
-                      </div>
+                      <div className="font-semibold mt-1 text-slate-900">{diagnostics.connectionStatus}</div>
                     </div>
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
                       <div className="text-slate-500">Authentication Status</div>
@@ -551,17 +702,17 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                             <td className="py-2.5 px-3 font-medium text-slate-900">{m.domain}</td>
                             <td className="py-2.5 px-3 font-mono text-slate-700">{m.odooModel}</td>
                             <td className="py-2.5 px-3">
-                              <span
-                                className={`font-medium ${
+                              <StatusBadge
+                                tone={
                                   m.status === 'mapped-standard'
-                                    ? 'text-emerald-700'
+                                    ? 'success'
                                     : m.status === 'missing-in-odoo'
-                                      ? 'text-red-700'
-                                      : 'text-amber-700'
-                                }`}
+                                      ? 'danger'
+                                      : 'warning'
+                                }
                               >
                                 {m.status}
-                              </span>
+                              </StatusBadge>
                             </td>
                             <td className="py-2.5 px-3 text-slate-600">
                               {m.missingOrUnconfirmedFields.length > 0
@@ -578,206 +729,32 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                    <th className="py-3 px-4 font-medium">Connector</th>
-                    <th className="py-3 px-3 font-medium">Category</th>
-                    <th className="py-3 px-3 font-medium">Schedule</th>
-                    <th className="py-3 px-3 font-medium">Last Sync</th>
-                    <th className="py-3 px-3 font-medium text-right">Records</th>
-                    <th className="py-3 px-3 font-medium">Status</th>
-                    <th className="py-3 px-4 font-medium text-right">Execution Mode</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.integrations.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                        No connector definitions available.
-                      </td>
-                    </tr>
-                  ) : (
-                    data.integrations.map((intg) => (
-                      <tr key={intg.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{intg.name}</div>
-                          <div className="font-mono text-[11px] text-slate-400">
-                            {intg.endpointUrl ? 'Configured (hidden from UI)' : 'Endpoint restricted (Admin server-only)'}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-slate-600">{intg.category}</td>
-                        <td className="py-3 px-3 text-slate-600">{intg.syncSchedule}</td>
-                        <td className="py-3 px-3 font-mono text-slate-500">{intg.lastSyncAt || 'Pending'}</td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">{intg.recordsSynced}</td>
-                        <td className="py-3 px-3">
-                          <span
-                            className={`font-medium ${
-                              intg.status === 'Connected'
-                                ? 'text-emerald-700'
-                                : intg.status === 'Error'
-                                  ? 'text-red-700'
-                                  : 'text-amber-700'
-                            }`}
-                          >
-                            {intg.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right text-slate-500">
-                          Read-only (Sync disabled)
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <IntegrationStatusCard
+              title="Firebase Authentication"
+              status={authContext.emailVerified ? 'Verified current session' : 'Identity not verified'}
+              tone={authContext.emailVerified ? 'success' : 'warning'}
+              detail="The signed-in identity was verified by the current server authorization context. This is not a Firestore connectivity check."
+            />
+            <IntegrationStatusCard
+              title="Firebase / Firestore persistence"
+              status="Status not exposed"
+              tone="neutral"
+              detail="The current integration-health API does not report Firestore persistence connectivity or its configured backend."
+            />
+            <IntegrationStatusCard
+              title="Gemini AI"
+              status="Live provider status not exposed"
+              tone="warning"
+              detail="Supported Copilot flows retain their deterministic demo fallback. Live Gemini configuration and health are not surfaced as a verified connection."
+            />
+            <IntegrationStatusCard
+              title="Knowledge Base / RAG"
+              status={`${data.knowledgeDocs.length} authorized document records`}
+              tone={data.knowledgeDocs.length > 0 ? 'info' : 'neutral'}
+              detail="This count reflects authorized documents returned to the current workspace. Retrieval health and citation verification are not reported by the integration-health API."
+            />
           </div>
-        </div>
-      )}
-
-      {mode === 'admin' && (
-        <div className="space-y-6">
-          {/* 12-Role RBAC Matrix */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Shield className="w-4 h-4 text-blue-700" />
-              Enterprise 12-Role RBAC Matrix (Server-Enforced)
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-4 font-medium">Role</th>
-                    <th className="py-2 px-2 font-medium text-center">Costs/Margins</th>
-                    <th className="py-2 px-2 font-medium text-center">Customer PII</th>
-                    <th className="py-2 px-2 font-medium text-center">Approve Quotes</th>
-                    <th className="py-2 px-2 font-medium text-center">Approve POs</th>
-                    <th className="py-2 px-2 font-medium text-center">Outreach</th>
-                    <th className="py-2 px-2 font-medium text-center">Assets/Service</th>
-                    <th className="py-2 pl-2 font-medium text-center">Audit Logs</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {ALL_ROLES.map((r) => {
-                    const p = ROLE_PERMISSIONS[r];
-                    return (
-                      <tr key={r} className={r === role ? 'bg-blue-50/50' : ''}>
-                        <td className="py-2 pr-4 font-medium text-slate-900 whitespace-nowrap">
-                          {r} {r === role && <span className="text-blue-700 text-[11px]">· Active</span>}
-                        </td>
-                        <td className="py-2 px-2 text-center font-mono">{p.viewCostsAndMargins ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.viewCustomerPii ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approveQuotations ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approvePurchaseOrders ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.approveOutreach ? 'Allow' : '—'}</td>
-                        <td className="py-2 px-2 text-center font-mono">{p.manageAssetsAndService ? 'Allow' : '—'}</td>
-                        <td className="py-2 pl-2 text-center font-mono">{p.viewAuditLogs ? 'Allow' : '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Read-Only User Directory (System Administrator) */}
-          {role === EnterpriseRole.SYSTEM_ADMIN && (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Server User Directory (Read-Only Governance View)
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Interactive UI role editing unavailable · Browser Firestore mutations disabled
-                </span>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700">
-                Authoritative roles, branch scopes, and account activation are enforced server-side via <code className="font-mono">/api/auth/me</code> and <code className="font-mono">GET /api/admin/users</code>. Self-promotion is blocked, and role administration UI controls are intentionally unavailable from the browser.
-              </div>
-              {data.users.length === 0 ? (
-                <p className="text-xs text-slate-500">No server user assignments found.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 pr-4 font-medium">User</th>
-                        <th className="py-2 px-3 font-medium">Email</th>
-                        <th className="py-2 px-3 font-medium">Server Role</th>
-                        <th className="py-2 px-3 font-medium">Branch</th>
-                        <th className="py-2 px-3 font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.users.map((u) => (
-                        <tr key={u.uid}>
-                          <td className="py-2.5 pr-4 font-medium text-slate-900">{u.displayName}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">{u.email}</td>
-                          <td className="py-2.5 px-3 text-slate-700">{u.role}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">{u.branchId}</td>
-                          <td className="py-2.5 px-3 text-slate-600">
-                            {u.active ? 'Active' : 'Deactivated'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Server-Authorized Security Audit Trail */}
-          {perms.viewAuditLogs ? (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Server-Authorized Security Audit Trail (Read-Only)
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Served from persistent server audit store via GET /api/audit-logs · Role &amp; branch scoped
-                </span>
-              </div>
-              {data.auditLogs.length === 0 ? (
-                <p className="text-xs text-slate-500">No audit entries recorded yet.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 pr-4 font-medium">Actor</th>
-                        <th className="py-2 px-3 font-medium">Role</th>
-                        <th className="py-2 px-3 font-medium">Action</th>
-                        <th className="py-2 px-3 font-medium">Entity</th>
-                        <th className="py-2 pl-3 font-medium">Summary</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.auditLogs.slice(0, 30).map((log) => (
-                        <tr key={log.id}>
-                          <td className="py-2 pr-4 font-mono text-slate-600">{log.actorEmail}</td>
-                          <td className="py-2 px-3 text-slate-600">{log.actorRole}</td>
-                          <td className="py-2 px-3 font-mono text-slate-900">{log.action}</td>
-                          <td className="py-2 px-3 text-slate-500">{log.entityType}</td>
-                          <td className="py-2 pl-3 text-slate-700">{log.summary}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 text-xs text-slate-600 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-              <span>
-                Audit log visibility is restricted for role {role}. Access requires <code className="font-mono">viewAuditLogs</code> permission.
-              </span>
-            </div>
-          )}
         </div>
       )}
     </div>

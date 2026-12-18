@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileText, Info, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import { Download, FileText, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { calculateQuotationDeterministic } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -12,7 +12,14 @@ import {
   type RolePermissions,
 } from '../types/enterprise.ts';
 import { exportQuotationPdf } from '../utils/exportReports.ts';
-import { SystemNotice } from './ui/WorkspacePrimitives.tsx';
+import {
+  EmptyState,
+  FilterSelect,
+  PageHeader,
+  SearchField,
+  SystemNotice,
+  ViewTabs,
+} from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   data: WorkspaceDataset;
@@ -46,6 +53,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
     data.products[0] ? [{ productId: data.products[0].id, quantity: 2 }] : [],
   );
   const [sessionDrafts, setSessionDrafts] = useState<FilteredQuotation[]>([]);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [serverPolicyState, setServerPolicyState] = useState<{
     loading: boolean;
     ok?: boolean;
@@ -155,10 +163,38 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setFeedback('');
     const draft = buildLocalDraftProposal();
     if (!draft) return;
+    if (editingDraftId) {
+      setSessionDrafts((prev) =>
+        prev.map((existing) =>
+          existing.id === editingDraftId
+            ? { ...draft, id: existing.id, quoteNumber: existing.quoteNumber, version: existing.version + 1 }
+            : existing,
+        ),
+      );
+      setEditingDraftId(null);
+      setFeedback(`Updated local session Draft Proposal ${draft.quoteNumber} (Draft Only).`);
+      return;
+    }
     setSessionDrafts((prev) => [draft, ...prev]);
     setFeedback(
       `Prepared local session Draft Proposal ${draft.quoteNumber} (Draft Only — not saved to Firestore or Odoo 18).`,
     );
+  }
+
+  function handleEditSessionDraft(draft: FilteredQuotation) {
+    setEditingDraftId(draft.id);
+    setCustomerId(draft.customerId);
+    setQuoteBranchId(draft.branchId);
+    setDiscountPct(draft.discountPct);
+    setDeliveryFee(draft.deliveryFee ?? 0);
+    setPaymentTerms(draft.paymentTerms ?? 'Net 30 Corporate PO');
+    setNotes(draft.notes ?? '');
+    setLineItems(draft.items.map((item) => ({
+      productId: item.productId,
+      quantity: item.quantity,
+    })));
+    setTab('builder');
+    setFeedback(`Editing ${draft.quoteNumber}. Update the draft, then save it again as a local advisory proposal.`);
   }
 
   function handleDownloadCurrentDraftPdf() {
@@ -207,68 +243,46 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Sales, Product Intelligence &amp; Quotation Assistant
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Catalog specifications, compatibility checks, advisory draft calculation, and read-only quotation snapshots.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-            {(
-              [
-                ['quotations', `Quotations (${data.quotations.length})`],
-                ['builder', 'Draft Proposal Builder'],
-                ['catalog', `Product Catalog (${data.products.length})`],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setTab(k)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+      <PageHeader
+        title="Sales & Quotations"
+        subtitle="Prepare server-validated advisory quotation drafts. Official quotations, approvals, and sales orders remain in Odoo 18."
+        actions={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <ViewTabs
+              label="Sales workspaces"
+              activeId={tab}
+              onChange={setTab}
+              items={[
+                { id: 'quotations', label: `Quotation pipeline (${data.quotations.length})` },
+                { id: 'builder', label: 'Draft builder' },
+                { id: 'catalog', label: `Product catalog (${data.products.length})` },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAiWithPrompt(
+                  'Recommend a multifunction printer with duplex and network connectivity for a bank branch handling 10,000 pages monthly and prepare a quotation draft.',
+                )
+              }
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-800"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Quote Copilot
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAiWithPrompt(
-                'Recommend a multifunction printer with duplex and network connectivity for a bank branch handling 10,000 pages monthly and prepare a quotation draft.',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            AI Quote Copilot
-          </button>
-        </div>
-      </div>
+        }
+      />
 
-      <div className="px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
-        <Info className="w-4 h-4 text-slate-500 shrink-0" />
-        <span>
-          <strong>Draft &amp; Advisory Only:</strong> Prepared proposals stay in your local browser session for review/PDF export. Official quotations, discount approvals, and sales order conversions execute in <strong>Odoo 18</strong>.
-        </span>
-      </div>
+      <SystemNotice tone="warning" title="Advisory drafts only">
+        Proposals stay in this browser session for review and PDF export. Official quotations, discount approvals, and sales orders are managed in Odoo 18.
+      </SystemNotice>
 
       {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-          {error}
-        </div>
+        <SystemNotice tone="error" title="Quotation action failed">{error}</SystemNotice>
       )}
       {feedback && (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-xs text-blue-900">
-          {feedback}
-        </div>
+        <SystemNotice tone="info">{feedback}</SystemNotice>
       )}
 
       {tab === 'quotations' && (
@@ -301,6 +315,13 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditSessionDraft(d)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                      >
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -350,8 +371,8 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 <tbody className="divide-y divide-slate-100">
                   {data.quotations.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
-                        No quotations in the current branch scope.
+                      <td colSpan={7} className="p-4">
+                        <EmptyState title="No quotation records">No quotations are available in the current authorized branch scope.</EmptyState>
                       </td>
                     </tr>
                   ) : (
@@ -628,7 +649,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   onClick={handlePrepareLocalDraft}
                   className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
                 >
-                  Prepare Draft Proposal (Session Only)
+                  {editingDraftId ? 'Save Draft Changes (Session Only)' : 'Prepare Draft Proposal (Session Only)'}
                 </button>
                 <button
                   type="button"
@@ -650,29 +671,23 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
       {tab === 'catalog' && (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by SKU, brand, model, duplex, network, or specs..."
-                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-              />
-            </div>
-            <select
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <SearchField
+              label="Search products"
+              value={search}
+              onChange={setSearch}
+              placeholder="Search by SKU, brand, model, duplex, network, or specs..."
+              className="flex-1"
+            />
+            <FilterSelect
+              label="Filter by product category"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-            >
-              <option value="all">All Categories</option>
-              {PRODUCT_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={setCategoryFilter}
+              options={[
+                { value: 'all', label: 'All Categories' },
+                ...PRODUCT_CATEGORIES.map((category) => ({ value: category, label: category })),
+              ]}
+            />
           </div>
 
           {comparedProducts.length >= 2 && (
@@ -705,9 +720,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
           )}
 
           {filteredProducts.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs text-slate-500 text-center">
-              No catalog products match your current filter.
-            </div>
+            <EmptyState title="No products found" description="No catalog products match the current search and category." />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredProducts.map((p) => {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Info, SearchX } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, Search, SearchX } from 'lucide-react';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
@@ -41,15 +41,15 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-200">
+    <header className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-950 sm:text-2xl">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="text-sm text-slate-600 mt-0.5">{subtitle}</p>}
+        {subtitle && <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-600">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
@@ -79,13 +79,13 @@ export function KpiCard({
             : 'border-l-slate-300';
 
   return (
-    <div className={`bg-white border border-slate-200 border-l-4 ${accentBorder} rounded-lg p-4 shadow-2xs`}>
+    <div className={`rounded-md border border-slate-200 border-l-4 ${accentBorder} bg-white px-3.5 py-3`}>
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
         <span className="truncate">{label}</span>
         {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
       </div>
-      <div className="text-xl font-semibold text-slate-900 mt-1.5 tabular-nums">{value}</div>
-      {subtext && <div className="text-[11px] text-slate-500 mt-1 leading-snug">{subtext}</div>}
+      <div className="mt-1.5 text-xl font-semibold tabular-nums text-slate-950">{value}</div>
+      {subtext && <div className="mt-1 text-[11px] leading-snug text-slate-500">{subtext}</div>}
     </div>
   );
 }
@@ -102,11 +102,13 @@ export function SystemNotice({
   title,
   children,
   action,
+  className = '',
 }: {
   tone?: 'info' | 'warning' | 'error' | 'success';
   title?: string;
   children: ReactNode;
   action?: ReactNode;
+  className?: string;
 }) {
   const Icon =
     tone === 'error' || tone === 'warning'
@@ -118,7 +120,7 @@ export function SystemNotice({
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      className={`border rounded-lg px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${NOTICE_STYLES[tone]}`}
+      className={`flex flex-col justify-between gap-2 rounded-md border px-4 py-3 text-xs sm:flex-row sm:items-center ${NOTICE_STYLES[tone]} ${className}`}
     >
       <div className="flex items-start gap-2.5 min-w-0">
         <Icon className="w-4 h-4 shrink-0 mt-0.5" />
@@ -136,19 +138,126 @@ export function EmptyState({
   title,
   description,
   action,
+  children,
+  className = '',
 }: {
-  title: string;
-  description: string;
+  title?: string;
+  description?: string;
   action?: ReactNode;
+  children?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-8 text-center space-y-2.5">
+    <div className={`space-y-2.5 rounded-md border border-dashed border-slate-300 bg-white p-6 text-center ${className}`}>
       <div className="mx-auto w-9 h-9 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
         <SearchX className="w-4 h-4" />
       </div>
-      <div className="text-sm font-semibold text-slate-900">{title}</div>
-      <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">{description}</p>
+      {title && <div className="text-sm font-semibold text-slate-900">{title}</div>}
+      {(description || children) && (
+        <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-500">{description ?? children}</p>
+      )}
       {action && <div className="pt-1">{action}</div>}
     </div>
+  );
+}
+
+export function SearchField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  className = '',
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  className?: string;
+}) {
+  return (
+    <label className={`relative block min-w-0 ${className}`}>
+      <span className="sr-only">{label}</span>
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <input
+        type="search"
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+      />
+    </label>
+  );
+}
+
+export interface SelectOption {
+  value: string;
+  label: ReactNode;
+}
+
+export function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+  className = '',
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  className?: string;
+}) {
+  return (
+    <label className={`block min-w-0 ${className}`}>
+      <span className="sr-only">{label}</span>
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function ViewTabs<T extends string>({
+  label,
+  activeId,
+  items,
+  onChange,
+  className = '',
+}: {
+  label: string;
+  activeId: T;
+  items: Array<{ id: T; label: ReactNode }>;
+  onChange: (id: T) => void;
+  className?: string;
+}) {
+  return (
+    <nav aria-label={label} className={`flex min-w-0 gap-1 overflow-x-auto rounded-md border border-slate-200 bg-slate-50 p-1 ${className}`}>
+      {items.map((item) => {
+        const active = item.id === activeId;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(item.id)}
+            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+              active
+                ? 'bg-white text-blue-800 shadow-sm'
+                : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+            }`}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </nav>
   );
 }

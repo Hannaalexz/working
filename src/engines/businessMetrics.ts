@@ -10,6 +10,7 @@ import type {
   FilteredCustomer,
   FilteredProduct,
   FilteredQuotation,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   InventoryItem,
   MetricDefinition,
@@ -18,7 +19,6 @@ import type {
   RetentionTier,
   RevenueTrendPoint,
   RolePermissions,
-  SalesOrder,
 } from '../types/enterprise';
 import { analyzeInventoryItem } from './forecasting';
 
@@ -28,7 +28,7 @@ export interface MetricsSourceInput {
   inventory: InventoryItem[];
   customers: FilteredCustomer[];
   quotations: FilteredQuotation[];
-  salesOrders: SalesOrder[];
+  salesOrders: FilteredSalesOrder[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
 }
@@ -152,11 +152,11 @@ export const BUSINESS_METRIC_DEFINITIONS: MetricDefinition[] = [
     id: 'inventory_reorder_risk',
     category: 'Inventory',
     name: 'Reorder Risk',
-    businessMeaning: 'SKUs whose net available stock has reached or fallen below reorder point while above safety stock.',
+    businessMeaning: 'SKUs whose verified inventory position is at or below a recorded reorder point.',
     sourceFields: ['inventory[].availableQty', 'inventory[].committedQty', 'inventory[].reorderPoint', 'inventory[].safetyStock'],
-    calculation: 'Count where netAvailable <= reorderPoint and netAvailable > safetyStock.',
+    calculation: 'Count positions with a recorded reorderPoint where max(0, availableQty - committedQty) + onOrderQty <= reorderPoint.',
     timePeriod: 'Point-in-time snapshot.',
-    missingDataBehavior: 'Uses 0 for missing committedQty/safetyStock.',
+    missingDataBehavior: 'Positions without a recorded reorderPoint are not counted as reorder-risk records.',
   },
   {
     id: 'inventory_stockout_risk',
@@ -164,9 +164,9 @@ export const BUSINESS_METRIC_DEFINITIONS: MetricDefinition[] = [
     name: 'Potential Stockout Risk',
     businessMeaning: 'SKUs at or below safety stock buffers requiring urgent replenishment review.',
     sourceFields: ['inventory[].availableQty', 'inventory[].committedQty', 'inventory[].safetyStock'],
-    calculation: 'Count where netAvailable <= safetyStock.',
+    calculation: 'Count where net available is zero or is at/below a recorded safetyStock.',
     timePeriod: 'Point-in-time snapshot.',
-    missingDataBehavior: 'Zero if no inventory records exist.',
+    missingDataBehavior: 'Missing safetyStock is not treated as zero; zero net availability remains a direct stockout indicator.',
   },
   {
     id: 'inventory_slow_moving',
@@ -184,9 +184,69 @@ export const BUSINESS_METRIC_DEFINITIONS: MetricDefinition[] = [
     name: 'Replenishment Priority Queue',
     businessMeaning: 'Ranked list of branch SKUs ordered by stockout urgency and lowest days of cover.',
     sourceFields: ['inventory[].availableQty', 'inventory[].committedQty', 'inventory[].avgDailyDemand', 'inventory[].reorderPoint'],
-    calculation: 'Classify Stockout Risk -> Reorder Now -> Watch, sort by urgency rank then daysOfCover ascending.',
+    calculation: 'Classify using zero net availability, recorded safety/reorder thresholds, or known lead time with observed days of cover; sort by urgency then days of cover.',
     timePeriod: 'Point-in-time + avgDailyDemand velocity.',
-    missingDataBehavior: 'Sets daysOfCover to null when avgDailyDemand <= 0.',
+    missingDataBehavior: 'Policy-dependent alerts are omitted when required thresholds or demand velocity are unavailable.',
+  },
+  {
+    id: 'inventory_observed_sales_velocity',
+    category: 'Inventory',
+    name: 'Observed 90-Day Sales Velocity',
+    businessMeaning: 'Average daily product units sold in the authorized branch over the trailing 90 days.',
+    sourceFields: ['salesOrders[].branchId', 'salesOrders[].productId', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'Sum valid branch-scoped product units dated within 90 days / 90.',
+    timePeriod: 'Trailing 90 days from the server reference date.',
+    missingDataBehavior: 'Returns unavailable unless valid branch history spans at least 90 days and is not marked partial; never substitutes inventory baseline demand.',
+  },
+  {
+    id: 'inventory_days_of_cover',
+    category: 'Inventory',
+    name: 'Observed Days of Stock Cover',
+    businessMeaning: 'Estimated days current uncommitted stock could support at observed recent sales velocity.',
+    sourceFields: ['inventory[].availableQty', 'inventory[].committedQty', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'max(0, availableQty - committedQty) / observed 90-day daily sales velocity.',
+    timePeriod: 'Point-in-time stock and trailing 90-day sales.',
+    missingDataBehavior: 'Returns unavailable for incomplete coverage or zero observed sales; does not infer a supplier lead time.',
+  },
+  {
+    id: 'inventory_high_stock_cover',
+    category: 'Inventory',
+    name: 'Potential Excess / High Stock Cover',
+    businessMeaning: 'Positions with an overrun of the recorded warehouse maximum or unusually long cover at recent sales velocity.',
+    sourceFields: ['inventory[].availableQty', 'inventory[].maxStockLevel', 'inventory[].committedQty', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'Flag when availableQty exceeds the recorded maximum, or observed net-stock cover is at least 180 days.',
+    timePeriod: 'Current stock policy and trailing 90-day sales velocity.',
+    missingDataBehavior: 'No excess-stock conclusion or financial exposure is calculated without a recorded maximum or reliable positive sales velocity.',
+  },
+  {
+    id: 'products_demand_forecast',
+    category: 'Products',
+    name: 'Advisory Demand Forecast',
+    businessMeaning: 'A simple product or category demand estimate from observed monthly sales, for the selected planning horizon.',
+    sourceFields: ['salesOrders[].productId', 'salesOrders[].sku', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'Mean units across the latest 3 complete contiguous observed months × selected horizon days / 30.',
+    timePeriod: 'Selected 7 / 30 / 60 / 90 / 180-day horizon; at least 6 contiguous monthly observations.',
+    missingDataBehavior: 'Withheld for fewer than 6 months, missing periods in partial data, invalid historical rows, or source datasets marked partial; accompanied by rolling holdout error.',
+  },
+  {
+    id: 'products_demand_trend',
+    category: 'Products',
+    name: 'Observed Demand Direction',
+    businessMeaning: 'A directional comparison of recent product or category unit sales.',
+    sourceFields: ['salesOrders[].productId', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'Compare the latest 3-month average to the preceding 3-month average; increasing / declining thresholds are ±10%.',
+    timePeriod: 'Latest 6 contiguous complete monthly observations.',
+    missingDataBehavior: 'Returns insufficient history unless all six months are available; not a seasonality or causal claim.',
+  },
+  {
+    id: 'products_seasonality_signal',
+    category: 'Products',
+    name: 'Possible Recurring Seasonality',
+    businessMeaning: 'A cautious signal that monthly sales patterns recur across multiple annual cycles.',
+    sourceFields: ['salesOrders[].productId', 'salesOrders[].quantity', 'salesOrders[].orderDate'],
+    calculation: 'Requires 36 contiguous months, at least 25% variation among month-of-year averages, and correlation ≥ 0.5 between each pair of annual cycles.',
+    timePeriod: 'Three complete annual cycles.',
+    missingDataBehavior: 'Seasonality is not assessed with fewer than 36 complete months; detected signal does not adjust the baseline forecast.',
   },
   {
     id: 'products_best_selling',
@@ -258,9 +318,10 @@ function daysBetweenIso(earlierIso: string | undefined, laterIso: string): numbe
 }
 
 function computeSalesSummary(
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   quotations: FilteredQuotation[],
   missingDataWarnings: string[],
+  permissions: RolePermissions,
 ): EnterpriseMetricsSummary['sales'] {
   const revenue = Math.round(salesOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0));
   const orderCount = salesOrders.length;
@@ -319,16 +380,18 @@ function computeSalesSummary(
     });
   }
 
-  const customerContribution: CustomerContributionMetric[] = Array.from(custRevMap.entries())
-    .map(([customerId, info]) => ({
-      customerId,
-      customerName: info.customerName,
-      revenue: Math.round(info.revenue),
-      orderCount: info.orderCount,
-      sharePct: revenue > 0 ? Number(((info.revenue / revenue) * 100).toFixed(1)) : 0,
-    }))
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, 10);
+  const customerContribution: CustomerContributionMetric[] = permissions.viewCostsAndMargins
+    ? Array.from(custRevMap.entries())
+        .map(([customerId, info]) => ({
+          customerId,
+          customerName: info.customerName,
+          revenue: Math.round(info.revenue),
+          orderCount: info.orderCount,
+          sharePct: revenue > 0 ? Number(((info.revenue / revenue) * 100).toFixed(1)) : 0,
+        }))
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 10)
+    : [];
 
   const openQuotes = quotations.filter((q) =>
     ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status),
@@ -362,9 +425,10 @@ function computeSalesSummary(
 
 function computeCustomersSummary(
   customers: FilteredCustomer[],
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   referenceDate: string,
   missingDataWarnings: string[],
+  permissions: RolePermissions,
 ): EnterpriseMetricsSummary['customers'] {
   const ordersByCustomer = new Map<string, number>();
   for (const order of salesOrders) {
@@ -437,16 +501,20 @@ function computeCustomersSummary(
   const orderedTiers: RetentionTier[] = ['High-Value', 'Loyal', 'At-Risk', 'Inactive'];
   const retentionDistribution = orderedTiers.map((tier) => {
     const val = retentionMap.get(tier) ?? { count: 0, totalLtv: 0 };
-    return { tier, count: val.count, totalLtv: Math.round(val.totalLtv) };
+    return {
+      tier,
+      count: val.count,
+      ...(permissions.viewCostsAndMargins ? { totalLtv: Math.round(val.totalLtv) } : {}),
+    };
   });
 
   const segmentDistribution = Array.from(segmentMap.entries())
     .map(([segment, val]) => ({
       segment,
       count: val.count,
-      totalLtv: Math.round(val.totalLtv),
+      ...(permissions.viewCostsAndMargins ? { totalLtv: Math.round(val.totalLtv) } : {}),
     }))
-    .sort((a, b) => b.totalLtv - a.totalLtv);
+    .sort((a, b) => (b.totalLtv ?? 0) - (a.totalLtv ?? 0));
 
   return {
     totalCustomers: customers.length,
@@ -481,6 +549,7 @@ function computeInventorySummary(
   let stockValuationSum = 0;
   let excessCapitalSum = 0;
   let healthyStockCount = 0;
+  let insufficientDataCount = 0;
   let reorderRiskCount = 0;
   let potentialStockoutCount = 0;
   let slowMovingCount = 0;
@@ -505,27 +574,41 @@ function computeInventorySummary(
       excessCapitalSum += health.excessStockValue ?? 0;
     }
 
-    if (netAvailable <= item.safetyStock) {
+    const hasSafetyStock = typeof item.safetyStock === 'number' && Number.isFinite(item.safetyStock);
+    const hasReorderPoint = typeof item.reorderPoint === 'number' && Number.isFinite(item.reorderPoint);
+    if (netAvailable <= 0 || (hasSafetyStock && netAvailable <= (item.safetyStock ?? 0))) {
       potentialStockoutCount += 1;
-    } else if (netAvailable <= item.reorderPoint) {
+    } else if (hasReorderPoint && netAvailable + onOrderQty <= (item.reorderPoint ?? 0)) {
       reorderRiskCount += 1;
-    } else {
+    } else if (
+      hasSafetyStock ||
+      hasReorderPoint ||
+      (typeof item.avgDailyDemand === 'number' && item.avgDailyDemand > 0)
+    ) {
       healthyStockCount += 1;
+    } else {
+      insufficientDataCount += 1;
     }
 
-    if ((item.daysSinceLastSale ?? 0) > 90 && netAvailable > 0) {
+    if (typeof item.daysSinceLastSale === 'number' && item.daysSinceLastSale > 90 && netAvailable > 0) {
       slowMovingCount += 1;
     }
 
     const daysOfCover =
-      item.avgDailyDemand > 0 ? Number((netAvailable / item.avgDailyDemand).toFixed(1)) : null;
+      typeof item.avgDailyDemand === 'number' && item.avgDailyDemand > 0
+        ? Number((netAvailable / item.avgDailyDemand).toFixed(1))
+        : null;
 
     let urgency: ReplenishmentPriorityMetric['urgency'] | null = null;
-    if (netAvailable <= item.safetyStock) {
+    if (netAvailable <= 0 || (hasSafetyStock && netAvailable <= (item.safetyStock ?? 0))) {
       urgency = 'Stockout Risk';
-    } else if (netAvailable <= item.reorderPoint) {
+    } else if (hasReorderPoint && netAvailable + onOrderQty <= (item.reorderPoint ?? 0)) {
       urgency = 'Reorder Now';
-    } else if (daysOfCover !== null && daysOfCover <= Math.max(item.leadTimeDays + 7, 14)) {
+    } else if (
+      daysOfCover !== null &&
+      typeof item.leadTimeDays === 'number' &&
+      daysOfCover <= item.leadTimeDays
+    ) {
       urgency = 'Watch';
     }
 
@@ -537,8 +620,8 @@ function computeInventorySummary(
         productName: prod?.name || item.sku,
         branchId: item.branchId,
         netAvailable,
-        reorderPoint: item.reorderPoint,
-        safetyStock: item.safetyStock,
+        reorderPoint: hasReorderPoint ? item.reorderPoint! : null,
+        safetyStock: hasSafetyStock ? item.safetyStock! : null,
         onOrderQty,
         daysOfCover,
         urgency,
@@ -570,6 +653,7 @@ function computeInventorySummary(
     excessCapital: costsRedacted ? null : Math.round(excessCapitalSum),
     costsRedacted,
     healthyStockCount,
+    insufficientDataCount,
     reorderRiskCount,
     potentialStockoutCount,
     slowMovingCount,
@@ -579,7 +663,7 @@ function computeInventorySummary(
 
 function computeProductsSummary(
   products: FilteredProduct[],
-  salesOrders: SalesOrder[],
+  salesOrders: FilteredSalesOrder[],
   inventory: InventoryItem[],
 ): EnterpriseMetricsSummary['products'] {
   const byProductId = new Map<string, FilteredProduct>();
@@ -708,12 +792,18 @@ export function computeEnterpriseMetricsSummary(
   const missingDataWarnings: string[] = [];
   const referenceDate = resolveReferenceDate(dataset, referenceDateOverride);
 
-  const sales = computeSalesSummary(dataset.salesOrders, dataset.quotations, missingDataWarnings);
+  const sales = computeSalesSummary(
+    dataset.salesOrders,
+    dataset.quotations,
+    missingDataWarnings,
+    permissions,
+  );
   const customers = computeCustomersSummary(
     dataset.customers,
     dataset.salesOrders,
     referenceDate,
     missingDataWarnings,
+    permissions,
   );
   const inventory = computeInventorySummary(dataset.inventory, dataset.products, permissions);
   const products = computeProductsSummary(dataset.products, dataset.salesOrders, dataset.inventory);

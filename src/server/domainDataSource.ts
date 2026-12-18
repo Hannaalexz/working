@@ -1,5 +1,5 @@
 import type { InventoryHealthAnalysis } from '../engines/forecasting.ts';
-import type { QuotationCalculation, WarrantyEvaluation } from '../engines/pricingAndAssets.ts';
+import type { QuotationCalculation } from '../engines/pricingAndAssets.ts';
 import type {
   Asset,
   AuthContext,
@@ -12,6 +12,7 @@ import type {
   FilteredPurchaseOrder,
   FilteredQuotation,
   FilteredReplenishmentOpportunity,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   FilteredWorkspacePayload,
   IntegrationConfig,
@@ -49,6 +50,7 @@ export type {
   FilteredPurchaseOrder,
   FilteredQuotation,
   FilteredReplenishmentOpportunity,
+  FilteredSalesOrder,
   FilteredServiceRecord,
   FilteredWorkspacePayload,
   WorkspaceRedactions,
@@ -93,11 +95,6 @@ export type FilteredInventoryHealthAnalysis = Omit<
   stockValue?: number;
   excessStockValue?: number;
 };
-
-export type FilteredWarrantyEvaluation = Omit<WarrantyEvaluation, 'totalServiceCost'> & {
-  totalServiceCost?: number;
-};
-
 
 export interface DomainDataSource {
   readonly sourceId: string;
@@ -923,7 +920,7 @@ const SYNTHETIC_PURCHASE_ORDERS: PurchaseOrder[] = [
     unitCost: 1320,
     totalCost: 18480,
     status: 'Ordered',
-    rationale: 'Synthetic demo: scheduled EOQ replenishment.',
+    rationale: 'Synthetic demo: scheduled replenishment review.',
     requestedByUid: 'synthetic_seed',
     approvedByUid: 'synthetic_seed',
   },
@@ -1193,15 +1190,40 @@ export function filterCustomerForPermissions(
   customer: Customer,
   perms: RolePermissions,
 ): FilteredCustomer {
-  const { contactName, contactEmail, contactPhone, ...nonPiiFields } = customer;
-  if (!perms.viewCustomerPii) {
-    return nonPiiFields;
-  }
-  return {
-    ...nonPiiFields,
+  const {
     contactName,
     contactEmail,
-    ...(contactPhone !== undefined ? { contactPhone } : {}),
+    contactPhone,
+    lifetimeValue,
+    avgOrderValue,
+    ...nonSensitiveFields
+  } = customer;
+  return {
+    ...nonSensitiveFields,
+    ...(perms.viewCustomerPii
+      ? {
+          contactName,
+          contactEmail,
+          ...(contactPhone !== undefined ? { contactPhone } : {}),
+        }
+      : {}),
+    ...(perms.viewCostsAndMargins
+      ? {
+          lifetimeValue,
+          ...(avgOrderValue !== undefined ? { avgOrderValue } : {}),
+        }
+      : {}),
+  };
+}
+
+export function filterSalesOrderForPermissions(
+  order: SalesOrder,
+  perms: RolePermissions,
+): FilteredSalesOrder {
+  const { totalAmount, ...nonFinancialFields } = order;
+  return {
+    ...nonFinancialFields,
+    ...(perms.viewCostsAndMargins ? { totalAmount } : {}),
   };
 }
 
@@ -1224,13 +1246,28 @@ export function filterServiceRecordForPermissions(
   perms: RolePermissions,
 ): FilteredServiceRecord {
   const { laborCost, serviceCost, ...publicFields } = record;
-  if (!perms.viewCostsAndMargins) {
-    return publicFields;
-  }
   return {
     ...publicFields,
-    laborCost,
-    serviceCost,
+    ...(!perms.viewCustomerPii ? { customerName: 'Customer PII restricted' } : {}),
+    ...(perms.viewCostsAndMargins ? { laborCost, serviceCost } : {}),
+  };
+}
+
+export function filterAssetForPermissions(
+  asset: Asset,
+  perms: RolePermissions,
+): Asset {
+  return {
+    ...asset,
+    ...(!perms.viewCustomerPii
+      ? {
+          customerName: 'Customer PII restricted',
+          installationLocation: 'Location restricted',
+        }
+      : {}),
+    compatibleConsumableSkus: asset.compatibleConsumableSkus
+      ? [...asset.compatibleConsumableSkus]
+      : undefined,
   };
 }
 
@@ -1283,28 +1320,6 @@ export function filterInventoryHealthForPermissions(
     ...nonCostFields,
     ...(stockValue !== undefined ? { stockValue } : {}),
     ...(excessStockValue !== undefined ? { excessStockValue } : {}),
-  };
-}
-
-export function filterLifecycleEvaluationForPermissions(
-  evaluation: WarrantyEvaluation,
-  perms: RolePermissions,
-): FilteredWarrantyEvaluation {
-  const { totalServiceCost, refreshReason, ...nonCostFields } = evaluation;
-  if (!perms.viewCostsAndMargins) {
-    const sanitizedReason = refreshReason.replace(
-      /\$[\d,.]+\s+cumulative repair cost/gi,
-      'High cumulative out-of-warranty repair cost',
-    );
-    return {
-      ...nonCostFields,
-      refreshReason: sanitizedReason,
-    };
-  }
-  return {
-    ...nonCostFields,
-    refreshReason,
-    ...(totalServiceCost !== undefined ? { totalServiceCost } : {}),
   };
 }
 
@@ -1417,6 +1432,7 @@ export function filterWorkspaceDataset(
     redactions: {
       costsAndMarginsRedacted: !perms.viewCostsAndMargins,
       customerPiiRedacted: !perms.viewCustomerPii,
+      customerFinancialsRedacted: !perms.viewCostsAndMargins,
       serviceCostsRedacted: !perms.viewCostsAndMargins,
       integrationEndpointsRedacted: !perms.manageUsersAndIntegrations,
     },
@@ -1428,11 +1444,11 @@ export function filterWorkspaceDataset(
     quotations: scoped.quotations.map((q) =>
       filterQuotationForPermissions(q, scoped.products, perms),
     ),
-    salesOrders: scoped.salesOrders.map((o) => ({ ...o })),
+    salesOrders: scoped.salesOrders.map((o) => filterSalesOrderForPermissions(o, perms)),
     replenishmentOpportunities: scoped.replenishmentOpportunities.map((r) =>
       filterReplenishmentForPermissions(r, perms),
     ),
-    assets: scoped.assets.map((a) => ({ ...a })),
+    assets: scoped.assets.map((a) => filterAssetForPermissions(a, perms)),
     serviceRecords: scoped.serviceRecords.map((s) => filterServiceRecordForPermissions(s, perms)),
     knowledgeDocs: scoped.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext))

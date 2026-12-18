@@ -7,8 +7,8 @@ import {
 } from '../src/services/workspaceApi.ts';
 import { analyzeInventoryItem } from '../src/engines/forecasting.ts';
 import {
+  buildInstalledBaseIntelligence,
   calculateQuotationDeterministic,
-  evaluateAssetLifecycle,
 } from '../src/engines/pricingAndAssets.ts';
 import {
   EnterpriseRole,
@@ -143,6 +143,7 @@ test('fetchServerAuthContextWithClient and loadWorkspacePayloadWithClient hit /a
     redactions: {
       costsAndMarginsRedacted: true,
       customerPiiRedacted: false,
+      customerFinancialsRedacted: true,
       serviceCostsRedacted: true,
       integrationEndpointsRedacted: true,
     },
@@ -280,10 +281,20 @@ test('client deterministic engines omit cost/margin totals cleanly when restrict
     createdByUid: 'seed',
   };
 
-  const lifecycle = evaluateAssetLifecycle(asset, [redactedService]);
-  assert.equal(lifecycle.totalServiceCost, undefined);
-  assert.equal(lifecycle.serviceCount, 1);
-  assert.equal(lifecycle.refreshReason.includes('NaN'), false);
+  const lifecycle = buildInstalledBaseIntelligence({
+    assets: [asset],
+    serviceRecords: [redactedService],
+    products: [],
+    customers: [],
+    provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Synthetic test data' },
+    permissions: ROLE_PERMISSIONS[EnterpriseRole.ASSET_MANAGER],
+    referenceDate: '2026-12-17',
+  });
+  assert.equal(lifecycle.assets[0].serviceCount, 1);
+  assert.equal(lifecycle.assets[0].warrantyStatus, 'expired');
+  assert.equal(lifecycle.assets[0].customerName, 'Customer PII restricted');
+  assert.equal(lifecycle.assets[0].location, 'Location restricted');
+  assert.equal('totalServiceCost' in lifecycle.assets[0], false);
 });
 
 test('apiRequestJson detects HTML SPA fallback on 200 OK, HTML error responses, malformed JSON, and network outages cleanly', async () => {

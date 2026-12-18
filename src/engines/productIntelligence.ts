@@ -269,7 +269,11 @@ export function getProductStockSummary(
   const stockStatus: ProductStockSummary['stockStatus'] =
     netAvailableQty <= 0
       ? 'Out of Stock'
-      : scoped.some((row) => row.availableQty - row.committedQty <= row.reorderPoint)
+      : scoped.some(
+          (row) =>
+            row.reorderPoint !== undefined &&
+            row.availableQty - row.committedQty <= row.reorderPoint,
+        )
         ? 'Low Stock'
         : 'In Stock';
 

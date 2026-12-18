@@ -1,6 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
-import { analyzeInventoryItem, runProductDemandForecast } from '../engines/forecasting.ts';
-import { calculateQuotationDeterministic, evaluateAssetLifecycle } from '../engines/pricingAndAssets.ts';
+import {
+  analyzeInventoryItem,
+  buildDemandInventoryIntelligence,
+} from '../engines/forecasting.ts';
+import {
+  buildInstalledBaseIntelligence,
+  calculateQuotationDeterministic,
+} from '../engines/pricingAndAssets.ts';
 import { validateSolutionCompatibility } from '../engines/productIntelligence.ts';
 import type { AuthContext, KnowledgeCategory, KnowledgeDoc, PendingAiProposal } from '../types/enterprise.ts';
 import type { CitationReference, KnowledgeChunk, KnowledgeRetriever, RetrievedContext } from '../rag/interfaces.ts';
@@ -12,7 +18,6 @@ import {
   filterCustomerForPermissions,
   filterDatasetByBranchScope,
   filterInventoryHealthForPermissions,
-  filterLifecycleEvaluationForPermissions,
   filterPricingResultForPermissions,
   filterProductForPermissions,
   filterWorkspaceDataset,
@@ -298,7 +303,7 @@ export const ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'get_inventory_levels',
     description:
-      'Retrieve inventory quantities, safety stock, reorder points, EOQ, and stock coverage by SKU or branch.',
+      'Retrieve observed inventory-snapshot quantities and supported policy fields by SKU or branch; never present snapshot quantities as guaranteed availability.',
     parameters: {
       type: 'object',
       properties: {
@@ -311,7 +316,7 @@ export const ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'get_stockout_risks',
     description:
-      'Return items currently below reorder point or at critical stockout risk with recommended order quantities.',
+      'Return observed items below recorded reorder/safety policy or with supported shortage evidence; do not invent purchase quantities.',
     parameters: {
       type: 'object',
       properties: {
@@ -540,6 +545,20 @@ export function executeAiTool(
     effectiveBranch || undefined,
   );
   const filteredWorkspace = filterWorkspaceDataset(scopedDataset, authContext);
+  let installedBase: ReturnType<typeof buildInstalledBaseIntelligence> | undefined;
+  const getInstalledBase = () => {
+    if (!installedBase) {
+      installedBase = buildInstalledBaseIntelligence({
+        assets: scopedDataset.assets,
+        serviceRecords: filteredWorkspace.serviceRecords,
+        products: filteredWorkspace.products,
+        customers: filteredWorkspace.customers,
+        provenance: scopedDataset.provenance,
+        permissions: perms,
+      });
+    }
+    return installedBase;
+  };
 
   switch (name) {
     case 'get_inventory_levels': {
@@ -577,8 +596,7 @@ export function executeAiTool(
         .filter(
           (a) =>
             a.healthStatus === 'Critical Stockout Risk' ||
-            a.healthStatus === 'Reorder Now' ||
-            a.recommendedOrderQty > 0,
+            a.healthStatus === 'Reorder Now',
         )
         .slice(0, 20);
     }
@@ -595,9 +613,14 @@ export function executeAiTool(
             p.name.toLowerCase().includes(q),
         ) ?? scopedDataset.products[0];
       if (!prod) return { error: 'No matching product found in catalog.' };
+      const forecast = buildDemandInventoryIntelligence(
+        scopedDataset,
+        horizon,
+      ).products.find((analysis) => analysis.productId === prod.id);
+      if (!forecast) return { error: 'No authorized product demand analysis is available.' };
       return {
         provenance: scopedDataset.provenance,
-        ...runProductDemandForecast(prod, scopedDataset.salesOrders, scopedDataset.inventory, horizon),
+        ...forecast,
       };
     }
 
@@ -618,7 +641,12 @@ export function executeAiTool(
             .reduce((s, i) => s + Math.max(0, i.availableQty - i.committedQty), 0);
           return {
             ...filterProductForPermissions(p, perms),
-            availableStock: stock,
+            inventoryEvidence: {
+              provenance: scopedDataset.provenance.source,
+              netAvailableSnapshotUnits: stock,
+              status: 'observed-snapshot-evidence',
+              caution: 'Snapshot evidence only; confirm current availability and fulfillment branch in Odoo 18.',
+            },
           };
         });
     }
@@ -689,13 +717,13 @@ export function executeAiTool(
         .map((c) => ({
           ...filterCustomerForPermissions(c, perms),
           piiRedacted: !perms.viewCustomerPii,
-          installedDevices: scopedDataset.assets
-            .filter((a) => a.customerId === c.id)
+          installedDevices: getInstalledBase().assets
+            .filter((asset) => asset.customerId === c.id)
             .map((a) => ({
               serialNumber: a.serialNumber,
               model: a.model,
               warrantyExpiry: a.warrantyExpiry,
-              status: a.status,
+              status: a.assetStatus,
             })),
         }));
     }
@@ -715,36 +743,30 @@ export function executeAiTool(
 
     case 'search_assets': {
       const q = String(args.query ?? '').toLowerCase();
-      return scopedDataset.assets
+      return getInstalledBase().assets
         .filter(
           (a) =>
             !q ||
-            `${a.serialNumber} ${a.assetTag} ${a.model} ${a.customerName} ${a.installationLocation}`
+            `${a.serialNumber ?? ''} ${a.assetTag ?? ''} ${a.model} ${a.customerName} ${a.location}`
               .toLowerCase()
               .includes(q),
         )
-        .slice(0, 20)
-        .map((a) => ({
-          ...a,
-          lifecycle: filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }));
+        .slice(0, 20);
     }
 
     case 'get_warranty_expiries': {
       const within = typeof args.withinDays === 'number' ? args.withinDays : 90;
-      return scopedDataset.assets
-        .map((a) => ({
-          asset: a,
-          eval: filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }))
-        .filter((x) => x.eval.daysUntilExpiry <= within)
-        .sort((a, b) => a.eval.daysUntilExpiry - b.eval.daysUntilExpiry)
+      return getInstalledBase().assets
+        .filter(
+          (asset) =>
+            asset.daysUntilWarrantyExpiry !== null &&
+            asset.daysUntilWarrantyExpiry <= within,
+        )
+        .sort(
+          (a, b) =>
+            (a.daysUntilWarrantyExpiry ?? Number.POSITIVE_INFINITY) -
+            (b.daysUntilWarrantyExpiry ?? Number.POSITIVE_INFINITY),
+        )
         .slice(0, 20);
     }
 
@@ -761,18 +783,17 @@ export function executeAiTool(
     }
 
     case 'identify_hardware_refresh_opportunities': {
-      return scopedDataset.assets
-        .map((a) => ({
-          assetTag: a.assetTag,
-          model: a.model,
-          customerName: a.customerName,
-          ...filterLifecycleEvaluationForPermissions(
-            evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-            perms,
-          ),
-        }))
-        .filter((r) => r.refreshPriority === 'Urgent Refresh' || r.refreshPriority === 'Plan Upgrade')
-        .sort((a, b) => b.refreshScore - a.refreshScore);
+      return getInstalledBase().opportunities
+        .filter((opportunity) =>
+          [
+            'replacement-planning',
+            'end-of-sale-review',
+            'end-of-support-review',
+            'deprecated-product-review',
+            'repeat-service-review',
+          ].includes(opportunity.opportunityType),
+        )
+        .slice(0, 20);
     }
 
     case 'search_knowledge_base': {
@@ -1068,6 +1089,86 @@ export async function executeAiToolAsync(
   };
 }
 
+function buildDeterministicSalesCopilotFallback(params: {
+  prompt: string;
+  authContext: AuthContext;
+  dataset: DomainDataset;
+  branchFilter?: string;
+}) {
+  const prompt = params.prompt.toLowerCase();
+  const toolCalls: string[] = [];
+  const sections: string[] = [];
+  const structuredCitations: CitationReference[] = [];
+
+  if (/stock|inventory|demand|forecast|reorder|stockout|slow.moving/.test(prompt)) {
+    toolCalls.push('get_product_demand_forecast');
+    const demand = executeAiTool(
+      'get_product_demand_forecast',
+      { sku: params.prompt, horizonDays: 30 },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Demand/inventory evidence: ${typeof demand === 'object' ? JSON.stringify(demand).slice(0, 1800) : String(demand)}`);
+  }
+
+  if (/product|printer|mfp|scanner|network|server|solution|compatible|recommend/.test(prompt)) {
+    toolCalls.push('search_products');
+    const products = executeAiTool(
+      'search_products',
+      { query: params.prompt, branchId: params.branchFilter },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Catalog matches: ${typeof products === 'object' ? JSON.stringify(products).slice(0, 2200) : String(products)}`);
+  }
+
+  if (/customer|replenish|retention|opportunit|follow.up/.test(prompt)) {
+    toolCalls.push('get_customer_profile');
+    const customer = executeAiTool(
+      'get_customer_profile',
+      { customerQuery: params.prompt },
+      params.authContext,
+      params.dataset,
+      new Set<string>(),
+      [],
+      params.branchFilter,
+    );
+    sections.push(`Authorized customer evidence: ${typeof customer === 'object' ? JSON.stringify(customer).slice(0, 1800) : String(customer)}`);
+  }
+
+  const reply = [
+    'Deterministic AMU Sales Copilot mode',
+    'Live Gemini is not configured, so this response is generated only from authorized server-side catalog, customer, and inventory evidence.',
+    '',
+    sections.length > 0
+      ? sections.join('\n\n')
+      : 'I could not identify a verified catalog, customer, technical, or inventory fact for this request. Please provide a customer name, target SKU/category, and the technical or commercial requirements.',
+    '',
+    'Every recommendation remains advisory. No unsupported specification, price, stock commitment, customer fact, or official quotation has been inferred.',
+  ].join('\n');
+
+  return {
+    reply,
+    toolCalls: Array.from(new Set(toolCalls)),
+    citations: [],
+    structuredCitations,
+    pendingProposals: [],
+    provenance: filterDatasetByBranchScope(
+      params.dataset,
+      params.authContext,
+      params.branchFilter,
+    ).provenance,
+    model: 'deterministic-sales-copilot-fallback',
+    historySanitized: { redactedTurnCount: 0, redactedCategories: [] },
+  };
+}
+
 export async function runEnterpriseAssistantChat(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -1077,7 +1178,14 @@ export async function runEnterpriseAssistantChat(params: {
   aiClientOverride?: AiInteractionClient;
   knowledgeRetriever?: KnowledgeRetriever;
 }) {
-  const ai = params.aiClientOverride ?? getAiClient();
+  const ai = params.aiClientOverride ?? (() => {
+    try {
+      return getAiClient();
+    } catch (error) {
+      if (error instanceof AiConfigError) return null;
+      throw error;
+    }
+  })();
   const { authContext, dataset, branchFilter } = params;
   const scopedDataset = filterDatasetByBranchScope(dataset, authContext, branchFilter);
   const userPrompt = sanitizeTextForPrompt(params.prompt, 2500);
@@ -1103,6 +1211,15 @@ STRICT GOVERNANCE RULES:
 5. Odoo 18 is the system of record for official quotations, sales orders, purchase orders, stock, accounting, and maintenance. You CANNOT approve discounts, finalize official quotations, create purchase orders, or send external emails/SMS/WhatsApp messages.
 6. Product compatibility and technical validation decisions belong strictly to the deterministic rule engine via validate_solution_compatibility and compare_products. You may explain specifications, summarize differences, explain deterministic compatibility findings, and suggest clarifying questions for the customer, ALWAYS labeled strictly as Advisory Only. NEVER override deterministic compatibility findings, NEVER invent technical specs, NEVER claim compatibility when specs are unavailable, and NEVER guarantee product availability or official prices.
 7. Cite document titles, exact page numbers, and sections (when present in tool citations) for each technical claim grounded in retrieved documentation. Never invent page numbers, never cite unrelated documents, and clearly distinguish facts explicitly retrieved from sources from general inferred explanations. If search_knowledge_base returns insufficientEvidence=true or empty results, explicitly state that indexed evidence is insufficient rather than guessing specs, and ask clarifying questions when a product SKU or model is ambiguous. If a user's question contains a misleading assumption contradicted by or unsupported in retrieved sources, explicitly correct it using only verified source facts.`;
+
+  if (!ai) {
+    return buildDeterministicSalesCopilotFallback({
+      prompt: params.prompt,
+      authContext,
+      dataset,
+      branchFilter,
+    });
+  }
 
   const historyResult = sanitizeConversationHistory(params.history ?? [], authContext, dataset);
   const priorHistoryText = historyResult.sanitizedTurns
@@ -1205,7 +1322,6 @@ export async function generateExecutiveBriefing(params: {
   const inventoryPool = scopedDataset.inventory;
   const salesOrdersPool = filteredWorkspace.salesOrders;
   const quotationsPool = filteredWorkspace.quotations;
-  const assetsPool = filteredWorkspace.assets;
 
   const inventoryAnalyses = inventoryPool.map((i) =>
     filterInventoryHealthForPermissions(
@@ -1222,24 +1338,30 @@ export async function generateExecutiveBriefing(params: {
       a.healthStatus === 'Slow-Moving' ||
       a.healthStatus === 'Dead Stock',
   );
-  const warrantyAlerts = assetsPool
-    .map((a) => ({
-      asset: a,
-      eval: filterLifecycleEvaluationForPermissions(
-        evaluateAssetLifecycle(a, scopedDataset.serviceRecords),
-        perms,
-      ),
-    }))
-    .filter((x) => x.eval.daysUntilExpiry <= 90 || x.eval.refreshPriority !== 'Healthy');
+  const installedBase = buildInstalledBaseIntelligence({
+    assets: scopedDataset.assets,
+    serviceRecords: filteredWorkspace.serviceRecords,
+    products: filteredWorkspace.products,
+    customers: filteredWorkspace.customers,
+    provenance: scopedDataset.provenance,
+    permissions: perms,
+  });
 
   const summaryPayload = {
     provenance: scopedDataset.provenance,
     viewerRole: authContext.role,
     authorizedBranches: scopedDataset.branches.map((b) => b.id),
-    totalRevenueInDataset: salesOrdersPool.reduce((s, o) => s + o.totalAmount, 0),
-    openQuotationsValue: quotationsPool
-      .filter((q) => ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status))
-      .reduce((s, q) => s + q.totalAmount, 0),
+    ...(perms.viewCostsAndMargins
+      ? {
+          totalRevenueInDataset: salesOrdersPool.reduce(
+            (sum, order) => sum + (Number(order.totalAmount) || 0),
+            0,
+          ),
+          openQuotationsValue: quotationsPool
+            .filter((q) => ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status))
+            .reduce((sum, quote) => sum + quote.totalAmount, 0),
+        }
+      : {}),
     stockoutCount: stockoutItems.length,
     stockoutTop: stockoutItems.slice(0, 5).map((x) => ({
       sku: x.sku,
@@ -1267,11 +1389,15 @@ export async function generateExecutiveBriefing(params: {
       expectedDate: r.expectedDate,
       basis: r.predictionBasis,
     })),
-    warrantyAndRefreshAlerts: warrantyAlerts.slice(0, 5).map((w) => ({
-      serial: w.asset.serialNumber,
-      customer: w.asset.customerName,
-      daysUntilExpiry: w.eval.daysUntilExpiry,
-      refreshPriority: w.eval.refreshPriority,
+    installedBaseSummary: installedBase.summary,
+    warrantyAndLifecycleFollowUps: installedBase.opportunities.slice(0, 5).map((opportunity) => ({
+      serial: opportunity.serialNumber,
+      customer: opportunity.customerName,
+      opportunityType: opportunity.opportunityType,
+      evidence: opportunity.evidence,
+      recommendedNextAction: opportunity.recommendedNextAction,
+      evidenceQuality: opportunity.evidenceQuality,
+      missingInformation: opportunity.missingInformation,
     })),
   };
 
