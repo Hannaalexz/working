@@ -553,16 +553,30 @@ export function registerSecuredApiRoutes(
   const aiLimiterMiddleware: express.RequestHandler =
     deps.aiLimiter ?? ((_req, _res, next) => next());
 
+  function parseOptionalQueryString(
+    value: unknown,
+    fieldName: string,
+  ): { ok: true; value?: string } | { ok: false; error: string } {
+    if (value === undefined) return { ok: true, value: undefined };
+    if (typeof value !== 'string') {
+      return { ok: false, error: `${fieldName} query parameter must be a single string.` };
+    }
+    const trimmed = value.trim();
+    return { ok: true, value: trimmed || undefined };
+  }
+
   app.get('/api/installed-base/intelligence', authMiddleware, async (req: AuthRequest, res) => {
     try {
       if (!req.authContext) {
         res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
         return;
       }
-      const branchId =
-        typeof req.query.branchId === 'string' && req.query.branchId.trim()
-          ? req.query.branchId.trim()
-          : undefined;
+      const parsedBranch = parseOptionalQueryString(req.query.branchId, 'branchId');
+      if (!parsedBranch.ok) {
+        res.status(400).json({ error: parsedBranch.error });
+        return;
+      }
+      const branchId = parsedBranch.value;
       if (branchId && !isBranchAuthorized(req.authContext, branchId)) {
         recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
         res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
@@ -578,7 +592,7 @@ export function registerSecuredApiRoutes(
       const scoped = filterDatasetByBranchScope(dataset, req.authContext, branchId);
       const filtered = filterWorkspaceDataset(scoped, req.authContext);
       const intelligence = buildInstalledBaseIntelligence({
-        assets: scoped.assets,
+        assets: filtered.assets,
         serviceRecords: filtered.serviceRecords,
         products: filtered.products,
         customers: filtered.customers,
@@ -607,36 +621,50 @@ export function registerSecuredApiRoutes(
 
   app.get('/api/sales-copilot/opportunities', authMiddleware, async (req: AuthRequest, res) => {
     try {
-      if (req.query.branchId && typeof req.query.branchId === 'string' &&
-          !isBranchAuthorized(req.authContext!, req.query.branchId)) {
-        res.status(403).json({ error: `Forbidden: Branch '${req.query.branchId}' is outside your authorized branch scope.` });
+      if (!req.authContext) {
+        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
         return;
       }
-      const resolved = await resolveDataSource().loadDomainDataset(req.authContext!);
-      const scoped = filterDatasetByBranchScope(
-        resolved,
-        req.authContext!,
-        typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
-      );
+      const parsedBranch = parseOptionalQueryString(req.query.branchId, 'branchId');
+      if (!parsedBranch.ok) {
+        res.status(400).json({ error: parsedBranch.error });
+        return;
+      }
+      const branchId = parsedBranch.value;
+      if (branchId && !isBranchAuthorized(req.authContext, branchId)) {
+        recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+        res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+        return;
+      }
+      const resolved = await resolveDataSource().loadDomainDataset(req.authContext);
+      const scoped = filterDatasetByBranchScope(resolved, req.authContext, branchId);
       const intelligence = buildCustomerIntelligence(scoped);
       const filtered = filterCustomerIntelligenceForPermissions(
         intelligence,
-        req.authContext!.permissions,
+        req.authContext.permissions,
       );
       res.json({
         provenance: scoped.provenance,
         opportunities: buildSalesCopilotOpportunities(filtered),
         branchScope: {
-          requestedBranchId: typeof req.query.branchId === 'string' ? req.query.branchId : null,
-          authorizedBranchIds: req.authContext!.allowAllBranches
+          requestedBranchId: branchId ?? null,
+          authorizedBranchIds: req.authContext.allowAllBranches
             ? scoped.branches.map((branch) => branch.id)
-            : [...req.authContext!.allowedBranchIds],
+            : [...req.authContext.allowedBranchIds],
         },
         advisoryOnly: true,
       });
     } catch (error) {
       if (error instanceof BranchAccessDeniedError) {
         res.status(403).json({ error: error.message });
+        return;
+      }
+      if (error instanceof OdooConnectionError || error instanceof OdooConfigError) {
+        res.status(error.statusCode || 503).json({
+          error: sanitizeServerOdooError(error),
+          code: error.code,
+          mode: 'odoo-readonly',
+        });
         return;
       }
       console.error('Sales Copilot opportunity analysis failed:', error);
@@ -650,23 +678,21 @@ export function registerSecuredApiRoutes(
         res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
         return;
       }
-      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-      const category =
-        typeof req.query.category === 'string' && req.query.category.trim()
-          ? (req.query.category.trim() as KnowledgeCategory)
-          : undefined;
-      const productSku =
-        typeof req.query.sku === 'string' && req.query.sku.trim()
-          ? req.query.sku.trim()
-          : undefined;
-      const manufacturer =
-        typeof req.query.manufacturer === 'string' && req.query.manufacturer.trim()
-          ? req.query.manufacturer.trim()
-          : undefined;
-      const branchFilter =
-        typeof req.query.branchFilter === 'string' && req.query.branchFilter.trim()
-          ? req.query.branchFilter.trim()
-          : undefined;
+      const parsedQ = parseOptionalQueryString(req.query.q, 'q');
+      const parsedCategory = parseOptionalQueryString(req.query.category, 'category');
+      const parsedSku = parseOptionalQueryString(req.query.sku, 'sku');
+      const parsedManufacturer = parseOptionalQueryString(req.query.manufacturer, 'manufacturer');
+      const parsedBranchFilter = parseOptionalQueryString(req.query.branchFilter, 'branchFilter');
+      if (!parsedQ.ok) { res.status(400).json({ error: parsedQ.error }); return; }
+      if (!parsedCategory.ok) { res.status(400).json({ error: parsedCategory.error }); return; }
+      if (!parsedSku.ok) { res.status(400).json({ error: parsedSku.error }); return; }
+      if (!parsedManufacturer.ok) { res.status(400).json({ error: parsedManufacturer.error }); return; }
+      if (!parsedBranchFilter.ok) { res.status(400).json({ error: parsedBranchFilter.error }); return; }
+      const q = parsedQ.value ?? '';
+      const category = parsedCategory.value as KnowledgeCategory | undefined;
+      const productSku = parsedSku.value;
+      const manufacturer = parsedManufacturer.value;
+      const branchFilter = parsedBranchFilter.value;
 
       if (branchFilter && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
         recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
@@ -900,6 +926,10 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'Document ID is required.' });
           return;
         }
+        if (req.body !== undefined && !isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
         const body = isPlainObject(req.body) ? req.body : {};
         const unexpected = findUnexpectedFields(body, [
           'version',
@@ -1084,8 +1114,9 @@ export function registerSecuredApiRoutes(
         }
         const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
         const scopedDataset = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+        const filteredDataset = filterWorkspaceDataset(scopedDataset, req.authContext);
         const intelligence = buildDemandInventoryIntelligence(
-          scopedDataset,
+          filteredDataset,
           horizonDays as ForecastHorizon,
           new Date().toISOString().slice(0, 10),
           branchId,
@@ -1553,8 +1584,8 @@ export function registerSecuredApiRoutes(
       }
 
       const { prompt, history, branchFilter } = req.body;
-      if (typeof prompt !== 'string' || !prompt.trim()) {
-        res.status(400).json({ error: 'A non-empty prompt is required.' });
+      if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) {
+        res.status(400).json({ error: 'prompt must be a non-empty string of at most 12,000 characters.' });
         return;
       }
       if (branchFilter !== undefined && typeof branchFilter !== 'string') {
@@ -1582,9 +1613,10 @@ export function registerSecuredApiRoutes(
           if (
             !isPlainObject(msg) ||
             (msg.role !== 'user' && msg.role !== 'assistant') ||
-            typeof msg.content !== 'string'
+            typeof msg.content !== 'string' ||
+            msg.content.length > 12000
           ) {
-            res.status(400).json({ error: 'Invalid history message format.' });
+            res.status(400).json({ error: 'Invalid history message format or message exceeds 12,000 characters.' });
             return;
           }
           cleanHistory.push({ role: msg.role, content: msg.content });

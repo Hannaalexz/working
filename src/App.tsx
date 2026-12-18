@@ -288,7 +288,18 @@ function AmuWorkspace() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'auth/popup-blocked') {
+        setAuthError('Sign-in popup was blocked by the browser. Allow popups for this site and retry.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This hostname is not listed in Firebase Auth Authorized Domains (use localhost or authorize this host in Firebase Console).',
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Google sign-in window was closed before completing authentication.');
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      }
     }
   }
 
@@ -297,7 +308,11 @@ function AmuWorkspace() {
     clearWorkspaceState();
     setActiveNav('overview');
     setProfileMenuOpen(false);
-    await logOut();
+    try {
+      await logOut();
+    } catch {
+      // Local workspace state is already cleared cleanly even if Firebase sign-out fails offline
+    }
   }
 
   async function handleRefresh() {
@@ -482,12 +497,15 @@ function AmuWorkspace() {
 
   const activeRole = authContext.role;
   const activePermissions = authContext.permissions;
+  const safeNav: NavigationKey = canNavigateTo(activeNav, activePermissions, activeRole)
+    ? activeNav
+    : 'overview';
   const visibleNavigation = getVisibleNavigation(activePermissions, activeRole);
   const activeNavGroup = visibleNavigation.find((group) =>
-    group.items.some((item) => item.key === activeNav),
+    group.items.some((item) => item.key === safeNav),
   );
   const activeNavItem = NAVIGATION_GROUPS.flatMap((group) => group.items).find(
-    (item) => item.key === activeNav,
+    (item) => item.key === safeNav,
   );
   const activeNavTitle = activeNavItem?.title ?? 'Executive Overview';
   const compactSidebar = sidebarCollapsed && !mobileMenuOpen;
@@ -529,7 +547,7 @@ function AmuWorkspace() {
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activeNav === item.key;
+                  const active = safeNav === item.key;
                   const unavailable = item.available === false;
                   return (
                     <button
@@ -847,7 +865,7 @@ function AmuWorkspace() {
             </div>
           )}
 
-          {activeNav === 'overview' && (
+          {safeNav === 'overview' && (
             <OverviewView
               data={dataset}
               role={activeRole}
@@ -858,7 +876,7 @@ function AmuWorkspace() {
             />
           )}
 
-          {activeNav === 'assistant' && (
+          {safeNav === 'assistant' && (
             <AiAssistantView
               data={dataset}
               role={activeRole}
@@ -870,17 +888,17 @@ function AmuWorkspace() {
             />
           )}
 
-          {(activeNav === 'forecasting' || activeNav === 'inventory') && (
+          {(safeNav === 'forecasting' || safeNav === 'inventory') && (
             <ForecastingInventoryView
-              mode={activeNav}
+              mode={safeNav}
               data={dataset}
               branchFilter={branchFilter}
             />
           )}
 
-          {(activeNav === 'products' || activeNav === 'solutions') && (
+          {(safeNav === 'products' || safeNav === 'solutions') && (
             <ProductIntelligenceView
-              mode={activeNav === 'solutions' ? 'solutions' : 'catalog'}
+              mode={safeNav === 'solutions' ? 'solutions' : 'catalog'}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -889,7 +907,7 @@ function AmuWorkspace() {
             />
           )}
 
-          {activeNav === 'sales' && (
+          {safeNav === 'sales' && (
             <SalesQuotationsView
               data={dataset}
               role={activeRole}
@@ -900,22 +918,22 @@ function AmuWorkspace() {
             />
           )}
 
-          {(activeNav === 'customers' ||
-            activeNav === 'replenishment' ||
-            activeNav === 'retention' ||
-            activeNav === 'opportunities') && (
+          {(safeNav === 'customers' ||
+            safeNav === 'replenishment' ||
+            safeNav === 'retention' ||
+            safeNav === 'opportunities') && (
             <CustomersRetentionView
-              mode={activeNav}
+              mode={safeNav}
               branchFilter={branchFilter}
               authUid={authContext.uid}
             />
           )}
 
-          {(activeNav === 'assets' ||
-            activeNav === 'warranty' ||
-            activeNav === 'service') && (
+          {(safeNav === 'assets' ||
+            safeNav === 'warranty' ||
+            safeNav === 'service') && (
             <AssetsServiceView
-              mode={activeNav}
+              mode={safeNav}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -925,9 +943,9 @@ function AmuWorkspace() {
             />
           )}
 
-          {(activeNav === 'reports' || activeNav === 'integrations') && (
+          {(safeNav === 'reports' || safeNav === 'integrations') && (
             <ReportsIntegrationsAdminView
-              mode={activeNav}
+              mode={safeNav}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -936,12 +954,12 @@ function AmuWorkspace() {
             />
           )}
 
-          {(activeNav === 'users' ||
-            activeNav === 'roles' ||
-            activeNav === 'audit' ||
-            activeNav === 'settings') && (
+          {(safeNav === 'users' ||
+            safeNav === 'roles' ||
+            safeNav === 'audit' ||
+            safeNav === 'settings') && (
             <PlatformAdministrationView
-              mode={activeNav}
+              mode={safeNav}
               data={dataset}
               authContext={authContext}
               branchFilter={branchFilter}
