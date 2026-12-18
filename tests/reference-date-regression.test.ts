@@ -14,9 +14,9 @@ import {
 import { buildInstalledBaseIntelligence } from '../src/engines/pricingAndAssets.ts';
 import type {
   Asset,
+  DataProvenance,
   FilteredProduct,
   InventoryItem,
-  Product,
   RolePermissions,
   SalesOrder,
 } from '../src/types/enterprise.ts';
@@ -37,6 +37,8 @@ const basePermissions: RolePermissions = {
   manageUsersAndIntegrations: false,
   viewAuditLogs: false,
   approveOutreach: false,
+  manageAssetsAndService: false,
+  exportReports: false,
 };
 
 function makeProduct(id: string, sku: string): FilteredProduct {
@@ -46,11 +48,14 @@ function makeProduct(id: string, sku: string): FilteredProduct {
     name: `Product ${sku}`,
     brand: 'TestBrand',
     model: sku,
-    category: 'Networking',
+    category: 'Networking' as import('../src/types/enterprise.ts').ProductCategory,
     sellingPrice: 100,
     maxDiscountPct: 10,
     specsSummary: '',
     lifecycleStatus: 'Active',
+    warrantyMonths: 12,
+    supplierName: 'TestSupplier',
+    active: true,
   };
 }
 
@@ -70,12 +75,20 @@ function makeOrder(
     customerId: 'cust_1',
     customerName: 'Test Customer',
     quantity,
-    unitPrice: 100,
     totalAmount: quantity * 100,
     orderDate,
-    status: 'Confirmed',
+    createdByUid: 'system',
   };
 }
+
+const BASE_PROVENANCE: DataProvenance = {
+  source: 'synthetic-demo',
+  isSynthetic: true,
+  label: 'Test',
+  partialDataset: false,
+  authoritativeForBusinessOps: false,
+  note: 'Test fixture',
+};
 
 function makeInventoryItem(productId: string, sku: string): InventoryItem {
   return {
@@ -86,6 +99,7 @@ function makeInventoryItem(productId: string, sku: string): InventoryItem {
     availableQty: 50,
     committedQty: 0,
     onOrderQty: 0,
+    updatedBy: 'system',
   };
 }
 
@@ -109,7 +123,7 @@ describe('buildDemandInventoryIntelligence — reference date injection', () => 
   it('excludes future-dated orders relative to the fixed reference date', () => {
     const result = buildDemandInventoryIntelligence(
       {
-        provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false },
+        provenance: BASE_PROVENANCE,
         products: [product],
         inventory,
         salesOrders: [...orders, futureOrder],
@@ -129,12 +143,12 @@ describe('buildDemandInventoryIntelligence — reference date injection', () => 
 
   it('produces identical results for the same fixed date on repeated calls', () => {
     const run1 = buildDemandInventoryIntelligence(
-      { provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false }, products: [product], inventory, salesOrders: orders },
+      { provenance: BASE_PROVENANCE, products: [product], inventory, salesOrders: orders },
       30,
       FIXED_DATE,
     );
     const run2 = buildDemandInventoryIntelligence(
-      { provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false }, products: [product], inventory, salesOrders: orders },
+      { provenance: BASE_PROVENANCE, products: [product], inventory, salesOrders: orders },
       30,
       FIXED_DATE,
     );
@@ -147,7 +161,7 @@ describe('buildDemandInventoryIntelligence — reference date injection', () => 
 
   it('referenceDate in output matches the supplied fixed date', () => {
     const result = buildDemandInventoryIntelligence(
-      { provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false }, products: [product], inventory, salesOrders: orders },
+      { provenance: BASE_PROVENANCE, products: [product], inventory, salesOrders: orders },
       30,
       FIXED_DATE,
     );
@@ -157,7 +171,7 @@ describe('buildDemandInventoryIntelligence — reference date injection', () => 
   it('withholds forecast when fewer than 6 complete months are available', () => {
     const fewOrders = orders.slice(0, 3); // only 3 months
     const result = buildDemandInventoryIntelligence(
-      { provenance: { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false }, products: [product], inventory, salesOrders: fewOrders },
+      { provenance: BASE_PROVENANCE, products: [product], inventory, salesOrders: fewOrders },
       30,
       FIXED_DATE,
     );
@@ -225,10 +239,11 @@ describe('buildInstalledBaseIntelligence — warranty lifecycle with fixed refer
       warrantyStart: installDate,
       warrantyExpiry,
       status: 'Active',
+      createdByUid: 'system',
     };
   }
 
-  const provenance = { source: 'synthetic-demo' as const, isSynthetic: true, label: 'Test' };
+  const provenance: DataProvenance = { source: 'synthetic-demo', isSynthetic: true, label: 'Test', partialDataset: false, authoritativeForBusinessOps: false, note: 'Test fixture' };
 
   it('classifies warranty as expired when expiry is before reference date', () => {
     const asset = makeAsset('a1', '2024-01-01', '2021-01-01');
@@ -293,6 +308,7 @@ describe('buildInstalledBaseIntelligence — warranty lifecycle with fixed refer
       warrantyStart: '2020-01-01',
       warrantyExpiry: '',
       status: 'Active',
+      createdByUid: 'system',
     };
     const result = buildInstalledBaseIntelligence({
       assets: [asset],
