@@ -1103,5 +1103,165 @@ export function buildLiveOdooIntegrationRecord(healthy: boolean, lastSyncAt?: st
   };
 }
 
+export function mapOdooCustomQuotationToDto(params: {
+  quotation: Record<string, unknown>;
+  lines: Array<Record<string, unknown>>;
+  productsByVariantId: Map<string, Product>;
+  warehouseIdByCompanyId?: Map<string, string>;
+  warnings: Set<string>;
+}): Quotation {
+  const { quotation, lines, productsByVariantId, warehouseIdByCompanyId, warnings } = params;
+  const directWh = extractMany2OneId(quotation.warehouse_id);
+  const compId = extractMany2OneId(quotation.company_id);
+  const derivedWh = directWh || (compId ? warehouseIdByCompanyId?.get(compId) || '' : '');
+  const branchId = derivedWh ? `odoo_wh_${derivedWh}` : UNASSIGNED_BRANCH_ID;
+  if (!derivedWh) {
+    warnings.add(
+      'One or more custom.sales.quotation records lack confirmed warehouse ownership and were scoped to unassigned.',
+    );
+  }
+
+  let netTotal = 0;
+  const items: QuotationItem[] = [];
+  for (const line of lines) {
+    const variantId = extractMany2OneId(line.product_id);
+    if (!variantId) continue;
+    const matchedProd = productsByVariantId.get(variantId);
+    const qty = Math.max(0, asNumber(line.quantity ?? line.product_uom_qty, 0));
+    if (qty <= 0) continue;
+    const unitPrice = Math.max(0, asNumber(line.price_unit, matchedProd?.sellingPrice ?? 0));
+    const discountPct = Math.max(0, Math.min(100, asNumber(line.discount, 0)));
+    const lineTotal = Math.max(
+      0,
+      asNumber(line.price_subtotal, qty * unitPrice * (1 - discountPct / 100)),
+    );
+    netTotal += lineTotal;
+    items.push({
+      productId: matchedProd?.id || `odoo_prod_${variantId}`,
+      sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
+      name: matchedProd?.name || extractMany2OneName(line.product_id, asString(line.name, 'Product')),
+      quantity: Math.round(qty),
+      unitPrice,
+      lineTotal: Math.round(lineTotal * 100) / 100,
+    });
+  }
+
+  const rawState = asString(quotation.state, 'draft').toLowerCase();
+  const status: Quotation['status'] =
+    rawState === 'approved' || rawState === 'confirmed'
+      ? 'Approved'
+      : rawState === 'sent'
+        ? 'Sent'
+        : rawState === 'cancel' || rawState === 'cancelled' || rawState === 'rejected'
+          ? 'Rejected'
+          : rawState === 'converted' || rawState === 'done'
+            ? 'Converted'
+            : 'Draft';
+
+  return {
+    id: `odoo_cqt_${String(quotation.id ?? '0')}`,
+    quoteNumber: asString(quotation.name, `CQT-${String(quotation.id ?? '0')}`),
+    version: 1,
+    customerId: `odoo_cust_${extractMany2OneId(quotation.partner_id) || '0'}`,
+    customerName: extractMany2OneName(quotation.partner_id, 'Odoo Customer'),
+    branchId,
+    status,
+    items,
+    subtotal: Math.max(0, asNumber(quotation.amount_untaxed, netTotal)),
+    discountPct: 0,
+    taxAmount: Math.max(0, asNumber(quotation.amount_tax, 0)),
+    totalAmount: Math.max(0, asNumber(quotation.amount_total, netTotal)),
+    notes: asString(quotation.note, '') || undefined,
+    createdByUid: extractMany2OneId(quotation.user_id) || 'odoo',
+  };
+}
+
+export function mapOdooIctTicketToServiceAndAsset(params: {
+  raw: Record<string, unknown>;
+  warehouseIdByCompanyId?: Map<string, string>;
+}): { serviceRecord: ServiceRecord; asset?: Asset } {
+  const { raw, warehouseIdByCompanyId } = params;
+  const ticketId = String(raw.id ?? '0');
+  const serial = asString(raw.serial_number, 'UNCONFIRMED-SN');
+  const productModel = asString(raw.product_model, '');
+  const companyName = asString(
+    raw.customer_company_name,
+    asString(raw.company_name, asString(raw.customer_name, 'Unconfirmed Customer')),
+  );
+  const partnerId = extractMany2OneId(raw.customer_account);
+  const customerId = partnerId ? `odoo_cust_${partnerId}` : '';
+
+  const compId = extractMany2OneId(raw.company_id);
+  const derivedWh = compId ? warehouseIdByCompanyId?.get(compId) || '' : '';
+  const branchId = derivedWh ? `odoo_wh_${derivedWh}` : UNASSIGNED_BRANCH_ID;
+
+  const contractStart = asString(raw.contract_start_date, '')?.slice(0, 10) || '';
+  const contractEnd = asString(raw.contract_end_date, '')?.slice(0, 10) || '';
+  const nowIso = new Date().toISOString().slice(0, 10);
+  const warrantyClaimStatus: ServiceRecord['warrantyClaimStatus'] =
+    contractEnd
+      ? contractEnd >= nowIso
+        ? 'Covered Under Warranty'
+        : 'Out of Warranty'
+      : 'Claim Pending';
+
+  const rawState = asString(raw.state, 'draft').toLowerCase();
+  const resolutionStatus: ServiceRecord['resolutionStatus'] =
+    rawState === 'closed' || rawState === 'resolved' || rawState === 'done'
+      ? 'Resolved'
+      : rawState === 'in_progress' || rawState === 'assigned' || rawState === 'open'
+        ? 'In Progress'
+        : 'Open';
+
+  const hasAssetSignals = Boolean((serial && serial !== 'UNCONFIRMED-SN') || productModel);
+  const assetId = hasAssetSignals ? `odoo_ict_ast_${ticketId}` : '';
+  const serviceDate =
+    asString(raw.created_date ?? raw.create_date, nowIso).slice(0, 10) || nowIso;
+
+  const serviceRecord: ServiceRecord = {
+    id: `odoo_ict_${ticketId}`,
+    assetId,
+    serialNumber: serial,
+    customerId,
+    customerName: companyName,
+    faultDescription: asString(raw.name ?? raw.product_description, `ICT Ticket ${ticketId}`),
+    diagnosis: asString(raw.description, '') || undefined,
+    laborCost: 0,
+    serviceCost: 0,
+    warrantyClaimStatus,
+    technicianName: extractMany2OneName(raw.employee_id, asString(raw.assigned_resource, 'Unassigned')) || 'Unassigned',
+    serviceDate,
+    nextMaintenanceDate: asString(raw.closed_date, '')?.slice(0, 10) || undefined,
+    resolutionStatus,
+    createdByUid: 'odoo',
+  };
+
+  if (!hasAssetSignals) {
+    return { serviceRecord };
+  }
+
+  const asset: Asset = {
+    id: assetId,
+    assetTag: `ICT-${ticketId}`,
+    serialNumber: serial,
+    productId: '',
+    sku: 'ICT-SUPPORT',
+    brand: asString(raw.product_type, 'ICT Equipment'),
+    model: productModel || asString(raw.product_description, 'ICT Supported Device'),
+    customerId,
+    customerName: companyName,
+    branchId,
+    installationLocation: 'Customer Site (ICT Helpdesk)',
+    installationDate: contractStart || serviceDate,
+    warrantyStart: contractStart,
+    warrantyExpiry: contractEnd,
+    status: resolutionStatus === 'Open' ? 'Service Required' : 'Active',
+    assignedTechnician: serviceRecord.technicianName,
+    createdByUid: 'odoo',
+  };
+
+  return { serviceRecord, asset };
+}
+
 export type MappedOdooPlaceholderKnowledge = KnowledgeDoc[];
 export type MappedOdooPlaceholderReplenishment = ReplenishmentOpportunity[];

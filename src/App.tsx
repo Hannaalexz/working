@@ -31,7 +31,14 @@ import { ProductIntelligenceView } from './components/ProductIntelligenceView.ts
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
 import { SalesPerformanceView } from './components/SalesPerformanceView.tsx';
-import { ApiRequestError, auth, logOut, signInWithGoogle } from './lib/firebase.ts';
+import {
+  ApiRequestError,
+  auth,
+  logOut,
+  registerWithEmail,
+  signInWithEmail,
+  signInWithGoogle,
+} from './lib/firebase.ts';
 import {
   canNavigateTo,
   getNavigationTitle,
@@ -88,6 +95,11 @@ function AmuWorkspace() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [nameInput, setNameInput] = useState('');
+  const [submittingEmailAuth, setSubmittingEmailAuth] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const sessionGuardRef = useRef(createSessionSnapshotGuard());
@@ -103,6 +115,7 @@ function AmuWorkspace() {
     setAuthError('');
     setAuthStatusCode(null);
     setDataError('');
+    setPasswordInput('');
     setLoadingData(false);
     setProfileMenuOpen(false);
     setMobileMenuOpen(false);
@@ -314,6 +327,41 @@ function AmuWorkspace() {
     }
   }
 
+  async function handleEmailAuthSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setAuthError('');
+    setAuthStatusCode(null);
+    const trimmedEmail = emailInput.trim();
+    if (!trimmedEmail || !passwordInput) {
+      setAuthError('Enter both your AMU email address and password.');
+      return;
+    }
+    setSubmittingEmailAuth(true);
+    try {
+      if (authMode === 'register') {
+        await registerWithEmail(trimmedEmail, passwordInput, nameInput.trim() || undefined);
+      } else {
+        await signInWithEmail(trimmedEmail, passwordInput);
+      }
+      setPasswordInput('');
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        setAuthError('Invalid AMU email or password.');
+      } else if (code === 'auth/email-already-in-use') {
+        setAuthError('An account with this email already exists. Switch to Sign In.');
+      } else if (code === 'auth/weak-password') {
+        setAuthError('Password must be at least 6 characters.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError('Email/password sign-in is not enabled in the Firebase project configuration. Use Google sign-in or contact your AMU administrator.');
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'AMU sign-in failed.');
+      }
+    } finally {
+      setSubmittingEmailAuth(false);
+    }
+  }
+
   async function handleSignOut() {
     sessionGuardRef.current.beginAuthTransition(null);
     clearWorkspaceState();
@@ -363,7 +411,7 @@ function AmuWorkspace() {
   function handleSelectNav(key: NavigationKey) {
     if (
       !authContext ||
-      !canNavigateTo(key, authContext.permissions, authContext.role)
+      !canNavigateTo(key, authContext.permissions, authContext.role, authContext.allowedAgents)
     ) {
       return;
     }
@@ -423,12 +471,43 @@ function AmuWorkspace() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 p-8 flex flex-col justify-center space-y-6 bg-white">
+          <div className="lg:col-span-2 p-8 flex flex-col justify-center space-y-5 bg-white">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">Sign in to Workspace</h2>
+              <h2 className="text-lg font-semibold text-slate-900">Sign in to AMU Platform</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Use your verified enterprise Google account to access your server-authorized workspace.
+                Sign in with your AMU account. Users, groups, and agent permissions are managed independently inside AMU.
               </p>
+            </div>
+
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('signin');
+                  setAuthError('');
+                }}
+                className={`flex-1 rounded px-3 py-1.5 font-medium transition-colors ${
+                  authMode === 'signin'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setAuthError('');
+                }}
+                className={`flex-1 rounded px-3 py-1.5 font-medium transition-colors ${
+                  authMode === 'register'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Create Account
+              </button>
             </div>
 
             {authError && (
@@ -437,18 +516,84 @@ function AmuWorkspace() {
               </div>
             )}
 
+            <form onSubmit={handleEmailAuthSubmit} className="space-y-3">
+              {authMode === 'register' && (
+                <div>
+                  <label htmlFor="amu-auth-name" className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    id="amu-auth-name"
+                    type="text"
+                    autoComplete="name"
+                    value={nameInput}
+                    onChange={(event) => setNameInput(event.target.value)}
+                    placeholder="Abebe Bikila"
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="amu-auth-email" className="block text-[11px] font-medium text-slate-700 mb-1">
+                  AMU Email
+                </label>
+                <input
+                  id="amu-auth-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={emailInput}
+                  onChange={(event) => setEmailInput(event.target.value)}
+                  placeholder="name@company.com"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="amu-auth-password" className="block text-[11px] font-medium text-slate-700 mb-1">
+                  Password
+                </label>
+                <input
+                  id="amu-auth-password"
+                  type="password"
+                  autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                  required
+                  value={passwordInput}
+                  onChange={(event) => setPasswordInput(event.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submittingEmailAuth}
+                className="w-full px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-md transition-colors"
+              >
+                {submittingEmailAuth
+                  ? 'Authenticating...'
+                  : authMode === 'register'
+                    ? 'Create AMU Account'
+                    : 'Sign In with Email'}
+              </button>
+            </form>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="mx-3 text-[11px] uppercase tracking-wide text-slate-400">or</span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+
             <button
               type="button"
               onClick={handleSignIn}
-              className="w-full px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors"
+              className="w-full px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors"
             >
               Sign in with Google
             </button>
 
-            <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-              <div className="font-medium text-slate-700">Governance &amp; Access Control</div>
+            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1">
+              <div className="font-medium text-slate-700">Independent AMU Access Governance</div>
               <p>
-                Access rights, branch scopes, and sensitive pricing fields are verified server-side. New accounts default to Read-Only Auditor.
+                AMU employee credentials are not tied to Odoo ERP accounts. Group entitlements, branch scopes, and financial visibility are verified server-side.
               </p>
             </div>
           </div>
@@ -500,10 +645,15 @@ function AmuWorkspace() {
 
   const activeRole = authContext.role;
   const activePermissions = authContext.permissions;
-  const safeNav: NavigationKey = canNavigateTo(activeNav, activePermissions, activeRole)
+  const allowedAgents = authContext.allowedAgents;
+  const activeGroupLabel =
+    authContext.groupNames && authContext.groupNames.length > 0
+      ? authContext.groupNames.join(', ')
+      : activeRole;
+  const safeNav: NavigationKey = canNavigateTo(activeNav, activePermissions, activeRole, allowedAgents)
     ? activeNav
     : 'home';
-  const visibleNavigation = getVisibleNavigation(activePermissions, activeRole);
+  const visibleNavigation = getVisibleNavigation(activePermissions, activeRole, allowedAgents);
   const visibleAdminNavigation = getVisibleAdminNavigation(activePermissions, activeRole);
   const activePrimaryNav = getPrimaryNavigationKey(safeNav);
   const activeNavTitle = getNavigationTitle(safeNav);
@@ -585,7 +735,7 @@ function AmuWorkspace() {
   );
 
   return (
-    <div key={authContext.uid} className="flex min-h-screen bg-[#eef3fb]">
+    <div key={authContext.uid} className="flex h-dvh overflow-hidden bg-[#eef3fb]">
       {/* Desktop Light Sidebar */}
       <aside
         className={`hidden shrink-0 flex-col border-r border-slate-200 bg-white text-slate-700 transition-[width] duration-150 lg:flex ${
@@ -628,7 +778,7 @@ function AmuWorkspace() {
               <div className="truncate font-semibold text-slate-900">
                 {authContext.displayName || firebaseUser.email}
               </div>
-              <div className="truncate text-slate-600">{activeRole}</div>
+              <div className="truncate text-slate-600">{activeGroupLabel}</div>
               {!authContext.allowAllBranches && (
                 <div className="truncate text-[11px] text-slate-500">
                   Scope: {authContext.allowedBranchIds.join(', ')}
@@ -664,7 +814,7 @@ function AmuWorkspace() {
       )}
 
       {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="relative z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -768,7 +918,7 @@ function AmuWorkspace() {
                     <div className="mt-0.5 break-all text-xs text-slate-500">{authContext.email}</div>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
-                        {activeRole}
+                        {activeGroupLabel}
                       </span>
                       <span className="text-[11px] text-slate-500">
                         {authContext.emailVerified ? 'Verified identity' : 'Identity unverified'}
@@ -815,8 +965,8 @@ function AmuWorkspace() {
           </div>
         </header>
 
-        <main className="flex-1 bg-[#eef3fb] p-3 sm:p-5 lg:p-6">
-          <div className="mx-auto min-h-[calc(100vh-6.5rem)] w-full max-w-[1480px] space-y-6 rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6 lg:p-7">
+        <main className="min-h-0 flex-1 overflow-y-auto bg-[#eef3fb] p-3 sm:p-5 lg:p-6">
+          <div className="mx-auto min-h-full w-full max-w-[1480px] space-y-6 rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6 lg:p-7">
           {dataset.provenance?.isSynthetic && (
             <div
               role="status"
@@ -886,6 +1036,9 @@ function AmuWorkspace() {
             <CommandCenterView
               role={activeRole}
               permissions={activePermissions}
+              allowedAgents={allowedAgents}
+              groupNames={authContext.groupNames}
+              dataReadiness={dataset.provenance?.dataReadiness}
               onOpen={handleSelectNav}
               onAsk={handleOpenAiWithPrompt}
             />
@@ -897,6 +1050,7 @@ function AmuWorkspace() {
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
+              allowedAgents={allowedAgents}
               branchFilter={branchFilter}
               onOpenDetail={handleSelectNav}
               onAsk={handleOpenAiWithPrompt}
@@ -923,7 +1077,9 @@ function AmuWorkspace() {
             />
           )}
 
-          {safeNav === 'sales-performance' && <SalesPerformanceView data={dataset} />}
+          {safeNav === 'sales-performance' && (
+            <SalesPerformanceView data={dataset} permissions={activePermissions} />
+          )}
 
           {safeNav === 'sales-opportunities' && (
             <CustomersRetentionView mode="opportunities" branchFilter={branchFilter} authUid={authContext.uid} />

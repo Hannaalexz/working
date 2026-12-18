@@ -2,15 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EnterpriseRole,
+  type AmuGroup,
   type AuditEventCategory,
   type AuditEventOutcome,
 } from '../types/enterprise.ts';
+import { cloneAmuGroup, getDefaultBuiltInAmuGroups } from './amuGroups.ts';
 
 export interface ServerUserAssignment {
   uid: string;
   email: string;
   displayName: string;
   role: EnterpriseRole;
+  groupIds?: string[];
+  invitedPending?: boolean;
   branchId: string;
   allowedBranchIds?: string[];
   active: boolean;
@@ -64,6 +68,8 @@ export type AuthStoreBackendKind =
 
 export interface AuthDirectoryRepository {
   getUserByUid(uid: string): Promise<ServerUserAssignment | null>;
+  getUserByEmail?(email: string): Promise<ServerUserAssignment | null>;
+  deleteUserByUid?(uid: string): Promise<void>;
   listUsers(limit?: number): Promise<ServerUserAssignment[]>;
   saveUserAssignment(record: ServerUserAssignment): Promise<void>;
   updateUserAssignment(
@@ -75,6 +81,12 @@ export interface AuthDirectoryRepository {
     builder: (existing: ServerUserAssignment | null) => ServerUserAssignment,
   ): Promise<ServerUserAssignment>;
   hasSystemAdmin(): Promise<boolean>;
+}
+
+export interface AmuGroupRepository {
+  listGroups(): Promise<AmuGroup[]>;
+  getGroupById(id: string): Promise<AmuGroup | null>;
+  saveGroup(group: AmuGroup): Promise<AmuGroup>;
 }
 
 export interface SecurityAuditRepository {
@@ -94,6 +106,13 @@ export interface AuthPersistenceBundle {
   readinessError?: string;
   users: AuthDirectoryRepository;
   audits: SecurityAuditRepository;
+  groups?: AmuGroupRepository;
+  syncGroups?: {
+    listGroups(): AmuGroup[];
+    getGroupById(id: string): AmuGroup | null;
+    saveGroup(group: AmuGroup): AmuGroup;
+    clear(): void;
+  };
   syncUsers?: {
     getUserByUid(uid: string): ServerUserAssignment | null;
     listUsers(): ServerUserAssignment[];
@@ -147,14 +166,24 @@ export function sanitizeAuditEvent(event: ServerAuthAuditEvent): ServerAuthAudit
 function cloneRecord(rec: ServerUserAssignment): ServerUserAssignment {
   return {
     ...rec,
+    ...(rec.groupIds ? { groupIds: [...rec.groupIds] } : {}),
     ...(rec.allowedBranchIds ? { allowedBranchIds: [...rec.allowedBranchIds] } : {}),
   };
+}
+
+function seedGroupMap(): Map<string, AmuGroup> {
+  const m = new Map<string, AmuGroup>();
+  for (const g of getDefaultBuiltInAmuGroups()) {
+    m.set(g.id, cloneAmuGroup(g));
+  }
+  return m;
 }
 
 export class InMemoryAuthPersistence implements AuthPersistenceBundle {
   readonly backend = 'memory-test' as const;
   readonly durable = false;
   private readonly userMap = new Map<string, ServerUserAssignment>();
+  private readonly groupMap = seedGroupMap();
   private readonly auditList: ServerAuthAuditEvent[] = [];
   private bootstrapLocked = false;
 
@@ -162,6 +191,16 @@ export class InMemoryAuthPersistence implements AuthPersistenceBundle {
     getUserByUid: async (uid) => {
       const rec = this.userMap.get(uid);
       return rec ? cloneRecord(rec) : null;
+    },
+    getUserByEmail: async (email) => {
+      const clean = email.trim().toLowerCase();
+      for (const rec of this.userMap.values()) {
+        if (rec.email.trim().toLowerCase() === clean) return cloneRecord(rec);
+      }
+      return null;
+    },
+    deleteUserByUid: async (uid) => {
+      this.userMap.delete(uid);
     },
     listUsers: async (limit = 200) =>
       Array.from(this.userMap.values()).slice(0, limit).map(cloneRecord),
@@ -249,6 +288,31 @@ export class InMemoryAuthPersistence implements AuthPersistenceBundle {
     },
   };
 
+  readonly groups: AmuGroupRepository = {
+    listGroups: async () => this.syncGroups.listGroups(),
+    getGroupById: async (id) => this.syncGroups.getGroupById(id),
+    saveGroup: async (group) => this.syncGroups.saveGroup(group),
+  };
+
+  readonly syncGroups = {
+    listGroups: () => Array.from(this.groupMap.values()).map(cloneAmuGroup),
+    getGroupById: (id: string) => {
+      const g = this.groupMap.get(id);
+      return g ? cloneAmuGroup(g) : null;
+    },
+    saveGroup: (group: AmuGroup) => {
+      const saved = cloneAmuGroup(group);
+      this.groupMap.set(saved.id, saved);
+      return cloneAmuGroup(saved);
+    },
+    clear: () => {
+      this.groupMap.clear();
+      for (const g of getDefaultBuiltInAmuGroups()) {
+        this.groupMap.set(g.id, cloneAmuGroup(g));
+      }
+    },
+  };
+
   readonly syncAudits = {
     appendEvent: (event: ServerAuthAuditEvent) => {
       this.auditList.push(sanitizeAuditEvent(event));
@@ -309,6 +373,7 @@ export class FileBackedAuthPersistence implements AuthPersistenceBundle {
   readonly durable = true;
   private readonly dirPath: string;
   private readonly usersFilePath: string;
+  private readonly groupsFilePath: string;
   private readonly auditFilePath: string;
   private writeQueue: Promise<unknown> = Promise.resolve();
 
@@ -317,6 +382,10 @@ export class FileBackedAuthPersistence implements AuthPersistenceBundle {
     this.usersFilePath = assertPathContained(
       this.dirPath,
       path.join(this.dirPath, 'auth-directory.json'),
+    );
+    this.groupsFilePath = assertPathContained(
+      this.dirPath,
+      path.join(this.dirPath, 'amu-groups.json'),
     );
     this.auditFilePath = assertPathContained(
       this.dirPath,
@@ -404,8 +473,63 @@ export class FileBackedAuthPersistence implements AuthPersistenceBundle {
     return events;
   }
 
+  private readGroupsState(): Record<string, AmuGroup> {
+    const map: Record<string, AmuGroup> = {};
+    for (const def of getDefaultBuiltInAmuGroups()) {
+      map[def.id] = cloneAmuGroup(def);
+    }
+    if (!fs.existsSync(this.groupsFilePath)) {
+      return map;
+    }
+    try {
+      const raw = fs.readFileSync(this.groupsFilePath, 'utf8').trim();
+      if (!raw) return map;
+      const parsed = JSON.parse(raw) as Record<string, AmuGroup>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [id, group] of Object.entries(parsed)) {
+          if (group && typeof group === 'object') {
+            map[id] = cloneAmuGroup(group);
+          }
+        }
+      }
+    } catch {
+      // Preserve defaults if file is empty or unreadable
+    }
+    return map;
+  }
+
+  private writeGroupsState(groups: Record<string, AmuGroup>): void {
+    this.ensureDir();
+    const tmpPath = assertPathContained(
+      this.dirPath,
+      path.join(this.dirPath, `amu-groups.${process.pid}.${Date.now()}.tmp`),
+    );
+    fs.writeFileSync(tmpPath, JSON.stringify(groups, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, this.groupsFilePath);
+    try {
+      fs.chmodSync(this.groupsFilePath, 0o600);
+    } catch {
+      // Windows NTFS ignores POSIX chmod
+    }
+  }
+
   readonly users: AuthDirectoryRepository = {
     getUserByUid: async (uid) => this.syncUsers.getUserByUid(uid),
+    getUserByEmail: async (email) => {
+      const clean = email.trim().toLowerCase();
+      for (const rec of this.syncUsers.listUsers()) {
+        if (rec.email.trim().toLowerCase() === clean) return rec;
+      }
+      return null;
+    },
+    deleteUserByUid: async (uid) =>
+      this.withWriteLock(() => {
+        const state = this.readDirectoryState();
+        if (uid in state.users) {
+          delete state.users[uid];
+          this.writeDirectoryState(state);
+        }
+      }),
     listUsers: async (limit = 200) => this.syncUsers.listUsers().slice(0, limit),
     saveUserAssignment: async (record) =>
       this.withWriteLock(() => {
@@ -493,6 +617,31 @@ export class FileBackedAuthPersistence implements AuthPersistenceBundle {
     },
     clear: () => {
       if (fs.existsSync(this.usersFilePath)) fs.unlinkSync(this.usersFilePath);
+    },
+  };
+
+  readonly groups: AmuGroupRepository = {
+    listGroups: async () => this.syncGroups.listGroups(),
+    getGroupById: async (id) => this.syncGroups.getGroupById(id),
+    saveGroup: async (group) =>
+      this.withWriteLock(() => this.syncGroups.saveGroup(group)),
+  };
+
+  readonly syncGroups = {
+    listGroups: () => Object.values(this.readGroupsState()).map(cloneAmuGroup),
+    getGroupById: (id: string) => {
+      const g = this.readGroupsState()[id];
+      return g ? cloneAmuGroup(g) : null;
+    },
+    saveGroup: (group: AmuGroup) => {
+      const state = this.readGroupsState();
+      const saved = cloneAmuGroup(group);
+      state[saved.id] = saved;
+      this.writeGroupsState(state);
+      return cloneAmuGroup(saved);
+    },
+    clear: () => {
+      if (fs.existsSync(this.groupsFilePath)) fs.unlinkSync(this.groupsFilePath);
     },
   };
 

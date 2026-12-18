@@ -6,11 +6,20 @@ import firebaseConfig from '../../firebase-applet-config.json' with { type: 'jso
 import {
   EnterpriseRole,
   ROLE_PERMISSIONS,
+  type AgentKey,
+  type AmuGroup,
   type AuditEventCategory,
   type AuditEventOutcome,
   type AuthContext,
   type RolePermissions,
 } from '../types/enterprise.ts';
+import {
+  BUILT_IN_AMU_GROUP_IDS,
+  getDefaultBuiltInAmuGroups,
+  normalizeAndValidateAmuGroup,
+  resolveEffectiveAccessFromGroups,
+  resolvePrimaryRoleForGroups,
+} from './amuGroups.ts';
 import {
   AuthBootstrapConflictError,
   AuthPersistenceUnavailableError,
@@ -219,8 +228,9 @@ export function filterAuditEventsForViewer(
   if (!authContext.permissions.viewAuditLogs) {
     return [];
   }
-  // Enterprise-wide privileged roles (System Admin, Executive) can view full enterprise security log
-  if (authContext.allowAllBranches && authContext.permissions.manageUsersAndIntegrations) {
+  // Technical AMU administrators (with manageUsersAndIntegrations + viewAuditLogs) can view full platform security audit log
+  // without holding multi-branch operational business access (`allowAllBranches`).
+  if (authContext.permissions.manageUsersAndIntegrations && authContext.permissions.viewAuditLogs) {
     return events;
   }
   // Branch-scoped audit viewers (e.g. Finance Officer, Read-Only Auditor) cannot view ADMIN privilege-change events or other branches' security events
@@ -250,6 +260,8 @@ function validateAndBuildAssignment(
     email: string;
     displayName?: string;
     role: EnterpriseRole;
+    groupIds?: string[];
+    invitedPending?: boolean;
     branchId?: string;
     allowedBranchIds?: string[];
     active?: boolean;
@@ -293,6 +305,10 @@ function validateAndBuildAssignment(
     ? Array.from(new Set([resolvedBranchId, ...explicitBranches.map((b) => b.trim()).filter(Boolean)]))
     : undefined;
 
+  const cleanGroupIds = input.groupIds
+    ? Array.from(new Set(input.groupIds.map((g) => g.trim()).filter(Boolean)))
+    : undefined;
+
   return {
     uid: cleanUid,
     email: normalizedEmail,
@@ -302,6 +318,14 @@ function validateAndBuildAssignment(
       normalizedEmail.split('@')[0]
     ).trim(),
     role: input.role,
+    ...(cleanGroupIds && cleanGroupIds.length > 0 ? { groupIds: cleanGroupIds } : {}),
+    ...(input.invitedPending !== undefined
+      ? input.invitedPending
+        ? { invitedPending: true }
+        : {}
+      : existing?.invitedPending
+        ? { invitedPending: true }
+        : {}),
     branchId: resolvedBranchId,
     ...(normalizedAllowedBranches ? { allowedBranchIds: normalizedAllowedBranches } : {}),
     active: input.active ?? existing?.active ?? true,
@@ -310,6 +334,79 @@ function validateAndBuildAssignment(
     updatedByUid: cleanActorUid,
     ...(input.reason?.trim() ? { lastChangeReason: input.reason.trim().slice(0, 240) } : {}),
   };
+}
+
+export async function listServerAmuGroupsAsync(): Promise<AmuGroup[]> {
+  if (activePersistence.groups) {
+    return activePersistence.groups.listGroups();
+  }
+  return getDefaultBuiltInAmuGroups();
+}
+
+export async function saveServerAmuGroupAsync(input: {
+  id?: string;
+  name: unknown;
+  description: unknown;
+  baseRole: unknown;
+  allowedAgents: unknown;
+  permissions: unknown;
+  allowAllBranches?: unknown;
+  actorUid: string;
+  actorEmail: string;
+  reason?: string;
+}): Promise<AmuGroup> {
+  if (!activePersistence.groups) {
+    throw new AuthPersistenceUnavailableError(
+      'Group persistence repository is unavailable on the current persistence backend.',
+    );
+  }
+  const existing = input.id ? await activePersistence.groups.getGroupById(input.id.trim()) : null;
+  if (input.id && !existing) {
+    throw new AuthActionError(`AMU group '${input.id}' not found.`, 404);
+  }
+  let normalized: AmuGroup;
+  try {
+    normalized = normalizeAndValidateAmuGroup({
+      ...input,
+      existing,
+    });
+  } catch (err) {
+    throw new AuthActionError(err instanceof Error ? err.message : 'Invalid AMU group payload.', 400);
+  }
+  if (!existing) {
+    const duplicate = await activePersistence.groups.getGroupById(normalized.id);
+    if (duplicate) {
+      throw new AuthActionError(`AMU group '${normalized.name}' already exists.`, 409);
+    }
+  }
+  if (
+    existing?.id === BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN &&
+    !normalized.permissions.manageUsersAndIntegrations
+  ) {
+    throw new AuthActionError(
+      'AMU Administrator built-in group must retain user and integration administration capability.',
+      400,
+    );
+  }
+
+  const saved = await activePersistence.groups.saveGroup(normalized);
+  await recordMandatoryAuditAsync({
+    actorUid: input.actorUid,
+    actorEmail: input.actorEmail,
+    actorRole: EnterpriseRole.SYSTEM_ADMIN,
+    category: 'ADMIN',
+    action: existing ? 'GROUP_UPDATED' : 'GROUP_CREATED',
+    outcome: 'SUCCESS',
+    path: existing ? `/api/admin/groups/${saved.id}` : '/api/admin/groups',
+    resourceId: saved.id,
+    detail: `${existing ? 'Updated' : 'Created'} AMU group '${saved.name}' (agents=[${saved.allowedAgents.join(',')}])${input.reason ? `; reason: ${input.reason}` : ''}`,
+    metadata: {
+      groupId: saved.id,
+      groupName: saved.name,
+      agents: saved.allowedAgents.join(',') || 'none',
+    },
+  });
+  return saved;
 }
 
 export function setServerUserAssignment(input: {
@@ -392,7 +489,8 @@ export async function setServerUserAssignmentAsync(input: {
   uid: string;
   email: string;
   displayName?: string;
-  role: EnterpriseRole;
+  role?: EnterpriseRole;
+  groupIds?: string[];
   branchId?: string;
   allowedBranchIds?: string[];
   active?: boolean;
@@ -401,13 +499,46 @@ export async function setServerUserAssignmentAsync(input: {
   reason?: string;
 }): Promise<ServerUserAssignment> {
   const cleanUid = input.uid.trim();
+  let resolvedRole = input.role;
+  let validatedGroupIds: string[] | undefined = undefined;
+  if (input.groupIds !== undefined) {
+    if (!Array.isArray(input.groupIds) || input.groupIds.length === 0) {
+      throw new AuthActionError('Select at least one AMU group when assigning groups.', 400);
+    }
+    const allGroups = await listServerAmuGroupsAsync();
+    const byId = new Map(allGroups.map((g) => [g.id, g]));
+    const matchedGroups: AmuGroup[] = [];
+    for (const rawId of input.groupIds) {
+      const gid = String(rawId || '').trim();
+      const found = byId.get(gid);
+      if (!found) {
+        throw new AuthActionError(`Unknown AMU group '${gid}'.`, 400);
+      }
+      if (!matchedGroups.some((g) => g.id === found.id)) {
+        matchedGroups.push(found);
+      }
+    }
+    validatedGroupIds = matchedGroups.map((g) => g.id);
+    resolvedRole = resolvePrimaryRoleForGroups(matchedGroups, resolvedRole ?? EnterpriseRole.AUDITOR);
+  }
+  if (!resolvedRole) {
+    throw new AuthActionError('Either groupIds or role is required.', 400);
+  }
+
   let previousRecord: ServerUserAssignment | null = null;
   let updatedRecord: ServerUserAssignment;
 
   try {
     const txResult = await activePersistence.users.updateUserAssignment(cleanUid, (existing) => {
       previousRecord = existing;
-      return validateAndBuildAssignment(input, existing);
+      return validateAndBuildAssignment(
+        {
+          ...input,
+          role: resolvedRole!,
+          groupIds: validatedGroupIds,
+        },
+        existing,
+      );
     });
     previousRecord = txResult.previous;
     updatedRecord = txResult.current;
@@ -449,7 +580,7 @@ export async function setServerUserAssignmentAsync(input: {
     path: `/api/admin/users/${updatedRecord.uid}/assignment`,
     resourceId: updatedRecord.uid,
     branchId: updatedRecord.branchId,
-    detail: `Role ${prevRole} -> ${updatedRecord.role}; branch ${prevBranch} -> ${updatedRecord.branchId}; active ${prevActive} -> ${updatedRecord.active}; reason: ${reasonText}`,
+    detail: `Role ${prevRole} -> ${updatedRecord.role}${updatedRecord.groupIds ? ` (groups: ${updatedRecord.groupIds.join(', ')})` : ''}; branch ${prevBranch} -> ${updatedRecord.branchId}; active ${prevActive} -> ${updatedRecord.active}; reason: ${reasonText}`,
     metadata: {
       previousRole: prevRole,
       newRole: updatedRecord.role,
@@ -462,6 +593,59 @@ export async function setServerUserAssignmentAsync(input: {
   });
 
   return { ...updatedRecord };
+}
+
+export async function provisionServerUserByEmailAsync(input: {
+  email: string;
+  displayName?: string;
+  groupIds: string[];
+  branchId?: string;
+  allowedBranchIds?: string[];
+  active?: boolean;
+  actorUid: string;
+  actorEmail: string;
+  reason: string;
+}): Promise<ServerUserAssignment> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    throw new AuthActionError('A valid employee email address is required.', 400);
+  }
+  if (normalizedEmail === input.actorEmail.trim().toLowerCase()) {
+    throw new AuthActionError('Administrators cannot re-provision or alter their own account.', 403);
+  }
+
+  const existingUsers = await activePersistence.users.listUsers(500);
+  const existingByEmail = existingUsers.find(
+    (u) => u.email.trim().toLowerCase() === normalizedEmail,
+  );
+  if (existingByEmail) {
+    throw new AuthActionError(
+      `User account '${normalizedEmail}' already exists. Edit their existing assignment instead.`,
+      409,
+    );
+  }
+
+  const inviteUid = `invited_${crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 16)}`;
+  const created = await setServerUserAssignmentAsync({
+    uid: inviteUid,
+    email: normalizedEmail,
+    displayName: input.displayName,
+    groupIds: input.groupIds,
+    branchId: input.branchId,
+    allowedBranchIds: input.allowedBranchIds,
+    active: input.active ?? true,
+    actorUid: input.actorUid,
+    actorEmail: input.actorEmail,
+    reason: input.reason,
+  });
+
+  // Mark pending invite status cleanly so the admin directory distinguishes pending sign-in vs active UID
+  const pendingRecord: ServerUserAssignment = {
+    ...created,
+    invitedPending: true,
+  };
+  await activePersistence.users.saveUserAssignment(pendingRecord);
+  return pendingRecord;
 }
 
 function timingSafeSecretEquals(supplied: string, expected: string): boolean {
@@ -509,6 +693,7 @@ export async function bootstrapSystemAdminWithSecret(params: {
       email: params.email.trim().toLowerCase(),
       displayName: params.displayName || params.email.split('@')[0],
       role: EnterpriseRole.SYSTEM_ADMIN,
+      groupIds: [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN],
       branchId: existing?.branchId || DEFAULT_BRANCH_ID,
       active: true,
       provisioned: true,
@@ -588,12 +773,43 @@ export function recordBranchDenialAudit(
   });
 }
 
-function toAuthContext(record: ServerUserAssignment, emailVerified: boolean): AuthContext {
-  const allowAllBranches = ENTERPRISE_WIDE_BRANCH_ROLES.has(record.role);
+function toAuthContext(
+  record: ServerUserAssignment,
+  emailVerified: boolean,
+  allGroups?: AmuGroup[],
+): AuthContext {
   const allowedBranchIds = record.allowedBranchIds?.length
     ? Array.from(new Set([record.branchId, ...record.allowedBranchIds]))
     : [record.branchId];
 
+  if (record.groupIds && record.groupIds.length > 0) {
+    const groupPool = allGroups ?? getDefaultBuiltInAmuGroups();
+    const byId = new Map(groupPool.map((g) => [g.id, g]));
+    const assignedGroups = record.groupIds
+      .map((gid) => byId.get(gid))
+      .filter((g): g is AmuGroup => Boolean(g));
+    const resolved = resolveEffectiveAccessFromGroups({
+      groups: assignedGroups,
+      fallbackRole: record.role,
+    });
+    return {
+      uid: record.uid,
+      email: record.email,
+      emailVerified,
+      displayName: record.displayName,
+      role: resolved.role,
+      branchId: record.branchId,
+      allowedBranchIds,
+      allowAllBranches: resolved.allowAllBranches,
+      active: record.active,
+      permissions: resolved.permissions,
+      groupIds: resolved.groupIds,
+      groupNames: resolved.groupNames,
+      allowedAgents: resolved.allowedAgents,
+    };
+  }
+
+  const allowAllBranches = ENTERPRISE_WIDE_BRANCH_ROLES.has(record.role);
   return {
     uid: record.uid,
     email: record.email,
@@ -682,7 +898,52 @@ export async function resolveServerAuthContextAsync(
   }
 
   const isBootstrapAdmin = isConfiguredBootstrapAdmin(uid, email, env);
+  const isTestFixtureBootstrap =
+    isBootstrapAdmin &&
+    testBootstrapAdminEmails.has(email) &&
+    !parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_EMAILS, true).has(email) &&
+    !parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_UIDS, false).has(uid.trim());
   let record = await activePersistence.users.getUserByUid(uid);
+
+  if (!record) {
+    // Check if an AMU Administrator pre-provisioned/invited this verified employee email
+    const invitedMatch = activePersistence.users.getUserByEmail
+      ? await activePersistence.users.getUserByEmail(email)
+      : (await activePersistence.users.listUsers(500)).find(
+          (u) => u.email.trim().toLowerCase() === email && u.uid.startsWith('invited_'),
+        ) ?? null;
+
+    if (invitedMatch && invitedMatch.uid !== uid) {
+      const boundRecord: ServerUserAssignment = {
+        ...invitedMatch,
+        uid,
+        displayName: invitedMatch.displayName || displayName,
+        ...(isBootstrapAdmin ? { role: EnterpriseRole.SYSTEM_ADMIN, active: true } : {}),
+        invitedPending: false,
+        updatedAt: new Date().toISOString(),
+        updatedByUid: 'invite-claimed',
+      };
+      delete boundRecord.invitedPending;
+      await activePersistence.users.saveUserAssignment(boundRecord);
+      if (activePersistence.users.deleteUserByUid && invitedMatch.uid.startsWith('invited_')) {
+        await activePersistence.users.deleteUserByUid(invitedMatch.uid);
+      }
+      await recordAuditAsync({
+        actorUid: uid,
+        actorEmail: email,
+        actorRole: boundRecord.role,
+        targetUid: uid,
+        category: 'AUTH',
+        action: 'USER_INVITE_CLAIMED',
+        outcome: 'SUCCESS',
+        path: '/api/auth',
+        resourceId: uid,
+        branchId: boundRecord.branchId,
+        detail: `Verified login claimed pre-provisioned AMU account (${boundRecord.groupIds?.join(', ') || boundRecord.role}).`,
+      });
+      record = boundRecord;
+    }
+  }
 
   if (!record) {
     if (isExplicitProvisioningRequired(env) && !isBootstrapAdmin) {
@@ -705,6 +966,9 @@ export async function resolveServerAuthContextAsync(
       email,
       displayName,
       role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
+      ...(isBootstrapAdmin && !isTestFixtureBootstrap
+        ? { groupIds: [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN] }
+        : {}),
       branchId: DEFAULT_BRANCH_ID,
       active: true,
       provisioned: true,
@@ -737,7 +1001,8 @@ export async function resolveServerAuthContextAsync(
     await activePersistence.users.saveUserAssignment(record);
   }
 
-  return toAuthContext(record, emailVerified);
+  const allGroups = record.groupIds?.length ? await listServerAmuGroupsAsync() : undefined;
+  return toAuthContext(record, emailVerified, allGroups);
 }
 
 export function buildRequireAuth(
@@ -928,6 +1193,42 @@ export function requireAnyPermission(...candidates: Array<keyof RolePermissions>
         error: `Forbidden: Role '${ctx.role}' lacks authorization for this action.`,
       });
       return;
+    }
+
+    next();
+  };
+}
+
+export function requireAnyAgent(...candidates: AgentKey[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    const ctx = req.authContext;
+    if (!ctx) {
+      res.status(401).json({ error: 'Unauthorized: Authentication context missing.' });
+      return;
+    }
+    if (!ctx.active) {
+      res.status(403).json({ error: 'Forbidden: Enterprise account is deactivated.' });
+      return;
+    }
+    if (Array.isArray(ctx.allowedAgents)) {
+      const permitted = candidates.some((agent) => ctx.allowedAgents!.includes(agent));
+      if (!permitted) {
+        recordAuditSync({
+          actorUid: ctx.uid,
+          actorEmail: ctx.email,
+          actorRole: ctx.role,
+          category: 'AUTHZ',
+          action: 'AUTHZ_DENIED',
+          outcome: 'DENIED',
+          path: req.originalUrl || req.path,
+          branchId: ctx.branchId,
+          detail: `Agent access denied. Requires one of [${candidates.join(', ')}]; granted=[${ctx.allowedAgents.join(', ') || 'none'}].`,
+        });
+        res.status(403).json({
+          error: `Forbidden: Your assigned AMU groups do not authorize access to the required agent (${candidates.join(' or ')}).`,
+        });
+        return;
+      }
     }
 
     next();

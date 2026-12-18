@@ -1,9 +1,11 @@
 import type { App as FirebaseAdminApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { EnterpriseRole } from '../types/enterprise.ts';
+import { EnterpriseRole, type AmuGroup } from '../types/enterprise.ts';
+import { cloneAmuGroup, getDefaultBuiltInAmuGroups } from './amuGroups.ts';
 import {
   AuthBootstrapConflictError,
   sanitizeAuditEvent,
+  type AmuGroupRepository,
   type AuthDirectoryRepository,
   type AuthPersistenceBundle,
   type SecurityAuditRepository,
@@ -54,6 +56,21 @@ export class FirestoreAdminAuthPersistence implements AuthPersistenceBundle {
     getUserByUid: async (uid) => {
       const snap = await this.db.collection('serverAuthUsers').doc(uid).get();
       return snap.exists ? (snap.data() as ServerUserAssignment) : null;
+    },
+    getUserByEmail: async (email) => {
+      const clean = email.trim().toLowerCase();
+      const snap = await this.db
+        .collection('serverAuthUsers')
+        .where('email', '==', clean)
+        .limit(1)
+        .get();
+      return snap.empty ? null : (snap.docs[0].data() as ServerUserAssignment);
+    },
+    deleteUserByUid: async (uid) => {
+      const batch = this.db.batch();
+      batch.delete(this.db.collection('serverAuthUsers').doc(uid));
+      batch.delete(this.db.collection('admins').doc(uid));
+      await batch.commit();
     },
     listUsers: async (limit = 200) => {
       const snap = await this.db.collection('serverAuthUsers').limit(limit).get();
@@ -146,6 +163,32 @@ export class FirestoreAdminAuthPersistence implements AuthPersistenceBundle {
       if (options.actorUid) events = events.filter((e) => e.actorUid === options.actorUid);
       if (options.targetUid) events = events.filter((e) => e.targetUid === options.targetUid);
       return events;
+    },
+  };
+
+  readonly groups: AmuGroupRepository = {
+    listGroups: async () => {
+      const map = new Map<string, AmuGroup>();
+      for (const def of getDefaultBuiltInAmuGroups()) {
+        map.set(def.id, cloneAmuGroup(def));
+      }
+      const snap = await this.db.collection('serverAuthGroups').get();
+      for (const docSnap of snap.docs) {
+        const g = docSnap.data() as AmuGroup;
+        if (g?.id) map.set(g.id, cloneAmuGroup(g));
+      }
+      return Array.from(map.values());
+    },
+    getGroupById: async (id) => {
+      const snap = await this.db.collection('serverAuthGroups').doc(id).get();
+      if (snap.exists) return cloneAmuGroup(snap.data() as AmuGroup);
+      const def = getDefaultBuiltInAmuGroups().find((g) => g.id === id);
+      return def ? cloneAmuGroup(def) : null;
+    },
+    saveGroup: async (group) => {
+      const clean = cloneAmuGroup(group);
+      await this.db.collection('serverAuthGroups').doc(clean.id).set(clean);
+      return cloneAmuGroup(clean);
     },
   };
 }

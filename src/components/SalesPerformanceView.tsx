@@ -8,10 +8,18 @@ import {
   YAxis,
 } from 'recharts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import type { RolePermissions } from '../types/enterprise.ts';
 import { EmptyState, KpiCard, PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
-export function SalesPerformanceView({ data }: { data: WorkspaceDataset }) {
+export function SalesPerformanceView({
+  data,
+  permissions,
+}: {
+  data: WorkspaceDataset;
+  permissions?: RolePermissions;
+}) {
   const summary = data.metricsSummary?.sales;
+  const financialsAllowed = permissions ? permissions.viewCostsAndMargins : true;
   const periodLabel = summary
     ? `${summary.periodRange.start ?? 'Start unavailable'} to ${summary.periodRange.end ?? 'End unavailable'}`
     : 'Observed period unavailable';
@@ -37,14 +45,30 @@ export function SalesPerformanceView({ data }: { data: WorkspaceDataset }) {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <KpiCard
               label="Observed revenue"
-              value={summary.orderCount > 0 ? new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(summary.revenue) : 'No recorded sales'}
-              subtext={`${summary.orderCount} recorded orders`}
+              value={
+                !financialsAllowed
+                  ? 'Restricted'
+                  : summary.orderCount > 0
+                    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(summary.revenue)
+                    : 'No recorded sales'
+              }
+              subtext={
+                financialsAllowed
+                  ? `${summary.orderCount} recorded orders`
+                  : `${summary.orderCount} recorded orders · financials redacted by group policy`
+              }
               tone="info"
             />
             <KpiCard
               label="Average order value"
-              value={summary.averageOrderValue === null ? 'Not available' : new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(summary.averageOrderValue)}
-              subtext="Calculated from recorded orders"
+              value={
+                !financialsAllowed
+                  ? 'Restricted'
+                  : summary.averageOrderValue === null
+                    ? 'Not available'
+                    : new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(summary.averageOrderValue)
+              }
+              subtext={financialsAllowed ? 'Calculated from recorded orders' : 'Redacted for current AMU group'}
             />
             <KpiCard
               label="Quotation conversion"

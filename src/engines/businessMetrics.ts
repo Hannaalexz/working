@@ -396,9 +396,9 @@ function computeSalesSummary(
   const openQuotes = quotations.filter((q) =>
     ['Draft', 'Pending Approval', 'Approved', 'Sent'].includes(q.status),
   );
-  const openQuotationsValue = Math.round(
-    openQuotes.reduce((acc, q) => acc + (Number(q.totalAmount) || 0), 0),
-  );
+  const openQuotationsValue = permissions.viewCostsAndMargins
+    ? Math.round(openQuotes.reduce((acc, q) => acc + (Number(q.totalAmount) || 0), 0))
+    : 0;
   const convertedCount = quotations.filter((q) =>
     ['Accepted', 'Converted'].includes(q.status),
   ).length;

@@ -12,9 +12,9 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { EnterpriseRole, type RolePermissions } from './types/enterprise.ts';
+import { EnterpriseRole, type AgentKey, type RolePermissions } from './types/enterprise.ts';
 
-export type AgentKey = 'sales' | 'product' | 'customer' | 'inventory' | 'assets' | 'executive';
+export type { AgentKey };
 export type PrimaryNavigationKey = 'home' | AgentKey | 'administration';
 export type NavigationKey =
   | PrimaryNavigationKey
@@ -85,7 +85,7 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
 ];
 
 export const ADMIN_NAVIGATION: NavigationItem[] = [
-  { key: 'admin-users', title: 'User Management', icon: Users, role: EnterpriseRole.SYSTEM_ADMIN },
+  { key: 'admin-users', title: 'Users & Access', icon: Users, role: EnterpriseRole.SYSTEM_ADMIN },
   { key: 'admin-roles', title: 'Roles & Permissions', icon: ShieldCheck, permission: 'manageUsersAndIntegrations' },
   { key: 'admin-audit', title: 'Audit Logs', icon: Activity, permission: 'viewAuditLogs' },
   { key: 'admin-integrations', title: 'Integrations', icon: Settings, permission: 'manageUsersAndIntegrations' },
@@ -128,11 +128,17 @@ const DETAIL_NAVIGATION: Array<{
 
 const ADMIN_DETAIL_KEYS = new Set<NavigationKey>(ADMIN_NAVIGATION.map((item) => item.key));
 
+const AGENT_KEY_SET = new Set<string>(AGENT_KEYS);
+
 function itemIsVisible(
   item: NavigationItem,
   permissions: RolePermissions,
   role: EnterpriseRole,
+  allowedAgents?: AgentKey[],
 ): boolean {
+  if (Array.isArray(allowedAgents) && AGENT_KEY_SET.has(item.key)) {
+    return allowedAgents.includes(item.key as AgentKey);
+  }
   if (item.role && item.role !== role) return false;
   if (item.permission && !permissions[item.permission]) return false;
   return !item.anyPermissions || item.anyPermissions.some((permission) => permissions[permission]);
@@ -141,8 +147,9 @@ function itemIsVisible(
 export function getVisibleNavigation(
   permissions: RolePermissions,
   role: EnterpriseRole,
+  allowedAgents?: AgentKey[],
 ): NavigationItem[] {
-  return PRIMARY_NAVIGATION.filter((item) => itemIsVisible(item, permissions, role));
+  return PRIMARY_NAVIGATION.filter((item) => itemIsVisible(item, permissions, role, allowedAgents));
 }
 
 export function getVisibleAdminNavigation(
@@ -171,10 +178,11 @@ export function canNavigateTo(
   key: NavigationKey,
   permissions: RolePermissions,
   role: EnterpriseRole,
+  allowedAgents?: AgentKey[],
 ): boolean {
   if (key === 'assistant') return true;
   const primaryItem = PRIMARY_NAVIGATION.find((item) => item.key === key);
-  if (primaryItem) return itemIsVisible(primaryItem, permissions, role);
+  if (primaryItem) return itemIsVisible(primaryItem, permissions, role, allowedAgents);
 
   const adminItem = ADMIN_NAVIGATION.find((item) => item.key === key);
   if (adminItem) return itemIsVisible(adminItem, permissions, role);
@@ -182,7 +190,7 @@ export function canNavigateTo(
   const detail = DETAIL_NAVIGATION.find((item) => item.key === key);
   if (!detail) return false;
   const parent = PRIMARY_NAVIGATION.find((item) => item.key === detail.parent);
-  if (!parent || !itemIsVisible(parent, permissions, role)) return false;
+  if (!parent || !itemIsVisible(parent, permissions, role, allowedAgents)) return false;
   if (detail.permission && !permissions[detail.permission]) return false;
   return !detail.anyPermissions || detail.anyPermissions.some((permission) => permissions[permission]);
 }

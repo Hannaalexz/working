@@ -6,6 +6,7 @@ import {
   type InstalledBaseIntelligence,
 } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
@@ -17,6 +18,7 @@ import {
   FilterSelect,
   KpiCard,
   PageHeader,
+  PaginationControls,
   SearchField,
   StatusBadge,
   SystemNotice,
@@ -145,6 +147,9 @@ export const AssetsServiceView: React.FC<Props> = ({
         : [],
     [selectedAsset, filteredServiceRecords],
   );
+  const assetPage = usePaginatedItems(evaluatedAssets, 10);
+  const servicePage = usePaginatedItems(filteredServiceRecords, 10);
+  const selectedServicePage = usePaginatedItems(selectedAssetServices, 5);
   const assetCategories = useMemo(
     () =>
       Array.from(
@@ -336,7 +341,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ) : (
-                    evaluatedAssets.map((asset) => (
+                    assetPage.pageItems.map((asset) => (
                       <tr key={asset.assetId} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
                           <div className="font-mono font-semibold text-slate-900">{asset.serialNumber ?? 'Serial unavailable'}</div>
@@ -405,6 +410,14 @@ export const AssetsServiceView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationControls
+              page={assetPage.page}
+              pageCount={assetPage.pageCount}
+              pageSize={assetPage.pageSize}
+              totalItems={assetPage.totalItems}
+              onPageChange={assetPage.setPage}
+              label="assets"
+            />
           </div>
 
           {selectedAsset && (
@@ -429,31 +442,41 @@ export const AssetsServiceView: React.FC<Props> = ({
               {selectedAssetServices.length === 0 ? (
                 <p className="text-xs text-slate-500">No service interventions recorded for this serial number.</p>
               ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {selectedAssetServices.map((srv) => (
-                    <div key={srv.id} className="py-3 flex justify-between gap-4">
-                      <div>
-                        <div className="font-semibold text-slate-900">{srv.faultDescription}</div>
-                        <div className="text-slate-600 mt-0.5">
-                          Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
+                <>
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {selectedServicePage.pageItems.map((srv) => (
+                      <div key={srv.id} className="py-3 flex justify-between gap-4">
+                        <div>
+                          <div className="font-semibold text-slate-900">{srv.faultDescription}</div>
+                          <div className="text-slate-600 mt-0.5">
+                            Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
+                          </div>
+                          <div className="text-slate-400 mt-0.5">
+                            Tech: {srv.technicianName} · {srv.warrantyClaimStatus}
+                          </div>
                         </div>
-                        <div className="text-slate-400 mt-0.5">
-                          Tech: {srv.technicianName} · {srv.warrantyClaimStatus}
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div>{srv.serviceDate}</div>
+                          <div className="text-slate-600">
+                            {perms.viewCostsAndMargins &&
+                            typeof srv.laborCost === 'number' &&
+                            typeof srv.serviceCost === 'number'
+                              ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
+                              : 'Cost restricted'}
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div>{srv.serviceDate}</div>
-                        <div className="text-slate-600">
-                          {perms.viewCostsAndMargins &&
-                          typeof srv.laborCost === 'number' &&
-                          typeof srv.serviceCost === 'number'
-                            ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
-                            : 'Cost restricted'}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                  <PaginationControls
+                    page={selectedServicePage.page}
+                    pageCount={selectedServicePage.pageCount}
+                    pageSize={selectedServicePage.pageSize}
+                    totalItems={selectedServicePage.totalItems}
+                    onPageChange={selectedServicePage.setPage}
+                    label="service records"
+                  />
+                </>
               )}
             </div>
           )}
@@ -503,7 +526,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredServiceRecords.map((srv) => (
+                    servicePage.pageItems.map((srv) => (
                       <tr key={srv.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums">{srv.serviceDate}</td>
                         <td className="py-3 px-3 font-mono font-semibold text-slate-900">{srv.serialNumber}</td>
@@ -541,6 +564,14 @@ export const AssetsServiceView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationControls
+              page={servicePage.page}
+              pageCount={servicePage.pageCount}
+              pageSize={servicePage.pageSize}
+              totalItems={servicePage.totalItems}
+              onPageChange={servicePage.setPage}
+              label="service records"
+            />
           </div>
         </div>
       )}

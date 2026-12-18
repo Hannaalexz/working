@@ -3,6 +3,7 @@ import { Activity, ArrowRight, Lightbulb, PackageCheck, RefreshCw, Users } from 
 import {
   apiRequestJson,
 } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type {
   Customer360Profile,
   CustomerIntelligenceResult,
@@ -16,6 +17,7 @@ import {
   FilterSelect,
   KpiCard,
   PageHeader,
+  PaginationControls,
   SearchField,
   StatusBadge,
   ViewTabs,
@@ -211,6 +213,14 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
       return matchesSearch && (opportunityType === 'all' || item.type === opportunityType);
     });
   }, [result?.opportunities, opportunitySearch, opportunityType]);
+  const prioritizedRetentionCustomers = useMemo(
+    () => [...retentionCustomers].sort((a, b) => priorityOrder(a.followUpPriority) - priorityOrder(b.followUpPriority)),
+    [retentionCustomers],
+  );
+  const customerPage = usePaginatedItems(matchingCustomers, 10);
+  const retentionPage = usePaginatedItems(prioritizedRetentionCustomers, 8);
+  const replenishmentPage = usePaginatedItems(matchingReplenishments, 6);
+  const opportunityPage = usePaginatedItems(matchingOpportunities, 6);
 
   function openCustomer(customerId: string) {
     setSelectedCustomerId(customerId);
@@ -374,7 +384,7 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                             </td>
                           </tr>
                         ) : (
-                          matchingCustomers.map((profile) => (
+                          customerPage.pageItems.map((profile) => (
                             <tr
                               key={profile.id}
                               className={selectedCustomerId === profile.id ? 'bg-blue-50/60' : 'hover:bg-slate-50'}
@@ -410,6 +420,14 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                       </tbody>
                     </table>
                   </div>
+                  <PaginationControls
+                    page={customerPage.page}
+                    pageCount={customerPage.pageCount}
+                    pageSize={customerPage.pageSize}
+                    totalItems={customerPage.totalItems}
+                    onPageChange={customerPage.setPage}
+                    label="customers"
+                  />
                 </div>
 
                 <CustomerDetail
@@ -453,9 +471,7 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                   {retentionCustomers.length === 0 ? (
                     <EmptyState>No non-healthy retention signals match the selected filters.</EmptyState>
                   ) : (
-                    retentionCustomers
-                      .sort((a, b) => priorityOrder(a.followUpPriority) - priorityOrder(b.followUpPriority))
-                      .map((profile) => (
+                    retentionPage.pageItems.map((profile) => (
                         <div key={profile.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                           <div>
                             <button
@@ -475,6 +491,14 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                       ))
                   )}
                 </div>
+                <PaginationControls
+                  page={retentionPage.page}
+                  pageCount={retentionPage.pageCount}
+                  pageSize={retentionPage.pageSize}
+                  totalItems={retentionPage.totalItems}
+                  onPageChange={retentionPage.setPage}
+                  label="customers"
+                />
               </div>
               <p className="text-xs text-slate-500">
                 “Inactive” is a purchasing-activity signal, not a churn claim. Classifications require at least three distinct purchase dates; customers with less history remain unclassified.
@@ -504,7 +528,7 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                 <EmptyState>No evidence-backed replenishment recommendations match this scope.</EmptyState>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  {matchingReplenishments.map((recommendation) => (
+                  {replenishmentPage.pageItems.map((recommendation) => (
                     <ReplenishmentCard
                       key={recommendation.id}
                       recommendation={recommendation}
@@ -513,6 +537,14 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                   ))}
                 </div>
               )}
+              <PaginationControls
+                page={replenishmentPage.page}
+                pageCount={replenishmentPage.pageCount}
+                pageSize={replenishmentPage.pageSize}
+                totalItems={replenishmentPage.totalItems}
+                onPageChange={replenishmentPage.setPage}
+                label="recommendations"
+              />
             </section>
           )}
 
@@ -534,7 +566,7 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                 <EmptyState>No evidence-backed opportunities match this scope.</EmptyState>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  {matchingOpportunities.map((opportunity) => (
+                  {opportunityPage.pageItems.map((opportunity) => (
                     <OpportunityCard
                       key={opportunity.id}
                       opportunity={opportunity}
@@ -543,6 +575,14 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                   ))}
                 </div>
               )}
+              <PaginationControls
+                page={opportunityPage.page}
+                pageCount={opportunityPage.pageCount}
+                pageSize={opportunityPage.pageSize}
+                totalItems={opportunityPage.totalItems}
+                onPageChange={opportunityPage.setPage}
+                label="opportunities"
+              />
             </section>
           )}
 
@@ -612,6 +652,8 @@ function CustomerDetail({
   financialsRestricted: boolean;
   piiRestricted: boolean;
 }) {
+  const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 5);
+
   if (!customer) {
     return (
       <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
@@ -684,8 +726,9 @@ function CustomerDetail({
         {customer.purchaseHistory.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">No sales orders are available in this branch scope.</p>
         ) : (
-          <div className="mt-2 max-h-64 overflow-auto">
-            <table className="w-full text-left text-xs">
+          <>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-500">
                 <tr>
                   <th className="px-2 py-2 font-medium">Date</th>
@@ -694,7 +737,7 @@ function CustomerDetail({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {customer.purchaseHistory.map((purchase) => (
+                {purchaseHistoryPage.pageItems.map((purchase) => (
                   <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
                     <td className="px-2 py-2 align-top text-slate-600">{purchase.orderDate ?? 'Undated'}</td>
                     <td className="px-2 py-2">
@@ -710,8 +753,17 @@ function CustomerDetail({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+              </table>
+            </div>
+            <PaginationControls
+              page={purchaseHistoryPage.page}
+              pageCount={purchaseHistoryPage.pageCount}
+              pageSize={purchaseHistoryPage.pageSize}
+              totalItems={purchaseHistoryPage.totalItems}
+              onPageChange={purchaseHistoryPage.setPage}
+              label="orders"
+            />
+          </>
         )}
       </div>
 

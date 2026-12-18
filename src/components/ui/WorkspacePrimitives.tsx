@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Info, Search, SearchX } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Search, SearchX } from 'lucide-react';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
@@ -258,6 +258,65 @@ export function ViewTabs<T extends string>({
           </button>
         );
       })}
+    </nav>
+  );
+}
+
+export function PaginationControls({
+  page,
+  pageCount,
+  pageSize,
+  totalItems,
+  onPageChange,
+  label = 'items',
+}: {
+  page: number;
+  pageCount: number;
+  pageSize: number;
+  totalItems: number;
+  onPageChange: (page: number) => void;
+  label?: string;
+}) {
+  if (totalItems === 0) return null;
+
+  const firstItem = totalItems === 0 ? 0 : page * pageSize + 1;
+  const lastItem = Math.min(totalItems, (page + 1) * pageSize);
+
+  return (
+    <nav
+      aria-label={`${label} pagination`}
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3"
+    >
+      <span className="text-xs text-slate-500" aria-live="polite">
+        Showing {firstItem}–{lastItem} of {totalItems} {label}
+      </span>
+      {pageCount > 1 && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={`Previous ${label} page`}
+            onClick={() => onPageChange(Math.max(0, page - 1))}
+            disabled={page === 0}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Previous
+          </button>
+          <span className="min-w-20 text-center text-xs tabular-nums text-slate-600">
+            Page {page + 1} of {pageCount}
+          </span>
+          <button
+            type="button"
+            aria-label={`Next ${label} page`}
+            onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}
+            disabled={page >= pageCount - 1}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

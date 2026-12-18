@@ -1148,7 +1148,7 @@ export function filterPurchaseOrderForPermissions(
   po: PurchaseOrder,
   perms: RolePermissions,
 ): FilteredPurchaseOrder {
-  const { unitCost, totalCost, ...publicFields } = po;
+  const { unitCost, totalCost, rationale, ...publicFields } = po;
   if (!perms.viewCostsAndMargins) {
     return publicFields;
   }
@@ -1156,6 +1156,7 @@ export function filterPurchaseOrderForPermissions(
     ...publicFields,
     unitCost,
     totalCost,
+    rationale,
   };
 }
 
@@ -1165,7 +1166,8 @@ export function filterQuotationForPermissions(
   perms: RolePermissions,
 ): FilteredQuotation {
   if (!perms.viewCostsAndMargins) {
-    return { ...quotation, items: quotation.items.map((item) => ({ ...item })) };
+    const { notes: _notes, lostReason: _lostReason, ...nonMarginQuote } = quotation;
+    return { ...nonMarginQuote, items: quotation.items.map((item) => ({ ...item })) };
   }
 
   let totalCost = 0;
@@ -1418,6 +1420,14 @@ export function filterWorkspaceDataset(
 ): FilteredWorkspacePayload {
   const perms = authContext.permissions;
   const scoped = filterDatasetByBranchScope(dataset, authContext);
+  const agentSet = Array.isArray(authContext.allowedAgents)
+    ? new Set(authContext.allowedAgents)
+    : null;
+  const allowProduct = !agentSet || agentSet.has('product');
+  const allowSales = !agentSet || agentSet.has('sales');
+  const allowCustomer = !agentSet || agentSet.has('customer');
+  const allowInventory = !agentSet || agentSet.has('inventory');
+  const allowAssets = !agentSet || agentSet.has('assets');
 
   return {
     provenance: { ...scoped.provenance },
@@ -1428,6 +1438,9 @@ export function filterWorkspaceDataset(
       allowedBranchIds: [...authContext.allowedBranchIds],
       allowAllBranches: authContext.allowAllBranches,
       permissions: { ...perms },
+      ...(authContext.groupIds ? { groupIds: [...authContext.groupIds] } : {}),
+      ...(authContext.groupNames ? { groupNames: [...authContext.groupNames] } : {}),
+      ...(authContext.allowedAgents ? { allowedAgents: [...authContext.allowedAgents] } : {}),
     },
     redactions: {
       costsAndMarginsRedacted: !perms.viewCostsAndMargins,
@@ -1437,19 +1450,27 @@ export function filterWorkspaceDataset(
       integrationEndpointsRedacted: !perms.manageUsersAndIntegrations,
     },
     branches: scoped.branches.map((b) => ({ ...b })),
-    products: scoped.products.map((p) => filterProductForPermissions(p, perms)),
-    inventory: scoped.inventory.map((i) => ({ ...i })),
-    purchaseOrders: scoped.purchaseOrders.map((po) => filterPurchaseOrderForPermissions(po, perms)),
-    customers: scoped.customers.map((c) => filterCustomerForPermissions(c, perms)),
-    quotations: scoped.quotations.map((q) =>
-      filterQuotationForPermissions(q, scoped.products, perms),
-    ),
-    salesOrders: scoped.salesOrders.map((o) => filterSalesOrderForPermissions(o, perms)),
-    replenishmentOpportunities: scoped.replenishmentOpportunities.map((r) =>
-      filterReplenishmentForPermissions(r, perms),
-    ),
-    assets: scoped.assets.map((a) => filterAssetForPermissions(a, perms)),
-    serviceRecords: scoped.serviceRecords.map((s) => filterServiceRecordForPermissions(s, perms)),
+    products: allowProduct ? scoped.products.map((p) => filterProductForPermissions(p, perms)) : [],
+    inventory: allowInventory || allowSales ? scoped.inventory.map((i) => ({ ...i })) : [],
+    purchaseOrders: allowInventory
+      ? scoped.purchaseOrders.map((po) => filterPurchaseOrderForPermissions(po, perms))
+      : [],
+    customers: allowCustomer
+      ? scoped.customers.map((c) => filterCustomerForPermissions(c, perms))
+      : [],
+    quotations: allowSales
+      ? scoped.quotations.map((q) => filterQuotationForPermissions(q, scoped.products, perms))
+      : [],
+    salesOrders: allowSales
+      ? scoped.salesOrders.map((o) => filterSalesOrderForPermissions(o, perms))
+      : [],
+    replenishmentOpportunities: allowCustomer
+      ? scoped.replenishmentOpportunities.map((r) => filterReplenishmentForPermissions(r, perms))
+      : [],
+    assets: allowAssets ? scoped.assets.map((a) => filterAssetForPermissions(a, perms)) : [],
+    serviceRecords: allowAssets
+      ? scoped.serviceRecords.map((s) => filterServiceRecordForPermissions(s, perms))
+      : [],
     knowledgeDocs: scoped.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext))
       .map(cloneKnowledgeDoc),

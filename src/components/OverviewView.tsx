@@ -12,11 +12,12 @@ import {
 import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
-import { canNavigateTo, type NavigationKey } from '../navigation.ts';
+import { canNavigateTo, type AgentKey, type NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
-import { EmptyState, PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
+import { EmptyState, PageHeader, PaginationControls, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface BriefingData {
   headline: string;
@@ -34,6 +35,7 @@ interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
+  allowedAgents?: AgentKey[];
   branchFilter: string;
   onNavigate: (tab: string) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
@@ -43,6 +45,7 @@ export const OverviewView: React.FC<Props> = ({
   data,
   role,
   permissions,
+  allowedAgents,
   branchFilter,
   onNavigate,
   onOpenAiWithPrompt,
@@ -52,6 +55,7 @@ export const OverviewView: React.FC<Props> = ({
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState('');
   const [showDefinitions, setShowDefinitions] = useState(false);
+  const [showBriefing, setShowBriefing] = useState(false);
   const [installedBase, setInstalledBase] = useState<InstalledBaseIntelligence | null>(null);
   const [installedBaseError, setInstalledBaseError] = useState('');
   const [installedBaseLoading, setInstalledBaseLoading] = useState(false);
@@ -117,6 +121,12 @@ export const OverviewView: React.FC<Props> = ({
       perms,
     );
   }, [data, branchFilter, perms]);
+  const definitionPage = usePaginatedItems(summary.definitions, 6);
+  const briefingActions = useMemo(
+    () => briefing?.prioritizedActions ?? [],
+    [briefing?.prioritizedActions],
+  );
+  const briefingActionPage = usePaginatedItems(briefingActions, 5);
 
   const metrics = useMemo(() => {
     const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
@@ -241,7 +251,7 @@ export const OverviewView: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Executive Operations Overview"
         subtitle="Consolidated commercial, inventory, customer retention, and hardware intelligence governed by canonical domain definitions."
@@ -262,6 +272,14 @@ export const OverviewView: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              onClick={() => setShowBriefing((prev) => !prev)}
+              aria-expanded={showBriefing}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              {showBriefing ? 'Hide Briefing' : 'Executive Briefing'}
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 onOpenAiWithPrompt(
                   'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
@@ -270,7 +288,7 @@ export const OverviewView: React.FC<Props> = ({
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Ask Executive Copilot
+              Ask AMU
             </button>
           </>
         }
@@ -314,8 +332,8 @@ export const OverviewView: React.FC<Props> = ({
             </div>
             <StatusBadge tone="neutral">{summary.definitions.length} indicators</StatusBadge>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
-            {summary.definitions.map((def) => (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {definitionPage.pageItems.map((def) => (
               <div key={def.id} className="p-3 rounded-md border border-slate-200 bg-slate-50/70 space-y-1 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-900">{def.name}</span>
@@ -334,13 +352,21 @@ export const OverviewView: React.FC<Props> = ({
               </div>
             ))}
           </div>
+          <PaginationControls
+            page={definitionPage.page}
+            pageCount={definitionPage.pageCount}
+            pageSize={definitionPage.pageSize}
+            totalItems={definitionPage.totalItems}
+            onPageChange={definitionPage.setPage}
+            label="definitions"
+          />
         </section>
       )}
 
       {/* 4-Module KPI Strip */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {(() => {
-          const canOpenSales = canNavigateTo('sales', perms, role);
+          const canOpenSales = canNavigateTo('sales', perms, role, allowedAgents);
           return (
             <button
               type="button"
@@ -355,18 +381,22 @@ export const OverviewView: React.FC<Props> = ({
                 {canOpenSales && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
               </div>
               <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-                {summary.sales.orderCount > 0 ? `$${metrics.totalRevenue.toLocaleString()}` : 'No recorded sales'}
+                {!perms.viewCostsAndMargins
+                  ? 'Restricted'
+                  : summary.sales.orderCount > 0
+                    ? `$${metrics.totalRevenue.toLocaleString()}`
+                    : 'No recorded sales'}
               </div>
               <div className="mt-2 text-xs text-slate-500 tabular-nums">
                 {metrics.quotesCount} quotes · {metrics.conversionRate === null ? 'Conversion unavailable' : `${metrics.conversionRate}% conversion`}
-                {' · '}Avg {metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
+                {' · '}Avg {!perms.viewCostsAndMargins ? 'restricted' : metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
               </div>
             </button>
           );
         })()}
 
         {(() => {
-          const canOpenInventory = canNavigateTo('inventory', perms, role);
+          const canOpenInventory = canNavigateTo('inventory', perms, role, allowedAgents);
           return (
             <button
               type="button"
@@ -402,57 +432,73 @@ export const OverviewView: React.FC<Props> = ({
           );
         })()}
 
-        <button
-          type="button"
-          onClick={() => onNavigate('replenishment')}
-          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Customer Retention</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {metrics.dueReplenishment} Due
-          </div>
-          <div className="mt-2 text-xs tabular-nums">
-            <span className="text-slate-600">{metrics.activeCustomers} active accounts</span>
-            <span className="text-slate-400"> · </span>
-            <span className={metrics.atRiskCount > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
-              {metrics.atRiskCount} declining activity
-            </span>
-          </div>
-        </button>
+        {(() => {
+          const canOpenCustomer = canNavigateTo('customer', perms, role, allowedAgents);
+          return (
+            <button
+              type="button"
+              disabled={!canOpenCustomer}
+              onClick={() => canOpenCustomer && onNavigate('replenishment')}
+              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenCustomer ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Customer Retention</span>
+                {canOpenCustomer && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+                {metrics.dueReplenishment} Due
+              </div>
+              <div className="mt-2 text-xs tabular-nums">
+                <span className="text-slate-600">{metrics.activeCustomers} active accounts</span>
+                <span className="text-slate-400"> · </span>
+                <span className={metrics.atRiskCount > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
+                  {metrics.atRiskCount} declining activity
+                </span>
+              </div>
+            </button>
+          );
+        })()}
 
-        <button
-          type="button"
-          onClick={() => onNavigate('assets')}
-          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Hardware &amp; Assets</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {installedBaseLoading
-              ? 'Loading'
-              : installedBase
-                ? `${installedBase.summary.assetCount} Units`
-                : 'Unavailable'}
-          </div>
-          <div className="mt-2 text-xs tabular-nums">
-            <span className="text-slate-600">
-              {installedBase
-                ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty follow-ups`
-                : 'Warranty status unavailable'}
-            </span>
-            <span className="text-slate-400"> · </span>
-            <span className="text-slate-500">
-              {installedBase
-                ? `${installedBase.summary.incompleteRecordCount} incomplete records`
-                : 'Installed-base data unavailable'}
-            </span>
-          </div>
-        </button>
+        {(() => {
+          const canOpenAssets = canNavigateTo('assets', perms, role, allowedAgents);
+          return (
+            <button
+              type="button"
+              disabled={!canOpenAssets}
+              onClick={() => canOpenAssets && onNavigate('assets')}
+              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenAssets ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Hardware &amp; Assets</span>
+                {canOpenAssets && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+                {installedBaseLoading
+                  ? 'Loading'
+                  : installedBase
+                    ? `${installedBase.summary.assetCount} Units`
+                    : 'Unavailable'}
+              </div>
+              <div className="mt-2 text-xs tabular-nums">
+                <span className="text-slate-600">
+                  {installedBase
+                    ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty follow-ups`
+                    : 'Warranty status unavailable'}
+                </span>
+                <span className="text-slate-400"> · </span>
+                <span className="text-slate-500">
+                  {installedBase
+                    ? `${installedBase.summary.incompleteRecordCount} incomplete records`
+                    : 'Installed-base data unavailable'}
+                </span>
+              </div>
+            </button>
+          );
+        })()}
       </div>
 
       <section className="rounded-md border border-slate-200 bg-white">
@@ -473,7 +519,15 @@ export const OverviewView: React.FC<Props> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {attentionItems.map((item) => {
-              const canOpen = canNavigateTo(item.destination as NavigationKey, perms, role);
+              const mappedDest: NavigationKey =
+                item.destination === 'retention'
+                  ? 'customer-retention'
+                  : item.destination === 'warranty'
+                    ? 'warranty-lifecycle'
+                    : item.destination === 'inventory'
+                      ? 'inventory-health'
+                      : (item.destination as NavigationKey);
+              const canOpen = canNavigateTo(mappedDest, perms, role, allowedAgents);
               return (
                 <button
                   key={item.id}
@@ -496,8 +550,8 @@ export const OverviewView: React.FC<Props> = ({
         )}
       </section>
 
-      {/* AI Business Intelligence Briefing */}
-      <section className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+      {showBriefing && (
+        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
@@ -556,7 +610,7 @@ export const OverviewView: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {briefing.prioritizedActions.map((act, i) => (
+                    {briefingActionPage.pageItems.map((act, i) => (
                       <tr key={i} className="hover:bg-slate-50">
                         <td className="py-2.5 pr-4 font-medium text-slate-800 whitespace-nowrap">{act.module}</td>
                         <td className="py-2.5 pr-4 whitespace-nowrap">
@@ -577,12 +631,26 @@ export const OverviewView: React.FC<Props> = ({
                   </tbody>
                 </table>
               </div>
+              <PaginationControls
+                page={briefingActionPage.page}
+                pageCount={briefingActionPage.pageCount}
+                pageSize={briefingActionPage.pageSize}
+                totalItems={briefingActionPage.totalItems}
+                onPageChange={briefingActionPage.setPage}
+                label="actions"
+              />
             </div>
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {/* Visualizations */}
+      <details className="rounded-lg border border-slate-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+          View sales, category, and retention charts
+        </summary>
+        <div className="mt-4">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white border border-slate-200 rounded-md p-4">
           <div className="flex items-center justify-between gap-2 mb-4">
@@ -659,6 +727,12 @@ export const OverviewView: React.FC<Props> = ({
       </div>
 
       {/* Product, Customer & Branch Intelligence Tables */}
+      </div>
+      </details>
+      <details className="rounded-lg border border-slate-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+          View product, customer, and branch details
+        </summary>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -728,8 +802,8 @@ export const OverviewView: React.FC<Props> = ({
                   : 'N/A'}
               </div>
             </div>
+              </div>
           </div>
-        </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <h3 className="text-sm font-semibold text-slate-900">Branch Revenue Mix</h3>
@@ -746,6 +820,7 @@ export const OverviewView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+      </details>
     </div>
   );
 };

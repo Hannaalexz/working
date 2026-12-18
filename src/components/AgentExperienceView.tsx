@@ -18,7 +18,7 @@ import {
   type NavigationKey,
 } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
-import { EnterpriseRole, type RolePermissions } from '../types/enterprise.ts';
+import { EnterpriseRole, type DomainReadinessEntry, type RolePermissions } from '../types/enterprise.ts';
 import {
   KpiCard,
   PageHeader,
@@ -31,6 +31,7 @@ interface AgentExperienceProps {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions: RolePermissions;
+  allowedAgents?: AgentKey[];
   branchFilter: string;
   onOpenDetail: (key: NavigationKey) => void;
   onAsk: (prompt: string) => void;
@@ -156,7 +157,11 @@ function formatCurrency(value: number): string {
   }).format(value);
 }
 
-function insightCards(agent: AgentKey, data: WorkspaceDataset): Array<{
+function insightCards(
+  agent: AgentKey,
+  data: WorkspaceDataset,
+  permissions: RolePermissions,
+): Array<{
   label: string;
   value: string | number;
   subtext: string;
@@ -167,8 +172,23 @@ function insightCards(agent: AgentKey, data: WorkspaceDataset): Array<{
     case 'sales':
       return summary
         ? [
-            { label: 'Observed sales', value: formatCurrency(summary.sales.revenue), subtext: `${summary.sales.orderCount} recorded orders` },
-            { label: 'Quotation conversion', value: summary.sales.quotationConversionPct === null ? 'Not available' : `${summary.sales.quotationConversionPct}%`, subtext: 'Calculated from recorded quotation statuses' },
+            {
+              label: 'Observed sales',
+              value: permissions.viewCostsAndMargins
+                ? formatCurrency(summary.sales.revenue)
+                : 'Restricted',
+              subtext: permissions.viewCostsAndMargins
+                ? `${summary.sales.orderCount} recorded orders`
+                : `${summary.sales.orderCount} recorded orders · revenue redacted for role`,
+            },
+            {
+              label: 'Quotation conversion',
+              value:
+                summary.sales.quotationConversionPct === null
+                  ? 'Not available'
+                  : `${summary.sales.quotationConversionPct}%`,
+              subtext: 'Calculated from recorded quotation statuses',
+            },
           ]
         : [];
     case 'product':
@@ -191,7 +211,7 @@ function insightCards(agent: AgentKey, data: WorkspaceDataset): Array<{
           ]
         : [];
     case 'assets':
-      return data.assets.length > 0
+      return data.assets.length > 0 || data.serviceRecords.length > 0
         ? [
             { label: 'Asset records in scope', value: data.assets.length, subtext: 'Includes provenance labels; not proof of installation by itself' },
             { label: 'Recorded service history', value: data.serviceRecords.length, subtext: 'Available records only; coverage may be incomplete' },
@@ -200,11 +220,40 @@ function insightCards(agent: AgentKey, data: WorkspaceDataset): Array<{
     case 'executive':
       return summary
         ? [
-            { label: 'Observed sales', value: formatCurrency(summary.sales.revenue), subtext: `${summary.sales.orderCount} recorded orders` },
+            {
+              label: 'Observed sales',
+              value: permissions.viewCostsAndMargins
+                ? formatCurrency(summary.sales.revenue)
+                : 'Restricted',
+              subtext: permissions.viewCostsAndMargins
+                ? `${summary.sales.orderCount} recorded orders`
+                : `${summary.sales.orderCount} recorded orders · revenue redacted for role`,
+            },
             { label: 'Inventory review signals', value: summary.inventory.potentialStockoutCount + summary.inventory.reorderRiskCount, subtext: 'Potential shortage and recorded reorder flags', tone: 'warning' },
           ]
         : [];
   }
+}
+
+const AGENT_READINESS_DOMAINS: Record<AgentKey, string[]> = {
+  sales: ['salesOrders', 'quotations', 'customers'],
+  product: ['products'],
+  customer: ['customers', 'salesOrders'],
+  inventory: ['inventory', 'purchaseOrders', 'salesOrders'],
+  assets: ['assets', 'serviceRecords'],
+  executive: ['salesOrders', 'quotations', 'customers', 'inventory', 'assets', 'serviceRecords'],
+};
+
+function getAgentReadinessEntries(agent: AgentKey, data: WorkspaceDataset): DomainReadinessEntry[] {
+  const relevant = new Set(AGENT_READINESS_DOMAINS[agent]);
+  return (data.provenance?.dataReadiness ?? []).filter((entry) => relevant.has(entry.domain));
+}
+
+function readinessTone(status: DomainReadinessEntry['status']): 'success' | 'warning' | 'danger' | 'neutral' {
+  if (status === 'ready') return 'success';
+  if (status === 'sparse') return 'warning';
+  if (status === 'restricted' || status === 'missing-model') return 'danger';
+  return 'neutral';
 }
 
 function sourceDescription(data: WorkspaceDataset, branchFilter: string): string {
@@ -219,18 +268,26 @@ function sourceDescription(data: WorkspaceDataset, branchFilter: string): string
 export function CommandCenterView({
   role,
   permissions,
+  allowedAgents,
+  groupNames,
+  dataReadiness,
   onOpen,
   onAsk,
 }: {
   role: EnterpriseRole;
   permissions: RolePermissions;
+  allowedAgents?: AgentKey[];
+  groupNames?: string[];
+  dataReadiness?: DomainReadinessEntry[];
   onOpen: (key: NavigationKey) => void;
   onAsk: (prompt: string) => void;
 }) {
-  const visible = getVisibleNavigation(permissions, role);
+  const visible = getVisibleNavigation(permissions, role, allowedAgents);
   const availableAgents = AGENT_KEYS.filter((key) => visible.some((item) => item.key === key));
   const orderedAgents = ROLE_AGENT_ORDER[role].filter((key) => availableAgents.includes(key));
   const titles = PRIMARY_AGENT_TITLES;
+  const incompleteDomains = (dataReadiness ?? []).filter((entry) => entry.status !== 'ready');
+  const accessLabel = groupNames && groupNames.length > 0 ? groupNames.join(', ') : role;
 
   return (
     <div className="space-y-6">
@@ -260,32 +317,44 @@ export function CommandCenterView({
               <h2 id="agents-heading" className="text-base font-semibold text-slate-900">Choose an agent</h2>
               <p className="mt-0.5 text-xs text-slate-500">Each agent brings related AMU tasks and information together.</p>
           </div>
-          <StatusBadge tone="neutral">{role}</StatusBadge>
+          <StatusBadge tone="neutral">{accessLabel}</StatusBadge>
         </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {orderedAgents.map((key) => {
-            const definition = AGENTS[key];
-            const Icon = titles[key].icon;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => onOpen(key)}
-                className="group flex min-h-36 flex-col rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-md bg-blue-50 text-blue-700">
-                  <Icon className="h-4.5 w-4.5" />
-                </span>
-                <span className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
-                  {definition.title}
-                  <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
-                </span>
-                <span className="mt-1 text-xs leading-relaxed text-slate-600">{definition.purpose}</span>
-              </button>
-            );
-          })}
-        </div>
+        {orderedAgents.length === 0 ? (
+          <SystemNotice tone="warning" title="Technical administration / restricted business access">
+            Your assigned AMU group ({accessLabel}) does not grant access to confidential business agents. Use Administration to manage AMU users, groups, integrations, and audit logs.
+          </SystemNotice>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {orderedAgents.map((key) => {
+              const definition = AGENTS[key];
+              const Icon = titles[key].icon;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onOpen(key)}
+                  className="group flex min-h-36 flex-col rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                >
+                  <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-md bg-blue-50 text-blue-700">
+                    <Icon className="h-4.5 w-4.5" />
+                  </span>
+                  <span className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
+                    {definition.title}
+                    <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
+                  </span>
+                  <span className="mt-1 text-xs leading-relaxed text-slate-600">{definition.purpose}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {incompleteDomains.length > 0 && (
+        <SystemNotice tone="warning" title="Odoo data readiness limits">
+          {incompleteDomains.map((d) => `${d.domain} (${d.status}: ${d.recordCount})`).join(' · ')}. Missing or unavailable Odoo models stay empty rather than fabricated.
+        </SystemNotice>
+      )}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,6 +381,7 @@ export function AgentLandingView({
   data,
   role,
   permissions,
+  allowedAgents,
   branchFilter,
   onOpenDetail,
   onAsk,
@@ -319,9 +389,11 @@ export function AgentLandingView({
   const definition = AGENTS[agent];
   const agentIcon = PRIMARY_AGENT_TITLES[agent].icon;
   const Icon = agentIcon;
-  const insights = insightCards(agent, data);
+  const insights = insightCards(agent, data, permissions);
+  const readiness = getAgentReadinessEntries(agent, data);
+  const limitedReadiness = readiness.filter((entry) => entry.status !== 'ready');
   const tasks = definition.tasks.filter((task) =>
-    canNavigateTo(task.destination, permissions, role),
+    canNavigateTo(task.destination, permissions, role, allowedAgents),
   );
 
   return (
@@ -403,6 +475,30 @@ export function AgentLandingView({
       <SystemNotice tone="info" title="Evidence and scope">
         {sourceDescription(data, branchFilter)} Responses may identify missing information; synthetic demonstration records are not verified AMU operational data.
       </SystemNotice>
+
+      {readiness.length > 0 && (
+        <section aria-label="Domain data readiness" className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">Odoo data readiness</h2>
+            {limitedReadiness.length > 0 ? (
+              <StatusBadge tone="warning">{limitedReadiness.length} domain(s) limited</StatusBadge>
+            ) : (
+              <StatusBadge tone="success">All mapped models ready</StatusBadge>
+            )}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {readiness.map((entry) => (
+              <div key={entry.domain} className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-medium text-slate-800">{entry.model}</span>
+                  <StatusBadge tone={readinessTone(entry.status)}>{entry.status}</StatusBadge>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600">{entry.detail}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -421,11 +517,11 @@ export function AdministrationLandingView({
     <div className="space-y-6">
       <PageHeader
         title="Administration"
-        subtitle="Manage authorized users and review the platform’s current security and integration status."
+        subtitle="Manage AMU users, application groups, effective permissions, integrations, and security audit logs."
         badge={<StatusBadge tone="neutral">{role}</StatusBadge>}
       />
-      <SystemNotice tone="info" title="Server-controlled access">
-        These screens use existing server permissions. Role definitions and platform settings are informational and cannot be changed here.
+      <SystemNotice tone="info" title="AMU server-controlled governance">
+        Users, AMU groups, agent access, and permission policies are enforced by the AMU backend. Odoo 18 remains strictly the read-only business data source.
       </SystemNotice>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {items.map((item) => {
@@ -446,8 +542,8 @@ export function AdministrationLandingView({
                   <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
                 </span>
                 <span className="mt-1 block text-xs leading-relaxed text-slate-600">
-                  {item.key === 'admin-users' && 'Review the server-managed directory and authorized assignments.'}
-                  {item.key === 'admin-roles' && 'Read the existing role policy; this view does not grant access.'}
+                  {item.key === 'admin-users' && 'Provision AMU users, assign AMU groups, manage branches, and activate or deactivate accounts.'}
+                  {item.key === 'admin-roles' && 'Create AMU groups, configure agent entitlements, and inspect effective group permissions.'}
                   {item.key === 'admin-audit' && 'Review server-generated audit events within your permitted scope.'}
                   {item.key === 'admin-integrations' && 'Inspect supported integration diagnostics without exposing credentials.'}
                   {item.key === 'admin-settings' && 'View available system information; persistent settings are not exposed.'}

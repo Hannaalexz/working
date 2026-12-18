@@ -67,3 +67,32 @@ test('detail destinations enforce parent-agent and feature permissions', () => {
   assert.equal(canNavigateTo('sales-quotations', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), false);
   assert.equal(canNavigateTo('assistant', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), true);
 });
+
+test('AMU group allowedAgents overrides role defaults and isolates AMU Administrator from business agents', () => {
+  const adminPermissions = ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN];
+  const adminVisible = new Set(
+    getVisibleNavigation(adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []).map((item) => item.key),
+  );
+  assert.deepEqual(adminVisible, new Set(['home', 'administration']));
+  assert.equal(canNavigateTo('sales', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
+  assert.equal(canNavigateTo('executive', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
+  assert.equal(canNavigateTo('admin-users', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), true);
+  assert.equal(canNavigateTo('admin-roles', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), true);
+
+  const gmPermissions = {
+    ...ROLE_PERMISSIONS[EnterpriseRole.EXECUTIVE],
+    viewAuditLogs: false,
+    manageUsersAndIntegrations: false,
+  };
+  const gmAgents = ['executive', 'sales', 'product', 'customer'] as const;
+  const gmVisible = new Set(
+    getVisibleNavigation(gmPermissions, EnterpriseRole.EXECUTIVE, [...gmAgents]).map((item) => item.key),
+  );
+  assert.ok(gmVisible.has('executive'));
+  assert.ok(gmVisible.has('sales'));
+  assert.ok(gmVisible.has('product'));
+  assert.ok(gmVisible.has('customer'));
+  assert.ok(!gmVisible.has('inventory'));
+  assert.ok(!gmVisible.has('assets'));
+  assert.ok(!gmVisible.has('administration'));
+});

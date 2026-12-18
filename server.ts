@@ -53,14 +53,18 @@ import {
   bootstrapSystemAdminWithSecret,
   getAuthPersistenceStatus,
   isBranchAuthorized,
+  listServerAmuGroupsAsync,
   listServerUserDirectoryAsync,
+  provisionServerUserByEmailAsync,
   queryServerAuthAuditEvents,
   recordBranchDenialAudit,
   recordSecurityAuditEvent,
+  requireAnyAgent,
   requireAnyPermission,
   requireAuth,
   requirePermission,
   requireRole,
+  saveServerAmuGroupAsync,
   setServerUserAssignmentAsync,
   type AuthRequest,
 } from './src/server/authMiddleware.ts';
@@ -217,7 +221,7 @@ export function registerAuthAndWorkspaceRoutes(
       res.json({
         ...resolved.filtered,
         metricsSummary: computeEnterpriseMetricsSummary(
-          resolved.scoped,
+          resolved.filtered,
           resolved.authContext.permissions,
         ),
       });
@@ -239,7 +243,11 @@ export function registerAuthAndWorkspaceRoutes(
     }
   });
 
-  app.get('/api/customer-intelligence', authMiddleware, async (req: AuthRequest, res) => {
+  app.get(
+    '/api/customer-intelligence',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
     try {
       const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, false);
       if ('status' in resolved) {
@@ -276,7 +284,11 @@ export function registerAuthAndWorkspaceRoutes(
     }
   });
 
-  app.get('/api/analytics/summary', authMiddleware, async (req: AuthRequest, res) => {
+  app.get(
+    '/api/analytics/summary',
+    authMiddleware,
+    requireAnyAgent('executive', 'sales', 'inventory'),
+    async (req: AuthRequest, res) => {
     try {
       const resolved = await loadAuthorizedFilteredDataset(req, req.query.branchId, false);
       if ('status' in resolved) {
@@ -284,7 +296,7 @@ export function registerAuthAndWorkspaceRoutes(
         return;
       }
       const summary = computeEnterpriseMetricsSummary(
-        resolved.scoped,
+        resolved.filtered,
         resolved.authContext.permissions,
       );
       res.json({
@@ -368,9 +380,13 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
           return;
         }
-        const users = await listServerUserDirectoryAsync(200);
+        const [users, groups] = await Promise.all([
+          listServerUserDirectoryAsync(200),
+          listServerAmuGroupsAsync(),
+        ]);
         res.json({
           users,
+          groups,
           persistence: getAuthPersistenceStatus(),
         });
       } catch (error) {
@@ -380,6 +396,222 @@ export function registerAuthAndWorkspaceRoutes(
         }
         console.error('Failed to load server user directory:', error);
         res.status(500).json({ error: 'Failed to load server user directory.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/admin/users',
+    authMiddleware,
+    requireRole(EnterpriseRole.SYSTEM_ADMIN),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'email',
+          'displayName',
+          'groupIds',
+          'branchId',
+          'allowedBranchIds',
+          'active',
+          'reason',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported request field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+        const { email, displayName, groupIds, branchId, allowedBranchIds, active, reason } = req.body;
+        if (typeof email !== 'string' || !email.trim()) {
+          res.status(400).json({ error: 'A valid employee email address is required.' });
+          return;
+        }
+        if (!Array.isArray(groupIds) || groupIds.length === 0 || groupIds.some((g) => typeof g !== 'string')) {
+          res.status(400).json({ error: 'At least one AMU groupId must be selected.' });
+          return;
+        }
+        if (typeof reason !== 'string' || reason.trim().length < 3) {
+          res.status(400).json({ error: 'A clear audit reason (min 3 characters) is required.' });
+          return;
+        }
+        if (branchId !== undefined && typeof branchId !== 'string') {
+          res.status(400).json({ error: 'branchId must be a string.' });
+          return;
+        }
+        if (
+          allowedBranchIds !== undefined &&
+          (!Array.isArray(allowedBranchIds) || allowedBranchIds.some((b) => typeof b !== 'string'))
+        ) {
+          res.status(400).json({ error: 'allowedBranchIds must be an array of strings.' });
+          return;
+        }
+        if (active !== undefined && typeof active !== 'boolean') {
+          res.status(400).json({ error: 'active must be a boolean.' });
+          return;
+        }
+
+        const assignment = await provisionServerUserByEmailAsync({
+          email,
+          displayName: typeof displayName === 'string' ? displayName : undefined,
+          groupIds: groupIds as string[],
+          branchId: typeof branchId === 'string' ? branchId : undefined,
+          allowedBranchIds: allowedBranchIds as string[] | undefined,
+          active: typeof active === 'boolean' ? active : true,
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          reason,
+        });
+        res.status(201).json({ assignment });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        if (error instanceof AuthActionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to provision AMU user:', error);
+        res.status(500).json({ error: 'Failed to provision AMU user.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/admin/groups',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const groups = await listServerAmuGroupsAsync();
+        res.json({ groups, persistence: getAuthPersistenceStatus() });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to list AMU groups:', error);
+        res.status(500).json({ error: 'Failed to list AMU groups.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/admin/groups',
+    authMiddleware,
+    requireRole(EnterpriseRole.SYSTEM_ADMIN),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'name',
+          'description',
+          'baseRole',
+          'allowedAgents',
+          'permissions',
+          'allowAllBranches',
+          'reason',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported request field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+        const group = await saveServerAmuGroupAsync({
+          name: req.body.name,
+          description: req.body.description,
+          baseRole: req.body.baseRole,
+          allowedAgents: req.body.allowedAgents,
+          permissions: req.body.permissions,
+          allowAllBranches: req.body.allowAllBranches,
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          reason: typeof req.body.reason === 'string' ? req.body.reason : undefined,
+        });
+        res.status(201).json({ group });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        if (error instanceof AuthActionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to create AMU group:', error);
+        res.status(500).json({ error: 'Failed to create AMU group.' });
+      }
+    },
+  );
+
+  app.put(
+    '/api/admin/groups/:id',
+    authMiddleware,
+    requireRole(EnterpriseRole.SYSTEM_ADMIN),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'name',
+          'description',
+          'baseRole',
+          'allowedAgents',
+          'permissions',
+          'allowAllBranches',
+          'reason',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported request field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+        const groupId = String(req.params.id || '').trim();
+        const group = await saveServerAmuGroupAsync({
+          id: groupId,
+          name: req.body.name,
+          description: req.body.description,
+          baseRole: req.body.baseRole,
+          allowedAgents: req.body.allowedAgents,
+          permissions: req.body.permissions,
+          allowAllBranches: req.body.allowAllBranches,
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          reason: typeof req.body.reason === 'string' ? req.body.reason : undefined,
+        });
+        res.json({ group });
+      } catch (error) {
+        if (error instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: error.message });
+          return;
+        }
+        if (error instanceof AuthActionError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to update AMU group:', error);
+        res.status(500).json({ error: 'Failed to update AMU group.' });
       }
     },
   );
@@ -402,6 +634,7 @@ export function registerAuthAndWorkspaceRoutes(
           'email',
           'displayName',
           'role',
+          'groupIds',
           'branchId',
           'allowedBranchIds',
           'active',
@@ -415,13 +648,19 @@ export function registerAuthAndWorkspaceRoutes(
         }
 
         const targetUid = String(req.params.uid || '').trim();
-        const { email, displayName, role, branchId, allowedBranchIds, active, reason } = req.body;
+        const { email, displayName, role, groupIds, branchId, allowedBranchIds, active, reason } = req.body;
         if (!targetUid || typeof email !== 'string' || !email.trim()) {
           res.status(400).json({ error: 'Target uid and email are required.' });
           return;
         }
-        if (typeof role !== 'string' || !Object.values(EnterpriseRole).includes(role as EnterpriseRole)) {
-          res.status(400).json({ error: 'Valid enterprise role is required.' });
+        const hasGroupIds =
+          Array.isArray(groupIds) && groupIds.length > 0 && groupIds.every((g) => typeof g === 'string');
+        if (groupIds !== undefined && !hasGroupIds) {
+          res.status(400).json({ error: 'groupIds must be a non-empty array of group IDs when provided.' });
+          return;
+        }
+        if (!hasGroupIds && (typeof role !== 'string' || !Object.values(EnterpriseRole).includes(role as EnterpriseRole))) {
+          res.status(400).json({ error: 'Valid enterprise role or groupIds is required.' });
           return;
         }
         if (typeof reason !== 'string' || reason.trim().length < 3) {
@@ -448,7 +687,8 @@ export function registerAuthAndWorkspaceRoutes(
           uid: targetUid,
           email,
           displayName: typeof displayName === 'string' ? displayName : undefined,
-          role: role as EnterpriseRole,
+          role: typeof role === 'string' ? (role as EnterpriseRole) : undefined,
+          groupIds: hasGroupIds ? (groupIds as string[]) : undefined,
           branchId: typeof branchId === 'string' ? branchId : undefined,
           allowedBranchIds: allowedBranchIds as string[] | undefined,
           active: typeof active === 'boolean' ? active : undefined,
@@ -565,7 +805,11 @@ export function registerSecuredApiRoutes(
     return { ok: true, value: trimmed || undefined };
   }
 
-  app.get('/api/installed-base/intelligence', authMiddleware, async (req: AuthRequest, res) => {
+  app.get(
+    '/api/installed-base/intelligence',
+    authMiddleware,
+    requireAnyAgent('assets', 'executive'),
+    async (req: AuthRequest, res) => {
     try {
       if (!req.authContext) {
         res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
@@ -619,7 +863,11 @@ export function registerSecuredApiRoutes(
     }
   });
 
-  app.get('/api/sales-copilot/opportunities', authMiddleware, async (req: AuthRequest, res) => {
+  app.get(
+    '/api/sales-copilot/opportunities',
+    authMiddleware,
+    requireAnyAgent('sales', 'customer', 'executive'),
+    async (req: AuthRequest, res) => {
     try {
       if (!req.authContext) {
         res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
@@ -1078,6 +1326,7 @@ export function registerSecuredApiRoutes(
   app.get(
     '/api/analytics/demand-inventory',
     authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
     requireAnyPermission(
       'manageInventory',
       'approvePurchaseOrders',
@@ -1144,6 +1393,7 @@ export function registerSecuredApiRoutes(
   app.post(
     '/api/analytics/forecast',
     authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
     requireAnyPermission(
       'manageInventory',
       'approvePurchaseOrders',
@@ -1279,6 +1529,7 @@ export function registerSecuredApiRoutes(
   app.post(
     '/api/sales-copilot/quotation-draft',
     authMiddleware,
+    requireAnyAgent('sales', 'product', 'executive'),
     requirePermission('createQuotations'),
     async (req: AuthRequest, res) => {
       try {
@@ -1425,6 +1676,7 @@ export function registerSecuredApiRoutes(
   app.post(
     '/api/pricing/calculate',
     authMiddleware,
+    requireAnyAgent('sales', 'product', 'executive'),
     requireAnyPermission('createQuotations', 'approveQuotations'),
     async (req: AuthRequest, res) => {
       try {
@@ -1657,7 +1909,12 @@ export function registerSecuredApiRoutes(
     }
   });
 
-  app.post('/api/ai/briefing', authMiddleware, aiLimiterMiddleware, async (req: AuthRequest, res) => {
+  app.post(
+    '/api/ai/briefing',
+    authMiddleware,
+    requireAnyAgent('executive', 'sales', 'inventory', 'customer', 'assets'),
+    aiLimiterMiddleware,
+    async (req: AuthRequest, res) => {
     try {
       if (!req.authContext) {
         res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
@@ -1722,6 +1979,7 @@ export function registerSecuredApiRoutes(
   app.post(
     '/api/ai/outreach',
     authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
     requirePermission('viewCustomerPii'),
     requireAnyPermission('createQuotations', 'approveOutreach'),
     aiLimiterMiddleware,

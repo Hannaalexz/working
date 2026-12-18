@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
   CategoryDemandAnalysis,
@@ -26,6 +27,7 @@ import {
   FilterSelect,
   KpiCard,
   PageHeader,
+  PaginationControls,
   StatusBadge,
   SystemNotice,
   ViewTabs,
@@ -152,6 +154,13 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
         (left.daysOfCover ?? Number.MAX_SAFE_INTEGER) - (right.daysOfCover ?? Number.MAX_SAFE_INTEGER),
     );
   }, [analysis?.inventoryPositions]);
+  const demandReviewProducts = useMemo(
+    () => (analysis?.products ?? []).filter((product) => product.trendDirection !== 'stable'),
+    [analysis?.products],
+  );
+  const demandReviewPage = usePaginatedItems(demandReviewProducts, 8);
+  const categoryPage = usePaginatedItems(analysis?.categories ?? [], 10);
+  const inventoryPage = usePaginatedItems(rankedInventory, 10);
 
   return (
     <div className="space-y-6">
@@ -307,8 +316,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
               <div className="rounded-lg border border-slate-200 bg-white p-5">
                 <h2 className="text-sm font-semibold text-slate-900">Products requiring a demand review</h2>
                 <p className="mb-3 mt-1 text-xs text-slate-500">Trend needs six contiguous observed months.</p>
-                <div className="max-h-[34rem] divide-y divide-slate-100 overflow-y-auto">
-                  {analysis.products.filter((product) => product.trendDirection !== 'stable').map((product) => (
+                <div className="divide-y divide-slate-100">
+                  {demandReviewPage.pageItems.map((product) => (
                     <button
                       key={product.productId}
                       type="button"
@@ -322,10 +331,18 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                       <span className="whitespace-nowrap text-xs font-medium text-slate-700">{trendLabel(product.trendDirection)}</span>
                     </button>
                   ))}
-                  {analysis.products.every((product) => product.trendDirection === 'stable') && (
+                  {demandReviewProducts.length === 0 && (
                     <EmptyState title="No demand trend to review">No increasing or declining product trends can be established from the available history.</EmptyState>
                   )}
                 </div>
+                <PaginationControls
+                  page={demandReviewPage.page}
+                  pageCount={demandReviewPage.pageCount}
+                  pageSize={demandReviewPage.pageSize}
+                  totalItems={demandReviewPage.totalItems}
+                  onPageChange={demandReviewPage.setPage}
+                  label="products"
+                />
               </div>
             </section>
           )}
@@ -345,7 +362,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {analysis.categories.map((category) => (
+                    {categoryPage.pageItems.map((category) => (
                       <tr key={category.category}>
                         <td className="px-4 py-3 font-medium">{category.category}</td>
                         <td className="px-4 py-3 text-right">{category.productCount}</td>
@@ -361,6 +378,14 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                   </tbody>
                 </table>
               </div>
+              <PaginationControls
+                page={categoryPage.page}
+                pageCount={categoryPage.pageCount}
+                pageSize={categoryPage.pageSize}
+                totalItems={categoryPage.totalItems}
+                onPageChange={categoryPage.setPage}
+                label="categories"
+              />
               {selectedCategoryAnalysis && (
                 <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
                   <label className="text-xs font-medium text-slate-600" htmlFor="demand-category-select">Category explanation</label>
@@ -397,7 +422,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {rankedInventory.map((position) => (
+                    {inventoryPage.pageItems.map((position) => (
                       <tr key={position.inventoryId} className="align-top">
                         <td className="px-4 py-3">
                           <div className="font-medium">{position.sku}</div>
@@ -443,6 +468,14 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
                   </tbody>
                 </table>
               </div>
+              <PaginationControls
+                page={inventoryPage.page}
+                pageCount={inventoryPage.pageCount}
+                pageSize={inventoryPage.pageSize}
+                totalItems={inventoryPage.totalItems}
+                onPageChange={inventoryPage.setPage}
+                label="inventory positions"
+              />
             </section>
           )}
         </>
