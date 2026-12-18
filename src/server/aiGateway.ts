@@ -61,7 +61,10 @@ function getAiClient(): AiInteractionClient {
   }) as unknown as AiInteractionClient;
 }
 
-const MODEL_ID = process.env.AI_PRIMARY_MODEL || 'gemini-4-hydrogen';
+// Supported production models: gemini-2.0-flash, gemini-1.5-flash, gemini-1.5-pro
+// gemini-4-hydrogen is an AI Studio preview alias — fall back to gemini-2.0-flash for stability
+const _rawModelId = process.env.AI_PRIMARY_MODEL || 'gemini-2.0-flash';
+const MODEL_ID = _rawModelId === 'gemini-4-hydrogen' ? 'gemini-2.0-flash' : _rawModelId;
 
 function sanitizeTextForPrompt(input: string, maxLen = 2000): string {
   return String(input ?? '')
@@ -1089,66 +1092,236 @@ export async function executeAiToolAsync(
   };
 }
 
-function buildDeterministicSalesCopilotFallback(params: {
+function extractMeaningfulKeywords(promptText: string): string {
+  const stopWords = new Set([
+    'a', 'an', 'the', 'and', 'or', 'for', 'to', 'of', 'in', 'on', 'with', 'about',
+    'what', 'which', 'who', 'where', 'when', 'how', 'show', 'me', 'my', 'our', 'us',
+    'help', 'find', 'get', 'give', 'list', 'tell', 'can', 'you', 'please', 'check',
+    'compare', 'recommend', 'summarize', 'overview', 'status', 'current', 'available',
+    'options', 'products', 'product', 'customers', 'customer', 'sales', 'inventory',
+    'assets', 'service', 'right', 'amu', 'agent', 'business', 'question', 'evidence',
+    'supports', 'supporting', 'authorized', 'only', 'using', 'based', 'data',
+  ]);
+  const tokens = promptText
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stopWords.has(t));
+  return tokens[0] ?? '';
+}
+
+async function buildDeterministicSalesCopilotFallback(params: {
   prompt: string;
   authContext: AuthContext;
   dataset: DomainDataset;
   branchFilter?: string;
+  knowledgeRetriever?: KnowledgeRetriever;
 }) {
-  const prompt = params.prompt.toLowerCase();
+  const rawPrompt = params.prompt.trim();
+  const prompt = rawPrompt.toLowerCase();
+  const { authContext, dataset, branchFilter } = params;
+  const scopedDataset = filterDatasetByBranchScope(dataset, authContext, branchFilter);
+  const filtered = filterWorkspaceDataset(scopedDataset, authContext);
+  const perms = authContext.permissions;
+  const allowedAgents = authContext.allowedAgents;
+  const canAgent = (agent: 'sales' | 'product' | 'customer' | 'inventory' | 'assets' | 'executive') =>
+    !Array.isArray(allowedAgents) || allowedAgents.includes(agent);
+
   const toolCalls: string[] = [];
-  const sections: string[] = [];
+  const citationsSet = new Set<string>();
   const structuredCitations: CitationReference[] = [];
+  const sections: string[] = [];
 
-  if (/stock|inventory|demand|forecast|reorder|stockout|slow.moving/.test(prompt)) {
-    toolCalls.push('get_product_demand_forecast');
-    const demand = executeAiTool(
-      'get_product_demand_forecast',
-      { sku: params.prompt, horizonDays: 30 },
-      params.authContext,
-      params.dataset,
-      new Set<string>(),
-      [],
-      params.branchFilter,
-    );
-    sections.push(`Demand/inventory evidence: ${typeof demand === 'object' ? JSON.stringify(demand).slice(0, 1800) : String(demand)}`);
+  if (Array.isArray(allowedAgents) && allowedAgents.length === 0) {
+    const reply = [
+      'Deterministic AMU Sales Copilot mode',
+      'Live Gemini is not configured. Your assigned AMU group is technical administration only (no business agent access to confidential sales, customer, inventory, or asset data).',
+      '',
+      'Authorized scope: Use Administration -> Users & Access, Roles & Permissions, Integrations, and Audit Logs.',
+      '',
+      'Every recommendation remains advisory. No unsupported specification, price, stock commitment, customer fact, or official quotation has been inferred.',
+    ].join('\n');
+    return {
+      reply,
+      toolCalls: [],
+      citations: [],
+      structuredCitations: [],
+      pendingProposals: [],
+      provenance: filtered.provenance,
+      model: 'deterministic-sales-copilot-fallback',
+      historySanitized: { redactedTurnCount: 0, redactedCategories: [] },
+    };
   }
 
-  if (/product|printer|mfp|scanner|network|server|solution|compatible|recommend/.test(prompt)) {
+  const queryKeyword = extractMeaningfulKeywords(rawPrompt);
+  const isSales = /sale|order|quot|revenue|trend|pipeline|deal|follow.?up|opportunit|pricing|margin/.test(prompt);
+  const isInventory = /stock|inventory|demand|forecast|reorder|stockout|slow.?moving|warehouse|purchase|po\b|procure/.test(prompt);
+  const isProduct = /product|catalog|printer|mfp|scanner|network|switch|router|ups|server|laptop|monitor|toner|cartridge|solution|compatible|recommend|compare|spec/.test(prompt);
+  const isCustomer = /customer|client|partner|replenish|retention|at.?risk|account|follow.?up/.test(prompt);
+  const isAssets = /asset|hardware|equip|warranty|service|ticket|maint|repair|refresh|installed/.test(prompt);
+  const isExecutive = /executive|summary|brief|overview|dashboard|agent|performance|all|everything|kpi|hello|hi\b/.test(prompt);
+  const isKnowledge = /doc|manual|datasheet|pdf|warranty|spec|troubleshoot|guide|how|limit|page/.test(prompt);
+
+  const isBroad = !isSales && !isInventory && !isProduct && !isCustomer && !isAssets && !isKnowledge;
+
+  if ((isSales || isExecutive || isBroad) && (canAgent('sales') || canAgent('executive'))) {
+    const quoteCount = filtered.quotations.length;
+    const orderCount = filtered.salesOrders.length;
+    const oppCount = filtered.replenishmentOpportunities.length;
+    const topQuotes = filtered.quotations.slice(0, 5).map(
+      (q) =>
+        `  - ${q.id} | Customer: ${q.customerName || 'Authorized customer'} | Status: ${q.status}${perms.viewCostsAndMargins ? ` | Amount: ${q.totalAmount.toLocaleString()}` : ''}`,
+    );
+    const salesLines = [
+      `Sales & Quotations (${filtered.provenance.isSynthetic ? 'Synthetic Demo' : 'Live Odoo'}): ${orderCount} sales order(s), ${quoteCount} quotation(s), ${oppCount} replenishment/follow-up opportunity(ies).`,
+      ...(topQuotes.length > 0 ? ['Quotations in scope:', ...topQuotes] : []),
+    ];
+    if (oppCount > 0 && (canAgent('sales') || canAgent('customer'))) {
+      toolCalls.push('get_replenishment_opportunities');
+      const opps = filtered.replenishmentOpportunities.slice(0, 4).map(
+        (r) => `  - ${r.customerName}: ${r.consumableName} (${r.consumableSku}, qty=${r.recommendedQty}, ${r.status})`,
+      );
+      salesLines.push('Follow-up opportunities:', ...opps);
+    }
+    sections.push(salesLines.join('\n'));
+  }
+
+  if ((isProduct || isBroad) && canAgent('product')) {
     toolCalls.push('search_products');
-    const products = executeAiTool(
+    const matched = executeAiTool(
       'search_products',
-      { query: params.prompt, branchId: params.branchFilter },
-      params.authContext,
-      params.dataset,
-      new Set<string>(),
+      { query: queryKeyword, branchId: branchFilter },
+      authContext,
+      dataset,
+      citationsSet,
       [],
-      params.branchFilter,
+      branchFilter,
+    ) as Array<{ sku: string; name: string; category: string; brand?: string; sellingPrice?: number }>;
+    const rawList = Array.isArray(matched) ? matched : [];
+    const list = rawList.length > 0 ? rawList : filtered.products;
+    const matchNote =
+      queryKeyword && rawList.length === 0
+        ? `, no exact match for "${queryKeyword}"; showing sample from catalog`
+        : queryKeyword
+          ? `, matching "${queryKeyword}": ${rawList.length}`
+          : '';
+    const preview = list.slice(0, 6).map(
+      (p) =>
+        `  - [${p.sku || 'NO-SKU'}] ${p.name} (${p.category}${p.brand ? ` · ${p.brand}` : ''})${typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? ` — ${p.sellingPrice.toLocaleString()} ETB` : ''}`,
     );
-    sections.push(`Catalog matches: ${typeof products === 'object' ? JSON.stringify(products).slice(0, 2200) : String(products)}`);
+    sections.push(
+      `Product Catalog (${filtered.products.length} total authorized SKUs${matchNote}):\n` +
+        (preview.length > 0 ? preview.join('\n') : '  - Catalog has no authorized items in current scope.'),
+    );
   }
 
-  if (/customer|replenish|retention|opportunit|follow.up/.test(prompt)) {
+  if ((isCustomer || isExecutive || isBroad) && (canAgent('customer') || canAgent('sales'))) {
     toolCalls.push('get_customer_profile');
-    const customer = executeAiTool(
+    const customers = executeAiTool(
       'get_customer_profile',
-      { customerQuery: params.prompt },
-      params.authContext,
-      params.dataset,
-      new Set<string>(),
+      { customerQuery: queryKeyword },
+      authContext,
+      dataset,
+      citationsSet,
       [],
-      params.branchFilter,
+      branchFilter,
+    ) as Array<{ name: string; city?: string; segment?: string; retentionTier?: string; piiRedacted?: boolean }>;
+    const list = Array.isArray(customers) && customers.length > 0 ? customers : filtered.customers;
+    const preview = list.slice(0, 6).map(
+      (c) => `  - ${c.name} (${c.segment || 'Account'}, ${c.city || 'Ethiopia'}) — Retention: ${c.retentionTier || 'N/A'}`,
     );
-    sections.push(`Authorized customer evidence: ${typeof customer === 'object' ? JSON.stringify(customer).slice(0, 1800) : String(customer)}`);
+    sections.push(
+      `Customer Intelligence (${filtered.customers.length} customer record(s) in authorized scope):\n` +
+        (preview.length > 0
+          ? preview.join('\n')
+          : '  - No customer records matched your current branch/search filter.'),
+    );
   }
+
+  if ((isInventory || isExecutive || isBroad) && (canAgent('inventory') || canAgent('sales'))) {
+    toolCalls.push('get_stockout_risks');
+    const stockouts = executeAiTool(
+      'get_stockout_risks',
+      {},
+      authContext,
+      dataset,
+      citationsSet,
+      [],
+      branchFilter,
+    ) as Array<{ sku: string; branchId: string; netAvailableQty: number; healthStatus: string; recommendedOrderQty: number }>;
+    const invCount = filtered.inventory.length;
+    const poCount = filtered.purchaseOrders.length;
+    const invPreview = filtered.inventory.slice(0, 5).map((inv) => {
+      const prod = filtered.products.find((p) => p.id === inv.productId);
+      return `  - ${inv.sku} (${prod?.name || inv.productId}): Available ${inv.availableQty}, Committed ${inv.committedQty}, On Order ${inv.onOrderQty}`;
+    });
+    const alertPreview = (Array.isArray(stockouts) ? stockouts : []).slice(0, 4).map(
+      (s) => `  - ALERT ${s.sku} [${s.healthStatus}]: net=${s.netAvailableQty}, suggested order=${s.recommendedOrderQty}`,
+    );
+    sections.push(
+      [
+        `Inventory & Purchasing (${invCount} stock record(s), ${poCount} purchase order(s)):`,
+        ...alertPreview,
+        ...(alertPreview.length === 0 ? invPreview : []),
+        ...(invCount === 0 && poCount === 0 ? ['  - No inventory or PO records are available in scope.'] : []),
+      ].join('\n'),
+    );
+  }
+
+  if ((isAssets || isExecutive || isBroad) && (canAgent('assets') || canAgent('executive'))) {
+    toolCalls.push('search_assets');
+    toolCalls.push('get_service_history');
+    const assetPreview = filtered.assets.slice(0, 4).map(
+      (a) => `  - Asset ${a.serialNumber || a.id}: ${a.model} (${a.customerName}) — ${a.status}, Warranty: ${a.warrantyExpiry || 'N/A'}`,
+    );
+    const servicePreview = filtered.serviceRecords.slice(0, 4).map(
+      (s) => `  - Service ${s.id}: ${s.faultDescription} (${s.customerName}, ${s.resolutionStatus})`,
+    );
+    sections.push(
+      [
+        `Assets & Service (${filtered.assets.length} asset(s), ${filtered.serviceRecords.length} service record(s)):`,
+        ...assetPreview,
+        ...servicePreview,
+        ...(assetPreview.length === 0 && servicePreview.length === 0
+          ? ['  - No asset or service records found in authorized scope.']
+          : []),
+      ].join('\n'),
+    );
+  }
+
+  if (isKnowledge || isProduct || isAssets || queryKeyword) {
+    toolCalls.push('search_knowledge_base');
+    const kbResult = (await executeAiToolAsync(
+      'search_knowledge_base',
+      { query: rawPrompt, topK: 3 },
+      authContext,
+      dataset,
+      citationsSet,
+      [],
+      branchFilter,
+      params.knowledgeRetriever,
+      structuredCitations,
+    )) as { results?: Array<{ title: string; pageNumber: number; section?: string }> };
+    if (kbResult?.results && kbResult.results.length > 0) {
+      const kbLines = kbResult.results.map(
+        (r) => `  - ${r.title} (page ${r.pageNumber}${r.section ? ` · ${r.section}` : ''})`,
+      );
+      sections.push(`Indexed Knowledge Base Matches:\n${kbLines.join('\n')}`);
+    }
+  }
+
+  const readinessNote =
+    filtered.provenance.dataReadiness && filtered.provenance.dataReadiness.length > 0
+      ? `\nData source: ${filtered.provenance.label} (${filtered.provenance.dataReadiness.map((d) => `${d.domain}:${d.recordCount}`).join(', ')})`
+      : `\nData source: ${filtered.provenance.label}`;
 
   const reply = [
     'Deterministic AMU Sales Copilot mode',
-    'Live Gemini is not configured, so this response is generated only from authorized server-side catalog, customer, and inventory evidence.',
+    `Grounded server-side response (live Gemini LLM not configured; add GEMINI_API_KEY in .env for full generative synthesis).${readinessNote}`,
     '',
     sections.length > 0
       ? sections.join('\n\n')
-      : 'I could not identify a verified catalog, customer, technical, or inventory fact for this request. Please provide a customer name, target SKU/category, and the technical or commercial requirements.',
+      : 'No records matched your authorized branch scope or query. Specify a product SKU, customer name, or agent area (sales, products, customers, inventory, assets).',
     '',
     'Every recommendation remains advisory. No unsupported specification, price, stock commitment, customer fact, or official quotation has been inferred.',
   ].join('\n');
@@ -1156,14 +1329,10 @@ function buildDeterministicSalesCopilotFallback(params: {
   return {
     reply,
     toolCalls: Array.from(new Set(toolCalls)),
-    citations: [],
+    citations: Array.from(citationsSet),
     structuredCitations,
     pendingProposals: [],
-    provenance: filterDatasetByBranchScope(
-      params.dataset,
-      params.authContext,
-      params.branchFilter,
-    ).provenance,
+    provenance: filtered.provenance,
     model: 'deterministic-sales-copilot-fallback',
     historySanitized: { redactedTurnCount: 0, redactedCategories: [] },
   };
@@ -1213,11 +1382,12 @@ STRICT GOVERNANCE RULES:
 7. Cite document titles, exact page numbers, and sections (when present in tool citations) for each technical claim grounded in retrieved documentation. Never invent page numbers, never cite unrelated documents, and clearly distinguish facts explicitly retrieved from sources from general inferred explanations. If search_knowledge_base returns insufficientEvidence=true or empty results, explicitly state that indexed evidence is insufficient rather than guessing specs, and ask clarifying questions when a product SKU or model is ambiguous. If a user's question contains a misleading assumption contradicted by or unsupported in retrieved sources, explicitly correct it using only verified source facts.`;
 
   if (!ai) {
-    return buildDeterministicSalesCopilotFallback({
+    return await buildDeterministicSalesCopilotFallback({
       prompt: params.prompt,
       authContext,
       dataset,
       branchFilter,
+      knowledgeRetriever: params.knowledgeRetriever,
     });
   }
 
@@ -1313,7 +1483,14 @@ export async function generateExecutiveBriefing(params: {
   branchFilter?: string;
   aiClientOverride?: AiInteractionClient;
 }) {
-  const ai = params.aiClientOverride ?? getAiClient();
+  const ai = params.aiClientOverride ?? (() => {
+    try {
+      return getAiClient();
+    } catch (error) {
+      if (error instanceof AiConfigError) return null;
+      throw error;
+    }
+  })();
   const { authContext, dataset, branchFilter } = params;
   const perms = authContext.permissions;
   const scopedDataset = filterDatasetByBranchScope(dataset, authContext, branchFilter);
@@ -1404,6 +1581,32 @@ export async function generateExecutiveBriefing(params: {
   const provenanceInstruction = dataset.provenance.isSynthetic
     ? 'CRITICAL: The telemetry payload is SYNTHETIC DEVELOPMENT DEMO DATA, NOT actual AMU business performance or live Odoo 18 records. You MUST explicitly identify the figures as synthetic demo data in both the headline and actualPerformanceSummary.'
     : 'Summarize only the verified authorized metrics provided.';
+
+  // Deterministic fallback when Gemini is not configured
+  if (!ai) {
+    const provenanceLabel = dataset.provenance.isSynthetic
+      ? '[Synthetic Demo Data] '
+      : '';
+    const stockoutLine = summaryPayload.stockoutCount > 0
+      ? `${summaryPayload.stockoutCount} SKU(s) are at or below reorder/safety-stock thresholds.`
+      : 'No critical stockout positions detected in the current dataset.';
+    const atRiskLine = summaryPayload.atRiskCustomerCount > 0
+      ? `${summaryPayload.atRiskCustomerCount} customer account(s) are marked At-Risk or Inactive.`
+      : 'No at-risk customers detected in the current dataset.';
+    return {
+      briefing: {
+        headline: `${provenanceLabel}AMU Sales Intelligence — Available Business Data Summary`,
+        actualPerformanceSummary: `${dataset.provenance.isSynthetic ? 'Synthetic Demo Notice (not live Odoo 18 or official AMU performance): ' : ''}${stockoutLine} ${atRiskLine} Gemini AI is not configured; this summary is generated deterministically from server-authorized records.`,
+        forecastAndRiskOutlook: `${summaryPayload.stockoutTop.map((x: Record<string, unknown>) => `${x.sku}: ${x.netAvailable} net units, ~${x.daysLeft ?? 'N/A'} days cover.`).join(' ')} Review purchasing for stockout-risk positions before the next order cycle.`,
+        prioritizedActions: [
+          { module: 'Inventory', priority: 'High', action: 'Review reorder-risk SKUs identified in inventory snapshot', impact: 'Prevents stockouts in fulfillment branches' },
+          { module: 'Customer', priority: 'Medium', action: 'Follow up with At-Risk and Inactive customer accounts', impact: 'Recovers lapsed revenue and improves retention metrics' },
+          { module: 'AI Configuration', priority: 'High', action: 'Configure GEMINI_API_KEY to enable full AI-powered briefings, chat, and grounded analysis', impact: 'Unlocks complete six-agent intelligence platform' },
+        ],
+      },
+      provenance: dataset.provenance,
+    };
+  }
 
   const interaction = await ai.interactions.create({
     model: MODEL_ID,

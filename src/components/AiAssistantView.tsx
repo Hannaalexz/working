@@ -421,12 +421,20 @@ export const AiAssistantView: React.FC<Props> = ({
           ? promptText.slice(0, 60)
           : conversations.find((c) => c.id === activeConvId)?.title || promptText.slice(0, 60);
 
-      await appendAiConversationMessage({
-        convId: activeConvId,
-        title,
-        moduleContext: 'unified',
-        message: { role: 'user', content: promptText },
-      });
+      try {
+        await appendAiConversationMessage({
+          convId: activeConvId,
+          title,
+          moduleContext: 'unified',
+          message: { role: 'user', content: promptText },
+        });
+      } catch (persistErr) {
+        setHistoryError(
+          persistErr instanceof Error
+            ? `Conversation history could not be saved to Firestore (${persistErr.message}). Continuing in session memory.`
+            : 'Conversation history could not be saved to Firestore. Continuing in session memory.',
+        );
+      }
 
       const json = await apiRequestJson<{
         reply: string;
@@ -460,21 +468,25 @@ export const AiAssistantView: React.FC<Props> = ({
         setProposals((prev) => [...prev, ...incomingProposals]);
       }
 
-      await appendAiConversationMessage({
-        convId: activeConvId,
-        title,
-        moduleContext: 'unified',
-        message: {
-          role: 'assistant',
-          content: json.reply,
-          toolCalls: json.toolCalls ?? [],
-          citations: json.citations ?? [],
-        },
-      });
+      try {
+        await appendAiConversationMessage({
+          convId: activeConvId,
+          title,
+          moduleContext: 'unified',
+          message: {
+            role: 'assistant',
+            content: json.reply,
+            toolCalls: json.toolCalls ?? [],
+            citations: json.citations ?? [],
+          },
+        });
 
-      const refreshedConvs = await loadUserConversations(capturedUid);
-      if (auth.currentUser?.uid === capturedUid) {
-        setConversations(refreshedConvs);
+        const refreshedConvs = await loadUserConversations(capturedUid);
+        if (auth.currentUser?.uid === capturedUid) {
+          setConversations(refreshedConvs);
+        }
+      } catch {
+        // Keep session response visible even if Firestore history write/list is restricted.
       }
     } catch (err) {
       if (auth.currentUser?.uid === capturedUid) {
