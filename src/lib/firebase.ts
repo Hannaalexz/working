@@ -66,16 +66,20 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+export async function checkAuthenticatedFirestoreConnection(): Promise<boolean> {
+  if (!auth.currentUser?.emailVerified) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Firestore offline check: Please verify Firebase configuration.');
     }
+    return false;
   }
 }
-void testConnection();
 
 const authenticatedClient = createAuthenticatedApiClient({
   waitForReady: () => auth.authStateReady(),

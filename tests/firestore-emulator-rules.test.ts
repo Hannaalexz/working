@@ -323,6 +323,48 @@ test(
       await assertFails(getDoc(doc(adminDb, 'unmatchedCollection', 'doc_1')));
       await assertFails(setDoc(doc(adminDb, 'unmatchedCollection', 'doc_2'), { x: 1 }));
       await assertFails(getDoc(doc(adminDb, 'products', 'prod_1', 'nested', 'n1')));
+
+      // 13. Private user preferences isolation & schema bounds
+      await assertSucceeds(
+        setDoc(doc(ownerDb, 'users', 'uid_owner', 'private', 'prefs'), {
+          ownerUid: 'uid_owner',
+          theme: 'light',
+          defaultHorizonDays: 30,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(getDoc(doc(attackerDb, 'users', 'uid_owner', 'private', 'prefs')));
+      await assertFails(
+        setDoc(doc(attackerDb, 'users', 'uid_owner', 'private', 'prefs'), {
+          ownerUid: 'uid_attacker',
+          theme: 'light',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'users', 'uid_owner', 'private', 'bad_horizon'), {
+          ownerUid: 'uid_owner',
+          defaultHorizonDays: 999,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 14. Conversation immutable ownerUid and createdAt on update
+      await assertFails(
+        updateDoc(doc(ownerDb, 'aiConversations', 'conv_owner'), {
+          ownerUid: 'uid_attacker',
+          title: 'Hijacked',
+          moduleContext: 'overview',
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'aiConversations', 'conv_owner'), {
+          title: 'Renamed safely',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
     } finally {
       await testEnv.cleanup();
     }

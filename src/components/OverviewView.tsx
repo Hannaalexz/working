@@ -13,6 +13,7 @@ import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
 import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { canNavigateTo, type NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
 import { EmptyState, PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
@@ -338,52 +339,68 @@ export const OverviewView: React.FC<Props> = ({
 
       {/* 4-Module KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('sales')}
-          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Observed Sales</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {summary.sales.orderCount > 0 ? `$${metrics.totalRevenue.toLocaleString()}` : 'No recorded sales'}
-          </div>
-          <div className="mt-2 text-xs text-slate-500 tabular-nums">
-            {metrics.quotesCount} quotes ·                         {metrics.conversionRate === null ? 'Conversion unavailable' : `${metrics.conversionRate}% conversion`}
-            {' · '}Avg {metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
-          </div>
-        </button>
+        {(() => {
+          const canOpenSales = canNavigateTo('sales', perms, role);
+          return (
+            <button
+              type="button"
+              disabled={!canOpenSales}
+              onClick={() => canOpenSales && onNavigate('sales')}
+              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenSales ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Observed Sales</span>
+                {canOpenSales && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+                {summary.sales.orderCount > 0 ? `$${metrics.totalRevenue.toLocaleString()}` : 'No recorded sales'}
+              </div>
+              <div className="mt-2 text-xs text-slate-500 tabular-nums">
+                {metrics.quotesCount} quotes · {metrics.conversionRate === null ? 'Conversion unavailable' : `${metrics.conversionRate}% conversion`}
+                {' · '}Avg {metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
+              </div>
+            </button>
+          );
+        })()}
 
-        <button
-          type="button"
-          onClick={() => onNavigate('inventory')}
-          className="rounded-md border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Inventory Health</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {metrics.totalInventoryValue !== null
-              ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
-              : metrics.inventoryRecordCount > 0
-                ? `${metrics.totalInventoryUnits.toLocaleString()} Units`
-                : 'No inventory records'}
-          </div>
-          <div className="mt-2 text-xs tabular-nums">
-            <span className={metrics.stockoutRiskCount > 0 ? 'text-red-700 font-medium' : 'text-emerald-700 font-medium'}>
-              {metrics.stockoutRiskCount} reorder alerts
-            </span>
-            <span className="text-slate-400"> · </span>
-            <span className="text-slate-500">
-              {metrics.excessValue !== null
-                ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
-                : 'Valuation unavailable or restricted'}
-            </span>
-          </div>
-        </button>
+        {(() => {
+          const canOpenInventory = canNavigateTo('inventory', perms, role);
+          return (
+            <button
+              type="button"
+              disabled={!canOpenInventory}
+              onClick={() => canOpenInventory && onNavigate('inventory')}
+              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenInventory ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Inventory Health</span>
+                {canOpenInventory && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+              </div>
+              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+                {metrics.totalInventoryValue !== null
+                  ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
+                  : metrics.inventoryRecordCount > 0
+                    ? `${metrics.totalInventoryUnits.toLocaleString()} Units`
+                    : 'No inventory records'}
+              </div>
+              <div className="mt-2 text-xs tabular-nums">
+                <span className={metrics.stockoutRiskCount > 0 ? 'text-red-700 font-medium' : 'text-emerald-700 font-medium'}>
+                  {metrics.stockoutRiskCount} reorder alerts
+                </span>
+                <span className="text-slate-400"> · </span>
+                <span className="text-slate-500">
+                  {metrics.excessValue !== null
+                    ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
+                    : 'Valuation unavailable or restricted'}
+                </span>
+              </div>
+            </button>
+          );
+        })()}
 
         <button
           type="button"
@@ -455,20 +472,26 @@ export const OverviewView: React.FC<Props> = ({
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
-            {attentionItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onNavigate(item.destination)}
-                className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
-              >
-                <span>
-                  <span className="block text-sm font-medium text-slate-900">{item.title}</span>
-                  <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
-                </span>
-                <StatusBadge tone={item.tone}>{item.count} to review</StatusBadge>
-              </button>
-            ))}
+            {attentionItems.map((item) => {
+              const canOpen = canNavigateTo(item.destination as NavigationKey, perms, role);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={!canOpen}
+                  onClick={() => canOpen && onNavigate(item.destination)}
+                  className={`flex w-full items-center justify-between gap-4 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                    canOpen ? 'hover:bg-slate-50' : 'cursor-default'
+                  }`}
+                >
+                  <span>
+                    <span className="block text-sm font-medium text-slate-900">{item.title}</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
+                  </span>
+                  <StatusBadge tone={item.tone}>{item.count} to review</StatusBadge>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
