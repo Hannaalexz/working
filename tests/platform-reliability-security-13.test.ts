@@ -477,18 +477,18 @@ test('Batch 13 — input validation, empty datasets, unexpected errors without s
 
 test('Batch 13 — frontend route authorization guards and zero unauthenticated Firestore startup probe', () => {
   const auditorPerms = ROLE_PERMISSIONS[EnterpriseRole.AUDITOR];
-  assert.equal(canNavigateTo('overview', auditorPerms, EnterpriseRole.AUDITOR), true);
+  assert.equal(canNavigateTo('home', auditorPerms, EnterpriseRole.AUDITOR), true);
+  assert.equal(canNavigateTo('executive', auditorPerms, EnterpriseRole.AUDITOR), true);
   assert.equal(canNavigateTo('sales', auditorPerms, EnterpriseRole.AUDITOR), false);
   assert.equal(canNavigateTo('inventory', auditorPerms, EnterpriseRole.AUDITOR), false);
-  assert.equal(canNavigateTo('users', auditorPerms, EnterpriseRole.AUDITOR), false);
-  assert.equal(canNavigateTo('market', auditorPerms, EnterpriseRole.AUDITOR), false);
+  assert.equal(canNavigateTo('admin-users', auditorPerms, EnterpriseRole.AUDITOR), false);
 
   const adminNav = getVisibleNavigation(
     ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN],
     EnterpriseRole.SYSTEM_ADMIN,
-  ).flatMap((g) => g.items.map((i) => i.key));
-  assert.ok(adminNav.includes('users'));
-  assert.ok(adminNav.includes('integrations'));
+  ).map((item) => item.key);
+  assert.ok(adminNav.includes('administration'));
+  assert.equal(canNavigateTo('admin-users', ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN], EnterpriseRole.SYSTEM_ADMIN), true);
 
   const firebaseTs = fs.readFileSync(path.join(process.cwd(), 'src/lib/firebase.ts'), 'utf8');
   assert.equal(firebaseTs.includes('void testConnection()'), false);

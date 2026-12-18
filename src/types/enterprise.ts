@@ -188,6 +188,30 @@ export const ROLE_PERMISSIONS: Record<EnterpriseRole, RolePermissions> = {
   },
 };
 
+export type AgentKey = 'sales' | 'product' | 'customer' | 'inventory' | 'assets' | 'executive';
+
+export const ALL_AGENT_KEYS: readonly AgentKey[] = [
+  'sales',
+  'product',
+  'customer',
+  'inventory',
+  'assets',
+  'executive',
+] as const;
+
+export interface AmuGroup {
+  id: string;
+  name: string;
+  description: string;
+  isSystemBuiltIn: boolean;
+  baseRole: EnterpriseRole;
+  allowedAgents: AgentKey[];
+  permissions: RolePermissions;
+  allowAllBranches?: boolean;
+  updatedAt: string;
+  updatedByUid?: string;
+}
+
 export interface AuthContext {
   uid: string;
   email: string;
@@ -199,9 +223,20 @@ export interface AuthContext {
   allowAllBranches: boolean;
   active: boolean;
   permissions: RolePermissions;
+  groupIds?: string[];
+  groupNames?: string[];
+  allowedAgents?: AgentKey[];
 }
 
 export type DataSourceMode = 'synthetic-demo' | 'odoo-readonly';
+
+export interface DomainReadinessEntry {
+  domain: string;
+  model: string;
+  status: 'ready' | 'sparse' | 'empty' | 'restricted' | 'missing-model';
+  recordCount: number;
+  detail: string;
+}
 
 export interface DataProvenance {
   source: 'synthetic-demo' | 'odoo-live';
@@ -214,6 +249,7 @@ export interface DataProvenance {
   mappingWarnings?: string[];
   partialDataset?: boolean;
   truncatedDomains?: string[];
+  dataReadiness?: DomainReadinessEntry[];
 }
 
 export interface OdooModelMappingSummary {
@@ -241,11 +277,20 @@ export interface IntegrationDiagnosticsResponse {
     | 'timeout'
     | 'network-error'
     | 'unavailable';
+  availabilityStatus?:
+    | 'not-configured'
+    | 'connection-failed'
+    | 'auth-failed'
+    | 'connected'
+    | 'connected-data-access-failed'
+    | 'partially-available';
   authenticationStatus: 'not-attempted' | 'authenticated' | 'failed';
   lastSuccessfulHealthCheckAt: string | null;
   lastRetrievalAt: string | null;
   latencyMs: number | null;
   serverVersion: string | null;
+  serverIdentity?: string | null;
+  availableModels?: string[];
   errorCode: string | null;
   errorSummary: string | null;
   partialDataset?: boolean;
@@ -562,6 +607,19 @@ export interface Asset {
   createdByUid: string;
 }
 
+export interface GoodsReceiptRecord {
+  id: string;
+  name: string;
+  state: string;
+  pickingTypeName: string;
+  sourceLocation: string;
+  destinationLocation: string;
+  origin?: string;
+  scheduledDate?: string;
+  dateDone?: string;
+  branchId: string;
+}
+
 export interface ServiceRecord {
   id: string;
   assetId: string;
@@ -579,6 +637,15 @@ export interface ServiceRecord {
   nextMaintenanceDate?: string;
   resolutionStatus: 'Open' | 'In Progress' | 'Resolved';
   createdByUid: string;
+  ticketReference?: string;
+  vendorName?: string;
+  productTypeName?: string;
+  productModel?: string;
+  serviceTypeName?: string;
+  contractReference?: string;
+  escalated?: boolean;
+  priorityLabel?: string;
+  branchId?: string;
 }
 
 export type KnowledgeCategory =
@@ -697,9 +764,13 @@ export type FilteredProduct = Omit<Product, 'costPrice'> & {
   grossMarginPct?: number;
 };
 
-export type FilteredPurchaseOrder = Omit<PurchaseOrder, 'unitCost' | 'totalCost'> & {
+export type FilteredPurchaseOrder = Omit<
+  PurchaseOrder,
+  'unitCost' | 'totalCost' | 'rationale'
+> & {
   unitCost?: number;
   totalCost?: number;
+  rationale?: string;
 };
 
 export type FilteredCustomer = Omit<
@@ -717,7 +788,9 @@ export type FilteredSalesOrder = Omit<SalesOrder, 'totalAmount'> & {
   totalAmount?: number;
 };
 
-export type FilteredQuotation = Quotation & {
+export type FilteredQuotation = Omit<Quotation, 'notes' | 'lostReason'> & {
+  notes?: string;
+  lostReason?: string;
   estimatedMarginPct?: number;
 };
 
@@ -743,6 +816,9 @@ export interface FilteredWorkspacePayload {
     allowedBranchIds: string[];
     allowAllBranches: boolean;
     permissions: RolePermissions;
+    groupIds?: string[];
+    groupNames?: string[];
+    allowedAgents?: AgentKey[];
   };
   redactions: WorkspaceRedactions;
   branches: Branch[];
@@ -755,6 +831,7 @@ export interface FilteredWorkspacePayload {
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
+  goodsReceipts?: GoodsReceiptRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: FilteredIntegrationConfig[];
   metricsSummary?: EnterpriseMetricsSummary;

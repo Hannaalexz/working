@@ -2,16 +2,23 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import {
   ChevronLeft,
   ChevronRight,
+  Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
+  UserPlus,
   UserRoundCog,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
+  ALL_AGENT_KEYS,
   ALL_ROLES,
   EnterpriseRole,
   ROLE_PERMISSIONS,
+  type AgentKey,
+  type AmuGroup,
   type AuditEventCategory,
   type AuditEventOutcome,
   type AuditLog,
@@ -23,6 +30,7 @@ import {
   FilterSelect,
   KpiCard,
   PageHeader,
+  PaginationControls,
   SearchField,
   StatusBadge,
   SystemNotice,
@@ -42,6 +50,8 @@ interface DirectoryUser {
   email: string;
   displayName: string;
   role: EnterpriseRole;
+  groupIds?: string[];
+  invitedPending?: boolean;
   branchId: string;
   allowedBranchIds?: string[];
   active: boolean;
@@ -54,6 +64,15 @@ interface DirectoryUser {
 
 interface UserDirectoryResponse {
   users?: DirectoryUser[];
+  groups?: AmuGroup[];
+}
+
+interface GroupsResponse {
+  groups?: AmuGroup[];
+}
+
+interface GroupMutationResponse {
+  group?: AmuGroup;
 }
 
 interface AssignmentResponse {
@@ -169,7 +188,7 @@ export function PlatformAdministrationView({
   if (mode === 'users') {
     return <UserManagementView data={data} authContext={authContext} />;
   }
-  if (mode === 'roles') return <RolesPermissionsView role={authContext.role} />;
+  if (mode === 'roles') return <RolesPermissionsView authContext={authContext} />;
   if (mode === 'audit') {
     return (
       <AuditLogsView
@@ -182,6 +201,15 @@ export function PlatformAdministrationView({
   return <PlatformSettingsView data={data} authContext={authContext} />;
 }
 
+const AGENT_LABELS: Record<AgentKey, string> = {
+  sales: 'Sales Intelligence',
+  product: 'Product & Solution',
+  customer: 'Customer Intelligence',
+  inventory: 'Inventory & Demand',
+  assets: 'Asset & Service',
+  executive: 'Executive Intelligence',
+};
+
 function UserManagementView({
   data,
   authContext,
@@ -190,6 +218,7 @@ function UserManagementView({
   authContext: AuthContext;
 }) {
   const [users, setUsers] = useState<DirectoryUser[]>([]);
+  const [groups, setGroups] = useState<AmuGroup[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -198,10 +227,19 @@ function UserManagementView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [editingUid, setEditingUid] = useState('');
   const [draftRole, setDraftRole] = useState<EnterpriseRole>(EnterpriseRole.AUDITOR);
+  const [draftGroupIds, setDraftGroupIds] = useState<string[]>([]);
   const [draftBranchId, setDraftBranchId] = useState('');
   const [draftAllowedBranchIds, setDraftAllowedBranchIds] = useState<string[]>([]);
   const [draftActive, setDraftActive] = useState(true);
   const [reason, setReason] = useState('');
+
+  const [showInviteForm, setShowInviteForm] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [inviteGroupIds, setInviteGroupIds] = useState<string[]>(['group_sales_rep']);
+  const [inviteBranchId, setInviteBranchId] = useState('');
+  const [inviteReason, setInviteReason] = useState('');
+  const [inviting, setInviting] = useState(false);
 
   const canManageUsers = authContext.role === EnterpriseRole.SYSTEM_ADMIN;
   const loadUsers = useCallback(async () => {
@@ -216,6 +254,9 @@ function UserManagementView({
         throw new Error('The server user-directory response was incomplete.');
       }
       setUsers(payload.users);
+      if (Array.isArray(payload.groups)) {
+        setGroups(payload.groups);
+      }
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : 'Unable to load the server user directory.',
@@ -244,22 +285,47 @@ function UserManagementView({
     return options;
   }, [data.branches, users]);
 
+  useEffect(() => {
+    if (!inviteBranchId && branchOptions.length > 0) {
+      setInviteBranchId(branchOptions[0].id);
+    }
+  }, [branchOptions, inviteBranchId]);
+
+  const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+
+  function summarizeAgentsForUser(groupIds?: string[]): AgentKey[] {
+    if (!groupIds || groupIds.length === 0) return [];
+    const agents = new Set<AgentKey>();
+    for (const gid of groupIds) {
+      const g = groupMap.get(gid);
+      if (g) {
+        g.allowedAgents.forEach((a) => agents.add(a));
+      }
+    }
+    return Array.from(agents);
+  }
+
   const visibleUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
     return users.filter((user) => {
+      const groupNames = (user.groupIds ?? [])
+        .map((id) => groupMap.get(id)?.name ?? id)
+        .join(' ');
       const textMatches =
         !query ||
-        `${user.displayName} ${user.email} ${user.role} ${user.branchId}`.toLowerCase().includes(query);
+        `${user.displayName} ${user.email} ${user.role} ${groupNames} ${user.branchId}`.toLowerCase().includes(query);
       const statusMatches =
         statusFilter === 'all' ||
         (statusFilter === 'active' ? user.active : !user.active);
       return textMatches && statusMatches;
     });
-  }, [search, statusFilter, users]);
+  }, [groupMap, search, statusFilter, users]);
+  const userPage = usePaginatedItems(visibleUsers, 10);
 
   function startEditing(user: DirectoryUser) {
     setEditingUid(user.uid);
     setDraftRole(user.role);
+    setDraftGroupIds(user.groupIds ? [...user.groupIds] : []);
     setDraftBranchId(user.branchId);
     setDraftAllowedBranchIds(
       Array.from(new Set([user.branchId, ...(user.allowedBranchIds ?? [])])),
@@ -270,12 +336,73 @@ function UserManagementView({
     setError('');
   }
 
+  function toggleDraftGroup(groupId: string) {
+    setDraftGroupIds((current) =>
+      current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId],
+    );
+  }
+
+  function toggleInviteGroup(groupId: string) {
+    setInviteGroupIds((current) =>
+      current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId],
+    );
+  }
+
   function toggleAllowedBranch(branchId: string) {
     setDraftAllowedBranchIds((current) =>
       current.includes(branchId)
         ? current.filter((id) => id !== branchId && id !== draftBranchId)
         : [...current, branchId],
     );
+  }
+
+  async function provisionUser() {
+    if (!inviteEmail.trim()) {
+      setError('Enter the employee AMU email address to provision.');
+      return;
+    }
+    if (inviteGroupIds.length === 0) {
+      setError('Select at least one AMU group for the provisioned user.');
+      return;
+    }
+    if (inviteReason.trim().length < 3) {
+      setError('Enter an audit reason of at least three characters.');
+      return;
+    }
+    setInviting(true);
+    setError('');
+    setFeedback('');
+    try {
+      const payload = await apiRequestJson<AssignmentResponse>('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: inviteEmail.trim(),
+          displayName: inviteName.trim() || undefined,
+          groupIds: inviteGroupIds,
+          branchId: inviteBranchId || undefined,
+          active: true,
+          reason: inviteReason.trim(),
+        }),
+      });
+      if (!payload?.assignment) {
+        throw new Error('Server did not return the provisioned AMU user record.');
+      }
+      setUsers((current) => [
+        payload.assignment!,
+        ...current.filter((u) => u.uid !== payload.assignment!.uid),
+      ]);
+      setFeedback(
+        `Provisioned AMU user ${payload.assignment.email}. When they sign in with this verified email, their AMU groups take effect immediately.`,
+      );
+      setInviteEmail('');
+      setInviteName('');
+      setInviteReason('');
+      setShowInviteForm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to provision AMU user.');
+    } finally {
+      setInviting(false);
+    }
   }
 
   async function saveAssignment() {
@@ -301,21 +428,26 @@ function UserManagementView({
     setError('');
     setFeedback('');
     try {
+      const bodyPayload: Record<string, unknown> = {
+        email: target.email,
+        displayName: target.displayName,
+        branchId: draftBranchId,
+        allowedBranchIds: Array.from(
+          new Set([draftBranchId, ...draftAllowedBranchIds]),
+        ),
+        active: draftActive,
+        reason: reason.trim(),
+      };
+      if (draftGroupIds.length > 0) {
+        bodyPayload.groupIds = draftGroupIds;
+      } else {
+        bodyPayload.role = draftRole;
+      }
       const payload = await apiRequestJson<AssignmentResponse>(
         `/api/admin/users/${encodeURIComponent(target.uid)}/assignment`,
         {
           method: 'PUT',
-          body: JSON.stringify({
-            email: target.email,
-            displayName: target.displayName,
-            role: draftRole,
-            branchId: draftBranchId,
-            allowedBranchIds: Array.from(
-              new Set([draftBranchId, ...draftAllowedBranchIds]),
-            ),
-            active: draftActive,
-            reason: reason.trim(),
-          }),
+          body: JSON.stringify(bodyPayload),
         },
       );
       if (!payload?.assignment) {
@@ -340,9 +472,9 @@ function UserManagementView({
   if (!canManageUsers) {
     return (
       <div className="space-y-4">
-        <PageHeader title="User Management" subtitle="User assignments are managed by System Administrators." />
+        <PageHeader title="Users & Access" subtitle="AMU users and group memberships are managed by AMU Administrators." />
         <SystemNotice tone="warning" title="Restricted administration">
-          The existing user-directory and assignment APIs require the System Administrator role. No client-side
+          The existing user-directory and assignment APIs require AMU Administrator authorization. No client-side
           user database or alternate role-management path is available.
         </SystemNotice>
       </div>
@@ -354,29 +486,143 @@ function UserManagementView({
   return (
     <div className="space-y-5">
       <PageHeader
-        title="User Management"
-        subtitle="Search the server-managed directory and edit supported assignments. Changes require an audit reason."
-        badge={<StatusBadge tone="info">System Administrator</StatusBadge>}
+        title="Users & Access"
+        subtitle="Provision AMU employee accounts, assign independent AMU groups, and manage branch scopes. Users do not require Odoo accounts."
+        badge={<StatusBadge tone="info">AMU Administrator</StatusBadge>}
         actions={
-          <button
-            type="button"
-            onClick={() => void loadUsers()}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowInviteForm((open) => !open)}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800"
+            >
+              <UserPlus className="h-4 w-4" />
+              {showInviteForm ? 'Close Provisioning' : 'Provision AMU User'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadUsers()}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
         }
       />
 
-      <SystemNotice tone="info" title="Server-owned user assignments">
-        Role, primary/permitted branches, and active status are stored by the server. Email verification and last
-        activity are not provided by the existing user-directory API. Passwords, hashes, tokens, and credentials
-        are never displayed here.
+      <SystemNotice tone="info" title="AMU-owned user & group governance">
+        AMU manages employee logins, AMU groups, agent access, and account status independently of Odoo. Passwords,
+        tokens, and Odoo credentials are never exposed here.
       </SystemNotice>
       {error && <SystemNotice tone="error" title="User directory action failed">{error}</SystemNotice>}
       {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
+
+      {showInviteForm && (
+        <section className="space-y-4 rounded-lg border border-blue-200 bg-blue-50/30 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <UserPlus className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Provision / Invite AMU User</h2>
+              <p className="text-xs text-slate-600">
+                Pre-assign AMU groups and branch access for an employee email before or after their first AMU sign-in.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <label className="space-y-1.5 text-xs font-medium text-slate-700">
+              Employee Email
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="sales.rep@amu.company"
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700">
+              Full Name <span className="font-normal text-slate-500">(optional)</span>
+              <input
+                type="text"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                placeholder="Hanna Tesfaye"
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700">
+              Primary Branch
+              <select
+                value={inviteBranchId}
+                onChange={(e) => setInviteBranchId(e.target.value)}
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+              >
+                {branchOptions.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="space-y-2 md:col-span-3">
+              <div className="text-xs font-medium text-slate-700">Assign AMU Groups</div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {groups.map((g) => (
+                  <label
+                    key={g.id}
+                    className="flex items-start gap-2 rounded-md border border-slate-200 bg-white p-2.5 text-xs text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={inviteGroupIds.includes(g.id)}
+                      onChange={() => toggleInviteGroup(g.id)}
+                      className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                    />
+                    <span>
+                      <span className="block font-semibold text-slate-900">{g.name}</span>
+                      <span className="block text-[11px] text-slate-500">
+                        {g.allowedAgents.length > 0
+                          ? `Agents: ${g.allowedAgents.join(', ')}`
+                          : 'Admin only (no confidential agents)'}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700 md:col-span-3">
+              Audit Reason <span className="font-normal text-slate-500">(required; min 3 chars)</span>
+              <input
+                type="text"
+                value={inviteReason}
+                onChange={(e) => setInviteReason(e.target.value)}
+                placeholder="New sales representative onboarding"
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+              />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowInviteForm(false)}
+              disabled={inviting}
+              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void provisionUser()}
+              disabled={inviting || inviteReason.trim().length < 3 || inviteGroupIds.length === 0}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {inviting ? 'Provisioning…' : 'Provision User'}
+            </button>
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3">
         <KpiCard label="Directory records loaded" value={users.length} subtext="Server endpoint returns at most 200 users." />
@@ -421,45 +667,91 @@ function UserManagementView({
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3 font-semibold">User</th>
-                  <th className="px-4 py-3 font-semibold">Role</th>
+                  <th className="px-4 py-3 font-semibold">AMU Groups &amp; Role</th>
+                  <th className="px-4 py-3 font-semibold">Effective Agents</th>
                   <th className="px-4 py-3 font-semibold">Branch access</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {visibleUsers.map((user) => (
-                  <tr key={user.uid} className={editingUid === user.uid ? 'bg-blue-50/60' : 'hover:bg-slate-50'}>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">{user.displayName}</div>
-                      <div className="text-xs text-slate-500">{user.email}</div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{user.role}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div>Primary: {user.branchId}</div>
-                      <div className="text-slate-400">
-                        Permitted: {(user.allowedBranchIds?.length ? user.allowedBranchIds : [user.branchId]).join(', ')}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge tone={user.active ? 'success' : 'neutral'}>
-                        {user.active ? 'Active' : 'Inactive'}
-                      </StatusBadge>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => startEditing(user)}
-                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        {editingUid === user.uid ? 'Editing' : 'Edit assignment'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {userPage.pageItems.map((user) => {
+                  const userGroups = (user.groupIds ?? []).map((gid) => groupMap.get(gid)?.name ?? gid);
+                  const effectiveAgents = summarizeAgentsForUser(user.groupIds);
+                  return (
+                    <tr key={user.uid} className={editingUid === user.uid ? 'bg-blue-50/60' : 'hover:bg-slate-50'}>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-slate-900">{user.displayName}</span>
+                          {user.invitedPending && (
+                            <StatusBadge tone="info">Invited</StatusBadge>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500">{user.email}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {userGroups.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {userGroups.map((name) => (
+                              <span
+                                key={name}
+                                className="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-800"
+                              >
+                                {name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-700">{user.role} (Legacy role)</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {user.groupIds && user.groupIds.length > 0 ? (
+                          effectiveAgents.length > 0 ? (
+                            effectiveAgents.map((a) => AGENT_LABELS[a]).join(', ')
+                          ) : (
+                            <span className="text-slate-400">Admin only (no confidential agents)</span>
+                          )
+                        ) : (
+                          <span className="text-slate-500">Derived from {user.role}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <div>Primary: {user.branchId}</div>
+                        <div className="text-slate-400">
+                          Permitted: {(user.allowedBranchIds?.length ? user.allowedBranchIds : [user.branchId]).join(', ')}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge tone={user.active ? 'success' : 'neutral'}>
+                          {user.active ? 'Active' : 'Inactive'}
+                        </StatusBadge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => startEditing(user)}
+                          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          {editingUid === user.uid ? 'Editing' : 'Edit assignment'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+        )}
+        {!loading && visibleUsers.length > 0 && (
+          <PaginationControls
+            page={userPage.page}
+            pageCount={userPage.pageCount}
+            pageSize={userPage.pageSize}
+            totalItems={userPage.totalItems}
+            onPageChange={userPage.setPage}
+            label="users"
+          />
         )}
       </section>
 
@@ -481,16 +773,48 @@ function UserManagementView({
             disabled={saving || selectedUser.uid === authContext.uid}
             className="grid gap-4 md:grid-cols-2 disabled:opacity-60"
           >
-            <label className="space-y-1.5 text-xs font-medium text-slate-700">
-              Server role
-              <select
-                value={draftRole}
-                onChange={(event) => setDraftRole(event.target.value as EnterpriseRole)}
-                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                {ALL_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
-              </select>
-            </label>
+            <div className="space-y-2 md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">Assigned AMU Groups</span>
+                <span className="text-[11px] text-slate-500">
+                  Effective agents:{' '}
+                  {draftGroupIds.length > 0
+                    ? summarizeAgentsForUser(draftGroupIds).map((a) => AGENT_LABELS[a]).join(', ') || 'None (Technical Administration)'
+                    : `Legacy fallback (${draftRole})`}
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {groups.map((g) => (
+                  <label
+                    key={g.id}
+                    className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50/50 p-2.5 text-xs text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draftGroupIds.includes(g.id)}
+                      onChange={() => toggleDraftGroup(g.id)}
+                      className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                    />
+                    <span>
+                      <span className="block font-semibold text-slate-900">{g.name}</span>
+                      <span className="block text-[11px] text-slate-500">{g.baseRole}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            {draftGroupIds.length === 0 && (
+              <label className="space-y-1.5 text-xs font-medium text-slate-700">
+                Legacy fallback role
+                <select
+                  value={draftRole}
+                  onChange={(event) => setDraftRole(event.target.value as EnterpriseRole)}
+                  className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {ALL_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
+                </select>
+              </label>
+            )}
             <label className="space-y-1.5 text-xs font-medium text-slate-700">
               Primary branch
               <select
@@ -568,23 +892,370 @@ function UserManagementView({
   );
 }
 
-function RolesPermissionsView({ role }: { role: EnterpriseRole }) {
+const ALL_PERMISSION_KEYS: Array<{ key: keyof RolePermissions; label: string }> = [
+  { key: 'viewCustomerPii', label: 'Customer PII' },
+  { key: 'createQuotations', label: 'Prepare Quotations' },
+  { key: 'approveQuotations', label: 'Approve Quotations' },
+  { key: 'viewCostsAndMargins', label: 'View Costs & Margins' },
+  { key: 'approveOutreach', label: 'Approve Outreach' },
+  { key: 'manageInventory', label: 'Manage Inventory Insights' },
+  { key: 'approvePurchaseOrders', label: 'Approve PO Insights' },
+  { key: 'manageAssetsAndService', label: 'Assets & Service Insights' },
+  { key: 'exportReports', label: 'Export Reports' },
+  { key: 'manageUsersAndIntegrations', label: 'Manage Users, Groups & Integrations' },
+  { key: 'viewAuditLogs', label: 'View Audit Logs' },
+];
+
+function createDefaultPermissions(): RolePermissions {
+  return {
+    viewCostsAndMargins: false,
+    viewCustomerPii: false,
+    approveQuotations: false,
+    approvePurchaseOrders: false,
+    manageInventory: false,
+    createQuotations: false,
+    approveOutreach: false,
+    manageAssetsAndService: false,
+    manageUsersAndIntegrations: false,
+    viewAuditLogs: false,
+    exportReports: false,
+  };
+}
+
+function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
+  const role = authContext.role;
+  const canEditGroups = role === EnterpriseRole.SYSTEM_ADMIN;
+  const [groups, setGroups] = useState<AmuGroup[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftDescription, setDraftDescription] = useState('');
+  const [draftBaseRole, setDraftBaseRole] = useState<EnterpriseRole>(EnterpriseRole.SALES_REP);
+  const [draftAgents, setDraftAgents] = useState<AgentKey[]>(['sales', 'product']);
+  const [draftAllowAllBranches, setDraftAllowAllBranches] = useState(false);
+  const [draftPerms, setDraftPerms] = useState<RolePermissions>(createDefaultPermissions());
+  const [draftReason, setDraftReason] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
+
+  const loadGroups = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const payload = await apiRequestJson<GroupsResponse>('/api/admin/groups', { method: 'GET' });
+      if (Array.isArray(payload?.groups)) {
+        setGroups(payload.groups);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load AMU groups.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGroups();
+  }, [loadGroups]);
+
+  function openCreateGroup() {
+    setEditingGroupId(null);
+    setCreatingGroup(true);
+    setDraftName('');
+    setDraftDescription('');
+    setDraftBaseRole(EnterpriseRole.SALES_REP);
+    setDraftAgents(['sales', 'product']);
+    setDraftAllowAllBranches(false);
+    setDraftPerms(createDefaultPermissions());
+    setDraftReason('');
+    setError('');
+    setFeedback('');
+  }
+
+  function openEditGroup(group: AmuGroup) {
+    setCreatingGroup(false);
+    setEditingGroupId(group.id);
+    setDraftName(group.name);
+    setDraftDescription(group.description);
+    setDraftBaseRole(group.baseRole);
+    setDraftAgents([...group.allowedAgents]);
+    setDraftAllowAllBranches(Boolean(group.allowAllBranches));
+    setDraftPerms({ ...group.permissions });
+    setDraftReason('');
+    setError('');
+    setFeedback('');
+  }
+
+  function toggleAgent(agent: AgentKey) {
+    setDraftAgents((current) =>
+      current.includes(agent) ? current.filter((a) => a !== agent) : [...current, agent],
+    );
+  }
+
+  function togglePerm(key: keyof RolePermissions) {
+    setDraftPerms((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  async function saveGroup() {
+    if (!draftName.trim() || draftName.trim().length < 2) {
+      setError('Group name must be at least 2 characters.');
+      return;
+    }
+    if (draftReason.trim().length < 3) {
+      setError('Enter an audit reason of at least 3 characters.');
+      return;
+    }
+    setSavingGroup(true);
+    setError('');
+    setFeedback('');
+    try {
+      const payloadBody = {
+        name: draftName.trim(),
+        description: draftDescription.trim() || `${draftName.trim()} AMU access group`,
+        baseRole: draftBaseRole,
+        allowedAgents: draftAgents,
+        allowAllBranches: draftAllowAllBranches,
+        permissions: draftPerms,
+        reason: draftReason.trim(),
+      };
+      const endpoint = creatingGroup
+        ? '/api/admin/groups'
+        : `/api/admin/groups/${encodeURIComponent(editingGroupId!)}`;
+      const method = creatingGroup ? 'POST' : 'PUT';
+      const result = await apiRequestJson<GroupMutationResponse>(endpoint, {
+        method,
+        body: JSON.stringify(payloadBody),
+      });
+      if (!result?.group) {
+        throw new Error('Server did not return the saved AMU group.');
+      }
+      setGroups((current) => {
+        const exists = current.some((g) => g.id === result.group!.id);
+        return exists
+          ? current.map((g) => (g.id === result.group!.id ? result.group! : g))
+          : [...current, result.group!];
+      });
+      setFeedback(`Saved AMU group "${result.group.name}".`);
+      setCreatingGroup(false);
+      setEditingGroupId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save AMU group.');
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Roles & Permissions"
-        subtitle="Read-only view of the existing server policy. Role editing is not implemented in the administration UI."
-        badge={<StatusBadge tone="info">Server-enforced</StatusBadge>}
+        subtitle="Manage independent AMU groups, agent access entitlements, and server-enforced permission policies."
+        badge={<StatusBadge tone="info">AMU Group Governance</StatusBadge>}
+        actions={
+          canEditGroups ? (
+            <button
+              type="button"
+              onClick={openCreateGroup}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800"
+            >
+              <Plus className="h-4 w-4" />
+              Create AMU Group
+            </button>
+          ) : undefined
+        }
       />
-      <SystemNotice tone="info" title="Authorization remains server-side">
-        This matrix describes the configured role policy; it cannot grant access. Branch scope is assigned per user
-        and enforced by the server. API endpoints remain authoritative even when a navigation item is hidden.
+      <SystemNotice tone="info" title="AMU-controlled group model">
+        Permissions and agent entitlements are resolved by the Express backend from persisted AMU groups.
+        AMU Administrator accounts remain strictly isolated from confidential business agents unless explicitly assigned to a business group.
       </SystemNotice>
-      <SystemNotice tone="info" title="No separate dashboard permission exists">
-        The current policy has no dedicated permission flags for the executive overview, catalog browsing, or
-        read-only AI tools. Those pages use authenticated, branch-scoped data and server-side field redaction.
-      </SystemNotice>
+      {error && <SystemNotice tone="error" title="Group operation failed">{error}</SystemNotice>}
+      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-900">AMU Application Groups ({groups.length})</h2>
+          {loading && <span className="text-xs text-slate-500">Loading groups…</span>}
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {groups.map((group) => (
+            <div key={group.id} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">{group.name}</h3>
+                    <StatusBadge tone={group.isSystemBuiltIn ? 'neutral' : 'info'}>
+                      {group.isSystemBuiltIn ? 'Built-in' : 'Custom'}
+                    </StatusBadge>
+                    {group.allowedAgents.length === 0 && (
+                      <StatusBadge tone="warning">Tech admin only</StatusBadge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">{group.description}</p>
+                </div>
+                {canEditGroups && (
+                  <button
+                    type="button"
+                    onClick={() => openEditGroup(group)}
+                    className="shrink-0 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 border-t border-slate-100 pt-2.5 text-xs">
+                <div>
+                  <span className="font-medium text-slate-700">Agents: </span>
+                  {group.allowedAgents.length > 0 ? (
+                    group.allowedAgents.map((a) => AGENT_LABELS[a]).join(', ')
+                  ) : (
+                    <span className="text-slate-400">No business agents</span>
+                  )}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-700">Permissions: </span>
+                  {ALL_PERMISSION_KEYS.filter((p) => group.permissions[p.key])
+                    .map((p) => p.label)
+                    .join(', ') || 'Read-only baseline'}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-700">Branch scope: </span>
+                  {group.allowAllBranches ? 'Company-wide (all branches)' : 'User-assigned branch(es)'}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {(creatingGroup || editingGroupId) && canEditGroups && (
+        <section className="space-y-4 rounded-lg border border-blue-200 bg-white p-4 sm:p-5 shadow-sm">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {creatingGroup ? 'Create New AMU Group' : `Edit AMU Group: ${draftName}`}
+              </h2>
+              <p className="text-xs text-slate-500">
+                Configure agent access and granular server permissions. Changes apply on each user&apos;s next request.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="space-y-1.5 text-xs font-medium text-slate-700">
+              Group Name
+              <input
+                type="text"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700">
+              Base Audit Role
+              <select
+                value={draftBaseRole}
+                onChange={(e) => setDraftBaseRole(e.target.value as EnterpriseRole)}
+                className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+              >
+                {ALL_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700 md:col-span-2">
+              Description
+              <input
+                type="text"
+                value={draftDescription}
+                onChange={(e) => setDraftDescription(e.target.value)}
+                className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <div className="space-y-2 md:col-span-2">
+              <div className="text-xs font-medium text-slate-700">Authorized AMU Agents</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {ALL_AGENT_KEYS.map((agent) => (
+                  <label key={agent} className="flex items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={draftAgents.includes(agent)}
+                      onChange={() => toggleAgent(agent)}
+                      className="rounded border-slate-300 text-blue-700"
+                    />
+                    {AGENT_LABELS[agent]}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2 md:col-span-2">
+              <div className="text-xs font-medium text-slate-700">Granular Capabilities</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={draftAllowAllBranches}
+                    onChange={(e) => setDraftAllowAllBranches(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-700"
+                  />
+                  Allow all branches (Company-wide)
+                </label>
+                {ALL_PERMISSION_KEYS.map((perm) => (
+                  <label key={perm.key} className="flex items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={draftPerms[perm.key]}
+                      onChange={() => togglePerm(perm.key)}
+                      className="rounded border-slate-300 text-blue-700"
+                    />
+                    {perm.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <label className="space-y-1.5 text-xs font-medium text-slate-700 md:col-span-2">
+              Audit Reason <span className="font-normal text-slate-500">(required; min 3 chars)</span>
+              <input
+                type="text"
+                value={draftReason}
+                onChange={(e) => setDraftReason(e.target.value)}
+                placeholder="Configure regional sales group policy"
+                className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-normal"
+              />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingGroup(false);
+                setEditingGroupId(null);
+              }}
+              disabled={savingGroup}
+              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void saveGroup()}
+              disabled={savingGroup || draftReason.trim().length < 3}
+              className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingGroup ? 'Saving…' : 'Save AMU Group'}
+            </button>
+          </div>
+        </section>
+      )}
+
       <section className="overflow-hidden rounded-md border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-600">
+          Base Role Reference Matrix
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1050px] border-collapse text-left text-xs">
             <thead className="bg-slate-50 text-slate-500">
@@ -988,7 +1659,20 @@ function PlatformSettingsView({
         <SettingsSection title="Security">
           <SettingRow label="Identity" value={authContext.email} />
           <SettingRow label="Verified email" value={authContext.emailVerified ? 'Verified' : 'Not verified'} />
-          <SettingRow label="Server role" value={authContext.role} />
+          <SettingRow
+            label="AMU Groups"
+            value={authContext.groupNames && authContext.groupNames.length > 0 ? authContext.groupNames.join(', ') : authContext.role}
+          />
+          <SettingRow
+            label="Authorized AMU agents"
+            value={
+              Array.isArray(authContext.allowedAgents)
+                ? authContext.allowedAgents.length > 0
+                  ? authContext.allowedAgents.map((a) => AGENT_LABELS[a]).join(', ')
+                  : 'None (Technical Administration)'
+                : 'Legacy role scope'
+            }
+          />
           <SettingRow label="Session status" value={authContext.active ? 'Active server-authorized session' : 'Inactive'} />
         </SettingsSection>
         <SettingsSection title="Data and system" className="md:col-span-2">

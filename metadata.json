@@ -1,6 +1,6 @@
 {
-  "name": "Meridian Enterprise Ops",
-  "description": "Unified AI-powered enterprise platform for demand forecasting, inventory optimization, sales quoting, consumables replenishment, customer retention, and hardware asset intelligence.",
+  "name": "AMU Sales Intelligence Platform",
+  "description": "Integrated AI-powered business intelligence platform for sales performance, product intelligence, customer retention, inventory forecasting, asset management, and executive oversight.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

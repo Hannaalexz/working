@@ -31,6 +31,7 @@ import {
   type FilteredSalesOrder,
   type FilteredServiceRecord,
   type FilteredWorkspacePayload,
+  type GoodsReceiptRecord,
   type InventoryItem,
   type KnowledgeDoc,
   type UserProfile,
@@ -52,6 +53,7 @@ export interface WorkspaceDataset {
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
+  goodsReceipts?: GoodsReceiptRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: FilteredIntegrationConfig[];
   auditLogs: AuditLog[];
@@ -211,12 +213,18 @@ export interface ConversationHistoryRepository {
  * Future PostgreSQL deployments can swap this adapter for an Express HTTP repository
  * without changing AiAssistantView.tsx or conversation data models.
  */
+const knownConversationIds = new Set<string>();
+
 export const firestoreConversationHistoryRepository: ConversationHistoryRepository = {
   async loadUserConversations(uid: string): Promise<AiConversation[]> {
     try {
       const q = query(collection(db, 'aiConversations'), where('ownerUid', '==', uid), limit(25));
       const snap = await getDocs(q);
-      return snap.docs.map((d) => d.data() as AiConversation);
+      const list = snap.docs.map((d) => d.data() as AiConversation);
+      for (const conv of list) {
+        if (conv.id) knownConversationIds.add(conv.id);
+      }
+      return list;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'aiConversations');
     }
@@ -241,8 +249,18 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
     if (!user) return;
     const convRef = doc(db, 'aiConversations', params.convId);
     try {
-      const convSnap = await getDoc(convRef);
-      if (!convSnap.exists()) {
+      let exists = knownConversationIds.has(params.convId);
+      if (!exists) {
+        // firestore.rules allows get only when the document already exists and belongs to ownerUid;
+        // a brand-new convId fails getDoc with permission-denied, so fall through to create.
+        try {
+          const convSnap = await getDoc(convRef);
+          exists = convSnap.exists();
+        } catch {
+          exists = false;
+        }
+      }
+      if (!exists) {
         await setDoc(convRef, {
           id: params.convId,
           ownerUid: user.uid,
@@ -251,6 +269,7 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        knownConversationIds.add(params.convId);
       } else {
         await updateDoc(convRef, {
           ownerUid: user.uid,

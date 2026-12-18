@@ -32,6 +32,7 @@ import {
   type SolutionDraft,
   type SolutionItemInput,
 } from '../engines/productIntelligence.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
@@ -47,6 +48,7 @@ import {
   EmptyState,
   FilterSelect,
   PageHeader,
+  PaginationControls,
   SearchField,
   StatusBadge,
   ViewTabs,
@@ -208,6 +210,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       branchFilter,
     ],
   );
+  const productPage = usePaginatedItems(filteredProducts, 8);
 
   const selectedNormalized = useMemo(() => {
     const found =
@@ -553,15 +556,16 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           {/* Catalog Grid + Detail Drawer Split */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Catalog Cards */}
-            <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredProducts.length === 0 ? (
+            <div className="xl:col-span-7 space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredProducts.length === 0 ? (
                 <EmptyState
                   className="md:col-span-2"
                   title="No products found"
                   description="No catalog products match the current search and filters."
                 />
               ) : (
-                filteredProducts.map((item) => {
+                  productPage.pageItems.map((item) => {
                   const p = item.product;
                   const stock = getProductStockSummary(p, data.inventory, branchFilter);
                   const isSelected = selectedNormalized?.product.id === p.id;
@@ -685,6 +689,15 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 })
               )}
             </div>
+            <PaginationControls
+              page={productPage.page}
+              pageCount={productPage.pageCount}
+              pageSize={productPage.pageSize}
+              totalItems={productPage.totalItems}
+              onPageChange={productPage.setPage}
+              label="products"
+            />
+          </div>
 
             {/* Product Detail Panel */}
             <div className="xl:sticky xl:top-6 xl:col-span-5 space-y-5 rounded-lg border border-slate-200 bg-white p-5">

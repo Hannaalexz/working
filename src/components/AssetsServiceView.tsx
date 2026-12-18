@@ -6,6 +6,7 @@ import {
   type InstalledBaseIntelligence,
 } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
@@ -17,6 +18,7 @@ import {
   FilterSelect,
   KpiCard,
   PageHeader,
+  PaginationControls,
   SearchField,
   StatusBadge,
   SystemNotice,
@@ -100,11 +102,13 @@ export const AssetsServiceView: React.FC<Props> = ({
     const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
     const scopedAssets = installedIntelligence?.assets ?? [];
     return data.serviceRecords.filter((srv) => {
-      const matchBranch = allBranches || scopedAssets.some((asset) => asset.assetId === srv.assetId);
+      const matchBranch =
+        allBranches ||
+        (srv.branchId ? srv.branchId === branchFilter : scopedAssets.some((asset) => asset.assetId === srv.assetId));
       const matchClaim = serviceClaimFilter === 'all' || srv.warrantyClaimStatus === serviceClaimFilter;
       const matchQ =
         !q ||
-        `${srv.serialNumber} ${srv.customerName} ${srv.faultDescription} ${srv.technicianName}`
+        `${srv.ticketReference ?? ''} ${srv.serialNumber} ${srv.customerName} ${srv.productModel ?? ''} ${srv.serviceTypeName ?? ''} ${srv.faultDescription} ${srv.technicianName}`
           .toLowerCase()
           .includes(q);
       return matchBranch && matchClaim && matchQ;
@@ -145,6 +149,9 @@ export const AssetsServiceView: React.FC<Props> = ({
         : [],
     [selectedAsset, filteredServiceRecords],
   );
+  const assetPage = usePaginatedItems(evaluatedAssets, 10);
+  const servicePage = usePaginatedItems(filteredServiceRecords, 10);
+  const selectedServicePage = usePaginatedItems(selectedAssetServices, 5);
   const assetCategories = useMemo(
     () =>
       Array.from(
@@ -209,8 +216,10 @@ export const AssetsServiceView: React.FC<Props> = ({
           </button>
         }
       />
-      <SystemNotice tone="info" title="Advisory visibility only">
-        Live Odoo asset and service connectivity is not verified. Maintenance and repair operations remain in Odoo 18.
+      <SystemNotice tone="info" title="Registered Equipment vs Service Tickets (Read-Only)">
+        {data.provenance?.isSynthetic
+          ? 'Showing synthetic demonstration assets and service records. Maintenance and repair operations remain in Odoo 18.'
+          : `Registered equipment (maintenance.equipment) in Odoo 18: ${data.assets.length}. Helpdesk service tickets (ict.helpdesk.ticket): ${data.serviceRecords.length}. Helpdesk tickets are shown distinctly under Service History and are not labeled as registered physical equipment.`}
       </SystemNotice>
 
       {installedLoading && (
@@ -336,7 +345,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ) : (
-                    evaluatedAssets.map((asset) => (
+                    assetPage.pageItems.map((asset) => (
                       <tr key={asset.assetId} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
                           <div className="font-mono font-semibold text-slate-900">{asset.serialNumber ?? 'Serial unavailable'}</div>
@@ -405,6 +414,14 @@ export const AssetsServiceView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationControls
+              page={assetPage.page}
+              pageCount={assetPage.pageCount}
+              pageSize={assetPage.pageSize}
+              totalItems={assetPage.totalItems}
+              onPageChange={assetPage.setPage}
+              label="assets"
+            />
           </div>
 
           {selectedAsset && (
@@ -429,31 +446,41 @@ export const AssetsServiceView: React.FC<Props> = ({
               {selectedAssetServices.length === 0 ? (
                 <p className="text-xs text-slate-500">No service interventions recorded for this serial number.</p>
               ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {selectedAssetServices.map((srv) => (
-                    <div key={srv.id} className="py-3 flex justify-between gap-4">
-                      <div>
-                        <div className="font-semibold text-slate-900">{srv.faultDescription}</div>
-                        <div className="text-slate-600 mt-0.5">
-                          Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
+                <>
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {selectedServicePage.pageItems.map((srv) => (
+                      <div key={srv.id} className="py-3 flex justify-between gap-4">
+                        <div>
+                          <div className="font-semibold text-slate-900">{srv.faultDescription}</div>
+                          <div className="text-slate-600 mt-0.5">
+                            Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
+                          </div>
+                          <div className="text-slate-400 mt-0.5">
+                            Tech: {srv.technicianName} · {srv.warrantyClaimStatus}
+                          </div>
                         </div>
-                        <div className="text-slate-400 mt-0.5">
-                          Tech: {srv.technicianName} · {srv.warrantyClaimStatus}
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div>{srv.serviceDate}</div>
+                          <div className="text-slate-600">
+                            {perms.viewCostsAndMargins &&
+                            typeof srv.laborCost === 'number' &&
+                            typeof srv.serviceCost === 'number'
+                              ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
+                              : 'Cost restricted'}
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div>{srv.serviceDate}</div>
-                        <div className="text-slate-600">
-                          {perms.viewCostsAndMargins &&
-                          typeof srv.laborCost === 'number' &&
-                          typeof srv.serviceCost === 'number'
-                            ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
-                            : 'Cost restricted'}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                  <PaginationControls
+                    page={selectedServicePage.page}
+                    pageCount={selectedServicePage.pageCount}
+                    pageSize={selectedServicePage.pageSize}
+                    totalItems={selectedServicePage.totalItems}
+                    onPageChange={selectedServicePage.setPage}
+                    label="service records"
+                  />
+                </>
               )}
             </div>
           )}
@@ -486,12 +513,12 @@ export const AssetsServiceView: React.FC<Props> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                    <th className="py-3 px-4 font-medium">Date</th>
+                    <th className="py-3 px-4 font-medium">Dates / Ticket Ref</th>
                     <th className="py-3 px-3 font-medium">Serial #</th>
                     <th className="py-3 px-3 font-medium">Customer</th>
-                    <th className="py-3 px-3 font-medium">Fault &amp; Diagnosis</th>
-                    <th className="py-3 px-3 font-medium">Technician</th>
-                    <th className="py-3 px-3 font-medium">Warranty Claim</th>
+                    <th className="py-3 px-3 font-medium">Product / Issue / Diagnosis</th>
+                    <th className="py-3 px-3 font-medium">Contract / Status</th>
+                    <th className="py-3 px-3 font-medium">Warranty / Priority</th>
                     <th className="py-3 px-4 font-medium text-right">Total Cost</th>
                   </tr>
                 </thead>
@@ -503,16 +530,35 @@ export const AssetsServiceView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredServiceRecords.map((srv) => (
+                    servicePage.pageItems.map((srv) => (
                       <tr key={srv.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono tabular-nums">{srv.serviceDate}</td>
+                        <td className="py-3 px-4">
+                          <div className="font-mono font-semibold text-slate-900">{srv.ticketReference || srv.id}</div>
+                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {srv.serviceDate}{srv.nextMaintenanceDate ? ` → ${srv.nextMaintenanceDate}` : ''}
+                          </div>
+                        </td>
                         <td className="py-3 px-3 font-mono font-semibold text-slate-900">{srv.serialNumber}</td>
                         <td className="py-3 px-3 font-medium text-slate-800">{srv.customerName}</td>
                         <td className="py-3 px-3 max-w-md">
                           <div className="font-medium text-slate-900">{srv.faultDescription}</div>
-                          <div className="text-slate-500">{srv.diagnosis} · Parts: {srv.partsReplaced}</div>
+                          <div className="text-slate-500">
+                            {[srv.vendorName, srv.productModel || srv.serviceTypeName, srv.diagnosis]
+                              .filter(Boolean)
+                              .join(' · ') || 'No additional detail'}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 text-slate-600">{srv.technicianName}</td>
+                        <td className="py-3 px-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge tone={srv.resolutionStatus === 'Resolved' ? 'success' : srv.resolutionStatus === 'In Progress' ? 'info' : 'warning'}>
+                              {srv.resolutionStatus}
+                            </StatusBadge>
+                            {srv.escalated && <StatusBadge tone="danger">Escalated</StatusBadge>}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            Contract: {srv.contractReference || 'None'}
+                          </div>
+                        </td>
                         <td className="py-3 px-3">
                           <StatusBadge
                             tone={
@@ -527,6 +573,9 @@ export const AssetsServiceView: React.FC<Props> = ({
                           >
                             {srv.warrantyClaimStatus}
                           </StatusBadge>
+                          {srv.priorityLabel && (
+                            <div className="mt-1 text-[11px] text-slate-500 uppercase">Priority: {srv.priorityLabel}</div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
                           {perms.viewCostsAndMargins &&
@@ -541,6 +590,14 @@ export const AssetsServiceView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationControls
+              page={servicePage.page}
+              pageCount={servicePage.pageCount}
+              pageSize={servicePage.pageSize}
+              totalItems={servicePage.totalItems}
+              onPageChange={servicePage.setPage}
+              label="service records"
+            />
           </div>
         </div>
       )}

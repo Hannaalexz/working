@@ -1,49 +1,44 @@
 import {
   Activity,
   BarChart3,
-  Bot,
   Boxes,
   Cpu,
-  FileSpreadsheet,
   FileText,
-  Globe,
-  History,
-  Layers,
   LayoutDashboard,
-  Lightbulb,
   Package,
-  RefreshCw,
   Settings,
   ShieldCheck,
   Users,
-  Webhook,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { EnterpriseRole, type RolePermissions } from './types/enterprise.ts';
+import { EnterpriseRole, type AgentKey, type RolePermissions } from './types/enterprise.ts';
 
+export type { AgentKey };
+export type PrimaryNavigationKey = 'home' | AgentKey | 'administration';
 export type NavigationKey =
-  | 'overview'
+  | PrimaryNavigationKey
   | 'assistant'
-  | 'forecasting'
-  | 'inventory'
-  | 'products'
-  | 'solutions'
-  | 'sales'
-  | 'opportunities'
-  | 'customers'
-  | 'replenishment'
-  | 'retention'
-  | 'assets'
-  | 'warranty'
-  | 'service'
-  | 'market'
-  | 'reports'
-  | 'users'
-  | 'roles'
-  | 'integrations'
-  | 'audit'
-  | 'settings';
+  | 'sales-performance'
+  | 'sales-opportunities'
+  | 'sales-quotations'
+  | 'product-catalog'
+  | 'solution-builder'
+  | 'customer-360'
+  | 'customer-retention'
+  | 'customer-replenishment'
+  | 'demand-forecast'
+  | 'inventory-health'
+  | 'hardware-assets'
+  | 'warranty-lifecycle'
+  | 'service-history'
+  | 'executive-overview'
+  | 'executive-reports'
+  | 'admin-users'
+  | 'admin-roles'
+  | 'admin-audit'
+  | 'admin-integrations'
+  | 'admin-settings';
 
 export interface NavigationItem {
   key: NavigationKey;
@@ -52,117 +47,150 @@ export interface NavigationItem {
   permission?: keyof RolePermissions;
   anyPermissions?: Array<keyof RolePermissions>;
   role?: EnterpriseRole;
-  available?: boolean;
-  unavailableReason?: string;
 }
 
-export interface NavigationGroup {
-  label: string;
-  shortLabel: string;
-  items: NavigationItem[];
-}
+export const AGENT_KEYS: AgentKey[] = [
+  'sales',
+  'product',
+  'customer',
+  'inventory',
+  'assets',
+  'executive',
+];
 
-export const NAVIGATION_GROUPS: NavigationGroup[] = [
+export const PRIMARY_NAVIGATION: NavigationItem[] = [
+  { key: 'home', title: 'Home', icon: LayoutDashboard },
   {
-    label: 'Command Center',
-    shortLabel: 'CC',
-    items: [
-      { key: 'overview', title: 'Executive Overview', icon: LayoutDashboard },
-      { key: 'assistant', title: 'AI Business Copilot', icon: Bot },
-    ],
+    key: 'sales',
+    title: 'Sales Intelligence',
+    icon: BarChart3,
+    anyPermissions: ['viewCustomerPii', 'createQuotations', 'approveQuotations'],
   },
+  { key: 'product', title: 'Product & Solution', icon: Package },
+  { key: 'customer', title: 'Customer Intelligence', icon: Users, permission: 'viewCustomerPii' },
   {
-    label: 'Sales & Supply Chain',
-    shortLabel: 'SC',
-    items: [
-      {
-        key: 'forecasting',
-        title: 'Demand Forecasting',
-        icon: BarChart3,
-        anyPermissions: ['manageInventory', 'approvePurchaseOrders', 'createQuotations', 'approveQuotations'],
-      },
-      {
-        key: 'inventory',
-        title: 'Inventory & Reordering',
-        icon: Boxes,
-        anyPermissions: ['manageInventory', 'approvePurchaseOrders', 'createQuotations', 'approveQuotations'],
-      },
-      { key: 'products', title: 'Product Intelligence', icon: Package },
-      { key: 'solutions', title: 'Solution Builder', icon: Layers },
-      {
-        key: 'sales',
-        title: 'Sales & Quotations',
-        icon: FileText,
-        anyPermissions: ['createQuotations', 'approveQuotations'],
-      },
-      { key: 'opportunities', title: 'Opportunity Intelligence', icon: Lightbulb },
-    ],
+    key: 'inventory',
+    title: 'Inventory & Demand',
+    icon: Boxes,
+    anyPermissions: ['manageInventory', 'approvePurchaseOrders', 'createQuotations', 'approveQuotations'],
   },
+  { key: 'assets', title: 'Asset & Service', icon: Wrench, permission: 'manageAssetsAndService' },
+  { key: 'executive', title: 'Executive Intelligence', icon: Activity },
   {
-    label: 'Customer Lifecycle',
-    shortLabel: 'CL',
-    items: [
-      { key: 'customers', title: 'Customer 360°', icon: Users },
-      { key: 'replenishment', title: 'Auto-Replenishment', icon: RefreshCw },
-      { key: 'retention', title: 'Retention Analytics', icon: Activity },
-    ],
-  },
-  {
-    label: 'Fleet & Field Service',
-    shortLabel: 'FS',
-    items: [
-      { key: 'assets', title: 'Hardware Assets', icon: Cpu },
-      { key: 'warranty', title: 'Warranty & Lifecycle', icon: ShieldCheck },
-      { key: 'service', title: 'Service & Repairs', icon: Wrench },
-    ],
-  },
-  {
-    label: 'Business Intelligence',
-    shortLabel: 'BI',
-    items: [
-      {
-        key: 'market',
-        title: 'Market Intelligence',
-        icon: Globe,
-        available: false,
-        unavailableReason: 'No market-data capability is implemented.',
-      },
-      { key: 'reports', title: 'Reports Center', icon: FileSpreadsheet, permission: 'exportReports' },
-    ],
-  },
-  {
-    label: 'Administration',
-    shortLabel: 'AD',
-    items: [
-      { key: 'users', title: 'User Management', icon: Users, role: EnterpriseRole.SYSTEM_ADMIN },
-      { key: 'roles', title: 'Roles & Permissions', icon: ShieldCheck },
-      { key: 'integrations', title: 'Integrations', icon: Webhook, permission: 'manageUsersAndIntegrations' },
-      { key: 'audit', title: 'Audit Logs', icon: History, permission: 'viewAuditLogs' },
-      { key: 'settings', title: 'Platform Settings', icon: Settings },
-    ],
+    key: 'administration',
+    title: 'Administration',
+    icon: Settings,
+    anyPermissions: ['manageUsersAndIntegrations', 'viewAuditLogs'],
   },
 ];
+
+export const ADMIN_NAVIGATION: NavigationItem[] = [
+  { key: 'admin-users', title: 'Users & Access', icon: Users, role: EnterpriseRole.SYSTEM_ADMIN },
+  { key: 'admin-roles', title: 'Roles & Permissions', icon: ShieldCheck, permission: 'manageUsersAndIntegrations' },
+  { key: 'admin-audit', title: 'Audit Logs', icon: Activity, permission: 'viewAuditLogs' },
+  { key: 'admin-integrations', title: 'Integrations', icon: Settings, permission: 'manageUsersAndIntegrations' },
+  { key: 'admin-settings', title: 'Platform Settings', icon: Settings, permission: 'manageUsersAndIntegrations' },
+];
+
+const DETAIL_NAVIGATION: Array<{
+  key: NavigationKey;
+  title: string;
+  parent: AgentKey;
+  permission?: keyof RolePermissions;
+  anyPermissions?: Array<keyof RolePermissions>;
+}> = [
+  { key: 'sales-performance', title: 'Sales performance', parent: 'sales' },
+  {
+    key: 'sales-opportunities',
+    title: 'Customer opportunities',
+    parent: 'sales',
+    permission: 'viewCustomerPii',
+  },
+  {
+    key: 'sales-quotations',
+    title: 'Quotation assistance',
+    parent: 'sales',
+    anyPermissions: ['createQuotations', 'approveQuotations'],
+  },
+  { key: 'product-catalog', title: 'Product discovery', parent: 'product' },
+  { key: 'solution-builder', title: 'Solution Builder', parent: 'product' },
+  { key: 'customer-360', title: 'Customer 360°', parent: 'customer' },
+  { key: 'customer-retention', title: 'Retention follow-up', parent: 'customer' },
+  { key: 'customer-replenishment', title: 'Repeat-purchase planning', parent: 'customer' },
+  { key: 'demand-forecast', title: 'Demand forecasts', parent: 'inventory' },
+  { key: 'inventory-health', title: 'Stock health', parent: 'inventory' },
+  { key: 'hardware-assets', title: 'Installed equipment', parent: 'assets' },
+  { key: 'warranty-lifecycle', title: 'Warranty & lifecycle', parent: 'assets' },
+  { key: 'service-history', title: 'Service history', parent: 'assets' },
+  { key: 'executive-overview', title: 'Business performance', parent: 'executive' },
+  { key: 'executive-reports', title: 'Reports & analytics', parent: 'executive', permission: 'exportReports' },
+];
+
+const ADMIN_DETAIL_KEYS = new Set<NavigationKey>(ADMIN_NAVIGATION.map((item) => item.key));
+
+const AGENT_KEY_SET = new Set<string>(AGENT_KEYS);
+
+function itemIsVisible(
+  item: NavigationItem,
+  permissions: RolePermissions,
+  role: EnterpriseRole,
+  allowedAgents?: AgentKey[],
+): boolean {
+  if (Array.isArray(allowedAgents) && AGENT_KEY_SET.has(item.key)) {
+    return allowedAgents.includes(item.key as AgentKey);
+  }
+  if (item.role && item.role !== role) return false;
+  if (item.permission && !permissions[item.permission]) return false;
+  return !item.anyPermissions || item.anyPermissions.some((permission) => permissions[permission]);
+}
 
 export function getVisibleNavigation(
   permissions: RolePermissions,
   role: EnterpriseRole,
-): NavigationGroup[] {
-  return NAVIGATION_GROUPS.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => {
-      if (item.role && item.role !== role) return false;
-      if (item.permission && !permissions[item.permission]) return false;
-      return !item.anyPermissions || item.anyPermissions.some((permission) => permissions[permission]);
-    }),
-  })).filter((group) => group.items.length > 0);
+  allowedAgents?: AgentKey[],
+): NavigationItem[] {
+  return PRIMARY_NAVIGATION.filter((item) => itemIsVisible(item, permissions, role, allowedAgents));
+}
+
+export function getVisibleAdminNavigation(
+  permissions: RolePermissions,
+  role: EnterpriseRole,
+): NavigationItem[] {
+  return ADMIN_NAVIGATION.filter((item) => itemIsVisible(item, permissions, role));
+}
+
+export function getPrimaryNavigationKey(key: NavigationKey): PrimaryNavigationKey {
+  if (PRIMARY_NAVIGATION.some((item) => item.key === key)) return key as PrimaryNavigationKey;
+  if (ADMIN_DETAIL_KEYS.has(key)) return 'administration';
+  return DETAIL_NAVIGATION.find((item) => item.key === key)?.parent ?? 'home';
+}
+
+export function getNavigationTitle(key: NavigationKey): string {
+  return (
+    PRIMARY_NAVIGATION.find((item) => item.key === key)?.title ??
+    ADMIN_NAVIGATION.find((item) => item.key === key)?.title ??
+    DETAIL_NAVIGATION.find((item) => item.key === key)?.title ??
+    (key === 'assistant' ? 'Ask AMU' : 'Home')
+  );
 }
 
 export function canNavigateTo(
   key: NavigationKey,
   permissions: RolePermissions,
   role: EnterpriseRole,
+  allowedAgents?: AgentKey[],
 ): boolean {
-  return getVisibleNavigation(permissions, role)
-    .flatMap((group) => group.items)
-    .some((item) => item.key === key && item.available !== false);
+  if (key === 'assistant') return true;
+  const primaryItem = PRIMARY_NAVIGATION.find((item) => item.key === key);
+  if (primaryItem) return itemIsVisible(primaryItem, permissions, role, allowedAgents);
+
+  const adminItem = ADMIN_NAVIGATION.find((item) => item.key === key);
+  if (adminItem) return itemIsVisible(adminItem, permissions, role);
+
+  const detail = DETAIL_NAVIGATION.find((item) => item.key === key);
+  if (!detail) return false;
+  const parent = PRIMARY_NAVIGATION.find((item) => item.key === detail.parent);
+  if (!parent || !itemIsVisible(parent, permissions, role, allowedAgents)) return false;
+  if (detail.permission && !permissions[detail.permission]) return false;
+  return !detail.anyPermissions || detail.anyPermissions.some((permission) => permissions[permission]);
 }

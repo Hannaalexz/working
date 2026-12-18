@@ -729,12 +729,61 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             </div>
           )}
 
+          {data.provenance?.dataReadiness && data.provenance.dataReadiness.length > 0 && (
+            <section className="rounded-md border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Workspace Domain Data Readiness</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Actual availability retrieved from Odoo 18 via the dedicated read-only integration account. Missing or empty models stay empty without synthetic substitution.
+                </p>
+              </div>
+              <div className="overflow-x-auto border border-slate-200 rounded-md">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                      <th className="py-2 px-3 font-medium">Domain</th>
+                      <th className="py-2 px-3 font-medium">Odoo Model</th>
+                      <th className="py-2 px-3 font-medium">Readiness</th>
+                      <th className="py-2 px-3 font-medium">Records</th>
+                      <th className="py-2 px-3 font-medium">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.provenance.dataReadiness.map((item) => (
+                      <tr key={item.domain}>
+                        <td className="py-2 px-3 font-medium text-slate-900">{item.domain}</td>
+                        <td className="py-2 px-3 font-mono text-slate-700">{item.model}</td>
+                        <td className="py-2 px-3">
+                          <StatusBadge
+                            tone={
+                              item.status === 'ready'
+                                ? 'success'
+                                : item.status === 'sparse'
+                                  ? 'warning'
+                                  : item.status === 'restricted' || item.status === 'missing-model'
+                                    ? 'danger'
+                                    : 'neutral'
+                            }
+                          >
+                            {item.status}
+                          </StatusBadge>
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-700">{item.recordCount}</td>
+                        <td className="py-2 px-3 text-slate-600">{item.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           <div className="grid gap-4 md:grid-cols-2">
             <IntegrationStatusCard
-              title="Firebase Authentication"
-              status={authContext.emailVerified ? 'Verified current session' : 'Identity not verified'}
+              title="AMU Authentication (Firebase Demo)"
+              status={authContext.emailVerified ? 'Verified AMU session' : 'Identity not verified'}
               tone={authContext.emailVerified ? 'success' : 'warning'}
-              detail="The signed-in identity was verified by the current server authorization context. This is not a Firestore connectivity check."
+              detail={`Signed in as ${authContext.email}${authContext.groupNames?.length ? ` · Groups: ${authContext.groupNames.join(', ')}` : ` · Role: ${authContext.role}`}.`}
             />
             <IntegrationStatusCard
               title="Firebase / Firestore persistence"

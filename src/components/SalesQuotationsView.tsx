@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, FileText, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { calculateQuotationDeterministic } from '../engines/pricingAndAssets.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
@@ -16,6 +17,7 @@ import {
   EmptyState,
   FilterSelect,
   PageHeader,
+  PaginationControls,
   SearchField,
   SystemNotice,
   ViewTabs,
@@ -87,6 +89,9 @@ export const SalesQuotationsView: React.FC<Props> = ({
     () => data.products.filter((p) => compareIds.includes(p.id)),
     [data.products, compareIds],
   );
+  const draftPage = usePaginatedItems(sessionDrafts, 5);
+  const quotationPage = usePaginatedItems(data.quotations, 10);
+  const catalogPage = usePaginatedItems(filteredProducts, 9);
 
   const calc = useMemo(
     () =>
@@ -300,7 +305,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 </div>
               </div>
               <div className="divide-y divide-slate-100">
-                {sessionDrafts.map((d) => (
+                {draftPage.pageItems.map((d) => (
                   <div key={d.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
                     <div>
                       <div className="font-semibold text-slate-900">
@@ -347,6 +352,14 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   </div>
                 ))}
               </div>
+              <PaginationControls
+                page={draftPage.page}
+                pageCount={draftPage.pageCount}
+                pageSize={draftPage.pageSize}
+                totalItems={draftPage.totalItems}
+                onPageChange={draftPage.setPage}
+                label="draft proposals"
+              />
             </div>
           )}
 
@@ -376,7 +389,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ) : (
-                    data.quotations.map((q) => (
+                    quotationPage.pageItems.map((q) => (
                       <tr key={q.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono font-semibold text-slate-900">
                           {q.quoteNumber} <span className="text-slate-400">v{q.version}</span>
@@ -426,6 +439,14 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationControls
+              page={quotationPage.page}
+              pageCount={quotationPage.pageCount}
+              pageSize={quotationPage.pageSize}
+              totalItems={quotationPage.totalItems}
+              onPageChange={quotationPage.setPage}
+              label="quotations"
+            />
           </div>
         </div>
       )}
@@ -723,7 +744,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
             <EmptyState title="No products found" description="No catalog products match the current search and category." />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {filteredProducts.map((p) => {
+              {catalogPage.pageItems.map((p) => {
                 const stock = getStockForProduct(p.id);
                 const isCompared = compareIds.includes(p.id);
                 async function handleVerifyPricingOnServer() {
@@ -826,6 +847,14 @@ export const SalesQuotationsView: React.FC<Props> = ({
               })}
             </div>
           )}
+          <PaginationControls
+            page={catalogPage.page}
+            pageCount={catalogPage.pageCount}
+            pageSize={catalogPage.pageSize}
+            totalItems={catalogPage.totalItems}
+            onPageChange={catalogPage.setPage}
+            label="products"
+          />
         </div>
       )}
     </div>

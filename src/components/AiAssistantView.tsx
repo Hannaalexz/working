@@ -11,9 +11,11 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { apiRequestJson, auth } from '../lib/firebase.ts';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
   appendAiConversationMessage,
   loadConversationMessages,
@@ -36,7 +38,9 @@ import { exportQuotationPdf } from '../utils/exportReports.ts';
 import {
   FilterSelect,
   PageHeader,
+  PaginationControls,
   SearchField,
+  StatusBadge,
   SystemNotice,
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
@@ -149,6 +153,7 @@ export const AiAssistantView: React.FC<Props> = ({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [draftNotice, setDraftNotice] = useState('');
+  const [aiStatus, setAiStatus] = useState<{ aiConfigured: boolean; aiModel: string } | null>(null);
 
   // RAG Knowledge Intelligence state (backed by server /api/knowledge/documents)
   const [kbQuery, setKbQuery] = useState('');
@@ -177,6 +182,29 @@ export const AiAssistantView: React.FC<Props> = ({
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
   const uid = auth.currentUser?.uid || '';
+  const authorizedDocuments = kbData?.documents ?? data.knowledgeDocs;
+  const historyPage = usePaginatedItems(conversations, 8);
+  const documentPage = usePaginatedItems(authorizedDocuments, 8);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { aiConfigured?: boolean; aiModel?: string } | null) => {
+        if (!cancelled && payload && typeof payload.aiConfigured === 'boolean') {
+          setAiStatus({
+            aiConfigured: payload.aiConfigured,
+            aiModel: payload.aiModel || 'not-configured',
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal UI status probe
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -415,12 +443,20 @@ export const AiAssistantView: React.FC<Props> = ({
           ? promptText.slice(0, 60)
           : conversations.find((c) => c.id === activeConvId)?.title || promptText.slice(0, 60);
 
-      await appendAiConversationMessage({
-        convId: activeConvId,
-        title,
-        moduleContext: 'unified',
-        message: { role: 'user', content: promptText },
-      });
+      try {
+        await appendAiConversationMessage({
+          convId: activeConvId,
+          title,
+          moduleContext: 'unified',
+          message: { role: 'user', content: promptText },
+        });
+      } catch (persistErr) {
+        setHistoryError(
+          persistErr instanceof Error
+            ? `Conversation history could not be saved to Firestore (${persistErr.message}). Continuing in session memory.`
+            : 'Conversation history could not be saved to Firestore. Continuing in session memory.',
+        );
+      }
 
       const json = await apiRequestJson<{
         reply: string;
@@ -454,21 +490,25 @@ export const AiAssistantView: React.FC<Props> = ({
         setProposals((prev) => [...prev, ...incomingProposals]);
       }
 
-      await appendAiConversationMessage({
-        convId: activeConvId,
-        title,
-        moduleContext: 'unified',
-        message: {
-          role: 'assistant',
-          content: json.reply,
-          toolCalls: json.toolCalls ?? [],
-          citations: json.citations ?? [],
-        },
-      });
+      try {
+        await appendAiConversationMessage({
+          convId: activeConvId,
+          title,
+          moduleContext: 'unified',
+          message: {
+            role: 'assistant',
+            content: json.reply,
+            toolCalls: json.toolCalls ?? [],
+            citations: json.citations ?? [],
+          },
+        });
 
-      const refreshedConvs = await loadUserConversations(capturedUid);
-      if (auth.currentUser?.uid === capturedUid) {
-        setConversations(refreshedConvs);
+        const refreshedConvs = await loadUserConversations(capturedUid);
+        if (auth.currentUser?.uid === capturedUid) {
+          setConversations(refreshedConvs);
+        }
+      } catch {
+        // Keep session response visible even if Firestore history write/list is restricted.
       }
     } catch (err) {
       if (auth.currentUser?.uid === capturedUid) {
@@ -510,135 +550,175 @@ export const AiAssistantView: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title="AI Business Copilot"
-        subtitle="Evidence-grounded assistance using authorized business data, Knowledge Base sources, and deterministic compatibility checks."
+        title="Ask AMU"
+        subtitle="Ask a business question in plain language. AMU uses the data and sources your account is allowed to see."
+        badge={
+          aiStatus ? (
+            <StatusBadge tone={aiStatus.aiConfigured ? 'success' : 'warning'}>
+              {aiStatus.aiConfigured
+                ? `Gemini Live (${aiStatus.aiModel})`
+                : 'Deterministic Server Mode (no GEMINI_API_KEY)'}
+            </StatusBadge>
+          ) : undefined
+        }
         actions={
           <ViewTabs
-            label="Copilot views"
+            label="Ask AMU views"
             activeId={activeTab}
             onChange={setActiveTab}
             items={[
-              { id: 'assistant', label: 'Conversation' },
-              { id: 'knowledge', label: `Knowledge Base (${kbData?.documents.length ?? data.knowledgeDocs.length})` },
+              { id: 'assistant', label: 'Ask AMU' },
+              { id: 'knowledge', label: `Knowledge Library (${authorizedDocuments.length})` },
             ]}
           />
         }
       />
 
+      {aiStatus && !aiStatus.aiConfigured && (
+        <SystemNotice tone="info" title="Gemini API key not configured — deterministic mode active">
+          Responses are currently synthesized deterministically from verified live Odoo 18 records and indexed knowledge docs. Add a valid <code>GEMINI_API_KEY</code> in server <code>.env</code> and restart the server for live Gemini LLM reasoning.
+        </SystemNotice>
+      )}
+
       {error && (
-        <SystemNotice tone="error" title="Copilot request failed">{error}</SystemNotice>
+        <SystemNotice tone="error" title="AMU could not answer">{error}</SystemNotice>
       )}
       {draftNotice && (
         <SystemNotice tone="info">{draftNotice}</SystemNotice>
       )}
 
       {activeTab === 'assistant' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {/* Session Memory Sidebar */}
-          <div className="rounded-md border border-slate-200 bg-white p-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <aside className="rounded-lg border border-slate-200 bg-white p-4 md:col-span-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900">Conversation history</span>
+              <span className="text-sm font-semibold text-slate-900">Recent conversations</span>
               <button
                 type="button"
                 onClick={startNewConversation}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800"
+                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100"
               >
                 <MessageSquarePlus className="w-3.5 h-3.5" />
-                New chat
+                New
               </button>
             </div>
             {historyError && (
-              <SystemNotice className="mt-3" tone="error" title="Conversation history unavailable">
+              <SystemNotice className="mt-3" tone="error" title="History unavailable">
                 {historyError}
               </SystemNotice>
             )}
-            <div className="space-y-1.5 max-h-96 overflow-y-auto">
+            <div className="mt-3 space-y-1.5">
               {historyLoading ? (
                 <p className="py-3 text-xs text-slate-500" role="status">Loading saved conversations…</p>
               ) : conversations.length === 0 ? (
-                <p className="py-3 text-xs text-slate-500">No saved conversations yet.</p>
+                <p className="rounded-md bg-slate-50 px-3 py-4 text-xs leading-relaxed text-slate-500">
+                  Your saved conversations will appear here.
+                </p>
               ) : (
-                conversations.map((c) => (
+                historyPage.pageItems.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => selectConversation(c.id)}
                     disabled={loadingConversationId !== '' && loadingConversationId !== c.id}
-                    className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors truncate ${
+                    className={`w-full rounded-md border px-3 py-2.5 text-left text-xs transition-colors ${
                       c.id === activeConvId
                         ? 'border-blue-200 bg-blue-50 text-blue-900'
                         : 'border-transparent text-slate-700 hover:border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {loadingConversationId === c.id ? 'Loading…' : c.title}
+                    <span className="block truncate">
+                      {loadingConversationId === c.id ? 'Loading…' : c.title}
+                    </span>
                   </button>
                 ))
               )}
             </div>
-            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-start gap-2">
+            {!historyLoading && conversations.length > 0 && (
+              <PaginationControls
+                page={historyPage.page}
+                pageCount={historyPage.pageCount}
+                pageSize={historyPage.pageSize}
+                totalItems={historyPage.totalItems}
+                onPageChange={historyPage.setPage}
+                label="conversations"
+              />
+            )}
+            <div className="mt-3 flex items-start gap-2 border-t border-slate-100 pt-3 text-xs leading-relaxed text-slate-500">
               <ShieldCheck className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-              <span>
-                RBAC Active ({role}). Advisory only — AI cannot commit records to Firestore or Odoo 18.
-              </span>
+              <span>Your view follows your account access. AMU suggestions are advisory; official records stay in Odoo.</span>
             </div>
-          </div>
+          </aside>
 
-          {/* Main Chat Panel */}
-          <div className="lg:col-span-3 bg-white border border-slate-200 rounded-lg flex flex-col min-h-[540px]">
-            <div className="p-4 border-b border-slate-100 flex flex-wrap gap-2">
-              {SCENARIO_PROMPTS.map((q, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => handleSend(q)}
-                  disabled={sending}
-                  className="text-left text-xs px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md transition-colors truncate max-w-xs"
-                >
-                  {q}
-                </button>
-              ))}
+          <section className="flex h-[68vh] min-h-[440px] max-h-[760px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white md:col-span-9" aria-label="Ask AMU conversation">
+            <div className="border-b border-slate-100 px-4 py-3">
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">Try asking</p>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {SCENARIO_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void handleSend(q)}
+                    disabled={sending}
+                    title={q}
+                    className="max-w-sm flex-none truncate rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs text-slate-700 transition-colors hover:border-blue-200 hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[460px]">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5" role="log" aria-label="Conversation messages" aria-live="polite">
               {messages.length === 0 && (
-                <div className="py-12 text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-800">
-                    Ask any cross-module AMU intelligence question
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    The AI gateway executes verified read-only tools across inventory, forecasting, catalog specifications, customer retention, and hardware assets before responding.
+                <div className="mx-auto flex max-w-md flex-col items-center py-12 text-center">
+                  <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 text-blue-700">
+                    <Sparkles className="h-5 w-5" />
+                  </span>
+                  <p className="text-base font-semibold text-slate-900">What can I help you with?</p>
+                  <p className="mt-1 text-sm leading-relaxed text-slate-500">
+                    Ask about a customer, product, inventory, or installed equipment. AMU will show supporting sources when available.
                   </p>
                 </div>
               )}
 
               {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-3xl rounded-lg p-4 text-sm whitespace-pre-wrap leading-relaxed ${
-                      msg.role === 'user'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-50 border border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    {msg.content}
-                    {msg.role === 'assistant' && ((msg.toolCalls?.length ?? 0) > 0 || (msg.citations?.length ?? 0) > 0) && (
-                      <div className="mt-3 pt-2 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-                        {msg.toolCalls && msg.toolCalls.length > 0 && (
-                          <div className="font-mono">Tools queried: {msg.toolCalls.join(' · ')}</div>
-                        )}
-                        {msg.citations && msg.citations.length > 0 && (
-                          <div>Policy/Manual Citations: {msg.citations.join(' · ')}</div>
-                        )}
-                      </div>
-                    )}
+                <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <div className="max-w-3xl">
+                    <div className={`mb-1 text-[11px] font-medium ${msg.role === 'user' ? 'text-right text-slate-500' : 'text-slate-500'}`}>
+                      {msg.role === 'user' ? 'You' : 'AMU'}
+                    </div>
+                    <div
+                      className={`whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'rounded-br-md bg-blue-700 text-white'
+                          : 'rounded-bl-md border border-slate-200 bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      {msg.content}
+                      {msg.role === 'assistant' && ((msg.toolCalls?.length ?? 0) > 0 || (msg.citations?.length ?? 0) > 0) && (
+                        <div className="mt-3 space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-500">
+                          {msg.toolCalls && msg.toolCalls.length > 0 && (
+                            <div>Checked available AMU business data</div>
+                          )}
+                          {msg.citations && msg.citations.length > 0 && (
+                            <div><span className="font-medium text-slate-600">Sources:</span> {msg.citations.join(' · ')}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
+
+              {sending && (
+                <div className="flex justify-start" role="status">
+                  <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
+                    AMU is checking the available evidence…
+                  </div>
+                </div>
+              )}
 
               {/* Advisory Draft Proposals (Draft Only — No Firestore or Odoo Write) */}
               {proposals.map((prop, idx) => (
@@ -695,26 +775,36 @@ export const AiAssistantView: React.FC<Props> = ({
                 e.preventDefault();
                 void handleSend();
               }}
-              className="flex items-end gap-3 border-t border-slate-200 p-4"
+              className="border-t border-slate-200 p-3 sm:p-4"
             >
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                aria-label="Message the AI Business Copilot"
-                placeholder="Ask about stockouts, demand forecasts, product comparisons, quotation drafts, or warranties..."
-                className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
-              />
-              <button
-                type="submit"
-                disabled={sending || !input.trim()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                <Send className="w-4 h-4" />
-                {sending ? 'Analyzing...' : 'Send'}
-              </button>
+              <div className="flex items-end gap-2 sm:gap-3">
+                <textarea
+                  rows={2}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  aria-label="Ask AMU a question"
+                  placeholder="Ask about a customer, product, inventory, or asset…"
+                  className="min-h-11 min-w-0 flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !input.trim()}
+                  aria-label={sending ? 'AMU is checking your question' : 'Send message to AMU'}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  <span className="hidden sm:inline">{sending ? 'Checking…' : 'Send'}</span>
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-400">Enter to send · Shift+Enter for a new line</p>
             </form>
-          </div>
+          </section>
         </div>
       ) : (
         <div className="space-y-6">
@@ -945,7 +1035,7 @@ export const AiAssistantView: React.FC<Props> = ({
             <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-slate-900">
-                  Authorized Knowledge Documents ({(kbData?.documents ?? data.knowledgeDocs).length})
+                  Authorized Knowledge Documents ({authorizedDocuments.length})
                 </h2>
                 <button
                   type="button"
@@ -957,11 +1047,11 @@ export const AiAssistantView: React.FC<Props> = ({
                 </button>
               </div>
 
-              {(kbData?.documents ?? data.knowledgeDocs).length === 0 ? (
+              {authorizedDocuments.length === 0 ? (
                 <p className="text-sm text-slate-500">No authorized knowledge documents available.</p>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {(kbData?.documents ?? data.knowledgeDocs).map((doc) => (
+                  {documentPage.pageItems.map((doc) => (
                     <div key={doc.id} className="py-4 space-y-2">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1044,6 +1134,16 @@ export const AiAssistantView: React.FC<Props> = ({
                     </div>
                   ))}
                 </div>
+              )}
+              {authorizedDocuments.length > 0 && (
+                <PaginationControls
+                  page={documentPage.page}
+                  pageCount={documentPage.pageCount}
+                  pageSize={documentPage.pageSize}
+                  totalItems={documentPage.totalItems}
+                  onPageChange={documentPage.setPage}
+                  label="documents"
+                />
               )}
             </div>
 

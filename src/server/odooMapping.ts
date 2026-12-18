@@ -4,6 +4,7 @@ import type {
   Branch,
   Customer,
   CustomerSegment,
+  GoodsReceiptRecord,
   IntegrationConfig,
   InventoryItem,
   KnowledgeDoc,
@@ -428,7 +429,7 @@ export function mapOdooVariantToProduct(
   }
 
   const category = normalizeCategory(categoryName);
-  const brand = asString(brandSource, 'Unconfirmed (Odoo)');
+  const brand = asString(brandSource, 'Unavailable');
   const active = variant.active !== false && template?.active !== false;
   const lifecycleStatus: ProductLifecycleStatus = active ? 'Active' : 'End of Sale';
   const variantDisplay = asString(variant.display_name, '');
@@ -437,6 +438,15 @@ export function mapOdooVariantToProduct(
     variantDisplay && templateName && variantDisplay !== templateName
       ? variantDisplay
       : undefined;
+  const rawSpecText = asString(
+    variant.specification ??
+      template?.specification ??
+      variant.x_web_specs ??
+      template?.x_web_specs ??
+      template?.description_sale ??
+      variant.description_sale,
+    '',
+  ).trim();
 
   return {
     id,
@@ -444,7 +454,7 @@ export function mapOdooVariantToProduct(
     name,
     brand,
     manufacturer: brandSource ? brand : undefined,
-    model: asString(modelSource, sku),
+    model: asString(modelSource, 'Unavailable'),
     variant: variantLabel,
     category,
     subcategory: categoryName !== category ? categoryName : undefined,
@@ -452,15 +462,12 @@ export function mapOdooVariantToProduct(
     lifecycleStatus,
     sellingPrice,
     costPrice: Math.max(0, asNumber(rawCost, 0)),
-    maxDiscountPct: Math.max(0, Math.min(50, asNumber(maxDiscSource, 10))),
-    warrantyMonths: Math.max(0, Math.round(asNumber(warrantySource, 12))),
+    maxDiscountPct: maxDiscSource !== undefined ? Math.max(0, Math.min(50, asNumber(maxDiscSource, 0))) : 0,
+    warrantyMonths: warrantySource !== undefined ? Math.max(0, Math.round(asNumber(warrantySource, 0))) : 0,
     yieldPages: asNumber(yieldSource, 0) || undefined,
     monthlyDutyCycle: asNumber(dutySource, 0) || undefined,
     supplierName: supplier?.supplierName || 'Unassigned Vendor',
-    specsSummary: asString(
-      template?.description_sale ?? variant.description_sale,
-      name,
-    ).slice(0, 500),
+    specsSummary: rawSpecText ? rawSpecText.slice(0, 500) : 'Unavailable in Odoo catalog',
     compatibleSkus: Array.isArray(compatSource)
       ? compatSource.map((s) => String(s)).slice(0, 15)
       : undefined,
@@ -1100,6 +1107,185 @@ export function buildLiveOdooIntegrationRecord(healthy: boolean, lastSyncAt?: st
     lastSyncAt: lastSyncAt || 'Not retrieved',
     recordsSynced: 0,
     updatedByUid: 'server-adapter',
+  };
+}
+
+export function mapOdooCustomQuotationToDto(params: {
+  quotation: Record<string, unknown>;
+  lines: Array<Record<string, unknown>>;
+  productsByVariantId: Map<string, Product>;
+  warehouseIdByCompanyId?: Map<string, string>;
+  warnings: Set<string>;
+}): Quotation {
+  const { quotation, lines, productsByVariantId, warehouseIdByCompanyId, warnings } = params;
+  const directWh = extractMany2OneId(quotation.warehouse_id);
+  const compId = extractMany2OneId(quotation.company_id);
+  const derivedWh = directWh || (compId ? warehouseIdByCompanyId?.get(compId) || '' : '');
+  const branchId = derivedWh ? `odoo_wh_${derivedWh}` : UNASSIGNED_BRANCH_ID;
+  if (!derivedWh) {
+    warnings.add(
+      'One or more custom.sales.quotation records lack confirmed warehouse ownership and were scoped to unassigned.',
+    );
+  }
+
+  let netTotal = 0;
+  const items: QuotationItem[] = [];
+  for (const line of lines) {
+    const variantId = extractMany2OneId(line.product_id);
+    if (!variantId) continue;
+    const matchedProd = productsByVariantId.get(variantId);
+    const qty = Math.max(0, asNumber(line.quantity ?? line.product_uom_qty, 0));
+    if (qty <= 0) continue;
+    const unitPrice = Math.max(0, asNumber(line.price_unit, matchedProd?.sellingPrice ?? 0));
+    const discountPct = Math.max(0, Math.min(100, asNumber(line.discount, 0)));
+    const lineTotal = Math.max(
+      0,
+      asNumber(line.price_subtotal, qty * unitPrice * (1 - discountPct / 100)),
+    );
+    netTotal += lineTotal;
+    items.push({
+      productId: matchedProd?.id || `odoo_prod_${variantId}`,
+      sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
+      name: matchedProd?.name || extractMany2OneName(line.product_id, asString(line.name, 'Product')),
+      quantity: Math.round(qty),
+      unitPrice,
+      lineTotal: Math.round(lineTotal * 100) / 100,
+    });
+  }
+
+  const rawState = asString(quotation.state, 'draft').toLowerCase();
+  const status: Quotation['status'] =
+    rawState === 'approved' || rawState === 'confirmed'
+      ? 'Approved'
+      : rawState === 'sent'
+        ? 'Sent'
+        : rawState === 'cancel' || rawState === 'cancelled' || rawState === 'rejected'
+          ? 'Rejected'
+          : rawState === 'converted' || rawState === 'done'
+            ? 'Converted'
+            : 'Draft';
+
+  return {
+    id: `odoo_cqt_${String(quotation.id ?? '0')}`,
+    quoteNumber: asString(quotation.name, `CQT-${String(quotation.id ?? '0')}`),
+    version: 1,
+    customerId: `odoo_cust_${extractMany2OneId(quotation.partner_id) || '0'}`,
+    customerName: extractMany2OneName(quotation.partner_id, 'Odoo Customer'),
+    branchId,
+    status,
+    items,
+    subtotal: Math.max(0, asNumber(quotation.amount_untaxed, netTotal)),
+    discountPct: 0,
+    taxAmount: Math.max(0, asNumber(quotation.amount_tax, 0)),
+    totalAmount: Math.max(0, asNumber(quotation.amount_total, netTotal)),
+    notes: asString(quotation.note, '') || undefined,
+    createdByUid: extractMany2OneId(quotation.user_id) || 'odoo',
+  };
+}
+
+export function mapOdooIctTicketToServiceAndAsset(params: {
+  raw: Record<string, unknown>;
+  warehouseIdByCompanyId?: Map<string, string>;
+}): { serviceRecord: ServiceRecord; asset?: Asset } {
+  const { raw, warehouseIdByCompanyId } = params;
+  const ticketId = String(raw.id ?? '0');
+  const serial = asString(raw.serial_number, 'UNCONFIRMED-SN');
+  const productModel = asString(raw.product_model, asString(raw.product_version, ''));
+  const customerName = asString(
+    raw.customer_name,
+    asString(raw.end_user, asString(raw.customer_company_name, asString(raw.company_name, 'Unconfirmed Customer'))),
+  );
+  const partnerId = extractMany2OneId(raw.customer_account);
+  const customerId = partnerId ? `odoo_cust_${partnerId}` : '';
+
+  const compId = extractMany2OneId(raw.company_id);
+  const derivedWh = compId ? warehouseIdByCompanyId?.get(compId) || '' : '';
+  const branchId = derivedWh ? `odoo_wh_${derivedWh}` : UNASSIGNED_BRANCH_ID;
+
+  const contractStart = asString(raw.contract_start_date, '')?.slice(0, 10) || '';
+  const contractEnd = asString(raw.contract_end_date, '')?.slice(0, 10) || '';
+  const nowIso = new Date().toISOString().slice(0, 10);
+  const warrantyClaimStatus: ServiceRecord['warrantyClaimStatus'] =
+    contractEnd
+      ? contractEnd >= nowIso
+        ? 'Covered Under Warranty'
+        : 'Out of Warranty'
+      : 'Claim Pending';
+
+  const rawState = asString(raw.state, 'new').toLowerCase();
+  const resolutionStatus: ServiceRecord['resolutionStatus'] =
+    rawState === 'closed' || rawState === 'resolved' || rawState === 'done'
+      ? 'Resolved'
+      : rawState === 'in_progress' || rawState === 'assigned' || rawState === 'open'
+        ? 'In Progress'
+        : 'Open';
+
+  const serviceDate =
+    asString(raw.created_date ?? raw.create_date, nowIso).slice(0, 10) || nowIso;
+  const escalationRaw = asString(raw.escalation_state, '').toLowerCase();
+  const escalated = Boolean(
+    escalationRaw && !['normal', 'none', 'false', ''].includes(escalationRaw),
+  );
+  const contractRef =
+    extractMany2OneName(raw.contract_id, '') ||
+    asString(raw.contract_number ?? raw.csi_number, '') ||
+    undefined;
+
+  const serviceRecord: ServiceRecord = {
+    id: `odoo_ict_${ticketId}`,
+    assetId: '',
+    serialNumber: serial,
+    customerId,
+    customerName,
+    faultDescription: asString(
+      raw.issue_summary ?? raw.problem ?? raw.name ?? raw.product_description,
+      `ICT Ticket ${ticketId}`,
+    ),
+    diagnosis: asString(raw.description, '') || undefined,
+    laborCost: 0,
+    serviceCost: 0,
+    warrantyClaimStatus,
+    technicianName:
+      extractMany2OneName(raw.employee_id, asString(raw.assigned_resource, 'Unassigned')) || 'Unassigned',
+    serviceDate,
+    nextMaintenanceDate:
+      asString(raw.closed_date ?? raw.updated_date, '')?.slice(0, 10) || undefined,
+    resolutionStatus,
+    createdByUid: 'odoo',
+    ticketReference: asString(raw.ticket_no ?? raw.name, `ICT-${ticketId}`),
+    vendorName: asString(raw.vendor, '') || undefined,
+    productTypeName: asString(raw.product_type, '') || undefined,
+    productModel: productModel || undefined,
+    serviceTypeName: asString(raw.service_type, '') || undefined,
+    contractReference: contractRef,
+    escalated,
+    priorityLabel: asString(raw.ict_priority ?? raw.priority, '') || undefined,
+    branchId,
+  };
+
+  // Helpdesk tickets in ict.helpdesk.ticket represent support tickets, NOT confirmed registered physical assets
+  // (maintenance.equipment is not installed). Do not fabricate physical assets from tickets.
+  return { serviceRecord };
+}
+
+export function mapOdooPickingToGoodsReceipt(params: {
+  picking: Record<string, unknown>;
+  warehouseIdByPickingTypeId: Map<string, string>;
+}): GoodsReceiptRecord {
+  const { picking, warehouseIdByPickingTypeId } = params;
+  const pickingTypeId = extractMany2OneId(picking.picking_type_id);
+  const whId = pickingTypeId ? warehouseIdByPickingTypeId.get(pickingTypeId) || '' : '';
+  return {
+    id: `odoo_pick_${String(picking.id ?? '0')}`,
+    name: asString(picking.name, `PICK-${String(picking.id ?? '0')}`),
+    state: asString(picking.state, 'unknown'),
+    pickingTypeName: extractMany2OneName(picking.picking_type_id, 'Receipt'),
+    sourceLocation: extractMany2OneName(picking.location_id, 'Vendor'),
+    destinationLocation: extractMany2OneName(picking.location_dest_id, 'Stock'),
+    origin: asString(picking.origin, '') || undefined,
+    scheduledDate: asString(picking.scheduled_date, '')?.slice(0, 10) || undefined,
+    dateDone: asString(picking.date_done, '')?.slice(0, 10) || undefined,
+    branchId: whId ? `odoo_wh_${whId}` : UNASSIGNED_BRANCH_ID,
   };
 }
 
