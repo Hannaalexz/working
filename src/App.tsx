@@ -11,9 +11,15 @@ import {
   Menu,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UserRound,
   X,
 } from 'lucide-react';
+import {
+  AdministrationLandingView,
+  AgentLandingView,
+  CommandCenterView,
+} from './components/AgentExperienceView.tsx';
 import { AiAssistantView } from './components/AiAssistantView.tsx';
 import { AssetsServiceView } from './components/AssetsServiceView.tsx';
 import { CustomersRetentionView } from './components/CustomersRetentionView.tsx';
@@ -24,11 +30,14 @@ import { PlatformAdministrationView } from './components/PlatformAdministrationV
 import { ProductIntelligenceView } from './components/ProductIntelligenceView.tsx';
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
+import { SalesPerformanceView } from './components/SalesPerformanceView.tsx';
 import { ApiRequestError, auth, logOut, signInWithGoogle } from './lib/firebase.ts';
 import {
   canNavigateTo,
+  getNavigationTitle,
+  getPrimaryNavigationKey,
+  getVisibleAdminNavigation,
   getVisibleNavigation,
-  NAVIGATION_GROUPS,
   type NavigationKey,
 } from './navigation.ts';
 import {
@@ -72,12 +81,12 @@ function AmuWorkspace() {
   const [authStatusCode, setAuthStatusCode] = useState<number | null>(null);
   const [dataError, setDataError] = useState('');
 
-  const [activeNav, setActiveNav] = useState<NavigationKey>('overview');
+  const [activeNav, setActiveNav] = useState<NavigationKey>('home');
+  const [assistantReturnNav, setAssistantReturnNav] = useState<NavigationKey>('home');
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [collapsedNavGroups, setCollapsedNavGroups] = useState<Set<string>>(() => new Set());
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
@@ -88,6 +97,8 @@ function AmuWorkspace() {
     setDataset(EMPTY_DATASET);
     setAuthorizedBranches([]);
     setBranchFilter('');
+    setActiveNav('home');
+    setAssistantReturnNav('home');
     setAiInitialPrompt('');
     setAuthError('');
     setAuthStatusCode(null);
@@ -268,7 +279,7 @@ function AmuWorkspace() {
       const seq = sessionGuardRef.current.beginAuthTransition(user?.uid ?? null);
       // Always clear previous user's sensitive state on sign-out or account switch
       clearWorkspaceState();
-      setActiveNav('overview');
+      setActiveNav('home');
       setFirebaseUser(user);
 
       if (!user) {
@@ -306,7 +317,7 @@ function AmuWorkspace() {
   async function handleSignOut() {
     sessionGuardRef.current.beginAuthTransition(null);
     clearWorkspaceState();
-    setActiveNav('overview');
+    setActiveNav('home');
     setProfileMenuOpen(false);
     try {
       await logOut();
@@ -340,6 +351,9 @@ function AmuWorkspace() {
   }
 
   function handleOpenAiWithPrompt(prompt: string) {
+    if (activeNav !== 'assistant') {
+      setAssistantReturnNav(getPrimaryNavigationKey(activeNav));
+    }
     setAiInitialPrompt(prompt);
     setActiveNav('assistant');
     setMobileMenuOpen(false);
@@ -356,17 +370,6 @@ function AmuWorkspace() {
     setActiveNav(key);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
-    const group = NAVIGATION_GROUPS.find((section) =>
-      section.items.some((item) => item.key === key),
-    );
-    if (group) {
-      setCollapsedNavGroups((current) => {
-        if (!current.has(group.label)) return current;
-        const next = new Set(current);
-        next.delete(group.label);
-        return next;
-      });
-    }
   }
 
   if (!authReady) {
@@ -499,103 +502,94 @@ function AmuWorkspace() {
   const activePermissions = authContext.permissions;
   const safeNav: NavigationKey = canNavigateTo(activeNav, activePermissions, activeRole)
     ? activeNav
-    : 'overview';
+    : 'home';
   const visibleNavigation = getVisibleNavigation(activePermissions, activeRole);
-  const activeNavGroup = visibleNavigation.find((group) =>
-    group.items.some((item) => item.key === safeNav),
-  );
-  const activeNavItem = NAVIGATION_GROUPS.flatMap((group) => group.items).find(
-    (item) => item.key === safeNav,
-  );
-  const activeNavTitle = activeNavItem?.title ?? 'Executive Overview';
+  const visibleAdminNavigation = getVisibleAdminNavigation(activePermissions, activeRole);
+  const activePrimaryNav = getPrimaryNavigationKey(safeNav);
+  const activeNavTitle = getNavigationTitle(safeNav);
+  const assistantReturnTitle = getNavigationTitle(assistantReturnNav);
+  const activeAgent = (['sales', 'product', 'customer', 'inventory', 'assets', 'executive'] as const)
+    .find((key) => key === safeNav);
   const compactSidebar = sidebarCollapsed && !mobileMenuOpen;
 
   const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
   const singleBranchLocked = !authContext.allowAllBranches && authContext.allowedBranchIds.length <= 1;
 
   const renderNavSections = () => (
-    <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-      {visibleNavigation.map((group) => {
-        const groupCollapsed = collapsedNavGroups.has(group.label);
-        return (
-          <section key={group.label} aria-label={group.label}>
-            <button
-              type="button"
-              aria-expanded={!groupCollapsed}
-              aria-label={`${groupCollapsed ? 'Expand' : 'Collapse'} ${group.label}`}
-              title={group.label}
-              onClick={() =>
-                setCollapsedNavGroups((current) => {
-                  const next = new Set(current);
-                  if (next.has(group.label)) next.delete(group.label);
-                  else next.add(group.label);
-                  return next;
-                })
-              }
-              className={`mb-1.5 flex w-full items-center rounded px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-100 ${
-                compactSidebar ? 'justify-center' : 'justify-between'
-              }`}
-            >
-              <span>{compactSidebar ? group.shortLabel : group.label}</span>
-              {groupCollapsed ? (
-                <ChevronRight className="h-3 w-3 shrink-0" />
-              ) : (
-                <ChevronDown className="h-3 w-3 shrink-0" />
+    <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto px-3 py-4">
+      {!compactSidebar && (
+        <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">Business agents</p>
+      )}
+      <div className="space-y-1">
+        {visibleNavigation.map((item) => {
+          const Icon = item.icon;
+          const active = activePrimaryNav === item.key;
+          const isAdministration = item.key === 'administration';
+          const showAdminItems = isAdministration && active;
+          return (
+            <div key={item.key}>
+              <button
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                aria-expanded={isAdministration ? showAdminItems : undefined}
+                title={item.title}
+                onClick={() => handleSelectNav(item.key)}
+                className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-xs transition-colors ${
+                  compactSidebar ? 'justify-center px-2' : ''
+                } ${
+                  active
+                    ? 'bg-blue-50 font-semibold text-blue-800 ring-1 ring-inset ring-blue-100'
+                    : 'font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
+                {!compactSidebar && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
+                {!compactSidebar && isAdministration && (
+                  showAdminItems
+                    ? <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                    : <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                )}
+              </button>
+              {showAdminItems && (
+                <div role="group" aria-label="Administration pages" className="ml-4 mt-1 space-y-0.5 border-l border-slate-200 pl-2">
+                  {visibleAdminNavigation.map((adminItem) => {
+                    const AdminIcon = adminItem.icon;
+                    const adminActive = safeNav === adminItem.key;
+                    return (
+                      <button
+                        key={adminItem.key}
+                        type="button"
+                        aria-current={adminActive ? 'page' : undefined}
+                        title={adminItem.title}
+                        onClick={() => handleSelectNav(adminItem.key)}
+                        className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs ${
+                          compactSidebar ? 'justify-center px-1' : ''
+                        } ${
+                          adminActive
+                            ? 'bg-blue-50 font-semibold text-blue-800'
+                            : 'font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <AdminIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        {!compactSidebar && <span className="truncate">{adminItem.title}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </button>
-            {!groupCollapsed && (
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = safeNav === item.key;
-                  const unavailable = item.available === false;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      aria-disabled={unavailable}
-                      disabled={unavailable}
-                      title={unavailable ? `${item.title}: ${item.unavailableReason}` : item.title}
-                      onClick={() => handleSelectNav(item.key)}
-                      className={`flex w-full items-center gap-2.5 rounded-md border px-3 py-2 text-xs transition-colors ${
-                        compactSidebar ? 'justify-center' : ''
-                      } ${
-                        active
-                          ? 'border-blue-200 bg-blue-50 font-semibold text-blue-700'
-                          : unavailable
-                            ? 'cursor-not-allowed border-transparent text-slate-400'
-                            : 'border-transparent font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      }`}
-                    >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`} />
-                      {!compactSidebar && (
-                        <>
-                          <span className="min-w-0 flex-1 truncate text-left">{item.title}</span>
-                          {unavailable && (
-                            <span className="shrink-0 text-[9px] font-medium uppercase text-slate-400">
-                              Not implemented
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        );
-      })}
+            </div>
+          );
+        })}
+      </div>
     </nav>
   );
 
   return (
-    <div key={authContext.uid} className="min-h-screen bg-slate-50 flex">
+    <div key={authContext.uid} className="flex min-h-screen bg-[#eef3fb]">
       {/* Desktop Light Sidebar */}
       <aside
         className={`hidden shrink-0 flex-col border-r border-slate-200 bg-white text-slate-700 transition-[width] duration-150 lg:flex ${
-          sidebarCollapsed ? 'w-16' : 'w-64'
+          sidebarCollapsed ? 'w-16' : 'w-60'
         }`}
       >
         <div className={`flex h-14 items-center border-b border-slate-200 ${sidebarCollapsed ? 'justify-between px-1.5' : 'gap-2.5 px-4'}`}>
@@ -670,7 +664,7 @@ function AmuWorkspace() {
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="relative z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -684,13 +678,35 @@ function AmuWorkspace() {
             <div aria-label="Breadcrumb" className="min-w-0">
               <div className="truncate text-[10px] font-medium uppercase tracking-wide text-slate-500">
                 AMU Workspace
-                {activeNavGroup && <span> / {activeNavGroup.label}</span>}
+                {activePrimaryNav !== 'home' && <span> / {getNavigationTitle(activePrimaryNav)}</span>}
               </div>
-              <div className="truncate text-sm font-semibold text-slate-900">{activeNavTitle}</div>
+              <div className="truncate text-sm font-semibold text-slate-900">
+                {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
+              </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            {safeNav === 'assistant' ? (
+              <button
+                type="button"
+                onClick={() => handleSelectNav(assistantReturnNav)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Back to {assistantReturnTitle}</span>
+                <span className="sm:hidden">Back</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleOpenAiWithPrompt('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized AMU evidence and explain any gaps.')}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 sm:px-3"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Ask AMU</span>
+              </button>
+            )}
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600">
               <Building2 className="w-3.5 h-3.5 text-slate-400" />
               <select
@@ -799,7 +815,8 @@ function AmuWorkspace() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+        <main className="flex-1 bg-[#eef3fb] p-3 sm:p-5 lg:p-6">
+          <div className="mx-auto min-h-[calc(100vh-6.5rem)] w-full max-w-[1480px] space-y-6 rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-6 lg:p-7">
           {dataset.provenance?.isSynthetic && (
             <div
               role="status"
@@ -865,14 +882,32 @@ function AmuWorkspace() {
             </div>
           )}
 
-          {safeNav === 'overview' && (
-            <OverviewView
+          {safeNav === 'home' && (
+            <CommandCenterView
+              role={activeRole}
+              permissions={activePermissions}
+              onOpen={handleSelectNav}
+              onAsk={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {activeAgent && (
+            <AgentLandingView
+              agent={activeAgent}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
               branchFilter={branchFilter}
-              onNavigate={(k) => handleSelectNav(k as NavigationKey)}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+              onOpenDetail={handleSelectNav}
+              onAsk={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {safeNav === 'administration' && (
+            <AdministrationLandingView
+              role={activeRole}
+              permissions={activePermissions}
+              onOpen={handleSelectNav}
             />
           )}
 
@@ -888,26 +923,13 @@ function AmuWorkspace() {
             />
           )}
 
-          {(safeNav === 'forecasting' || safeNav === 'inventory') && (
-            <ForecastingInventoryView
-              mode={safeNav}
-              data={dataset}
-              branchFilter={branchFilter}
-            />
+          {safeNav === 'sales-performance' && <SalesPerformanceView data={dataset} />}
+
+          {safeNav === 'sales-opportunities' && (
+            <CustomersRetentionView mode="opportunities" branchFilter={branchFilter} authUid={authContext.uid} />
           )}
 
-          {(safeNav === 'products' || safeNav === 'solutions') && (
-            <ProductIntelligenceView
-              mode={safeNav === 'solutions' ? 'solutions' : 'catalog'}
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              branchFilter={branchFilter}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {safeNav === 'sales' && (
+          {safeNav === 'sales-quotations' && (
             <SalesQuotationsView
               data={dataset}
               role={activeRole}
@@ -918,22 +940,52 @@ function AmuWorkspace() {
             />
           )}
 
-          {(safeNav === 'customers' ||
-            safeNav === 'replenishment' ||
-            safeNav === 'retention' ||
-            safeNav === 'opportunities') && (
+          {(safeNav === 'demand-forecast' || safeNav === 'inventory-health') && (
+            <ForecastingInventoryView
+              mode={safeNav === 'demand-forecast' ? 'forecasting' : 'inventory'}
+              data={dataset}
+              branchFilter={branchFilter}
+            />
+          )}
+
+          {(safeNav === 'product-catalog' || safeNav === 'solution-builder') && (
+            <ProductIntelligenceView
+              mode={safeNav === 'solution-builder' ? 'solutions' : 'catalog'}
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'customer-360' ||
+            safeNav === 'customer-replenishment' ||
+            safeNav === 'customer-retention') && (
             <CustomersRetentionView
-              mode={safeNav}
+              mode={
+                safeNav === 'customer-360'
+                  ? 'customers'
+                  : safeNav === 'customer-replenishment'
+                    ? 'replenishment'
+                    : 'retention'
+              }
               branchFilter={branchFilter}
               authUid={authContext.uid}
             />
           )}
 
-          {(safeNav === 'assets' ||
-            safeNav === 'warranty' ||
-            safeNav === 'service') && (
+          {(safeNav === 'hardware-assets' ||
+            safeNav === 'warranty-lifecycle' ||
+            safeNav === 'service-history') && (
             <AssetsServiceView
-              mode={safeNav}
+              mode={
+                safeNav === 'hardware-assets'
+                  ? 'assets'
+                  : safeNav === 'warranty-lifecycle'
+                    ? 'warranty'
+                    : 'service'
+              }
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -943,9 +995,30 @@ function AmuWorkspace() {
             />
           )}
 
-          {(safeNav === 'reports' || safeNav === 'integrations') && (
+          {safeNav === 'executive-overview' && (
+            <OverviewView
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
+              onNavigate={(key) => {
+                const destination: Record<string, NavigationKey> = {
+                  sales: 'sales',
+                  inventory: 'inventory',
+                  retention: 'customer',
+                  replenishment: 'customer',
+                  assets: 'assets',
+                  warranty: 'assets',
+                };
+                handleSelectNav(destination[key] ?? 'home');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'executive-reports' || safeNav === 'admin-integrations') && (
             <ReportsIntegrationsAdminView
-              mode={safeNav}
+              mode={safeNav === 'admin-integrations' ? 'integrations' : 'reports'}
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -954,17 +1027,26 @@ function AmuWorkspace() {
             />
           )}
 
-          {(safeNav === 'users' ||
-            safeNav === 'roles' ||
-            safeNav === 'audit' ||
-            safeNav === 'settings') && (
+          {(safeNav === 'admin-users' ||
+            safeNav === 'admin-roles' ||
+            safeNav === 'admin-audit' ||
+            safeNav === 'admin-settings') && (
             <PlatformAdministrationView
-              mode={safeNav}
+              mode={
+                safeNav === 'admin-users'
+                  ? 'users'
+                  : safeNav === 'admin-roles'
+                    ? 'roles'
+                    : safeNav === 'admin-audit'
+                      ? 'audit'
+                      : 'settings'
+              }
               data={dataset}
               authContext={authContext}
               branchFilter={branchFilter}
             />
           )}
+          </div>
         </main>
       </div>
     </div>

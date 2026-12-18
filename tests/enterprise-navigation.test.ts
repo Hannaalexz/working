@@ -1,60 +1,69 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canNavigateTo, getVisibleNavigation, NAVIGATION_GROUPS } from '../src/navigation.ts';
+import {
+  ADMIN_NAVIGATION,
+  PRIMARY_NAVIGATION,
+  canNavigateTo,
+  getVisibleAdminNavigation,
+  getVisibleNavigation,
+} from '../src/navigation.ts';
 import { EnterpriseRole, ROLE_PERMISSIONS } from '../src/types/enterprise.ts';
 
 function visibleKeys(role: EnterpriseRole): Set<string> {
-  return new Set(
-    getVisibleNavigation(ROLE_PERMISSIONS[role], role).flatMap((group) =>
-      group.items.map((item) => item.key),
-    ),
-  );
+  return new Set(getVisibleNavigation(ROLE_PERMISSIONS[role], role).map((item) => item.key));
 }
 
-test('enterprise navigation has the six requested groups and maps unsupported market intelligence explicitly', () => {
+function visibleAdminKeys(role: EnterpriseRole): Set<string> {
+  return new Set(getVisibleAdminNavigation(ROLE_PERMISSIONS[role], role).map((item) => item.key));
+}
+
+test('primary navigation contains the command center and six business agents', () => {
   assert.deepEqual(
-    NAVIGATION_GROUPS.map((group) => group.label),
-    [
-      'Command Center',
-      'Sales & Supply Chain',
-      'Customer Lifecycle',
-      'Fleet & Field Service',
-      'Business Intelligence',
-      'Administration',
-    ],
+    PRIMARY_NAVIGATION.map((item) => item.key),
+    ['home', 'sales', 'product', 'customer', 'inventory', 'assets', 'executive', 'administration'],
   );
-  const marketItem = NAVIGATION_GROUPS.flatMap((group) => group.items).find(
-    (item) => item.key === 'market',
-  );
-  assert.equal(marketItem?.available, false);
-  assert.match(marketItem?.unavailableReason ?? '', /No market-data capability/);
-  assert.equal(
-    canNavigateTo('market', ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN], EnterpriseRole.SYSTEM_ADMIN),
-    false,
+  assert.deepEqual(
+    ADMIN_NAVIGATION.map((item) => item.key),
+    ['admin-users', 'admin-roles', 'admin-audit', 'admin-integrations', 'admin-settings'],
   );
 });
 
-test('navigation visibility follows server-resolved permissions and system-admin route restrictions', () => {
+test('agent and administration navigation follows existing role permissions', () => {
   const adminKeys = visibleKeys(EnterpriseRole.SYSTEM_ADMIN);
-  assert.ok(adminKeys.has('users'));
-  assert.ok(adminKeys.has('integrations'));
-  assert.ok(adminKeys.has('audit'));
-  assert.ok(adminKeys.has('opportunities'));
-
-  const warehouseKeys = visibleKeys(EnterpriseRole.WAREHOUSE_OFFICER);
-  assert.ok(warehouseKeys.has('inventory'));
-  assert.ok(warehouseKeys.has('reports'));
-  assert.ok(warehouseKeys.has('customers'));
-  assert.ok(warehouseKeys.has('assets'));
-  assert.ok(!warehouseKeys.has('users'));
-  assert.ok(!warehouseKeys.has('integrations'));
-  assert.ok(!warehouseKeys.has('audit'));
-  assert.equal(
-    canNavigateTo('audit', ROLE_PERMISSIONS[EnterpriseRole.WAREHOUSE_OFFICER], EnterpriseRole.WAREHOUSE_OFFICER),
-    false,
+  assert.deepEqual(adminKeys, new Set(PRIMARY_NAVIGATION.map((item) => item.key)));
+  assert.deepEqual(
+    visibleAdminKeys(EnterpriseRole.SYSTEM_ADMIN),
+    new Set(ADMIN_NAVIGATION.map((item) => item.key)),
   );
 
-  const financeKeys = visibleKeys(EnterpriseRole.FINANCE_OFFICER);
-  assert.ok(financeKeys.has('forecasting'));
-  assert.ok(financeKeys.has('sales'));
+  const warehouseKeys = visibleKeys(EnterpriseRole.WAREHOUSE_OFFICER);
+  assert.ok(warehouseKeys.has('home'));
+  assert.ok(warehouseKeys.has('inventory'));
+  assert.ok(warehouseKeys.has('product'));
+  assert.ok(!warehouseKeys.has('sales'));
+  assert.ok(!warehouseKeys.has('customer'));
+  assert.ok(!warehouseKeys.has('assets'));
+  assert.ok(!warehouseKeys.has('administration'));
+  assert.ok(visibleAdminKeys(EnterpriseRole.WAREHOUSE_OFFICER).size === 0);
+
+  const auditorKeys = visibleKeys(EnterpriseRole.AUDITOR);
+  assert.ok(auditorKeys.has('home'));
+  assert.ok(auditorKeys.has('executive'));
+  assert.ok(!auditorKeys.has('sales'));
+  assert.ok(!auditorKeys.has('inventory'));
+  assert.ok(visibleAdminKeys(EnterpriseRole.AUDITOR).has('admin-audit'));
+});
+
+test('detail destinations enforce parent-agent and feature permissions', () => {
+  const salesRepPermissions = ROLE_PERMISSIONS[EnterpriseRole.SALES_REP];
+  assert.equal(canNavigateTo('sales', salesRepPermissions, EnterpriseRole.SALES_REP), true);
+  assert.equal(canNavigateTo('sales-quotations', salesRepPermissions, EnterpriseRole.SALES_REP), true);
+  assert.equal(canNavigateTo('sales-opportunities', salesRepPermissions, EnterpriseRole.SALES_REP), true);
+  assert.equal(canNavigateTo('hardware-assets', salesRepPermissions, EnterpriseRole.SALES_REP), false);
+  assert.equal(canNavigateTo('admin-users', salesRepPermissions, EnterpriseRole.SALES_REP), false);
+
+  const warehousePermissions = ROLE_PERMISSIONS[EnterpriseRole.WAREHOUSE_OFFICER];
+  assert.equal(canNavigateTo('inventory-health', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), true);
+  assert.equal(canNavigateTo('sales-quotations', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), false);
+  assert.equal(canNavigateTo('assistant', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), true);
 });

@@ -269,13 +269,27 @@ The adapter associates operational records to branches through warehouse IDs and
 
 ## 15. Enterprise Navigation & Administration
 
-The authenticated workspace groups existing capabilities into **Command Center**, **Sales & Supply Chain**, **Customer Lifecycle**, **Fleet & Field Service**, **Business Intelligence**, and **Administration**. Navigation visibility uses the server-resolved role and permissions for usability; it does not grant authority or replace server-side API checks. The shell includes responsive/collapsible navigation, page breadcrumbs, authorized branch selection, and a current-user menu.
+The authenticated workspace is organized around **Home / Command Center**, six business agents, and **Administration**:
+
+| Navigation destination | Existing capabilities | Readiness boundary |
+|---|---|---|
+| **Sales Intelligence** | Observed sales performance, customer opportunities, advisory quotation drafts | Existing workflows use authorized workspace data; live Odoo data and end-to-end browser flow are not verified |
+| **Product & Solution** | Product discovery and specifications, manufacturer knowledge, Solution Builder | Compatibility checks use existing deterministic rules; catalog and document coverage depend on available source data |
+| **Customer Intelligence** | Customer 360, purchase history, retention signals, repeat-purchase planning | Implemented on authorized records; synthetic demo data is not AMU customer history |
+| **Inventory & Demand** | Demand forecasts, forecast reliability, branch stock health | Forecasts require sufficient complete history and stock policy data; live source is not verified |
+| **Asset & Service** | Installed-equipment records, warranty/lifecycle evidence, service history | Demo assessment exists; customer ownership and service mapping in Odoo remain unverified |
+| **Executive Intelligence** | Business performance overview, supported reports and analytics | Indicators are limited to returned authorized data; no live management workflow is claimed as verified |
+| **Administration** | User Management, Roles & Permissions, Audit Logs, Integrations, Platform Settings | User assignments are server-controlled; roles and settings are informational, and integration status is not proof of live connectivity |
+
+These are business navigation groupings, not six independently powered AI systems or a claim that every underlying capability is live-data ready. Agent pages introduce their purpose, expose task cards for existing workflows, show only available supported indicators, and offer suggested natural-language questions. **Ask AMU** opens the existing shared assistant and grounded-data workflow; agents do not create separate chatbots, AI gateways, or business engines. Internal detail destinations remain available from the relevant agent instead of appearing as top-level navigation. See the [Batch 12 readiness matrix](#14-batch-12-integration-readiness) for service and verification status.
+
+The Command Center and agent ordering adapt to the server-resolved role. Existing permission checks filter navigation and tasks for usability; this does not grant authority or replace server-side API checks. Branch selection remains limited to server-authorized branches. The shell includes responsive/collapsible navigation, page breadcrumbs, and a current-user menu. Pre-Sales Engineer is a user persona, not a new role; it uses the existing Sales Representative permissions.
 
 - **User Management** reads the existing server-managed user directory and updates supported role, branch assignment, and active-status fields through the existing administrator-only API. A change requires an audit reason; self-assignment changes remain blocked by the server. The directory is capped at 200 returned records.
 - **Roles & Permissions** is a read-only view of the existing role policy. Role definitions cannot be edited in the UI.
 - **Audit Logs** reads server-generated events from the existing permission- and branch-scoped endpoint. The server returns at most 150 recent records; local filters and pagination only apply to that returned set.
 - **Platform Settings** displays available session, data-source, and API-health information. It is informational only: persistent preference, forecast, replenishment, and warranty-threshold settings are not exposed by the current backend.
 - **Integrations** uses the existing Odoo diagnostics endpoint. Current session identity, authorized Knowledge Base record count, and unsupported health checks are labeled separately; Firestore persistence, live Gemini, and RAG retrieval health are not asserted as verified.
-- **Market Intelligence** is explicitly unavailable because no market-data capability or data source is implemented. No placeholder market results are shown.
+- No Market Intelligence destination is exposed because no market-data capability or source is implemented. No placeholder market results are shown.
 
 There is no global-search or notification service in the current application, and no UI is provided for either. Odoo remains read-only and its server-side diagnostics and authorization are authoritative.
