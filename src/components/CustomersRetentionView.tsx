@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowRight, Lightbulb, PackageCheck, RefreshCw, Users } from 'lucide-react';
+import {
+  Activity,
+  FileText,
+  Lightbulb,
+  Mail,
+  PackageCheck,
+  RefreshCw,
+  Users,
+  Wrench,
+} from 'lucide-react';
 import {
   apiRequestJson,
 } from '../lib/firebase.ts';
@@ -7,11 +16,13 @@ import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type {
   Customer360Profile,
   CustomerIntelligenceResult,
-  CustomerOpportunity,
   CustomerOpportunityType,
   ReplenishmentRecommendation,
   RetentionClassification,
+  SalesCopilotOpportunity,
 } from '../engines/customerIntelligence.ts';
+import type { AuthContext, RolePermissions } from '../types/enterprise.ts';
+import { OutreachDraftModal } from './OutreachDraftModal.tsx';
 import {
   EmptyState,
   FilterSelect,
@@ -31,6 +42,19 @@ interface Props {
   mode: CustomerViewMode;
   branchFilter: string;
   authUid: string;
+  permissions?: RolePermissions;
+  authContext?: AuthContext;
+  focusedCustomerId?: string;
+  onClearFocusedCustomer?: () => void;
+  onViewCustomerAssets?: (customerName: string) => void;
+  onPrepareQuotationForCustomer?: (customerId: string) => void;
+  onOpenAiWithPrompt?: (prompt: string) => void;
+}
+
+interface SalesCopilotOpportunitiesResponse {
+  opportunities: SalesCopilotOpportunity[];
+  advisoryOnly: true;
+  provenance?: { isSynthetic?: boolean; label?: string };
 }
 
 interface CustomerIntelligenceResponse extends CustomerIntelligenceResult {
@@ -109,11 +133,25 @@ function branchQuery(branchFilter: string): string {
     : '';
 }
 
-export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, authUid }) => {
+export const CustomersRetentionView: React.FC<Props> = ({
+  mode,
+  branchFilter,
+  authUid,
+  permissions,
+  authContext,
+  focusedCustomerId,
+  onClearFocusedCustomer,
+  onViewCustomerAssets,
+  onPrepareQuotationForCustomer,
+  onOpenAiWithPrompt,
+}) => {
   const [activeTab, setActiveTab] = useState<CustomerIntelligenceTab>(mode);
   const [result, setResult] = useState<CustomerIntelligenceResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [copilotOpportunities, setCopilotOpportunities] = useState<SalesCopilotOpportunity[]>([]);
+  const [copilotLoading, setCopilotLoading] = useState(false);
+  const [copilotError, setCopilotError] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [relationshipFilter, setRelationshipFilter] = useState('all');
@@ -124,7 +162,20 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
   const [replenishmentPriority, setReplenishmentPriority] = useState('all');
   const [opportunitySearch, setOpportunitySearch] = useState('');
   const [opportunityType, setOpportunityType] = useState('all');
+  const [outreachTarget, setOutreachTarget] = useState<{
+    customerId: string;
+    customerName: string;
+    sku?: string;
+    expectedDate?: string;
+    contextLabel: string;
+  } | null>(null);
   const requestId = useRef(0);
+
+  const effectivePerms = permissions ?? authContext?.permissions;
+  const canDraftOutreach = Boolean(
+    effectivePerms?.viewCustomerPii &&
+      (effectivePerms.createQuotations || effectivePerms.approveOutreach),
+  );
 
   const loadIntelligence = useCallback(async () => {
     const request = ++requestId.current;
@@ -151,6 +202,25 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
     }
   }, [authUid, branchFilter]);
 
+  const loadCopilotOpportunities = useCallback(async () => {
+    setCopilotLoading(true);
+    setCopilotError('');
+    try {
+      const payload = await apiRequestJson<SalesCopilotOpportunitiesResponse>(
+        `/api/sales-copilot/opportunities${branchQuery(branchFilter)}`,
+        { method: 'GET' },
+      );
+      setCopilotOpportunities(Array.isArray(payload.opportunities) ? payload.opportunities : []);
+    } catch (err) {
+      setCopilotOpportunities([]);
+      setCopilotError(
+        err instanceof Error ? err.message : 'Unable to load sales copilot opportunities.',
+      );
+    } finally {
+      setCopilotLoading(false);
+    }
+  }, [branchFilter]);
+
   useEffect(() => {
     setActiveTab(mode);
   }, [mode]);
@@ -161,6 +231,21 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
       requestId.current += 1;
     };
   }, [loadIntelligence]);
+
+  useEffect(() => {
+    if (activeTab === 'opportunities') {
+      void loadCopilotOpportunities();
+    }
+  }, [activeTab, loadCopilotOpportunities]);
+
+  useEffect(() => {
+    if (!focusedCustomerId || !result) return;
+    if (result.profiles.some((p) => p.id === focusedCustomerId)) {
+      setSelectedCustomerId(focusedCustomerId);
+      setActiveTab('customers');
+    }
+    onClearFocusedCustomer?.();
+  }, [focusedCustomerId, result, onClearFocusedCustomer]);
 
   const profiles = result?.profiles ?? [];
   const selectedCustomer = profiles.find((profile) => profile.id === selectedCustomerId);
@@ -213,15 +298,15 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
   }, [result?.replenishmentRecommendations, replenishmentSearch, replenishmentPriority]);
   const matchingOpportunities = useMemo(() => {
     const query = opportunitySearch.trim().toLowerCase();
-    return (result?.opportunities ?? []).filter((item) => {
+    return copilotOpportunities.filter((item) => {
       const matchesSearch =
         !query ||
-        `${item.customerName} ${item.suggestedProductSku} ${item.suggestedProductName} ${item.suggestedCategory}`
+        `${item.customerName} ${item.relevantProductSku} ${item.relevantProductName} ${item.recommendedNextAction}`
           .toLowerCase()
           .includes(query);
-      return matchesSearch && (opportunityType === 'all' || item.type === opportunityType);
+      return matchesSearch && (opportunityType === 'all' || item.opportunityType === opportunityType);
     });
-  }, [result?.opportunities, opportunitySearch, opportunityType]);
+  }, [copilotOpportunities, opportunitySearch, opportunityType]);
   const prioritizedRetentionCustomers = useMemo(
     () => [...retentionCustomers].sort((a, b) => priorityOrder(a.followUpPriority) - priorityOrder(b.followUpPriority)),
     [retentionCustomers],
@@ -475,6 +560,17 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                   customer={selectedCustomer}
                   financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
                   piiRestricted={result.redactions?.customerPiiRedacted ?? false}
+                  canDraftOutreach={canDraftOutreach}
+                  canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+                  onDraftOutreach={(customer) =>
+                    setOutreachTarget({
+                      customerId: customer.id,
+                      customerName: customer.name,
+                      contextLabel: `Customer 360° · ${retentionLabel(customer.retentionClassification)}`,
+                    })
+                  }
+                  onViewCustomerAssets={onViewCustomerAssets}
+                  onPrepareQuotationForCustomer={onPrepareQuotationForCustomer}
                 />
               </div>
             </section>
@@ -525,9 +621,27 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                             <p className="mt-1 text-sm text-slate-700">{profile.retentionExplanation}</p>
                             <p className="mt-1 text-xs text-slate-500">{profile.activityExplanation}</p>
                           </div>
-                          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${priorityTone(profile.followUpPriority)}`}>
-                            {profile.followUpPriority === 'none' ? 'No priority' : `${profile.followUpPriority} priority`}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <StatusBadge tone={priorityTone(profile.followUpPriority)}>
+                              {profile.followUpPriority === 'none' ? 'No priority' : `${profile.followUpPriority} priority`}
+                            </StatusBadge>
+                            {canDraftOutreach && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOutreachTarget({
+                                    customerId: profile.id,
+                                    customerName: profile.name,
+                                    contextLabel: `Retention follow-up · ${retentionLabel(profile.retentionClassification)}`,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                              >
+                                <Mail className="h-3.5 w-3.5" />
+                                Draft Outreach
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))
                   )}
@@ -574,6 +688,16 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                       key={recommendation.id}
                       recommendation={recommendation}
                       onOpenCustomer={openCustomer}
+                      canDraftOutreach={canDraftOutreach}
+                      onDraftOutreach={() =>
+                        setOutreachTarget({
+                          customerId: recommendation.customerId,
+                          customerName: recommendation.customerName,
+                          sku: recommendation.productSku,
+                          expectedDate: recommendation.expectedNextPurchaseDate,
+                          contextLabel: `Replenishment · ${recommendation.productSku}`,
+                        })
+                      }
                     />
                   ))}
                 </div>
@@ -592,18 +716,27 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
           {activeTab === 'opportunities' && (
             <section className="space-y-4">
               <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
-                Advisory possibilities only. Suggestions are based on documented catalog relationships, structured specifications, lifecycle status, or recorded assets—not confirmed customer requirements.
+                Loaded from server endpoint <code>/api/sales-copilot/opportunities</code>. Advisory possibilities only based on documented catalog relationships, lifecycle status, or purchase history.
               </div>
+              {copilotError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
+                  {copilotError}
+                </div>
+              )}
               <FilterBar
                 search={opportunitySearch}
                 onSearch={setOpportunitySearch}
-                placeholder="Search customer, category, product, or SKU"
+                placeholder="Search customer, product, SKU, or recommended action"
                 filter={opportunityType}
                 onFilter={setOpportunityType}
                 filterLabel="Opportunity type"
                 options={OPPORTUNITY_TYPES.map((type) => [type, type.replace('-', ' ')])}
               />
-              {matchingOpportunities.length === 0 ? (
+              {copilotLoading ? (
+                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-sm text-slate-500" role="status">
+                  Loading server-computed sales opportunities…
+                </div>
+              ) : matchingOpportunities.length === 0 ? (
                 <EmptyState>No evidence-backed opportunities match this scope.</EmptyState>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
@@ -612,6 +745,17 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                       key={opportunity.id}
                       opportunity={opportunity}
                       onOpenCustomer={openCustomer}
+                      canDraftOutreach={canDraftOutreach}
+                      canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+                      onDraftOutreach={() =>
+                        setOutreachTarget({
+                          customerId: opportunity.customerId,
+                          customerName: opportunity.customerName,
+                          sku: opportunity.relevantProductSku,
+                          contextLabel: `Opportunity (${opportunity.opportunityType}) · ${opportunity.relevantProductSku}`,
+                        })
+                      }
+                      onPrepareQuotation={onPrepareQuotationForCustomer}
                     />
                   ))}
                 </div>
@@ -633,6 +777,19 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
             </p>
           )}
         </>
+      )}
+
+      {outreachTarget && (
+        <OutreachDraftModal
+          open={true}
+          onClose={() => setOutreachTarget(null)}
+          customerId={outreachTarget.customerId}
+          customerName={outreachTarget.customerName}
+          defaultSku={outreachTarget.sku}
+          defaultExpectedDate={outreachTarget.expectedDate}
+          contextLabel={outreachTarget.contextLabel}
+          onOpenAiWithPrompt={onOpenAiWithPrompt}
+        />
       )}
     </div>
   );
@@ -688,10 +845,20 @@ function CustomerDetail({
   customer,
   financialsRestricted,
   piiRestricted,
+  canDraftOutreach,
+  canCreateQuotations,
+  onDraftOutreach,
+  onViewCustomerAssets,
+  onPrepareQuotationForCustomer,
 }: {
   customer?: Customer360Profile;
   financialsRestricted: boolean;
   piiRestricted: boolean;
+  canDraftOutreach: boolean;
+  canCreateQuotations: boolean;
+  onDraftOutreach: (customer: Customer360Profile) => void;
+  onViewCustomerAssets?: (customerName: string) => void;
+  onPrepareQuotationForCustomer?: (customerId: string) => void;
 }) {
   const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 5);
 
@@ -705,11 +872,45 @@ function CustomerDetail({
 
   return (
     <article className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
-      <header className="border-b border-slate-100 pb-3">
-        <h2 className="text-lg font-semibold text-slate-900">{customer.name}</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          {customer.segment} · {customer.branchName ?? customer.city} · CRM tier: {customer.crmRetentionTier}
-        </p>
+      <header className="space-y-3 border-b border-slate-100 pb-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">{customer.name}</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            {customer.segment} · {customer.branchName ?? customer.city} · CRM tier: {customer.crmRetentionTier}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canDraftOutreach && (
+            <button
+              type="button"
+              onClick={() => onDraftOutreach(customer)}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Draft Outreach
+            </button>
+          )}
+          {onViewCustomerAssets && (
+            <button
+              type="button"
+              onClick={() => onViewCustomerAssets(customer.name)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              View Installed Assets
+            </button>
+          )}
+          {onPrepareQuotationForCustomer && canCreateQuotations && (
+            <button
+              type="button"
+              onClick={() => onPrepareQuotationForCustomer(customer.id)}
+              className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Prepare Draft Quote
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="grid grid-cols-2 gap-3">
@@ -834,9 +1035,13 @@ function DetailMetric({ label, value }: { label: string; value: React.ReactNode 
 function ReplenishmentCard({
   recommendation,
   onOpenCustomer,
+  canDraftOutreach,
+  onDraftOutreach,
 }: {
   recommendation: ReplenishmentRecommendation;
   onOpenCustomer: (customerId: string) => void;
+  canDraftOutreach: boolean;
+  onDraftOutreach: () => void;
 }) {
   return (
     <article className="rounded-lg border border-slate-200 bg-white p-4">
@@ -864,6 +1069,18 @@ function ReplenishmentCard({
       </dl>
       <p className="mt-3 text-xs leading-relaxed text-slate-700">{recommendation.evidence}</p>
       <p className="mt-1 text-xs text-slate-500">{recommendation.compatibilityEvidence}</p>
+      {canDraftOutreach && (
+        <div className="mt-3 border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={onDraftOutreach}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Draft Outreach
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -871,9 +1088,17 @@ function ReplenishmentCard({
 function OpportunityCard({
   opportunity,
   onOpenCustomer,
+  canDraftOutreach,
+  canCreateQuotations,
+  onDraftOutreach,
+  onPrepareQuotation,
 }: {
-  opportunity: CustomerOpportunity;
+  opportunity: SalesCopilotOpportunity;
   onOpenCustomer: (customerId: string) => void;
+  canDraftOutreach: boolean;
+  canCreateQuotations: boolean;
+  onDraftOutreach: () => void;
+  onPrepareQuotation?: (customerId: string) => void;
 }) {
   return (
     <article className="rounded-lg border border-slate-200 bg-white p-4">
@@ -886,28 +1111,56 @@ function OpportunityCard({
           >
             {opportunity.customerName}
           </button>
-          <h3 className="mt-1 text-sm font-semibold text-slate-900">{opportunity.suggestedProductName}</h3>
+          <h3 className="mt-1 text-sm font-semibold text-slate-900">{opportunity.relevantProductName}</h3>
           <p className="font-mono text-xs text-slate-500">
-            {opportunity.suggestedProductSku} · {opportunity.suggestedCategory}
+            {opportunity.relevantProductSku} · Branch: {opportunity.branchId}
           </p>
         </div>
-        <StatusBadge tone={priorityTone(opportunity.priority)}>
-          {opportunity.priority} priority
-        </StatusBadge>
+        <div className="flex flex-col items-end gap-1">
+          <StatusBadge tone={priorityTone(opportunity.priority)}>
+            {`${opportunity.priority} priority`}
+          </StatusBadge>
+          <StatusBadge tone="neutral">Advisory Only</StatusBadge>
+        </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-full bg-slate-100 px-2 py-1 capitalize text-slate-700">
-          {opportunity.type.replace('-', ' ')}
+          {opportunity.opportunityType.replace('-', ' ')}
         </span>
-        <span className="text-slate-500">Evidence: {opportunity.evidenceStrength}</span>
+        <span className="text-slate-500">Evidence: {opportunity.evidenceQuality}</span>
       </div>
       <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-700">
         {opportunity.evidence.map((item) => <li key={item}>{item}</li>)}
       </ul>
-      <p className="mt-3 text-xs leading-relaxed text-slate-600">{opportunity.rationale}</p>
-      <div className="mt-3 flex items-center gap-1 text-[11px] text-slate-500">
-        <ArrowRight className="h-3 w-3" />
-        Based on {opportunity.sourceProductSku}; no sales value is forecast.
+      <p className="mt-3 text-xs leading-relaxed text-slate-700">
+        <strong className="font-semibold">Next action:</strong> {opportunity.recommendedNextAction}
+      </p>
+      {opportunity.missingInformation.length > 0 && (
+        <p className="mt-1.5 text-[11px] text-amber-800">
+          Missing information: {opportunity.missingInformation.join(' ')}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+        {canDraftOutreach && (
+          <button
+            type="button"
+            onClick={onDraftOutreach}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Draft Outreach
+          </button>
+        )}
+        {onPrepareQuotation && canCreateQuotations && (
+          <button
+            type="button"
+            onClick={() => onPrepareQuotation(opportunity.customerId)}
+            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Prepare Draft Quote
+          </button>
+        )}
       </div>
     </article>
   );

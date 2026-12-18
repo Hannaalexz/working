@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Sparkles } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -37,6 +38,8 @@ interface Props {
   mode: 'forecasting' | 'inventory';
   data: WorkspaceDataset;
   branchFilter: string;
+  defaultHorizon?: ForecastHorizon;
+  onOpenAiWithPrompt?: (prompt: string) => void;
 }
 
 type DashboardTab = 'products' | 'categories' | 'inventory';
@@ -76,14 +79,24 @@ function forecastTitle(result: ProductDemandAnalysis | CategoryDemandAnalysis): 
     : `${result.predictedTotalUnits} units`;
 }
 
-export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFilter }) => {
-  const [horizon, setHorizon] = useState<ForecastHorizon>(30);
+export const ForecastingInventoryView: React.FC<Props> = ({
+  mode,
+  data,
+  branchFilter,
+  defaultHorizon = 30,
+  onOpenAiWithPrompt,
+}) => {
+  const [horizon, setHorizon] = useState<ForecastHorizon>(defaultHorizon);
   const [tab, setTab] = useState<DashboardTab>(mode === 'inventory' ? 'inventory' : 'products');
   const [selectedProductId, setSelectedProductId] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [analysis, setAnalysis] = useState<DemandInventoryIntelligence | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHorizon(defaultHorizon);
+  }, [defaultHorizon]);
 
   useEffect(() => {
     setTab(mode === 'inventory' ? 'inventory' : 'products');
@@ -171,7 +184,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
           : 'Review stock levels, spot potential shortages, and identify slow-moving items.'
         }
         actions={
-          <div className="flex items-center gap-2 text-sm text-slate-700">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
             <span>Forecast horizon</span>
             <FilterSelect
               label="Forecast horizon"
@@ -179,6 +192,22 @@ export const ForecastingInventoryView: React.FC<Props> = ({ mode, data, branchFi
               onChange={(value) => setHorizon(Number(value) as ForecastHorizon)}
               options={HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }))}
             />
+            {onOpenAiWithPrompt && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAiWithPrompt(
+                    mode === 'forecasting'
+                      ? `Summarize ${horizon}-day product demand trends, highlight rising or declining SKUs, and note any forecasts withheld due to insufficient history.`
+                      : `Review current inventory stock health${branchFilter && branchFilter !== 'all' ? ` for branch ${branchFilter}` : ''}, highlight potential shortages and slow-moving items, and explain data gaps.`,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-800"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Ask AMU
+              </button>
+            )}
           </div>
         }
       />

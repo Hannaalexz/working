@@ -297,6 +297,8 @@ export interface IntegrationDiagnosticsResponse {
   truncatedDomains?: string[];
   warnings?: string[];
   readOnlyEnforced: true;
+  dataSourceLabel?: string;
+  dataReadiness?: DomainReadinessEntry[];
   mappingStatus: OdooModelMappingSummary[];
   missingRequiredModels: string[];
   missingRequiredFields: Array<{ domain: string; fields: string[] }>;
@@ -607,6 +609,15 @@ export interface Asset {
   createdByUid: string;
 }
 
+export interface GoodsReceiptLine {
+  productId?: string;
+  sku?: string;
+  productName?: string;
+  demandQty?: number;
+  receivedQty: number;
+  state?: string;
+}
+
 export interface GoodsReceiptRecord {
   id: string;
   name: string;
@@ -618,6 +629,9 @@ export interface GoodsReceiptRecord {
   scheduledDate?: string;
   dateDone?: string;
   branchId: string;
+  companyName?: string;
+  totalReceivedQty?: number;
+  receiptLines?: GoodsReceiptLine[];
 }
 
 export interface ServiceRecord {
@@ -708,6 +722,8 @@ export interface AiConversation {
   ownerUid: string;
   title: string;
   moduleContext: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface AiMessage {
@@ -718,6 +734,40 @@ export interface AiMessage {
   toolCalls?: string[];
   citations?: string[];
   tokenEstimate?: number;
+  createdAt?: unknown;
+}
+
+export type AdvisoryDraftType = 'quotation' | 'solution';
+
+export interface AdvisoryDraftRecord {
+  id: string;
+  ownerUid: string;
+  branchId: string;
+  draftType: AdvisoryDraftType;
+  title: string;
+  status: 'Draft';
+  payloadJson: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserWorkspacePreferences {
+  ownerUid: string;
+  preferredBranchId?: string;
+  theme?: 'light' | 'system';
+  defaultHorizonDays?: 7 | 30 | 60 | 90 | 180;
+  updatedAt?: unknown;
+}
+
+export interface SolutionQuotationHandoff {
+  sourceSolutionId: string;
+  solutionTitle: string;
+  customerName?: string;
+  targetBranchId?: string;
+  compatibilityStatus: string;
+  compatibilitySummary: string;
+  requirementsNotes?: string;
+  items: Array<{ productId: string; sku: string; quantity: number }>;
 }
 
 export interface IntegrationConfig {

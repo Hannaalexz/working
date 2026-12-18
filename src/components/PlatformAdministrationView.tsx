@@ -11,7 +11,11 @@ import {
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
-import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import {
+  loadUserPreferences,
+  saveUserPreferences,
+  type WorkspaceDataset,
+} from '../services/enterpriseData.ts';
 import {
   ALL_AGENT_KEYS,
   ALL_ROLES,
@@ -24,6 +28,7 @@ import {
   type AuditLog,
   type AuthContext,
   type RolePermissions,
+  type UserWorkspacePreferences,
 } from '../types/enterprise.ts';
 import {
   EmptyState,
@@ -43,6 +48,7 @@ interface Props {
   data: WorkspaceDataset;
   authContext: AuthContext;
   branchFilter: string;
+  onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
 }
 
 interface DirectoryUser {
@@ -83,6 +89,14 @@ interface HealthResponse {
   status?: string;
   service?: string;
   port?: number;
+  dataSourceMode?: string;
+  aiConfigured?: boolean;
+  aiModel?: string;
+  authBackend?: string;
+  authDurable?: boolean;
+  authReadinessError?: string | null;
+  nodeEnv?: string;
+  serverTime?: string;
 }
 
 const PERMISSION_GROUPS: Array<{
@@ -105,17 +119,17 @@ const PERMISSION_GROUPS: Array<{
       {
         key: 'createQuotations',
         label: 'Prepare advisory quotations',
-        description: 'Create local advisory drafts; this does not create an official Odoo quotation.',
+        description: 'AMU advisory drafts only. Official quotations, pricing locks, and sales orders remain in Odoo 18.',
       },
       {
         key: 'approveQuotations',
-        label: 'Approve quotation drafts',
-        description: 'Approve advisory quotation workflows within the platform.',
+        label: 'Review advisory quotation drafts',
+        description: 'Internal AMU advisory review only. Official commercial and discount approvals belong in Odoo 18.',
       },
       {
         key: 'approveOutreach',
-        label: 'Approve customer outreach',
-        description: 'Approve customer outreach drafts where supported.',
+        label: 'Review customer outreach drafts',
+        description: 'Prepare and review AMU outreach drafts where channel consent exists. AMU never sends outreach automatically.',
       },
     ],
   },
@@ -124,13 +138,13 @@ const PERMISSION_GROUPS: Array<{
     rows: [
       {
         key: 'manageInventory',
-        label: 'Inventory management capability',
-        description: 'Access inventory decision functions; operational stock changes remain in Odoo.',
+        label: 'Inventory advisory view',
+        description: 'Inspect stock health and demand insights in AMU. Official stock ledger and warehouse moves remain in Odoo 18.',
       },
       {
         key: 'approvePurchaseOrders',
-        label: 'Approve purchase-order proposals',
-        description: 'Access approval capability for advisory purchase-order proposals.',
+        label: 'Review replenishment proposals',
+        description: 'Advisory purchase review in AMU only. Official purchase orders and approvals belong in Odoo 18.',
       },
       {
         key: 'viewCostsAndMargins',
@@ -184,6 +198,7 @@ export function PlatformAdministrationView({
   data,
   authContext,
   branchFilter,
+  onPreferencesUpdated,
 }: Props) {
   if (mode === 'users') {
     return <UserManagementView data={data} authContext={authContext} />;
@@ -198,7 +213,13 @@ export function PlatformAdministrationView({
       />
     );
   }
-  return <PlatformSettingsView data={data} authContext={authContext} />;
+  return (
+    <PlatformSettingsView
+      data={data}
+      authContext={authContext}
+      onPreferencesUpdated={onPreferencesUpdated}
+    />
+  );
 }
 
 const AGENT_LABELS: Record<AgentKey, string> = {
@@ -1588,13 +1609,31 @@ function AuditLogsView({
 function PlatformSettingsView({
   data,
   authContext,
+  onPreferencesUpdated,
 }: {
   data: WorkspaceDataset;
   authContext: AuthContext;
+  onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
 }) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Personal preferences backed by /users/{uid}/private/preferences via UserPreferencesRepository
+  const [preferredBranchId, setPreferredBranchId] = useState('');
+  const [theme, setTheme] = useState<'light' | 'system'>('light');
+  const [defaultHorizonDays, setDefaultHorizonDays] = useState<7 | 30 | 60 | 90 | 180>(30);
+  const [prefsLoading, setPrefsLoading] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+  const [prefsError, setPrefsError] = useState('');
+  const [prefsFeedback, setPrefsFeedback] = useState('');
+
+  const authorizedBranches = useMemo(() => {
+    if (authContext.allowAllBranches) return data.branches;
+    const allowed = new Set(authContext.allowedBranchIds);
+    return data.branches.filter((b) => allowed.has(b.id));
+  }, [authContext.allowAllBranches, authContext.allowedBranchIds, data.branches]);
+
   const loadHealth = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -1613,6 +1652,59 @@ function PlatformSettingsView({
     void loadHealth();
   }, [loadHealth]);
 
+  useEffect(() => {
+    let active = true;
+    setPrefsLoading(true);
+    setPrefsError('');
+    void loadUserPreferences(authContext.uid)
+      .then((prefs) => {
+        if (!active || !prefs) return;
+        if (prefs.preferredBranchId) setPreferredBranchId(prefs.preferredBranchId);
+        if (prefs.theme === 'light' || prefs.theme === 'system') setTheme(prefs.theme);
+        if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
+          setDefaultHorizonDays(prefs.defaultHorizonDays);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setPrefsError(
+          err instanceof Error
+            ? `Unable to load saved preferences: ${err.message}`
+            : 'Unable to load saved personal preferences.',
+        );
+      })
+      .finally(() => {
+        if (active) setPrefsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authContext.uid]);
+
+  async function handleSavePreferences(event: React.FormEvent) {
+    event.preventDefault();
+    setPrefsSaving(true);
+    setPrefsError('');
+    setPrefsFeedback('');
+    try {
+      const saved = await saveUserPreferences(authContext.uid, {
+        ...(preferredBranchId ? { preferredBranchId } : {}),
+        theme,
+        defaultHorizonDays,
+      });
+      setPrefsFeedback('Saved personal workspace preferences.');
+      onPreferencesUpdated?.(saved);
+    } catch (err) {
+      setPrefsError(
+        err instanceof Error
+          ? `Failed to save preferences: ${err.message}`
+          : 'Failed to save personal workspace preferences.',
+      );
+    } finally {
+      setPrefsSaving(false);
+    }
+  }
+
   const source = data.provenance;
   const branchDescription = authContext.allowAllBranches
     ? 'All branches (server-authorized)'
@@ -1622,8 +1714,8 @@ function PlatformSettingsView({
     <div className="space-y-5">
       <PageHeader
         title="Platform Settings"
-        subtitle="Configuration and system information currently available from the platform; values are informational and not editable here."
-        badge={<StatusBadge tone="neutral">Read-only</StatusBadge>}
+        subtitle="Manage your private workspace preferences and inspect live server runtime status. Enterprise ERP policies remain in Odoo 18."
+        badge={<StatusBadge tone="info">Preferences editable · System read-only</StatusBadge>}
         actions={
           <button
             type="button"
@@ -1638,23 +1730,103 @@ function PlatformSettingsView({
       />
       {error && <SystemNotice tone="error" title="API health check failed">{error}</SystemNotice>}
 
+      <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Personal Workspace Preferences</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Stored privately in your user document (<code>/users/{'{uid}'}/private/preferences</code>). Never grants additional branch or role access.
+            </p>
+          </div>
+          {prefsLoading && <span className="text-xs text-slate-500">Loading…</span>}
+        </div>
+        {prefsError && <SystemNotice tone="error">{prefsError}</SystemNotice>}
+        {prefsFeedback && <SystemNotice tone="success">{prefsFeedback}</SystemNotice>}
+        <form onSubmit={(e) => void handleSavePreferences(e)} className="grid gap-4 sm:grid-cols-3">
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Default branch filter
+            <select
+              value={preferredBranchId}
+              onChange={(e) => setPreferredBranchId(e.target.value)}
+              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+            >
+              <option value="">All authorized branches</option>
+              {authorizedBranches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.city} ({branch.warehouseCode})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Default forecast horizon
+            <select
+              value={String(defaultHorizonDays)}
+              onChange={(e) =>
+                setDefaultHorizonDays(Number(e.target.value) as 7 | 30 | 60 | 90 | 180)
+              }
+              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+            >
+              {[7, 30, 60, 90, 180].map((days) => (
+                <option key={days} value={String(days)}>
+                  {days} days
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Theme preference
+            <select
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as 'light' | 'system')}
+              className="block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+            >
+              <option value="light">Light</option>
+              <option value="system">System default</option>
+            </select>
+          </label>
+          <div className="sm:col-span-3 flex justify-end">
+            <button
+              type="submit"
+              disabled={prefsSaving}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {prefsSaving ? 'Saving…' : 'Save Preferences'}
+            </button>
+          </div>
+        </form>
+      </section>
+
       <div className="grid gap-4 md:grid-cols-2">
         <SettingsSection title="General">
           <SettingRow label="Platform" value="AMU Sales Intelligence Platform" />
-          <SettingRow label="Theme" value="Light theme" />
-          <SettingRow label="Preferences" value="No editable preference store is exposed." />
+          <SettingRow label="Environment" value={health?.nodeEnv ?? 'Not checked'} />
+          <SettingRow label="Selected theme" value={theme === 'system' ? 'System default' : 'Light theme'} />
         </SettingsSection>
         <SettingsSection title="Business configuration">
           <SettingRow label="Branch scope" value={branchDescription} />
-          <SettingRow label="Forecast policy" value="Read-only engine policy; no settings API is exposed." />
-          <SettingRow label="Replenishment policy" value="Evidence-based recommendations; no settings API is exposed." />
-          <SettingRow label="Warranty attention period" value="Assessment default is not editable from this page." />
+          <SettingRow label="Default horizon" value={`${defaultHorizonDays} days`} />
+          <SettingRow label="Forecast policy" value="Server engine policy; ERP stock rules remain in Odoo 18." />
+          <SettingRow label="Warranty attention period" value="90-day read-only assessment default." />
         </SettingsSection>
         <SettingsSection title="AI and knowledge">
-          <SettingRow label="AI Gateway" value="Existing gateway and deterministic fallback are used by supported pages." />
-          <SettingRow label="Live model credentials" value="Status is not exposed by the current settings API." />
+          <SettingRow
+            label="AI Gateway"
+            value={
+              health
+                ? health.aiConfigured
+                  ? `Gemini Live (${health.aiModel ?? 'default'})`
+                  : 'Deterministic Server Mode (GEMINI_API_KEY unset)'
+                : 'Not checked'
+            }
+          />
+          <SettingRow
+            label="Configured model"
+            value={health?.aiModel || 'Not reported'}
+          />
           <SettingRow label="Knowledge records in current scope" value={String(data.knowledgeDocs.length)} />
-          <SettingRow label="Retrieval health" value="Not reported by the current health endpoint." />
+          <SettingRow label="Index management" value="Use Knowledge Library → Rebuild Vector Index (admin only)." />
         </SettingsSection>
         <SettingsSection title="Security">
           <SettingRow label="Identity" value={authContext.email} />
@@ -1678,8 +1850,16 @@ function PlatformSettingsView({
         <SettingsSection title="Data and system" className="md:col-span-2">
           <SettingRow label="Data source" value={source?.label ?? 'Not reported'} />
           <SettingRow
-            label="Provenance"
-            value={source?.isSynthetic ? 'Synthetic demonstration data' : source?.note ?? 'Not reported'}
+            label="Server dataSourceMode"
+            value={health?.dataSourceMode ?? 'Not checked'}
+          />
+          <SettingRow
+            label="Auth persistence backend"
+            value={
+              health?.authBackend
+                ? `${health.authBackend} (${health.authDurable ? 'durable' : 'non-durable'})${health.authReadinessError ? ` · Error: ${health.authReadinessError}` : ''}`
+                : 'Not checked'
+            }
           />
           <SettingRow label="Odoo operational writes" value="Disabled; Odoo remains the system of record." />
           <SettingRow
@@ -1696,10 +1876,6 @@ function PlatformSettingsView({
           />
         </SettingsSection>
       </div>
-      <SystemNotice tone="info" title="Settings are informational">
-        The existing application does not expose persistent, server-validated settings for preferences, forecast
-        parameters, replenishment rules, or warranty thresholds. No editable controls are shown for those values.
-      </SystemNotice>
     </div>
   );
 }

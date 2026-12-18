@@ -50,6 +50,7 @@ interface Props {
   role: EnterpriseRole;
   permissions?: RolePermissions;
   branchFilter?: string;
+  initialTab?: 'assistant' | 'knowledge';
   initialPrompt?: string;
   onClearInitialPrompt: () => void;
   onRefreshData: () => Promise<void>;
@@ -135,12 +136,17 @@ export const AiAssistantView: React.FC<Props> = ({
   role,
   permissions,
   branchFilter,
+  initialTab = 'assistant',
   initialPrompt,
   onClearInitialPrompt,
   onRefreshData,
 }) => {
   const perms = permissions ?? ROLE_PERMISSIONS[role];
-  const [activeTab, setActiveTab] = useState<'assistant' | 'knowledge'>('assistant');
+  const [activeTab, setActiveTab] = useState<'assistant' | 'knowledge'>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [conversations, setConversations] = useState<AiConversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string>(() => makeId('conv'));
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -165,6 +171,7 @@ export const AiAssistantView: React.FC<Props> = ({
   const [kbNotice, setKbNotice] = useState('');
   const [inspectedCitation, setInspectedCitation] = useState<KnowledgeSearchCitation | null>(null);
   const [reprocessingDocId, setReprocessingDocId] = useState<string | null>(null);
+  const [reindexing, setReindexing] = useState(false);
 
   // Authorized ingestion form state
   const [uploadTitle, setUploadTitle] = useState('');
@@ -381,6 +388,33 @@ export const AiAssistantView: React.FC<Props> = ({
       await onRefreshData();
     } catch (err) {
       setKbError(err instanceof Error ? err.message : 'Delete failed.');
+    }
+  }
+
+  async function handleReindexKnowledgeBase() {
+    setReindexing(true);
+    setKbError('');
+    setKbNotice('');
+    try {
+      const res = await apiRequestJson<{
+        reindexedDocs: number;
+        totalVectors: number;
+        indexConfig?: { modelId?: string; dimensions?: number; indexVersion?: number };
+      }>('/api/knowledge/reindex', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      setKbNotice(
+        `Rebuilt knowledge vector index: ${res.reindexedDocs} document(s) processed, ${res.totalVectors} vector(s) indexed${
+          res.indexConfig?.modelId ? ` (${res.indexConfig.modelId})` : ''
+        }.`,
+      );
+      await fetchKnowledgeBase();
+    } catch (err) {
+      setKbError(err instanceof Error ? err.message : 'Vector index rebuild failed.');
+    } finally {
+      setReindexing(false);
     }
   }
 
@@ -833,6 +867,17 @@ export const AiAssistantView: React.FC<Props> = ({
                   ? `Embeddings: ${kbData.indexStatus.embeddingModel} (${kbData.indexStatus.embeddingDimensions}d · ${kbData.indexStatus.vectorCount} vectors)`
                   : 'Mode: Lexical Retrieval (Embeddings Unconfigured)'}
               </span>
+              {(kbData?.canManageKnowledge ?? perms.manageUsersAndIntegrations) && (
+                <button
+                  type="button"
+                  disabled={reindexing}
+                  onClick={() => void handleReindexKnowledgeBase()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${reindexing ? 'animate-spin' : ''}`} />
+                  {reindexing ? 'Rebuilding Index…' : 'Rebuild Vector Index'}
+                </button>
+              )}
             </div>
           </div>
 

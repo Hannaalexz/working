@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, Lock, RefreshCw } from 'lucide-react';
-import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -8,6 +7,7 @@ import {
   EnterpriseRole,
   ROLE_PERMISSIONS,
   type AuthContext,
+  type EnterpriseMetricsSummary,
   type IntegrationDiagnosticsResponse,
   type RolePermissions,
 } from '../types/enterprise.ts';
@@ -133,6 +133,19 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const [diagnostics, setDiagnostics] = useState<IntegrationDiagnosticsResponse | null>(null);
+  const [serverHealth, setServerHealth] = useState<{
+    status?: string;
+    service?: string;
+    port?: number;
+    dataSourceMode?: string;
+    aiConfigured?: boolean;
+    aiModel?: string;
+    authBackend?: string;
+    authDurable?: boolean;
+    authReadinessError?: string | null;
+    nodeEnv?: string;
+    serverTime?: string;
+  } | null>(null);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [diagError, setDiagError] = useState('');
   const [exportingReport, setExportingReport] = useState('');
@@ -145,10 +158,14 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
       setLoadingDiag(true);
       setDiagError('');
       try {
-        const res = await apiRequestJson<IntegrationDiagnosticsResponse>(
-          `/api/integrations/health${probe ? '?probe=true' : ''}`,
-        );
-        setDiagnostics(res);
+        const [diagRes, healthRes] = await Promise.all([
+          apiRequestJson<IntegrationDiagnosticsResponse>(
+            `/api/integrations/health${probe ? '?probe=true' : ''}`,
+          ),
+          apiRequestJson<typeof serverHealth>('/api/health', { method: 'GET' }).catch(() => null),
+        ]);
+        setDiagnostics(diagRes);
+        if (healthRes) setServerHealth(healthRes);
       } catch (err) {
         setDiagError(err instanceof Error ? err.message : 'Unable to inspect integration diagnostics.');
       } finally {
@@ -189,26 +206,24 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
   async function buildReportRows(reportId: string): Promise<Array<Record<string, unknown>>> {
     switch (reportId) {
       case 'exec': {
-        const installedBase = await loadInstalledBaseReportData();
-        const scopedCustomers = data.customers.filter((customer) => allBranches || customer.branchId === branchFilter);
-        const scopedAssets = data.assets.filter((asset) => allBranches || asset.branchId === branchFilter);
-        const scopedAssetIds = new Set(scopedAssets.map((asset) => asset.id));
-        const scopedSummary =
-          data.metricsSummary && allBranches
-            ? data.metricsSummary
-            : computeEnterpriseMetricsSummary(
-                {
-                  provenance: data.provenance,
-                  products: data.products,
-                  inventory: data.inventory.filter((item) => allBranches || item.branchId === branchFilter),
-                  customers: scopedCustomers,
-                  quotations: data.quotations.filter((quote) => allBranches || quote.branchId === branchFilter),
-                  salesOrders: data.salesOrders.filter((order) => allBranches || order.branchId === branchFilter),
-                  assets: scopedAssets,
-                  serviceRecords: data.serviceRecords.filter((record) => allBranches || scopedAssetIds.has(record.assetId)),
-                },
-                perms,
-              );
+        const query = new URLSearchParams();
+        if (branchFilter && branchFilter.trim().toLowerCase() !== 'all') {
+          query.set('branchId', branchFilter);
+        }
+        const [installedBase, scopedSummary] = await Promise.all([
+          loadInstalledBaseReportData(),
+          data.metricsSummary
+            ? Promise.resolve(data.metricsSummary)
+            : apiRequestJson<{ summary?: EnterpriseMetricsSummary }>(
+                `/api/analytics/summary${query.toString() ? `?${query.toString()}` : ''}`,
+                { method: 'GET' },
+              ).then((payload) => {
+                if (!payload?.summary) {
+                  throw new Error('Server analytics summary response did not include a summary payload.');
+                }
+                return payload.summary;
+              }),
+        ]);
         return [
           {
             Domain: 'Sales',
@@ -548,10 +563,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
       {mode === 'integrations' && (
         <div className="space-y-6">
-          <SystemNotice tone="info" title="Connection claims require backend evidence">
-            Only Odoo exposes a connection-diagnostics endpoint. Firebase authentication reflects this verified
-            session; Firestore persistence, live Gemini credentials, and RAG retrieval health are not reported by
-            the current integration-health API.
+          <SystemNotice tone="info" title="Runtime diagnostics from server endpoints">
+            Status cards below combine <code>/api/integrations/health</code> (Odoo 18 readiness) and{' '}
+            <code>/api/health</code> (authentication persistence, data source mode, and Gemini configuration).
           </SystemNotice>
 
           {/* Permission-Gated Odoo 18 Integration Diagnostics */}
@@ -786,22 +800,56 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               detail={`Signed in as ${authContext.email}${authContext.groupNames?.length ? ` · Groups: ${authContext.groupNames.join(', ')}` : ` · Role: ${authContext.role}`}.`}
             />
             <IntegrationStatusCard
-              title="Firebase / Firestore persistence"
-              status="Status not exposed"
-              tone="neutral"
-              detail="The current integration-health API does not report Firestore persistence connectivity or its configured backend."
+              title="Auth & Persistence Backend (/api/health)"
+              status={
+                serverHealth?.authBackend
+                  ? `${serverHealth.authBackend} · ${serverHealth.authDurable ? 'Durable' : 'Non-durable'}`
+                  : 'Checking…'
+              }
+              tone={
+                serverHealth?.authReadinessError
+                  ? 'danger'
+                  : serverHealth?.authDurable
+                    ? 'success'
+                    : serverHealth
+                      ? 'warning'
+                      : 'neutral'
+              }
+              detail={
+                serverHealth
+                  ? `Data mode: ${serverHealth.dataSourceMode ?? 'unknown'} · Environment: ${serverHealth.nodeEnv ?? 'unknown'}${serverHealth.authReadinessError ? ` · Error: ${serverHealth.authReadinessError}` : ''}.`
+                  : 'Run Connection Check to retrieve live /api/health values.'
+              }
             />
             <IntegrationStatusCard
-              title="Gemini AI"
-              status="Live provider status not exposed"
-              tone="warning"
-              detail="Supported Copilot flows retain their deterministic demo fallback. Live Gemini configuration and health are not surfaced as a verified connection."
+              title="Gemini AI (/api/health)"
+              status={
+                serverHealth
+                  ? serverHealth.aiConfigured
+                    ? `Configured (${serverHealth.aiModel ?? 'default'})`
+                    : 'Not configured · deterministic mode'
+                  : 'Checking…'
+              }
+              tone={
+                serverHealth?.aiConfigured
+                  ? 'success'
+                  : serverHealth
+                    ? 'warning'
+                    : 'neutral'
+              }
+              detail={
+                serverHealth
+                  ? serverHealth.aiConfigured
+                    ? `Server reports GEMINI_API_KEY configured with model ${serverHealth.aiModel ?? 'default'}.`
+                    : 'GEMINI_API_KEY is not set on the server. Ask AMU and Copilot endpoints operate in deterministic server mode without fabricating live LLM responses.'
+                  : 'Run Connection Check to inspect AI provider configuration.'
+              }
             />
             <IntegrationStatusCard
               title="Knowledge Base / RAG"
               status={`${data.knowledgeDocs.length} authorized document records`}
               tone={data.knowledgeDocs.length > 0 ? 'info' : 'neutral'}
-              detail="This count reflects authorized documents returned to the current workspace. Retrieval health and citation verification are not reported by the integration-health API."
+              detail="Count reflects authorized documents returned to the current workspace. Use Knowledge Library to run retrieval checks or rebuild the vector index (admins only)."
             />
           </div>
         </div>

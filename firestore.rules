@@ -111,6 +111,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAdvisoryDraft(data, draftId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'branchId', 'draftType', 'title', 'status', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'branchId', 'draftType', 'title', 'status', 'payloadJson', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == draftId
+        && data.ownerUid == request.auth.uid
+        && validStr(data.branchId, 1, 64)
+        && data.draftType in ['quotation', 'solution']
+        && validStr(data.title, 1, 160)
+        && data.status == 'Draft'
+        && validStr(data.payloadJson, 2, 60000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // 1. Connectivity probe (verified-authentication check for Firebase client SDK)
     // -------------------------------------------------------------------------
@@ -199,6 +214,25 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
         allow update, delete: if false;
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4b. Strict per-user AMU advisory drafts (quotation | solution)
+    //     Non-official drafts only; never represent official Odoo ERP records.
+    // -------------------------------------------------------------------------
+    match /advisoryDrafts/{draftId} {
+      allow get: if isSignedIn() && isValidId(draftId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid && request.query.limit <= 50;
+      allow create: if isSignedIn() && isValidId(draftId) && isValidAdvisoryDraft(incoming(), draftId)
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(draftId) && isValidAdvisoryDraft(incoming(), draftId)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().draftType == existing().draftType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['branchId', 'title', 'status', 'payloadJson', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(draftId) && existing().ownerUid == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------

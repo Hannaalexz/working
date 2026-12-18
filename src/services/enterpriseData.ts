@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -10,10 +11,11 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import { apiRequestJson, auth, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import {
   EnterpriseRole,
+  type AdvisoryDraftRecord,
+  type AdvisoryDraftType,
   type AiConversation,
   type AiMessage,
   type Asset,
@@ -35,6 +37,7 @@ import {
   type InventoryItem,
   type KnowledgeDoc,
   type UserProfile,
+  type UserWorkspacePreferences,
   type WorkspaceRedactions,
 } from '../types/enterprise.ts';
 import { fetchServerAuthContextWithClient, loadWorkspacePayloadWithClient } from './workspaceApi.ts';
@@ -147,10 +150,6 @@ export async function loadWorkspaceDataset(
     }
   }
 
-  if (!metricsSummary) {
-    metricsSummary = computeEnterpriseMetricsSummary(serverWorkspace, authContext.permissions);
-  }
-
   let auditLogs: AuditLog[] = [];
   if (authContext.permissions.viewAuditLogs) {
     try {
@@ -189,6 +188,7 @@ export async function loadWorkspaceDataset(
     replenishmentOpportunities: serverWorkspace.replenishmentOpportunities,
     assets: serverWorkspace.assets,
     serviceRecords: serverWorkspace.serviceRecords,
+    goodsReceipts: serverWorkspace.goodsReceipts ?? [],
     knowledgeDocs: serverWorkspace.knowledgeDocs,
     integrations: serverWorkspace.integrations,
     auditLogs,
@@ -215,6 +215,45 @@ export interface ConversationHistoryRepository {
  */
 const knownConversationIds = new Set<string>();
 
+function toSortableMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const ts = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof ts.toMillis === 'function') {
+      try {
+        return ts.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    if (typeof ts.seconds === 'number') {
+      return ts.seconds * 1000 + Math.floor((ts.nanoseconds ?? 0) / 1_000_000);
+    }
+  }
+  return 0;
+}
+
+export function sortConversationsChronologically(list: AiConversation[]): AiConversation[] {
+  return [...list].sort((a, b) => {
+    const diff = toSortableMillis(b.updatedAt ?? b.createdAt) - toSortableMillis(a.updatedAt ?? a.createdAt);
+    if (diff !== 0) return diff;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+export function sortMessagesChronologically(list: AiMessage[]): AiMessage[] {
+  return [...list].sort((a, b) => {
+    const diff = toSortableMillis(a.createdAt) - toSortableMillis(b.createdAt);
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export const firestoreConversationHistoryRepository: ConversationHistoryRepository = {
   async loadUserConversations(uid: string): Promise<AiConversation[]> {
     try {
@@ -224,7 +263,7 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
       for (const conv of list) {
         if (conv.id) knownConversationIds.add(conv.id);
       }
-      return list;
+      return sortConversationsChronologically(list);
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'aiConversations');
     }
@@ -238,7 +277,7 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
         limit(60),
       );
       const snap = await getDocs(q);
-      return snap.docs.map((d) => d.data() as AiMessage);
+      return sortMessagesChronologically(snap.docs.map((d) => d.data() as AiMessage));
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, `aiConversations/${convId}/messages`);
     }
@@ -278,7 +317,6 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
           updatedAt: serverTimestamp(),
         });
       }
-
       const msgId = makeId('msg');
       await setDoc(doc(db, 'aiConversations', params.convId, 'messages', msgId), {
         id: msgId,
@@ -318,4 +356,230 @@ export function appendAiConversationMessage(params: {
   message: Omit<AiMessage, 'id' | 'ownerUid'>;
 }): Promise<void> {
   return activeConversationRepository.appendMessage(params);
+}
+
+// ---------------------------------------------------------------------------
+// Database-independent AMU Advisory Draft Repository
+// Stores owner-scoped, branch-tagged non-official drafts (quotation | solution)
+// ---------------------------------------------------------------------------
+
+export const MAX_ADVISORY_DRAFT_PAYLOAD_BYTES = 60000;
+
+export interface SaveAdvisoryDraftInput {
+  id: string;
+  branchId: string;
+  draftType: AdvisoryDraftType;
+  title: string;
+  payloadJson: string;
+}
+
+export interface AdvisoryDraftRepository {
+  listDrafts(uid: string, draftType?: AdvisoryDraftType): Promise<AdvisoryDraftRecord[]>;
+  saveDraft(uid: string, input: SaveAdvisoryDraftInput): Promise<AdvisoryDraftRecord>;
+  deleteDraft(uid: string, draftId: string): Promise<void>;
+}
+
+const knownAdvisoryDraftIds = new Set<string>();
+
+function sanitizeDraftId(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned || makeId('draft');
+}
+
+export function sortAdvisoryDrafts(list: AdvisoryDraftRecord[]): AdvisoryDraftRecord[] {
+  return [...list].sort((a, b) => {
+    const diff = toSortableMillis(b.updatedAt ?? b.createdAt) - toSortableMillis(a.updatedAt ?? a.createdAt);
+    if (diff !== 0) return diff;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+export const firestoreAdvisoryDraftRepository: AdvisoryDraftRepository = {
+  async listDrafts(uid: string, draftType?: AdvisoryDraftType): Promise<AdvisoryDraftRecord[]> {
+    try {
+      const q = query(
+        collection(db, 'advisoryDrafts'),
+        where('ownerUid', '==', uid),
+        limit(50),
+      );
+      const snap = await getDocs(q);
+      const records = snap.docs
+        .map((d) => d.data() as AdvisoryDraftRecord)
+        .filter((record) => !draftType || record.draftType === draftType);
+      for (const record of records) {
+        if (record.id) knownAdvisoryDraftIds.add(record.id);
+      }
+      return sortAdvisoryDrafts(records);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'advisoryDrafts');
+    }
+  },
+
+  async saveDraft(uid: string, input: SaveAdvisoryDraftInput): Promise<AdvisoryDraftRecord> {
+    const id = sanitizeDraftId(input.id);
+    const branchId = input.branchId.trim().slice(0, 64) || 'branch_addis_hq';
+    const title = input.title.trim().slice(0, 160) || 'Untitled Advisory Draft';
+    if (input.payloadJson.length > MAX_ADVISORY_DRAFT_PAYLOAD_BYTES) {
+      throw new Error(`Advisory draft payload exceeds maximum size (${MAX_ADVISORY_DRAFT_PAYLOAD_BYTES} bytes).`);
+    }
+    const ref = doc(db, 'advisoryDrafts', id);
+    try {
+      let exists = knownAdvisoryDraftIds.has(id);
+      if (!exists) {
+        try {
+          const snap = await getDoc(ref);
+          exists = snap.exists();
+        } catch {
+          exists = false;
+        }
+      }
+      const nowIso = new Date().toISOString();
+      if (!exists) {
+        await setDoc(ref, {
+          id,
+          ownerUid: uid,
+          branchId,
+          draftType: input.draftType,
+          title,
+          status: 'Draft',
+          payloadJson: input.payloadJson,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        knownAdvisoryDraftIds.add(id);
+      } else {
+        await updateDoc(ref, {
+          branchId,
+          title,
+          status: 'Draft',
+          payloadJson: input.payloadJson,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return {
+        id,
+        ownerUid: uid,
+        branchId,
+        draftType: input.draftType,
+        title,
+        status: 'Draft',
+        payloadJson: input.payloadJson,
+        updatedAt: nowIso,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `advisoryDrafts/${id}`);
+    }
+  },
+
+  async deleteDraft(_uid: string, draftId: string): Promise<void> {
+    const id = sanitizeDraftId(draftId);
+    try {
+      await deleteDoc(doc(db, 'advisoryDrafts', id));
+      knownAdvisoryDraftIds.delete(id);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `advisoryDrafts/${id}`);
+    }
+  },
+};
+
+let activeAdvisoryDraftRepository: AdvisoryDraftRepository = firestoreAdvisoryDraftRepository;
+
+export function setAdvisoryDraftRepository(repo: AdvisoryDraftRepository): void {
+  activeAdvisoryDraftRepository = repo;
+}
+
+export function listAdvisoryDrafts(
+  uid: string,
+  draftType?: AdvisoryDraftType,
+): Promise<AdvisoryDraftRecord[]> {
+  return activeAdvisoryDraftRepository.listDrafts(uid, draftType);
+}
+
+export function saveAdvisoryDraft(
+  uid: string,
+  input: SaveAdvisoryDraftInput,
+): Promise<AdvisoryDraftRecord> {
+  return activeAdvisoryDraftRepository.saveDraft(uid, input);
+}
+
+export function deleteAdvisoryDraft(uid: string, draftId: string): Promise<void> {
+  return activeAdvisoryDraftRepository.deleteDraft(uid, draftId);
+}
+
+// ---------------------------------------------------------------------------
+// Database-independent User Preferences Repository
+// Reuses existing Firestore /users/{uid}/private/preferences rule boundary
+// ---------------------------------------------------------------------------
+
+export interface UserPreferencesRepository {
+  loadPreferences(uid: string): Promise<UserWorkspacePreferences | null>;
+  savePreferences(
+    uid: string,
+    prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
+  ): Promise<UserWorkspacePreferences>;
+}
+
+const PREFS_DOC_ID = 'preferences';
+
+export const firestoreUserPreferencesRepository: UserPreferencesRepository = {
+  async loadPreferences(uid: string): Promise<UserWorkspacePreferences | null> {
+    try {
+      const snap = await getDoc(doc(db, 'users', uid, 'private', PREFS_DOC_ID));
+      return snap.exists() ? (snap.data() as UserWorkspacePreferences) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}/private/${PREFS_DOC_ID}`);
+    }
+  },
+
+  async savePreferences(
+    uid: string,
+    prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
+  ): Promise<UserWorkspacePreferences> {
+    const payload: Record<string, unknown> = {
+      ownerUid: uid,
+      updatedAt: serverTimestamp(),
+    };
+    const cleanBranch = prefs.preferredBranchId?.trim();
+    if (cleanBranch) {
+      payload.preferredBranchId = cleanBranch.slice(0, 64);
+    }
+    if (prefs.theme === 'light' || prefs.theme === 'system') {
+      payload.theme = prefs.theme;
+    }
+    if (
+      prefs.defaultHorizonDays !== undefined &&
+      [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)
+    ) {
+      payload.defaultHorizonDays = prefs.defaultHorizonDays;
+    }
+    try {
+      await setDoc(doc(db, 'users', uid, 'private', PREFS_DOC_ID), payload);
+      return {
+        ownerUid: uid,
+        ...(cleanBranch ? { preferredBranchId: cleanBranch.slice(0, 64) } : {}),
+        ...(prefs.theme ? { theme: prefs.theme } : {}),
+        ...(prefs.defaultHorizonDays !== undefined ? { defaultHorizonDays: prefs.defaultHorizonDays } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/${PREFS_DOC_ID}`);
+    }
+  },
+};
+
+let activeUserPreferencesRepository: UserPreferencesRepository = firestoreUserPreferencesRepository;
+
+export function setUserPreferencesRepository(repo: UserPreferencesRepository): void {
+  activeUserPreferencesRepository = repo;
+}
+
+export function loadUserPreferences(uid: string): Promise<UserWorkspacePreferences | null> {
+  return activeUserPreferencesRepository.loadPreferences(uid);
+}
+
+export function saveUserPreferences(
+  uid: string,
+  prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
+): Promise<UserWorkspacePreferences> {
+  return activeUserPreferencesRepository.savePreferences(uid, prefs);
 }

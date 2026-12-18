@@ -100,7 +100,7 @@ test('Batch 2C.2: Removed operational Firestore write helpers and component Fire
   ].map((m) => m[1]);
   for (const colName of collectionRefs) {
     assert.equal(
-      ['users', 'auditLogs', 'aiConversations'].includes(colName),
+      ['users', 'auditLogs', 'aiConversations', 'advisoryDrafts'].includes(colName),
       true,
       `enterpriseData.ts may only reference app-native collections, found '${colName}'`,
     );

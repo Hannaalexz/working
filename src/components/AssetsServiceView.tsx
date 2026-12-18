@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { QrCode, Sparkles } from 'lucide-react';
+import { Mail, QrCode, Sparkles, User } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
   type InstalledAssetIntelligence,
@@ -24,12 +24,17 @@ import {
   SystemNotice,
 } from './ui/WorkspacePrimitives.tsx';
 
+import { OutreachDraftModal } from './OutreachDraftModal.tsx';
+
 interface Props {
   mode: 'assets' | 'warranty' | 'service';
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
   branchFilter: string;
+  initialSearch?: string;
+  onClearInitialSearch?: () => void;
+  onOpenCustomer360?: (customerId: string) => void;
   onRefreshData: () => Promise<void>;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
@@ -40,6 +45,9 @@ export const AssetsServiceView: React.FC<Props> = ({
   role,
   permissions,
   branchFilter,
+  initialSearch,
+  onClearInitialSearch,
+  onOpenCustomer360,
   onOpenAiWithPrompt,
 }) => {
   const [search, setSearch] = useState('');
@@ -50,6 +58,13 @@ export const AssetsServiceView: React.FC<Props> = ({
   const [serviceSearch, setServiceSearch] = useState('');
   const [serviceClaimFilter, setServiceClaimFilter] = useState<string>('all');
   const [qrAsset, setQrAsset] = useState<{ asset: InstalledAssetIntelligence; dataUrl: string } | null>(null);
+  const [outreachTarget, setOutreachTarget] = useState<{
+    customerId: string;
+    customerName: string;
+    sku?: string;
+    expectedDate?: string;
+    contextLabel: string;
+  } | null>(null);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [installedIntelligence, setInstalledIntelligence] =
     useState<InstalledBaseIntelligence | null>(null);
@@ -57,6 +72,16 @@ export const AssetsServiceView: React.FC<Props> = ({
   const [installedError, setInstalledError] = useState('');
 
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+  const canDraftOutreach =
+    perms.viewCustomerPii && (perms.createQuotations || perms.approveOutreach);
+
+  useEffect(() => {
+    if (initialSearch && initialSearch.trim()) {
+      setSearch(initialSearch.trim());
+      setServiceSearch(initialSearch.trim());
+      onClearInitialSearch?.();
+    }
+  }, [initialSearch, onClearInitialSearch]);
 
   useEffect(() => {
     let active = true;
@@ -356,7 +381,18 @@ export const AssetsServiceView: React.FC<Props> = ({
                           <div className="text-slate-500">{asset.manufacturer} · {asset.sku}</div>
                         </td>
                         <td className="py-3 px-3">
-                          <div className="font-medium text-slate-900">{asset.customerName}</div>
+                          {asset.customerId && onOpenCustomer360 ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenCustomer360(asset.customerId!)}
+                              className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline text-left"
+                            >
+                              <User className="h-3 w-3 shrink-0" />
+                              {asset.customerName}
+                            </button>
+                          ) : (
+                            <div className="font-medium text-slate-900">{asset.customerName}</div>
+                          )}
                           <div className="text-slate-500">{asset.location}</div>
                         </td>
                         <td className="py-3 px-3 tabular-nums">
@@ -391,7 +427,25 @@ export const AssetsServiceView: React.FC<Props> = ({
                             <div className="text-[11px] text-amber-700">Repeated service recorded</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                          {canDraftOutreach && asset.customerId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOutreachTarget({
+                                  customerId: asset.customerId!,
+                                  customerName: asset.customerName,
+                                  sku: asset.sku || undefined,
+                                  expectedDate: asset.warrantyExpiry || undefined,
+                                  contextLabel: `Asset ${asset.serialNumber ?? asset.assetId} · Warranty ${asset.warrantyStatus}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              Draft Outreach
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openQrModal(asset)}
@@ -631,6 +685,18 @@ export const AssetsServiceView: React.FC<Props> = ({
             </button>
           </div>
         </div>
+      )}
+      {outreachTarget && (
+        <OutreachDraftModal
+          open={true}
+          onClose={() => setOutreachTarget(null)}
+          customerId={outreachTarget.customerId}
+          customerName={outreachTarget.customerName}
+          defaultSku={outreachTarget.sku}
+          defaultExpectedDate={outreachTarget.expectedDate}
+          contextLabel={outreachTarget.contextLabel}
+          onOpenAiWithPrompt={onOpenAiWithPrompt}
+        />
       )}
     </div>
   );

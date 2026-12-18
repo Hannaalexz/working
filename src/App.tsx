@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -52,13 +53,20 @@ import {
   filterAuthorizedBranches,
   isRequestedBranchPermitted,
 } from './lib/sessionGuard.ts';
+import type { ForecastHorizon } from './engines/forecasting.ts';
 import {
   ensureUserProfile,
   fetchServerAuthContext,
+  loadUserPreferences,
   loadWorkspaceDataset,
   type WorkspaceDataset,
 } from './services/enterpriseData.ts';
-import { type AuthContext, type Branch } from './types/enterprise.ts';
+import {
+  type AuthContext,
+  type Branch,
+  type SolutionQuotationHandoff,
+  type UserWorkspacePreferences,
+} from './types/enterprise.ts';
 
 const EMPTY_DATASET: WorkspaceDataset = {
   branches: [],
@@ -91,6 +99,10 @@ function AmuWorkspace() {
   const [activeNav, setActiveNav] = useState<NavigationKey>('home');
   const [assistantReturnNav, setAssistantReturnNav] = useState<NavigationKey>('home');
   const [branchFilter, setBranchFilter] = useState<string>('');
+  const [preferredHorizon, setPreferredHorizon] = useState<ForecastHorizon>(30);
+  const [pendingQuotationHandoff, setPendingQuotationHandoff] = useState<SolutionQuotationHandoff | null>(null);
+  const [focusedCustomerId, setFocusedCustomerId] = useState<string>('');
+  const [focusedAssetSearch, setFocusedAssetSearch] = useState<string>('');
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -109,6 +121,10 @@ function AmuWorkspace() {
     setDataset(EMPTY_DATASET);
     setAuthorizedBranches([]);
     setBranchFilter('');
+    setPreferredHorizon(30);
+    setPendingQuotationHandoff(null);
+    setFocusedCustomerId('');
+    setFocusedAssetSearch('');
     setActiveNav('home');
     setAssistantReturnNav('home');
     setAiInitialPrompt('');
@@ -231,14 +247,32 @@ function AmuWorkspace() {
           return;
         }
 
-        const initialBranch =
+        // Load optional private preferences safely (never expands permissions or branch scope)
+        let effectiveInitialBranch =
           !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
             ? serverContext.allowedBranchIds[0]
             : '';
+        try {
+          const prefs = await loadUserPreferences(serverContext.uid);
+          if (prefs && sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)) {
+            if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
+              setPreferredHorizon(prefs.defaultHorizonDays);
+            }
+            if (
+              !effectiveInitialBranch &&
+              prefs.preferredBranchId &&
+              isRequestedBranchPermitted(prefs.preferredBranchId, serverContext)
+            ) {
+              effectiveInitialBranch = prefs.preferredBranchId;
+            }
+          }
+        } catch {
+          // Preferences are optional; continue with authorized defaults.
+        }
 
         const workspaceLoaded = await loadDataForContext(
           serverContext,
-          initialBranch || undefined,
+          effectiveInitialBranch || undefined,
           seq,
           true,
         );
@@ -259,7 +293,7 @@ function AmuWorkspace() {
         ).catch(() => {});
 
         setAuthContext(serverContext);
-        setBranchFilter(initialBranch);
+        setBranchFilter(effectiveInitialBranch);
         setAuthReady(true);
       } catch (err) {
         if (
@@ -731,6 +765,29 @@ function AmuWorkspace() {
           );
         })}
       </div>
+      <div className="mt-5 border-t border-slate-100 pt-4">
+        {!compactSidebar && (
+          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+            Resources
+          </p>
+        )}
+        <button
+          type="button"
+          aria-current={safeNav === 'knowledge' ? 'page' : undefined}
+          title="Knowledge Library"
+          onClick={() => handleSelectNav('knowledge')}
+          className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-xs transition-colors ${
+            compactSidebar ? 'justify-center px-2' : ''
+          } ${
+            safeNav === 'knowledge'
+              ? 'bg-blue-50 font-semibold text-blue-800 ring-1 ring-inset ring-blue-100'
+              : 'font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <BookOpen className={`h-4 w-4 shrink-0 ${safeNav === 'knowledge' ? 'text-blue-700' : 'text-slate-400'}`} />
+          {!compactSidebar && <span className="min-w-0 flex-1 truncate">Knowledge Library</span>}
+        </button>
+      </div>
     </nav>
   );
 
@@ -1065,12 +1122,13 @@ function AmuWorkspace() {
             />
           )}
 
-          {safeNav === 'assistant' && (
+          {(safeNav === 'assistant' || safeNav === 'knowledge') && (
             <AiAssistantView
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
               branchFilter={branchFilter}
+              initialTab={safeNav === 'knowledge' ? 'knowledge' : 'assistant'}
               initialPrompt={aiInitialPrompt}
               onClearInitialPrompt={() => setAiInitialPrompt('')}
               onRefreshData={handleRefresh}
@@ -1082,7 +1140,22 @@ function AmuWorkspace() {
           )}
 
           {safeNav === 'sales-opportunities' && (
-            <CustomersRetentionView mode="opportunities" branchFilter={branchFilter} authUid={authContext.uid} />
+            <CustomersRetentionView
+              mode="opportunities"
+              branchFilter={branchFilter}
+              authUid={authContext.uid}
+              permissions={activePermissions}
+              authContext={authContext}
+              onViewCustomerAssets={(customerName) => {
+                setFocusedAssetSearch(customerName);
+                handleSelectNav('hardware-assets');
+              }}
+              onPrepareQuotationForCustomer={(customerId) => {
+                setFocusedCustomerId(customerId);
+                handleSelectNav('sales-quotations');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
           )}
 
           {safeNav === 'sales-quotations' && (
@@ -1090,7 +1163,14 @@ function AmuWorkspace() {
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
+              authUid={authContext.uid}
+              authContext={authContext}
               branchFilter={branchFilter}
+              handoff={pendingQuotationHandoff}
+              onClearHandoff={() => setPendingQuotationHandoff(null)}
+              focusedCustomerId={focusedCustomerId}
+              onClearFocusedCustomer={() => setFocusedCustomerId('')}
+              onOpenProductCatalog={() => handleSelectNav('product-catalog')}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
@@ -1101,6 +1181,8 @@ function AmuWorkspace() {
               mode={safeNav === 'demand-forecast' ? 'forecasting' : 'inventory'}
               data={dataset}
               branchFilter={branchFilter}
+              defaultHorizon={preferredHorizon}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}
 
@@ -1110,7 +1192,13 @@ function AmuWorkspace() {
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
+              authUid={authContext.uid}
+              authContext={authContext}
               branchFilter={branchFilter}
+              onSendSolutionToQuotation={(handoff) => {
+                setPendingQuotationHandoff(handoff);
+                handleSelectNav('sales-quotations');
+              }}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}
@@ -1128,6 +1216,19 @@ function AmuWorkspace() {
               }
               branchFilter={branchFilter}
               authUid={authContext.uid}
+              permissions={activePermissions}
+              authContext={authContext}
+              focusedCustomerId={focusedCustomerId}
+              onClearFocusedCustomer={() => setFocusedCustomerId('')}
+              onViewCustomerAssets={(customerName) => {
+                setFocusedAssetSearch(customerName);
+                handleSelectNav('hardware-assets');
+              }}
+              onPrepareQuotationForCustomer={(customerId) => {
+                setFocusedCustomerId(customerId);
+                handleSelectNav('sales-quotations');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}
 
@@ -1146,6 +1247,12 @@ function AmuWorkspace() {
               role={activeRole}
               permissions={activePermissions}
               branchFilter={branchFilter}
+              initialSearch={focusedAssetSearch}
+              onClearInitialSearch={() => setFocusedAssetSearch('')}
+              onOpenCustomer360={(customerId) => {
+                setFocusedCustomerId(customerId);
+                handleSelectNav('customer-360');
+              }}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
@@ -1200,6 +1307,18 @@ function AmuWorkspace() {
               data={dataset}
               authContext={authContext}
               branchFilter={branchFilter}
+              onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
+                if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
+                  setPreferredHorizon(prefs.defaultHorizonDays);
+                }
+                if (
+                  prefs.preferredBranchId &&
+                  isRequestedBranchPermitted(prefs.preferredBranchId, authContext) &&
+                  prefs.preferredBranchId !== branchFilter
+                ) {
+                  void handleBranchFilterChange(prefs.preferredBranchId);
+                }
+              }}
             />
           )}
           </div>

@@ -133,6 +133,8 @@ export class Odoo18DomainDataSource implements DomainDataSource {
   private lastErrorSummary: string | null = null;
   private lastPartialDataset = false;
   private lastTruncatedDomains: string[] = [];
+  private lastMappingWarnings: string[] = [];
+  private lastDataReadiness: DomainReadinessEntry[] = [];
   private discoveredFieldsByModel: Record<string, Set<string> | null> = {};
 
   constructor(options: {
@@ -377,8 +379,13 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           `Missing Odoo configuration: ${inspection.missingEnvVars.join(', ')}`,
         partialDataset: this.lastPartialDataset,
         truncatedDomains: this.lastTruncatedDomains.length > 0 ? [...this.lastTruncatedDomains] : undefined,
-        warnings: inspection.warnings.length > 0 ? inspection.warnings : undefined,
+        warnings:
+          inspection.warnings.length > 0 || this.lastMappingWarnings.length > 0
+            ? Array.from(new Set([...inspection.warnings, ...this.lastMappingWarnings]))
+            : undefined,
         readOnlyEnforced: true,
+        dataSourceLabel: 'Odoo 18 Read-Only (Not Configured)',
+        ...(this.lastDataReadiness.length > 0 ? { dataReadiness: this.lastDataReadiness } : {}),
         ...statusEval,
       };
     }
@@ -465,6 +472,12 @@ export class Odoo18DomainDataSource implements DomainDataSource {
       connectionStatus = 'network-error';
     }
 
+    const combinedWarnings = Array.from(new Set([...probeWarnings, ...this.lastMappingWarnings]));
+    const availableModels = Object.entries(this.discoveredFieldsByModel)
+      .filter(([, fields]) => fields instanceof Set)
+      .map(([model]) => model)
+      .sort();
+
     return {
       mode: 'odoo-readonly',
       configPresent: true,
@@ -476,14 +489,17 @@ export class Odoo18DomainDataSource implements DomainDataSource {
       lastRetrievalAt: this.lastRetrievalAt,
       latencyMs: h?.latencyMs ?? null,
       serverVersion: h?.serverVersion ?? null,
+      availableModels,
       errorCode: effectiveErrorCode,
       errorSummary:
         probeAccessDeniedError ??
         (h?.ok && !effectiveErrorCode ? null : (this.lastErrorSummary ?? h?.errorSummary ?? null)),
       partialDataset: this.lastPartialDataset,
       truncatedDomains: this.lastTruncatedDomains.length > 0 ? [...this.lastTruncatedDomains] : undefined,
-      warnings: probeWarnings.size > 0 ? Array.from(probeWarnings) : undefined,
+      warnings: combinedWarnings.length > 0 ? combinedWarnings : undefined,
       readOnlyEnforced: true,
+      dataSourceLabel: LIVE_ODOO_BASE_PROVENANCE.label,
+      ...(this.lastDataReadiness.length > 0 ? { dataReadiness: this.lastDataReadiness } : {}),
       ...statusEval,
     };
   }
@@ -1110,12 +1126,15 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         client,
         'stock.picking.type',
         ['id', 'name', 'warehouse_id'],
-        [],
+        ['code', 'company_id'],
         warnings,
         true,
       );
       const warehouseIdByPickingTypeId = new Map<string, string>();
+      const incomingPickingTypeIds: number[] = [];
+      let hasPickingTypeCode = false;
       if (ptSchemaGlobal.available && (ptSchemaGlobal.discovered?.size ?? 0) > 0) {
+        hasPickingTypeCode = Boolean(ptSchemaGlobal.discovered?.has('code'));
         const allPts = await this.fetchAllPaginated(
           client,
           'stock.picking.type',
@@ -1128,6 +1147,10 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           if (pt.id !== undefined && whId) {
             warehouseIdByPickingTypeId.set(String(pt.id), whId);
           }
+          if (hasPickingTypeCode && String(pt.code ?? '') === 'incoming') {
+            const ptIdNum = asPositiveInt(pt.id);
+            if (ptIdNum) incomingPickingTypeIds.push(ptIdNum);
+          }
         }
       }
 
@@ -1135,21 +1158,92 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         client,
         'stock.picking',
         ['id', 'name', 'picking_type_id', 'state', 'location_id', 'location_dest_id'],
-        ['origin', 'scheduled_date', 'date_done'],
+        ['origin', 'scheduled_date', 'date_done', 'company_id'],
         warnings,
         true,
       );
       if (pickingSchema.available && (pickingSchema.discovered?.size ?? 0) > 0) {
-        const rawPickings = await this.fetchAllPaginated(
-          client,
-          'stock.picking',
-          [],
-          pickingSchema.fieldsToRead,
-          { domainLabel: 'goodsReceipts', order: 'id desc', truncatedDomains, warnings },
-        );
+        let shouldQueryPickings = true;
+        let pickingDomain: unknown[] = [];
+        if (hasPickingTypeCode) {
+          if (incomingPickingTypeIds.length > 0) {
+            pickingDomain = [['picking_type_id', 'in', incomingPickingTypeIds]];
+          } else {
+            shouldQueryPickings = false;
+            warnings.add(
+              'No incoming stock.picking.type records (code = incoming) found in Odoo; goodsReceipts list is empty.',
+            );
+          }
+        } else {
+          warnings.add(
+            'stock.picking.type.code is unavailable; stock.picking results may include non-receipt transfers.',
+          );
+        }
+
+        const rawPickings = shouldQueryPickings
+          ? await this.fetchAllPaginated(
+              client,
+              'stock.picking',
+              pickingDomain,
+              pickingSchema.fieldsToRead,
+              { domainLabel: 'goodsReceipts', order: 'id desc', truncatedDomains, warnings },
+            )
+          : [];
+
+        const movesByPickingId = new Map<string, Array<Record<string, unknown>>>();
+        if (rawPickings.length > 0) {
+          const pickingIds = rawPickings
+            .map((p) => asPositiveInt(p.id))
+            .filter((n): n is number => n !== null);
+          if (pickingIds.length > 0) {
+            try {
+              const moveSchema = await this.resolveModelFields(
+                client,
+                'stock.move',
+                ['id', 'picking_id', 'product_id', 'name', 'product_uom_qty', 'state'],
+                ['quantity', 'quantity_done'],
+                warnings,
+                true,
+              );
+              if (moveSchema.available && (moveSchema.discovered?.size ?? 0) > 0) {
+                const rawMoves = await this.fetchByIdBatches(
+                  client,
+                  'stock.move',
+                  'picking_id',
+                  pickingIds,
+                  moveSchema.fieldsToRead,
+                  { domainLabel: 'goodsReceiptMoves', order: 'id asc', truncatedDomains, warnings },
+                );
+                for (const mv of rawMoves) {
+                  const pId = extractMany2OneId(mv.picking_id);
+                  if (!pId) continue;
+                  const bucket = movesByPickingId.get(pId) ?? [];
+                  bucket.push(mv);
+                  movesByPickingId.set(pId, bucket);
+                }
+              }
+            } catch (moveErr) {
+              if (moveErr instanceof OdooConnectionError && moveErr.code === 'ACCESS_DENIED') {
+                warnings.add(
+                  'Access denied reading stock.move lines; goods receipts mapped at header level without SKU/quantity detail.',
+                );
+              } else {
+                throw moveErr;
+              }
+            }
+          }
+        }
+
         for (const picking of rawPickings) {
+          const pickId = String(picking.id ?? '');
           goodsReceipts.push(
-            mapOdooPickingToGoodsReceipt({ picking, warehouseIdByPickingTypeId }),
+            mapOdooPickingToGoodsReceipt({
+              picking,
+              warehouseIdByPickingTypeId,
+              warehouseIdByCompanyId,
+              moves: movesByPickingId.get(pickId) ?? [],
+              productsByVariantId,
+            }),
           );
         }
       }
@@ -1560,20 +1654,24 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         quotations.length +
         salesOrders.length +
         purchaseOrders.length +
+        goodsReceipts.length +
         assets.length +
         serviceRecords.length +
         replenishmentOpportunities.length;
 
       const truncatedList = Array.from(truncatedDomains);
       const partialDataset = truncatedList.length > 0;
+      const warningsList = Array.from(warnings);
       this.lastPartialDataset = partialDataset;
       this.lastTruncatedDomains = truncatedList;
+      this.lastMappingWarnings = warningsList;
+      this.lastDataReadiness = dataReadiness;
 
       return {
         provenance: {
           ...LIVE_ODOO_BASE_PROVENANCE,
           retrievedAt,
-          mappingWarnings: Array.from(warnings),
+          mappingWarnings: warningsList,
           dataReadiness,
           ...(partialDataset ? { partialDataset: true, truncatedDomains: truncatedList } : {}),
         },
@@ -1684,6 +1782,10 @@ export async function buildIntegrationDiagnostics(
       inspection.validationErrors.length > 0 ? inspection.validationErrors.join(' ') : null,
     warnings: inspection.warnings.length > 0 ? inspection.warnings : undefined,
     readOnlyEnforced: true,
+    dataSourceLabel:
+      inspection.mode === 'synthetic-demo'
+        ? 'Synthetic Demonstration Data (Non-Live)'
+        : 'Odoo 18 Read-Only (Not Configured)',
     ...statusEval,
   };
 }

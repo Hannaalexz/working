@@ -19,6 +19,7 @@ export type PrimaryNavigationKey = 'home' | AgentKey | 'administration';
 export type NavigationKey =
   | PrimaryNavigationKey
   | 'assistant'
+  | 'knowledge'
   | 'sales-performance'
   | 'sales-opportunities'
   | 'sales-quotations'
@@ -170,7 +171,7 @@ export function getNavigationTitle(key: NavigationKey): string {
     PRIMARY_NAVIGATION.find((item) => item.key === key)?.title ??
     ADMIN_NAVIGATION.find((item) => item.key === key)?.title ??
     DETAIL_NAVIGATION.find((item) => item.key === key)?.title ??
-    (key === 'assistant' ? 'Ask AMU' : 'Home')
+    (key === 'assistant' ? 'Ask AMU' : key === 'knowledge' ? 'Knowledge Library' : 'Home')
   );
 }
 
@@ -180,7 +181,7 @@ export function canNavigateTo(
   role: EnterpriseRole,
   allowedAgents?: AgentKey[],
 ): boolean {
-  if (key === 'assistant') return true;
+  if (key === 'assistant' || key === 'knowledge') return true;
   const primaryItem = PRIMARY_NAVIGATION.find((item) => item.key === key);
   if (primaryItem) return itemIsVisible(primaryItem, permissions, role, allowedAgents);
 

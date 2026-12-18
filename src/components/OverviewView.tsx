@@ -10,13 +10,17 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
-import { computeEnterpriseMetricsSummary } from '../engines/businessMetrics.ts';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { canNavigateTo, type AgentKey, type NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
-import { EnterpriseRole, ROLE_PERMISSIONS, type RolePermissions } from '../types/enterprise.ts';
+import {
+  EnterpriseRole,
+  ROLE_PERMISSIONS,
+  type EnterpriseMetricsSummary,
+  type RolePermissions,
+} from '../types/enterprise.ts';
 import { EmptyState, PageHeader, PaginationControls, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 interface BriefingData {
@@ -59,6 +63,8 @@ export const OverviewView: React.FC<Props> = ({
   const [installedBase, setInstalledBase] = useState<InstalledBaseIntelligence | null>(null);
   const [installedBaseError, setInstalledBaseError] = useState('');
   const [installedBaseLoading, setInstalledBaseLoading] = useState(false);
+  const [serverSummary, setServerSummary] = useState<EnterpriseMetricsSummary | null>(null);
+  const [summaryError, setSummaryError] = useState('');
 
   React.useEffect(() => {
     let active = true;
@@ -92,35 +98,100 @@ export const OverviewView: React.FC<Props> = ({
     };
   }, [branchFilter]);
 
-  const summary = useMemo(() => {
-    const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
-    // Prefer server-computed canonical summary when viewing unscoped/loaded scope,
-    // or recompute deterministically over branch-filtered slices via the same domain engine.
-    if (data.metricsSummary && allBranches) {
-      return data.metricsSummary;
+  React.useEffect(() => {
+    let active = true;
+    setSummaryError('');
+    if (data.metricsSummary) {
+      setServerSummary(data.metricsSummary);
+      return;
     }
-    const filteredOrders = data.salesOrders.filter((o) => allBranches || o.branchId === branchFilter);
-    const filteredInventory = data.inventory.filter((i) => allBranches || i.branchId === branchFilter);
-    const filteredAssets = data.assets.filter((a) => allBranches || a.branchId === branchFilter);
-    const filteredQuotes = data.quotations.filter((q) => allBranches || q.branchId === branchFilter);
-    const filteredCustomers = data.customers.filter((c) => allBranches || c.branchId === branchFilter);
-    const filteredAssetIds = new Set(filteredAssets.map((asset) => asset.id));
-    const filteredServices = data.serviceRecords.filter((service) => allBranches || filteredAssetIds.has(service.assetId));
+    const query = new URLSearchParams();
+    if (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all') {
+      query.set('branchId', branchFilter);
+    }
+    apiRequestJson<{ summary?: EnterpriseMetricsSummary }>(
+      `/api/analytics/summary${query.toString() ? `?${query.toString()}` : ''}`,
+      { method: 'GET' },
+    )
+      .then((response) => {
+        if (!active) return;
+        if (response?.summary) {
+          setServerSummary(response.summary);
+        } else {
+          setServerSummary(null);
+          setSummaryError('Server analytics summary response did not include a summary payload.');
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setServerSummary(null);
+          setSummaryError(
+            error instanceof Error ? error.message : 'Unable to load server-computed analytics summary.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [data.metricsSummary, branchFilter]);
 
-    return computeEnterpriseMetricsSummary(
-      {
-        provenance: data.provenance,
-        products: data.products,
-        inventory: filteredInventory,
-        customers: filteredCustomers,
-        quotations: filteredQuotes,
-        salesOrders: filteredOrders,
-        assets: filteredAssets,
-        serviceRecords: filteredServices,
+  const summary = useMemo<EnterpriseMetricsSummary>(() => {
+    if (serverSummary) return serverSummary;
+    if (data.metricsSummary) return data.metricsSummary;
+    return {
+      provenance: data.provenance ?? {
+        source: 'synthetic-demo',
+        isSynthetic: true,
+        authoritativeForBusinessOps: false,
+        label: 'Awaiting server metrics',
+        note: '',
+        referenceDate: new Date().toISOString().slice(0, 10),
+        missingDataWarnings: [],
       },
-      perms,
-    );
-  }, [data, branchFilter, perms]);
+      sales: {
+        revenue: 0,
+        orderCount: 0,
+        averageOrderValue: null,
+        openQuotationsCount: 0,
+        openQuotationsValue: 0,
+        quotationConversionPct: null,
+        revenueTrend: [],
+        periodRange: { start: null, end: null, monthsCovered: 0 },
+        trendStatus: 'insufficient-history',
+      },
+      customers: {
+        totalCustomers: 0,
+        activeCustomers: 0,
+        repeatCustomers: 0,
+        newCustomers: 0,
+        decliningCustomers: 0,
+        averagePurchaseFrequencyDays: null,
+        retentionDistribution: [],
+      },
+      inventory: {
+        totalStockOnHand: 0,
+        totalNetAvailable: 0,
+        stockValuation: null,
+        potentialStockoutCount: 0,
+        reorderRiskCount: 0,
+        excessCapital: null,
+        insufficientDataCount: 0,
+      },
+      products: {
+        activeCatalogProducts: 0,
+        bestSellingProducts: [],
+        categoryPerformance: [],
+      },
+      assets: {
+        totalAssets: 0,
+        activeAssets: 0,
+        approachingWarrantyCount: 0,
+        expiredWarrantyCount: 0,
+        serviceRecordCount: 0,
+      },
+      definitions: [],
+    } as unknown as EnterpriseMetricsSummary;
+  }, [serverSummary, data.metricsSummary, data.provenance]);
   const definitionPage = usePaginatedItems(summary.definitions, 6);
   const briefingActions = useMemo(
     () => briefing?.prioritizedActions ?? [],
@@ -298,6 +369,9 @@ export const OverviewView: React.FC<Props> = ({
         <SystemNotice tone="info">
           {summary.provenance.missingDataWarnings.join(' · ')}
         </SystemNotice>
+      )}
+      {summaryError && (
+        <SystemNotice tone="warning" title="Server metrics unavailable">{summaryError}</SystemNotice>
       )}
       {installedBaseError && (
         <SystemNotice tone="warning">Asset indicators could not be loaded.</SystemNotice>

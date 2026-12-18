@@ -1,24 +1,42 @@
-import React, { useMemo, useState } from 'react';
-import { Download, FileText, Plus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  Download,
+  FileText,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { calculateQuotationDeterministic } from '../engines/pricingAndAssets.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
-import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import {
+  deleteAdvisoryDraft,
+  listAdvisoryDrafts,
+  makeId,
+  saveAdvisoryDraft,
+  type WorkspaceDataset,
+} from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
-  PRODUCT_CATEGORIES,
   ROLE_PERMISSIONS,
+  type AdvisoryDraftRecord,
+  type AuthContext,
   type FilteredProduct,
   type FilteredQuotation,
   type RolePermissions,
+  type SolutionQuotationHandoff,
 } from '../types/enterprise.ts';
 import { exportQuotationPdf } from '../utils/exportReports.ts';
 import {
   EmptyState,
-  FilterSelect,
   PageHeader,
   PaginationControls,
-  SearchField,
+  StatusBadge,
   SystemNotice,
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
@@ -27,24 +45,88 @@ interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
+  authUid?: string;
+  authContext?: AuthContext;
   branchFilter: string;
+  handoff?: SolutionQuotationHandoff | null;
+  onClearHandoff?: () => void;
+  focusedCustomerId?: string;
+  onClearFocusedCustomer?: () => void;
+  onOpenProductCatalog?: () => void;
   onRefreshData: () => Promise<void>;
   onOpenAiWithPrompt: (prompt: string) => void;
+}
+
+interface QuotationDraftApiResponse {
+  advisoryOnly: true;
+  status: 'Draft';
+  officialSystemOfRecord: string;
+  customerId: string;
+  customerName: string;
+  branchId: string;
+  paymentTerms?: string;
+  notes?: string;
+  items: FilteredQuotation['items'];
+  subtotal: number;
+  discountPct: number;
+  discountAmount?: number;
+  taxAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+  estimatedMarginPct?: number;
+  stockWarnings?: string[];
+  requiresApproval?: boolean;
+  approvalReasons?: string[];
+  disclaimer?: string;
+}
+
+function parseSavedQuotationDraft(record: AdvisoryDraftRecord): FilteredQuotation | null {
+  try {
+    const parsed = JSON.parse(record.payloadJson) as Partial<FilteredQuotation>;
+    if (!parsed || !Array.isArray(parsed.items)) return null;
+    return {
+      id: record.id,
+      quoteNumber: parsed.quoteNumber || `DRAFT-${record.id.slice(-6).toUpperCase()}`,
+      version: typeof parsed.version === 'number' ? parsed.version : 1,
+      customerId: parsed.customerId || '',
+      customerName: parsed.customerName || 'Customer',
+      branchId: record.branchId || parsed.branchId || '',
+      status: 'Draft',
+      items: parsed.items,
+      subtotal: Number(parsed.subtotal ?? 0),
+      discountPct: Number(parsed.discountPct ?? 0),
+      taxAmount: Number(parsed.taxAmount ?? 0),
+      deliveryFee: Number(parsed.deliveryFee ?? 0),
+      totalAmount: Number(parsed.totalAmount ?? 0),
+      ...(typeof parsed.estimatedMarginPct === 'number'
+        ? { estimatedMarginPct: parsed.estimatedMarginPct }
+        : {}),
+      paymentTerms: parsed.paymentTerms || 'Net 30 Corporate PO',
+      notes: parsed.notes || '',
+      createdByUid: record.ownerUid,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const SalesQuotationsView: React.FC<Props> = ({
   data,
   role,
   permissions,
+  authUid,
+  authContext,
   branchFilter,
+  handoff,
+  onClearHandoff,
+  focusedCustomerId,
+  onClearFocusedCustomer,
+  onOpenProductCatalog,
   onOpenAiWithPrompt,
 }) => {
-  const [tab, setTab] = useState<'quotations' | 'builder' | 'catalog'>('quotations');
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [tab, setTab] = useState<'quotations' | 'builder'>('quotations');
 
-  // Advisory Draft Builder state (local session only — never written to Firestore or Odoo)
+  // Advisory Draft Builder state (persisted via AdvisoryDraftRepository, never written to Odoo)
   const [customerId, setCustomerId] = useState(() => data.customers[0]?.id || '');
   const [quoteBranchId, setQuoteBranchId] = useState(() => branchFilter || data.branches[0]?.id || '');
   const [discountPct, setDiscountPct] = useState<number>(5);
@@ -54,8 +136,20 @@ export const SalesQuotationsView: React.FC<Props> = ({
   const [lineItems, setLineItems] = useState<Array<{ productId: string; quantity: number }>>(() =>
     data.products[0] ? [{ productId: data.products[0].id, quantity: 2 }] : [],
   );
-  const [sessionDrafts, setSessionDrafts] = useState<FilteredQuotation[]>([]);
+  const [savedDrafts, setSavedDrafts] = useState<FilteredQuotation[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const [draftsError, setDraftsError] = useState('');
+  const [savingDraft, setSavingDraft] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editingDraftNumber, setEditingDraftNumber] = useState<string | null>(null);
+  const [editingDraftVersion, setEditingDraftVersion] = useState<number>(1);
+  const [handoffBanner, setHandoffBanner] = useState<string>('');
+  const [serverDraftWarnings, setServerDraftWarnings] = useState<{
+    stockWarnings: string[];
+    requiresApproval: boolean;
+    approvalReasons: string[];
+    disclaimer?: string;
+  } | null>(null);
   const [serverPolicyState, setServerPolicyState] = useState<{
     loading: boolean;
     ok?: boolean;
@@ -65,6 +159,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
   const [error, setError] = useState('');
 
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+  const effectiveUid = authUid || authContext?.uid || '';
   const effectiveCustomerId = data.customers.some((c) => c.id === customerId)
     ? customerId
     : (data.customers[0]?.id || '');
@@ -74,24 +169,99 @@ export const SalesQuotationsView: React.FC<Props> = ({
       ? branchFilter
       : (data.branches[0]?.id || '');
 
-  const filteredProducts = useMemo(() => {
-    const q = search.toLowerCase();
-    return data.products.filter((p) => {
-      const matchCat = categoryFilter === 'all' || p.category === categoryFilter;
-      const matchSearch =
-        !q ||
-        `${p.sku} ${p.name} ${p.brand} ${p.model} ${p.specsSummary}`.toLowerCase().includes(q);
-      return matchCat && matchSearch;
-    });
-  }, [data.products, categoryFilter, search]);
+  // Load persisted advisory quotation drafts filtered by authorized branch scope
+  useEffect(() => {
+    let active = true;
+    if (!effectiveUid) {
+      setSavedDrafts([]);
+      return;
+    }
+    setDraftsLoading(true);
+    setDraftsError('');
+    void listAdvisoryDrafts(effectiveUid, 'quotation')
+      .then((records) => {
+        if (!active) return;
+        const allowedBranchIds = new Set(authContext?.allowedBranchIds ?? []);
+        const allowAll = authContext?.allowAllBranches ?? true;
+        const filtered = records
+          .filter((record) => allowAll || allowedBranchIds.has(record.branchId))
+          .filter((record) => !branchFilter || branchFilter === 'all' || record.branchId === branchFilter)
+          .map(parseSavedQuotationDraft)
+          .filter((item): item is FilteredQuotation => Boolean(item));
+        setSavedDrafts(filtered);
+      })
+      .catch((loadErr: unknown) => {
+        if (!active) return;
+        setDraftsError(
+          loadErr instanceof Error
+            ? `Unable to load saved advisory drafts: ${loadErr.message}`
+            : 'Unable to load saved advisory drafts from repository.',
+        );
+      })
+      .finally(() => {
+        if (active) setDraftsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveUid, authContext?.allowAllBranches, authContext?.allowedBranchIds, branchFilter]);
 
-  const comparedProducts = useMemo(
-    () => data.products.filter((p) => compareIds.includes(p.id)),
-    [data.products, compareIds],
-  );
-  const draftPage = usePaginatedItems(sessionDrafts, 5);
+  // Apply validated Solution Builder -> Quotation Draft handoff
+  useEffect(() => {
+    if (!handoff) return;
+    const validItems = handoff.items
+      .map((item) => {
+        const match =
+          data.products.find((p) => p.id === item.productId) ??
+          data.products.find((p) => p.sku === item.sku);
+        return match ? { productId: match.id, quantity: Math.max(1, Math.min(500, item.quantity)) } : null;
+      })
+      .filter((entry): entry is { productId: string; quantity: number } => Boolean(entry));
+
+    if (validItems.length > 0) {
+      setLineItems(validItems);
+    }
+    if (handoff.customerName) {
+      const normalized = handoff.customerName.trim().toLowerCase();
+      const matchedCustomer = data.customers.find(
+        (c) => c.name.toLowerCase() === normalized || c.name.toLowerCase().includes(normalized),
+      );
+      if (matchedCustomer) setCustomerId(matchedCustomer.id);
+    }
+    if (handoff.targetBranchId && data.branches.some((b) => b.id === handoff.targetBranchId)) {
+      setQuoteBranchId(handoff.targetBranchId);
+    }
+    const compatNote = [
+      `Solution Builder handoff: ${handoff.solutionTitle} (${handoff.sourceSolutionId}).`,
+      `Compatibility status: ${handoff.compatibilityStatus} — ${handoff.compatibilitySummary}`,
+      handoff.requirementsNotes ? `Requirements: ${handoff.requirementsNotes}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    setNotes(compatNote);
+    setHandoffBanner(
+      `Loaded ${validItems.length} item(s) from Solution Builder "${handoff.solutionTitle}" (Compatibility: ${handoff.compatibilityStatus}).`,
+    );
+    setEditingDraftId(null);
+    setEditingDraftNumber(null);
+    setEditingDraftVersion(1);
+    setServerDraftWarnings(null);
+    setTab('builder');
+    onClearHandoff?.();
+  }, [handoff, data.products, data.customers, data.branches, onClearHandoff]);
+
+  // Apply Customer 360° -> Quotation Draft focus
+  useEffect(() => {
+    if (!focusedCustomerId) return;
+    if (data.customers.some((c) => c.id === focusedCustomerId)) {
+      setCustomerId(focusedCustomerId);
+      setTab('builder');
+    }
+    onClearFocusedCustomer?.();
+  }, [focusedCustomerId, data.customers, onClearFocusedCustomer]);
+
+  const draftPage = usePaginatedItems(savedDrafts, 5);
   const quotationPage = usePaginatedItems(data.quotations, 10);
-  const catalogPage = usePaginatedItems(filteredProducts, 9);
 
   const calc = useMemo(
     () =>
@@ -106,12 +276,6 @@ export const SalesQuotationsView: React.FC<Props> = ({
     [lineItems, data.products, data.inventory, effectiveBranchId, discountPct, deliveryFee],
   );
 
-  function getStockForProduct(productId: string): number {
-    return data.inventory
-      .filter((i) => i.productId === productId && (!branchFilter || i.branchId === branchFilter))
-      .reduce((s, i) => s + Math.max(0, i.availableQty - i.committedQty), 0);
-  }
-
   function addLineItem(prod?: FilteredProduct) {
     const target = prod ?? data.products[0];
     if (!target) return;
@@ -119,7 +283,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       const existing = prev.find((l) => l.productId === target.id);
       if (existing) {
         return prev.map((l) =>
-          l.productId === target.id ? { ...l, quantity: l.quantity + 1 } : l,
+          l.productId === target.id ? { ...l, quantity: Math.min(500, l.quantity + 1) } : l,
         );
       }
       return [...prev, { productId: target.id, quantity: 1 }];
@@ -127,7 +291,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setTab('builder');
   }
 
-  function buildLocalDraftProposal(): FilteredQuotation | null {
+  function buildDraftPreview(): FilteredQuotation | null {
     if (!perms.createQuotations) {
       setError(`Role ${role} is not permitted to prepare quotation drafts.`);
       return null;
@@ -137,11 +301,13 @@ export const SalesQuotationsView: React.FC<Props> = ({
       setError('Select a customer and at least one product line item.');
       return null;
     }
-    const draftNumber = `DRAFT-${new Date().getFullYear()}-${String(sessionDrafts.length + 1).padStart(3, '0')}`;
+    const draftNumber =
+      editingDraftNumber ||
+      `DRAFT-${new Date().getFullYear()}-${String(savedDrafts.length + 1).padStart(3, '0')}`;
     return {
-      id: `session_draft_${Date.now()}`,
+      id: editingDraftId || makeId('qdraft'),
       quoteNumber: draftNumber,
-      version: 1,
+      version: editingDraftId ? editingDraftVersion + 1 : 1,
       customerId: cust.id,
       customerName: cust.name,
       branchId: effectiveBranchId,
@@ -159,52 +325,169 @@ export const SalesQuotationsView: React.FC<Props> = ({
       notes:
         notes.trim() ||
         'Advisory Draft Proposal (Draft Only). Official quotation and pricing approval must be created in Odoo 18.',
-      createdByUid: 'local_session',
+      createdByUid: effectiveUid || 'session',
     };
   }
 
-  function handlePrepareLocalDraft() {
+  async function handleSaveServerValidatedDraft() {
     setError('');
     setFeedback('');
-    const draft = buildLocalDraftProposal();
-    if (!draft) return;
-    if (editingDraftId) {
-      setSessionDrafts((prev) =>
-        prev.map((existing) =>
-          existing.id === editingDraftId
-            ? { ...draft, id: existing.id, quoteNumber: existing.quoteNumber, version: existing.version + 1 }
-            : existing,
-        ),
-      );
-      setEditingDraftId(null);
-      setFeedback(`Updated local session Draft Proposal ${draft.quoteNumber} (Draft Only).`);
+    setDraftsError('');
+    if (!perms.createQuotations) {
+      setError(`Role ${role} is not permitted to prepare quotation drafts.`);
       return;
     }
-    setSessionDrafts((prev) => [draft, ...prev]);
-    setFeedback(
-      `Prepared local session Draft Proposal ${draft.quoteNumber} (Draft Only — not saved to Firestore or Odoo 18).`,
-    );
+    const cust = data.customers.find((c) => c.id === effectiveCustomerId);
+    if (!cust || lineItems.length === 0 || !effectiveBranchId) {
+      setError('Select a customer, branch, and at least one product line item.');
+      return;
+    }
+
+    setSavingDraft(true);
+    try {
+      const serverDraft = await apiRequestJson<QuotationDraftApiResponse>(
+        '/api/sales-copilot/quotation-draft',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            customerId: cust.id,
+            branchId: effectiveBranchId,
+            items: lineItems.map((item) => ({
+              productId: item.productId,
+              quantity: Math.max(1, Math.min(500, Math.round(item.quantity))),
+            })),
+            discountPct: Math.max(0, Math.min(50, discountPct)),
+            deliveryFee: Math.max(0, deliveryFee),
+            ...(paymentTerms.trim() ? { paymentTerms: paymentTerms.trim() } : {}),
+            ...(notes.trim() ? { notes: notes.trim() } : {}),
+          }),
+        },
+      );
+
+      setServerDraftWarnings({
+        stockWarnings: serverDraft.stockWarnings ?? [],
+        requiresApproval: Boolean(serverDraft.requiresApproval),
+        approvalReasons: serverDraft.approvalReasons ?? [],
+        disclaimer: serverDraft.disclaimer,
+      });
+
+      const draftId = editingDraftId || makeId('qdraft');
+      const draftNumber =
+        editingDraftNumber ||
+        `DRAFT-${new Date().getFullYear()}-${String(savedDrafts.length + 1).padStart(3, '0')}`;
+      const nextVersion = editingDraftId ? editingDraftVersion + 1 : 1;
+
+      const draftRecord: FilteredQuotation = {
+        id: draftId,
+        quoteNumber: draftNumber,
+        version: nextVersion,
+        customerId: serverDraft.customerId,
+        customerName: serverDraft.customerName,
+        branchId: serverDraft.branchId,
+        status: 'Draft',
+        items: serverDraft.items,
+        subtotal: serverDraft.subtotal,
+        discountPct: serverDraft.discountPct,
+        taxAmount: serverDraft.taxAmount,
+        deliveryFee: serverDraft.deliveryFee,
+        totalAmount: serverDraft.totalAmount,
+        ...(perms.viewCostsAndMargins && typeof serverDraft.estimatedMarginPct === 'number'
+          ? { estimatedMarginPct: serverDraft.estimatedMarginPct }
+          : {}),
+        paymentTerms: serverDraft.paymentTerms ?? paymentTerms,
+        notes:
+          serverDraft.notes ??
+          (notes.trim() || 'Advisory Draft Proposal (Draft Only). Official quotation must be created in Odoo 18.'),
+        createdByUid: effectiveUid || 'session',
+      };
+
+      if (!effectiveUid) {
+        setSavedDrafts((prev) => [draftRecord, ...prev.filter((d) => d.id !== draftRecord.id)]);
+        setDraftsError('Signed-in user ID unavailable — draft could not be persisted across reloads.');
+        setFeedback(`Server-validated draft ${draftRecord.quoteNumber} created for this session only.`);
+        return;
+      }
+
+      try {
+        await saveAdvisoryDraft(effectiveUid, {
+          id: draftId,
+          branchId: draftRecord.branchId,
+          draftType: 'quotation',
+          title: `${draftRecord.quoteNumber} · ${draftRecord.customerName}`,
+          payloadJson: JSON.stringify(draftRecord),
+        });
+        setSavedDrafts((prev) => {
+          const rest = prev.filter((item) => item.id !== draftRecord.id);
+          return [draftRecord, ...rest];
+        });
+        setEditingDraftId(null);
+        setEditingDraftNumber(null);
+        setEditingDraftVersion(1);
+        setFeedback(
+          `Saved server-validated Advisory Draft ${draftRecord.quoteNumber} (v${draftRecord.version}). This is not an official Odoo 18 quotation.`,
+        );
+      } catch (persistErr) {
+        setDraftsError(
+          persistErr instanceof Error
+            ? `Draft validated on server, but failed to persist: ${persistErr.message}`
+            : 'Draft validated on server, but failed to persist to repository.',
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create server-validated quotation draft.');
+    } finally {
+      setSavingDraft(false);
+    }
   }
 
-  function handleEditSessionDraft(draft: FilteredQuotation) {
+  function handleEditSavedDraft(draft: FilteredQuotation) {
     setEditingDraftId(draft.id);
+    setEditingDraftNumber(draft.quoteNumber);
+    setEditingDraftVersion(draft.version);
     setCustomerId(draft.customerId);
     setQuoteBranchId(draft.branchId);
     setDiscountPct(draft.discountPct);
     setDeliveryFee(draft.deliveryFee ?? 0);
     setPaymentTerms(draft.paymentTerms ?? 'Net 30 Corporate PO');
     setNotes(draft.notes ?? '');
-    setLineItems(draft.items.map((item) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-    })));
+    setLineItems(
+      draft.items.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+      })),
+    );
     setTab('builder');
-    setFeedback(`Editing ${draft.quoteNumber}. Update the draft, then save it again as a local advisory proposal.`);
+    setFeedback(`Editing ${draft.quoteNumber} (v${draft.version}). Save to validate and update the persisted advisory draft.`);
+  }
+
+  async function handleDeleteSavedDraft(draft: FilteredQuotation) {
+    setError('');
+    setDraftsError('');
+    if (!effectiveUid) {
+      setSavedDrafts((prev) => prev.filter((item) => item.id !== draft.id));
+      return;
+    }
+    try {
+      await deleteAdvisoryDraft(effectiveUid, draft.id);
+      setSavedDrafts((prev) => prev.filter((item) => item.id !== draft.id));
+      if (editingDraftId === draft.id) {
+        setEditingDraftId(null);
+        setEditingDraftNumber(null);
+        setEditingDraftVersion(1);
+      }
+      setFeedback(`Deleted advisory draft ${draft.quoteNumber}.`);
+    } catch (deleteErr) {
+      setDraftsError(
+        deleteErr instanceof Error
+          ? `Unable to delete draft ${draft.quoteNumber}: ${deleteErr.message}`
+          : `Unable to delete draft ${draft.quoteNumber}.`,
+      );
+    }
   }
 
   function handleDownloadCurrentDraftPdf() {
     setError('');
-    const draft = buildLocalDraftProposal();
+    const draft = buildDraftPreview();
     if (!draft) return;
     exportQuotationPdf(draft, {
       isDraftProposal: true,
@@ -252,17 +535,26 @@ export const SalesQuotationsView: React.FC<Props> = ({
         title="Sales & Quotations"
         subtitle="Prepare server-validated advisory quotation drafts. Official quotations, approvals, and sales orders remain in Odoo 18."
         actions={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
             <ViewTabs
               label="Sales workspaces"
               activeId={tab}
               onChange={setTab}
               items={[
                 { id: 'quotations', label: `Quotation pipeline (${data.quotations.length})` },
-                { id: 'builder', label: 'Draft builder' },
-                { id: 'catalog', label: `Product catalog (${data.products.length})` },
+                { id: 'builder', label: `Draft builder (${savedDrafts.length})` },
               ]}
             />
+            {onOpenProductCatalog && (
+              <button
+                type="button"
+                onClick={onOpenProductCatalog}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Browse Product Discovery
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -280,88 +572,108 @@ export const SalesQuotationsView: React.FC<Props> = ({
       />
 
       <SystemNotice tone="warning" title="Advisory drafts only">
-        Proposals stay in this browser session for review and PDF export. Official quotations, discount approvals, and sales orders are managed in Odoo 18.
+        Saved proposals are validated via <code>/api/sales-copilot/quotation-draft</code> and stored per user in the AMU advisory draft repository. Official quotations, discount approvals, and sales orders must be created in Odoo 18.
       </SystemNotice>
 
+      {handoffBanner && (
+        <SystemNotice tone="info" title="Loaded from Solution Builder">
+          {handoffBanner}
+        </SystemNotice>
+      )}
       {error && (
         <SystemNotice tone="error" title="Quotation action failed">{error}</SystemNotice>
       )}
+      {draftsError && (
+        <SystemNotice tone="error" title="Advisory draft storage notice">{draftsError}</SystemNotice>
+      )}
       {feedback && (
-        <SystemNotice tone="info">{feedback}</SystemNotice>
+        <SystemNotice tone="success">{feedback}</SystemNotice>
       )}
 
       {tab === 'quotations' && (
         <div className="space-y-6">
-          {sessionDrafts.length > 0 && (
-            <div className="bg-white border border-blue-200 rounded-lg p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Session Draft Proposals (Draft Only — Not Official Odoo Quotations)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Prepared in this browser session for internal review or Draft PDF export. Not persisted to Firestore or Odoo 18.
-                  </p>
-                </div>
+          <div className="bg-white border border-blue-200 rounded-lg p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Saved Advisory Draft Proposals ({savedDrafts.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Persisted across reloads for your account and authorized branch scope. Not official Odoo 18 quotations.
+                </p>
               </div>
-              <div className="divide-y divide-slate-100">
-                {draftPage.pageItems.map((d) => (
-                  <div key={d.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-900">
-                        <span className="font-mono">{d.quoteNumber}</span> · {d.customerName}{' '}
-                        <span className="ml-2 px-1.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded">
-                          Draft Only
-                        </span>
-                      </div>
-                      <div className="text-slate-600 mt-0.5">
-                        {d.items.map((i) => `${i.quantity}× ${i.sku}`).join(' · ')} · Est. Total{' '}
-                        <span className="font-mono font-semibold">${d.totalAmount.toLocaleString()}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEditSessionDraft(d)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          exportQuotationPdf(d, {
-                            isDraftProposal: true,
-                            isSynthetic: data.provenance?.isSynthetic,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
-                      >
-                        <Download className="w-3 h-3" />
-                        Draft PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSessionDrafts((prev) => prev.filter((x) => x.id !== d.id))}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-red-700"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Discard
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <PaginationControls
-                page={draftPage.page}
-                pageCount={draftPage.pageCount}
-                pageSize={draftPage.pageSize}
-                totalItems={draftPage.totalItems}
-                onPageChange={draftPage.setPage}
-                label="draft proposals"
-              />
+              {draftsLoading && (
+                <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  Loading drafts…
+                </span>
+              )}
             </div>
-          )}
+            {savedDrafts.length === 0 ? (
+              <p className="rounded-md bg-slate-50 px-3 py-3 text-xs text-slate-500">
+                No saved advisory quotation drafts in the current branch scope. Use Draft builder to prepare one.
+              </p>
+            ) : (
+              <>
+                <div className="divide-y divide-slate-100">
+                  {draftPage.pageItems.map((d) => (
+                    <div key={d.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+                          <span className="font-mono">{d.quoteNumber} v{d.version}</span>
+                          <span>· {d.customerName}</span>
+                          <StatusBadge tone="warning">Advisory Draft — Not Official</StatusBadge>
+                        </div>
+                        <div className="text-slate-600 mt-0.5">
+                          {d.items.map((i) => `${i.quantity}× ${i.sku}`).join(' · ')} · Est. Total{' '}
+                          <span className="font-mono font-semibold">${d.totalAmount.toLocaleString()}</span>
+                          <span className="ml-2 text-slate-400">Branch: {d.branchId}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditSavedDraft(d)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportQuotationPdf(d, {
+                              isDraftProposal: true,
+                              isSynthetic: data.provenance?.isSynthetic,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                        >
+                          <Download className="w-3 h-3" />
+                          Draft PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSavedDraft(d)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-red-700"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <PaginationControls
+                  page={draftPage.page}
+                  pageCount={draftPage.pageCount}
+                  pageSize={draftPage.pageSize}
+                  totalItems={draftPage.totalItems}
+                  onPageChange={draftPage.setPage}
+                  label="draft proposals"
+                />
+              </>
+            )}
+          </div>
 
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
@@ -461,9 +773,23 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-              <h2 className="text-base font-semibold text-slate-900">
-                Prepare Advisory Draft Proposal (Draft Only)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900">
+                  {editingDraftNumber
+                    ? `Edit Advisory Draft ${editingDraftNumber}`
+                    : 'Prepare Advisory Draft Proposal (Draft Only)'}
+                </h2>
+                {onOpenProductCatalog && (
+                  <button
+                    type="button"
+                    onClick={onOpenProductCatalog}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                  >
+                    Browse Product Discovery →
+                  </button>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Customer Account</label>
@@ -533,7 +859,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       onChange={(e) =>
                         setLineItems((prev) =>
                           prev.map((l, i) =>
-                            i === idx ? { ...l, quantity: Math.max(1, Number(e.target.value) || 1) } : l,
+                            i === idx ? { ...l, quantity: Math.max(1, Math.min(500, Number(e.target.value) || 1)) } : l,
                           ),
                         )
                       }
@@ -543,6 +869,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       type="button"
                       onClick={() => setLineItems((prev) => prev.filter((_, i) => i !== idx))}
                       className="p-2 text-slate-400 hover:text-red-700"
+                      aria-label="Remove line item"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -632,18 +959,18 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 )}
               </div>
 
-              {calc.stockWarnings.length > 0 && (
+              {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).length > 0 && (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-800 space-y-1">
-                  {calc.stockWarnings.map((w, i) => (
+                  {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).map((w, i) => (
                     <div key={i}>{w}</div>
                   ))}
                 </div>
               )}
 
-              {calc.requiresApproval && (
+              {(serverDraftWarnings?.requiresApproval ?? calc.requiresApproval) && (
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700 space-y-1">
                   <div className="font-semibold text-slate-900">Odoo 18 Approval Required If Submitted:</div>
-                  {calc.approvalReasons.map((r, i) => (
+                  {(serverDraftWarnings?.approvalReasons ?? calc.approvalReasons).map((r, i) => (
                     <div key={i}>· {r}</div>
                   ))}
                 </div>
@@ -666,11 +993,16 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 )}
                 <button
                   type="button"
-                  disabled={!perms.createQuotations || calc.items.length === 0}
-                  onClick={handlePrepareLocalDraft}
-                  className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                  disabled={!perms.createQuotations || calc.items.length === 0 || savingDraft}
+                  onClick={() => void handleSaveServerValidatedDraft()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
                 >
-                  {editingDraftId ? 'Save Draft Changes (Session Only)' : 'Prepare Draft Proposal (Session Only)'}
+                  <Save className="w-3.5 h-3.5" />
+                  {savingDraft
+                    ? 'Validating & Saving Draft…'
+                    : editingDraftId
+                      ? 'Validate & Update Advisory Draft'
+                      : 'Validate & Save Advisory Draft'}
                 </button>
                 <button
                   type="button"
@@ -682,179 +1014,12 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   Export Draft Proposal PDF
                 </button>
                 <p className="text-[11px] text-slate-500">
-                  Drafts are non-official. Issue official quotations and sales orders in Odoo 18.
+                  {serverDraftWarnings?.disclaimer ||
+                    'Drafts are non-official. Issue official quotations and sales orders in Odoo 18.'}
                 </p>
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {tab === 'catalog' && (
-        <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <SearchField
-              label="Search products"
-              value={search}
-              onChange={setSearch}
-              placeholder="Search by SKU, brand, model, duplex, network, or specs..."
-              className="flex-1"
-            />
-            <FilterSelect
-              label="Filter by product category"
-              value={categoryFilter}
-              onChange={setCategoryFilter}
-              options={[
-                { value: 'all', label: 'All Categories' },
-                ...PRODUCT_CATEGORIES.map((category) => ({ value: category, label: category })),
-              ]}
-            />
-          </div>
-
-          {comparedProducts.length >= 2 && (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">Side-by-Side Specification &amp; Compatibility Comparison</h3>
-                <button
-                  type="button"
-                  onClick={() => setCompareIds([])}
-                  className="text-xs text-slate-500 hover:text-slate-900"
-                >
-                  Clear Comparison
-                </button>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                {comparedProducts.map((p) => (
-                  <div key={p.id} className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-1">
-                    <div className="font-semibold text-slate-900">{p.name}</div>
-                    <div className="font-mono text-slate-500">{p.sku} · ${p.sellingPrice.toLocaleString()}</div>
-                    <div>Duty Cycle: {p.monthlyDutyCycle ? `${p.monthlyDutyCycle.toLocaleString()} pgs/mo` : 'N/A'}</div>
-                    <div>Duplex: {p.duplex ? 'Yes' : 'No'} · Network: {p.networked ? 'Yes' : 'No'}</div>
-                    <div>Warranty: {p.warrantyMonths} months</div>
-                    {p.compatibleSkus && p.compatibleSkus.length > 0 && (
-                      <div className="font-mono text-slate-600">Compat: {p.compatibleSkus.join(', ')}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {filteredProducts.length === 0 ? (
-            <EmptyState title="No products found" description="No catalog products match the current search and category." />
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {catalogPage.pageItems.map((p) => {
-                const stock = getStockForProduct(p.id);
-                const isCompared = compareIds.includes(p.id);
-                async function handleVerifyPricingOnServer() {
-    if (!effectiveBranchId || lineItems.length === 0) return;
-    setServerPolicyState({ loading: true });
-    try {
-      const payload = await apiRequestJson<{
-        totalAmount: number;
-        requiresApproval: boolean;
-        approvalReasons: string[];
-      }>('/api/pricing/calculate', {
-        method: 'POST',
-        body: JSON.stringify({
-          requestedItems: lineItems.map((l) => ({ productId: l.productId, quantity: l.quantity })),
-          branchId: effectiveBranchId,
-          discountPct,
-          deliveryFee,
-        }),
-      });
-      const approvalNote = payload.requiresApproval
-        ? `Approval required: ${payload.approvalReasons.join('; ')}`
-        : 'Within discount & margin policy.';
-      setServerPolicyState({
-        loading: false,
-        ok: true,
-        message: `Server pricing verified ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
-      });
-    } catch (err) {
-      setServerPolicyState({
-        loading: false,
-        ok: false,
-        message: err instanceof Error ? err.message : 'Unable to verify pricing policy on server.',
-      });
-    }
-  }
-
-  return (
-                  <div key={p.id} className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2">
-                      <div className="text-xs text-slate-500">
-                        {p.brand} · {p.category} · <span className="font-mono">{p.sku}</span>
-                      </div>
-                      <h3 className="text-base font-semibold text-slate-900">{p.name}</h3>
-                      <p className="text-xs text-slate-600 leading-relaxed">{p.specsSummary}</p>
-                      {p.compatibleSkus && p.compatibleSkus.length > 0 && (
-                        <div className="text-xs text-slate-500 font-mono">
-                          Compatible: {p.compatibleSkus.join(', ')}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-100 space-y-3">
-                      <div className="flex items-baseline justify-between tabular-nums">
-                        <div>
-                          <span className="text-lg font-semibold font-mono text-slate-900">
-                            ${p.sellingPrice.toLocaleString()}
-                          </span>
-                          {perms.viewCostsAndMargins && typeof p.costPrice === 'number' && (
-                            <span className="ml-2 text-xs text-slate-500 font-mono">
-                              Cost ${p.costPrice.toLocaleString()}
-                            </span>
-                          )}
-                        </div>
-                        <span className={`text-xs font-medium ${stock > 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                          {stock} in stock
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => addLineItem(p)}
-                          className="flex-1 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md"
-                        >
-                          Add to Draft
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCompareIds((prev) =>
-                              prev.includes(p.id)
-                                ? prev.filter((id) => id !== p.id)
-                                : prev.length < 3
-                                  ? [...prev, p.id]
-                                  : prev,
-                            )
-                          }
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md border ${
-                            isCompared
-                              ? 'bg-blue-50 border-blue-300 text-blue-700'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {isCompared ? 'Compared' : 'Compare'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <PaginationControls
-            page={catalogPage.page}
-            pageCount={catalogPage.pageCount}
-            pageSize={catalogPage.pageSize}
-            totalItems={catalogPage.totalItems}
-            onPageChange={catalogPage.setPage}
-            label="products"
-          />
         </div>
       )}
     </div>

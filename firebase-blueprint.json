@@ -358,6 +358,36 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "UserPrivatePreferences": {
+      "title": "UserPrivatePreferences",
+      "description": "Private per-user workspace UI preferences (never used for authorization)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "preferredBranchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "theme": { "type": "string", "enum": ["light", "system"] },
+        "defaultHorizonDays": { "type": "integer", "enum": [7, 30, 60, 90, 180] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "AdvisoryDraft": {
+      "title": "AdvisoryDraft",
+      "description": "Owner-scoped, branch-tagged non-official AMU advisory quotation or solution builder draft",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "draftType": { "type": "string", "enum": ["quotation", "solution"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["Draft"] },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 60000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "branchId", "draftType", "title", "status", "payloadJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -376,6 +406,8 @@
     "/aiConversations/{convId}": { "schema": { "$ref": "#/entities/AiConversation" }, "description": "Per-user AI conversation headers" },
     "/aiConversations/{convId}/messages/{msgId}": { "schema": { "$ref": "#/entities/AiMessage" }, "description": "Messages inside a user AI conversation" },
     "/integrations/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationConfig" }, "description": "External system integrations" },
-    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable enterprise audit trail" }
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable enterprise audit trail" },
+    "/users/{userId}/private/{docId}": { "schema": { "$ref": "#/entities/UserPrivatePreferences" }, "description": "Private per-user workspace preferences" },
+    "/advisoryDrafts/{draftId}": { "schema": { "$ref": "#/entities/AdvisoryDraft" }, "description": "Owner-scoped non-official AMU advisory quotation and solution drafts" }
   }
 }

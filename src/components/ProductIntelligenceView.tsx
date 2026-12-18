@@ -13,6 +13,8 @@ import {
   Package,
   Plus,
   Search,
+  ArrowRight,
+  Save,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -33,16 +35,24 @@ import {
   type SolutionItemInput,
 } from '../engines/productIntelligence.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
-import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import {
+  deleteAdvisoryDraft,
+  listAdvisoryDrafts,
+  saveAdvisoryDraft,
+  type WorkspaceDataset,
+} from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
   PRODUCT_CATEGORIES,
   ROLE_PERMISSIONS,
+  type AdvisoryDraftRecord,
+  type AuthContext,
   type FilteredProduct,
   type ProductCategory,
   type ProductLifecycleStatus,
   type ProductType,
   type RolePermissions,
+  type SolutionQuotationHandoff,
 } from '../types/enterprise.ts';
 import {
   EmptyState,
@@ -59,7 +69,10 @@ interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
+  authUid?: string;
+  authContext?: AuthContext;
   branchFilter: string;
+  onSendSolutionToQuotation?: (handoff: SolutionQuotationHandoff) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
 
@@ -145,10 +158,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   data,
   role,
   permissions,
+  authUid,
+  authContext,
   branchFilter,
+  onSendSolutionToQuotation,
   onOpenAiWithPrompt,
 }) => {
   const perms = permissions ?? ROLE_PERMISSIONS[role];
+  const effectiveUid = authUid || authContext?.uid || '';
   const [activeTab, setActiveTab] = useState<'catalog' | 'solutions'>(mode);
 
   useEffect(() => {
@@ -169,8 +186,12 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   );
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
-  // Solution Builder local session state (no Firestore writes, no official Odoo quotation)
+  // Solution Builder persisted draft state (AdvisoryDraftRepository — never written to Odoo)
   const [draft, setDraft] = useState<SolutionDraft>(() => createEmptyDraft(branchFilter));
+  const [savedSolutions, setSavedSolutions] = useState<AdvisoryDraftRecord[]>([]);
+  const [solutionDraftError, setSolutionDraftError] = useState<string>('');
+  const [solutionDraftNotice, setSolutionDraftNotice] = useState<string>('');
+  const [savingSolution, setSavingSolution] = useState(false);
   const [requireBackupPower, setRequireBackupPower] = useState(true);
   const [requireRackEnclosure, setRequireRackEnclosure] = useState(false);
   const [quickAddProductId, setQuickAddProductId] = useState<string>(
@@ -181,6 +202,36 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   const [newGroupName, setNewGroupName] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!effectiveUid) {
+      setSavedSolutions([]);
+      return;
+    }
+    setSolutionDraftError('');
+    void listAdvisoryDrafts(effectiveUid, 'solution')
+      .then((records) => {
+        if (!active) return;
+        const allowAll = authContext?.allowAllBranches ?? true;
+        const allowed = new Set(authContext?.allowedBranchIds ?? []);
+        const filtered = records
+          .filter((r) => allowAll || allowed.has(r.branchId))
+          .filter((r) => !branchFilter || branchFilter === 'ALL' || branchFilter === 'all' || r.branchId === branchFilter);
+        setSavedSolutions(filtered);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setSolutionDraftError(
+          err instanceof Error
+            ? `Unable to load saved solution drafts: ${err.message}`
+            : 'Unable to load saved solution drafts.',
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveUid, authContext?.allowAllBranches, authContext?.allowedBranchIds, branchFilter]);
 
   const brands = useMemo(() => {
     const unique = Array.from(new Set(data.products.map((p) => p.brand).filter(Boolean)));
@@ -445,6 +496,113 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     onOpenAiWithPrompt(
       `Advisory request only: Call validate_solution_compatibility with items [${itemsList}], requireBackupPower=${requireBackupPower}, requireRackEnclosure=${requireRackEnclosure}. Explain the deterministic compatibility findings (${solutionValidation.overallStatus}), explain any missing components or power/rack risks without overriding the deterministic result, and suggest 4 clarifying questions for customer "${draft.customerName || 'the customer'}". Remember: this is not an official Odoo quotation.`,
     );
+  }
+
+  async function handleSaveSolutionDraft() {
+    setSolutionDraftError('');
+    setSolutionDraftNotice('');
+    if (!effectiveUid) {
+      setSolutionDraftError('Signed-in user ID is unavailable; cannot persist solution draft.');
+      return;
+    }
+    const targetBranch =
+      draft.targetBranchId ||
+      (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : '') ||
+      data.branches[0]?.id ||
+      'branch_addis_hq';
+    setSavingSolution(true);
+    try {
+      const saved = await saveAdvisoryDraft(effectiveUid, {
+        id: draft.id,
+        branchId: targetBranch,
+        draftType: 'solution',
+        title: draft.title || 'Untitled Solution Draft',
+        payloadJson: JSON.stringify({
+          ...draft,
+          targetBranchId: targetBranch,
+          updatedAt: new Date().toISOString(),
+          advisoryOnly: true,
+        }),
+      });
+      setSavedSolutions((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+      setSolutionDraftNotice(`Saved advisory solution draft "${saved.title}" (branch: ${saved.branchId}).`);
+    } catch (err) {
+      setSolutionDraftError(
+        err instanceof Error ? `Failed to save solution draft: ${err.message}` : 'Failed to save solution draft.',
+      );
+    } finally {
+      setSavingSolution(false);
+    }
+  }
+
+  function handleLoadSolutionDraft(record: AdvisoryDraftRecord) {
+    setSolutionDraftError('');
+    setSolutionDraftNotice('');
+    try {
+      const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
+      if (!parsed || !Array.isArray(parsed.items)) {
+        setSolutionDraftError('Saved solution draft payload could not be parsed.');
+        return;
+      }
+      setDraft({
+        id: record.id,
+        title: parsed.title || record.title,
+        customerName: parsed.customerName || '',
+        customerContext: parsed.customerContext || '',
+        targetBranchId: parsed.targetBranchId || record.branchId,
+        groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : [...DEFAULT_GROUPS],
+        items: parsed.items,
+        requirementsNotes: parsed.requirementsNotes || '',
+        updatedAt: new Date().toISOString(),
+        advisoryOnly: true,
+      });
+      setSolutionDraftNotice(`Loaded saved solution draft "${record.title}".`);
+    } catch {
+      setSolutionDraftError('Saved solution draft payload is invalid JSON.');
+    }
+  }
+
+  async function handleDeleteSolutionDraft(record: AdvisoryDraftRecord) {
+    setSolutionDraftError('');
+    setSolutionDraftNotice('');
+    if (!effectiveUid) return;
+    try {
+      await deleteAdvisoryDraft(effectiveUid, record.id);
+      setSavedSolutions((prev) => prev.filter((item) => item.id !== record.id));
+      setSolutionDraftNotice(`Deleted saved solution draft "${record.title}".`);
+    } catch (err) {
+      setSolutionDraftError(
+        err instanceof Error ? `Failed to delete solution draft: ${err.message}` : 'Failed to delete solution draft.',
+      );
+    }
+  }
+
+  function handleHandoffToQuotation() {
+    if (!onSendSolutionToQuotation || draft.items.length === 0) return;
+    const mappedItems = draft.items
+      .map((entry) => {
+        const product = productById.get(entry.productId);
+        return product
+          ? { productId: product.id, sku: product.sku, quantity: Math.max(1, Math.min(500, entry.quantity)) }
+          : null;
+      })
+      .filter((item): item is { productId: string; sku: string; quantity: number } => Boolean(item));
+    if (mappedItems.length === 0) {
+      setSolutionDraftError('No valid catalog SKUs found to hand off to Quotation Draft.');
+      return;
+    }
+    onSendSolutionToQuotation({
+      sourceSolutionId: draft.id,
+      solutionTitle: draft.title,
+      customerName: draft.customerName || undefined,
+      targetBranchId:
+        draft.targetBranchId ||
+        (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : undefined),
+      compatibilityStatus: solutionValidation.overallStatus,
+      compatibilitySummary: solutionValidation.summary,
+      requirementsNotes: draft.requirementsNotes || undefined,
+      items: mappedItems,
+    });
   }
 
   return (
@@ -1099,18 +1257,77 @@ export const ProductIntelligenceView: React.FC<Props> = ({
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div>
-                <strong>Advisory Solution Design Workspace Only:</strong> Drafts are stored locally in your active browser session. They do{' '}
-                <strong>not</strong> create official Odoo 18 quotations, reserve stock, trigger purchases, or persist operational data to Firestore.
+                <strong>Advisory Solution Design Workspace Only:</strong> Saved drafts are stored per user via the AMU advisory draft repository. They do{' '}
+                <strong>not</strong> create official Odoo 18 quotations, reserve stock, or trigger purchases.
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setDraft(createEmptyDraft(branchFilter))}
-              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100 shrink-0"
-            >
-              Start New Solution Draft
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={savingSolution}
+                onClick={() => void handleSaveSolutionDraft()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingSolution ? 'Saving…' : 'Save Draft'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(createEmptyDraft(branchFilter));
+                  setSolutionDraftNotice('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                New Draft
+              </button>
+            </div>
           </div>
+
+          {solutionDraftError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+              {solutionDraftError}
+            </div>
+          )}
+          {solutionDraftNotice && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
+              {solutionDraftNotice}
+            </div>
+          )}
+
+          {savedSolutions.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
+              <div className="text-xs font-semibold text-slate-900">
+                Saved Solution Drafts ({savedSolutions.length})
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {savedSolutions.map((record) => (
+                  <div key={record.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900">{record.title}</span>
+                      <span className="ml-2 text-slate-500">Branch: {record.branchId}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSolutionDraft(record)}
+                        className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-700 font-medium hover:bg-blue-100"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSolutionDraft(record)}
+                        className="px-2 py-1 rounded text-slate-500 hover:text-red-700"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Left Column: Draft Context, Groups & Items */}
@@ -1608,6 +1825,25 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <Sparkles className="w-4 h-4" />
                     AI Copilot: Explain Findings & Customer Discovery Questions (Advisory)
                   </button>
+
+                  {onSendSolutionToQuotation && perms.createQuotations && (
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        disabled={draft.items.length === 0}
+                        onClick={handleHandoffToQuotation}
+                        className="w-full py-2 px-3 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                      >
+                        Send to Quotation Draft
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      {solutionValidation.overallStatus === 'Incompatible' && draft.items.length > 0 && (
+                        <p className="text-[11px] text-rose-700">
+                          Warning: This solution currently has incompatibility flags. Findings will carry over to the quotation notes.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {copyFeedback && (
                     <div className="text-[11px] text-emerald-700 font-medium">

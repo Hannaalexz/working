@@ -101,6 +101,15 @@ export function getOdooMappingRegistry(
       notes: 'Hydrates `purchase.order` + `purchase.order.line` via `order_id`, deriving warehouse ownership via `picking_type_id -> stock.picking.type.warehouse_id`.',
     },
     {
+      domain: 'goodsReceipts',
+      odooModel: 'stock.picking',
+      fallbackModel: 'stock.move',
+      standardFields: ['id', 'name', 'picking_type_id', 'state', 'location_id', 'location_dest_id'],
+      customOrUnconfirmedFields: ['origin', 'scheduled_date', 'date_done', 'company_id'],
+      confirmationRequired: false,
+      notes: 'Filters incoming receipts via `stock.picking.type.code = incoming` and hydrates `stock.move` lines (`product_id`, `product_uom_qty`, `quantity`/`quantity_done`) read-only.',
+    },
+    {
       domain: 'customers',
       odooModel: 'res.partner',
       standardFields: ['id', 'name', 'is_company', 'parent_id', 'type', 'city', 'email', 'phone', 'user_id', 'category_id', 'customer_rank'],
@@ -721,8 +730,15 @@ export function mapOdooPartnerToCustomer(params: {
       'res.partner lacks confirmed branch ownership (`x_branch_id` absent); customer records scoped to unassigned until confirmed.',
     );
   }
-  if (raw.x_consent_email === undefined) {
-    warnings.add('res.partner missing consent flags (`x_consent_email/sms/whatsapp`); defaulting to false.');
+  const missingConsentFields = [
+    typeof raw.x_consent_email !== 'boolean' ? 'x_consent_email' : null,
+    typeof raw.x_consent_sms !== 'boolean' ? 'x_consent_sms' : null,
+    typeof raw.x_consent_whatsapp !== 'boolean' ? 'x_consent_whatsapp' : null,
+  ].filter((field): field is string => Boolean(field));
+  if (missingConsentFields.length > 0) {
+    warnings.add(
+      `res.partner missing/unknown consent flag(s) (${missingConsentFields.join(', ')}); treating unknown consent as false (not permitted).`,
+    );
   }
 
   const tierRaw = asString(raw.x_retention_tier, 'Loyal');
@@ -1271,10 +1287,60 @@ export function mapOdooIctTicketToServiceAndAsset(params: {
 export function mapOdooPickingToGoodsReceipt(params: {
   picking: Record<string, unknown>;
   warehouseIdByPickingTypeId: Map<string, string>;
+  warehouseIdByCompanyId?: Map<string, string>;
+  moves?: Array<Record<string, unknown>>;
+  productsByVariantId?: Map<string, Product>;
 }): GoodsReceiptRecord {
-  const { picking, warehouseIdByPickingTypeId } = params;
+  const {
+    picking,
+    warehouseIdByPickingTypeId,
+    warehouseIdByCompanyId,
+    moves = [],
+    productsByVariantId,
+  } = params;
   const pickingTypeId = extractMany2OneId(picking.picking_type_id);
-  const whId = pickingTypeId ? warehouseIdByPickingTypeId.get(pickingTypeId) || '' : '';
+  const compId = extractMany2OneId(picking.company_id);
+  const companyName = extractMany2OneName(picking.company_id, '') || undefined;
+  const whId =
+    (pickingTypeId ? warehouseIdByPickingTypeId.get(pickingTypeId) : undefined) ||
+    (compId ? warehouseIdByCompanyId?.get(compId) : undefined) ||
+    '';
+
+  const receiptLines = moves.map((move) => {
+    const variantId = extractMany2OneId(move.product_id);
+    const matchedProd = variantId ? productsByVariantId?.get(variantId) : undefined;
+    const rawReceived =
+      move.quantity !== undefined ? move.quantity : move.quantity_done;
+    const receivedQty = Math.max(0, asNumber(rawReceived, 0));
+    const demandQty =
+      move.product_uom_qty !== undefined
+        ? Math.max(0, asNumber(move.product_uom_qty, 0))
+        : undefined;
+    return {
+      ...(matchedProd?.id
+        ? { productId: matchedProd.id }
+        : variantId
+          ? { productId: `odoo_prod_${variantId}` }
+          : {}),
+      ...(matchedProd?.sku
+        ? { sku: matchedProd.sku }
+        : variantId
+          ? { sku: `ODOO-SKU-${variantId}` }
+          : {}),
+      productName:
+        matchedProd?.name ||
+        extractMany2OneName(move.product_id, asString(move.name, 'Receipt Line')),
+      ...(demandQty !== undefined ? { demandQty } : {}),
+      receivedQty,
+      ...(typeof move.state === 'string' && move.state.trim() ? { state: move.state.trim() } : {}),
+    };
+  });
+
+  const totalReceivedQty =
+    receiptLines.length > 0
+      ? Math.round(receiptLines.reduce((sum, line) => sum + line.receivedQty, 0) * 100) / 100
+      : undefined;
+
   return {
     id: `odoo_pick_${String(picking.id ?? '0')}`,
     name: asString(picking.name, `PICK-${String(picking.id ?? '0')}`),
@@ -1286,6 +1352,9 @@ export function mapOdooPickingToGoodsReceipt(params: {
     scheduledDate: asString(picking.scheduled_date, '')?.slice(0, 10) || undefined,
     dateDone: asString(picking.date_done, '')?.slice(0, 10) || undefined,
     branchId: whId ? `odoo_wh_${whId}` : UNASSIGNED_BRANCH_ID,
+    ...(companyName ? { companyName } : {}),
+    ...(totalReceivedQty !== undefined ? { totalReceivedQty } : {}),
+    ...(receiptLines.length > 0 ? { receiptLines } : {}),
   };
 }
 

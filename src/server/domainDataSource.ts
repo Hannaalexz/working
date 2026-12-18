@@ -1416,7 +1416,10 @@ export function filterDatasetByBranchScope(
       .map((s) => ({ ...s })),
     goodsReceipts: (dataset.goodsReceipts ?? [])
       .filter((gr) => allowedSet.has(gr.branchId))
-      .map((gr) => ({ ...gr })),
+      .map((gr) => ({
+        ...gr,
+        ...(gr.receiptLines ? { receiptLines: gr.receiptLines.map((line) => ({ ...line })) } : {}),
+      })),
     knowledgeDocs: dataset.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext, requestedBranchId))
       .map(cloneKnowledgeDoc),
@@ -1482,7 +1485,10 @@ export function filterWorkspaceDataset(
       ? scoped.serviceRecords.map((s) => filterServiceRecordForPermissions(s, perms))
       : [],
     goodsReceipts: allowInventory || allowSales
-      ? (scoped.goodsReceipts ?? []).map((gr) => ({ ...gr }))
+      ? (scoped.goodsReceipts ?? []).map((gr) => ({
+          ...gr,
+          ...(gr.receiptLines ? { receiptLines: gr.receiptLines.map((line) => ({ ...line })) } : {}),
+        }))
       : [],
     knowledgeDocs: scoped.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext))
