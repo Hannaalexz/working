@@ -727,7 +727,11 @@ export function runProductDemandForecast(
   _inventory: InventoryItem[],
   horizonDays: ForecastHorizon,
   _forcedAlgorithm?: ForecastAlgorithm,
+  referenceDateOverride?: string,
 ): ProductForecastResult {
+  const referenceDate =
+    (referenceDateOverride && normalizeDay(referenceDateOverride)) ??
+    new Date().toISOString().slice(0, 10);
   return buildForecast(
     { productId: product.id, sku: product.sku, productName: product.name },
     orders.filter(
@@ -735,7 +739,7 @@ export function runProductDemandForecast(
         order.productId === product.id ||
         order.sku.toLowerCase() === product.sku.toLowerCase(),
     ),
-    new Date().toISOString().slice(0, 10),
+    referenceDate,
     horizonDays,
     false,
   );
