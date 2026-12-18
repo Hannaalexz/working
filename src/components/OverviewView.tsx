@@ -251,13 +251,13 @@ export const OverviewView: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <PageHeader
-        title="Executive Operations Overview"
-        subtitle="Consolidated commercial, inventory, customer retention, and hardware intelligence governed by canonical domain definitions."
+        title="Business Overview"
+        subtitle="A consolidated snapshot of sales, inventory, customers, and assets."
         badge={
           <StatusBadge tone={summary.provenance.isSynthetic ? 'warning' : 'success'}>
-            {summary.provenance.isSynthetic ? 'Synthetic Demo Data' : 'Odoo 18 Authoritative'}
+            {summary.provenance.isSynthetic ? 'Demo Data' : 'Live · Odoo 18'}
           </StatusBadge>
         }
         actions={
@@ -265,18 +265,18 @@ export const OverviewView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowDefinitions((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
             >
-              <BookOpen className="w-3.5 h-3.5 text-slate-500" />
-              {showDefinitions ? 'Hide Metric Definitions' : `Metric Definitions (${summary.definitions.length})`}
+              <BookOpen className="w-3.5 h-3.5" />
+              {showDefinitions ? 'Hide Definitions' : 'Metric Definitions'}
             </button>
             <button
               type="button"
               onClick={() => setShowBriefing((prev) => !prev)}
               aria-expanded={showBriefing}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
-              {showBriefing ? 'Hide Briefing' : 'Executive Briefing'}
+              {showBriefing ? 'Hide Briefing' : 'AI Briefing'}
             </button>
             <button
               type="button"
@@ -285,7 +285,7 @@ export const OverviewView: React.FC<Props> = ({
                   'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
                 )
               }
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Ask AMU
@@ -295,60 +295,35 @@ export const OverviewView: React.FC<Props> = ({
       />
 
       {summary.provenance.missingDataWarnings.length > 0 && (
-        <SystemNotice tone="info" title="Data Completeness & Window Notes">
+        <SystemNotice tone="info">
           {summary.provenance.missingDataWarnings.join(' · ')}
         </SystemNotice>
       )}
       {installedBaseError && (
-        <SystemNotice tone="warning" title="Installed-Base Indicators Unavailable">
-          {installedBaseError}
-        </SystemNotice>
+        <SystemNotice tone="warning">Asset indicators could not be loaded.</SystemNotice>
       )}
-      {installedBase?.provenance.isSynthetic && (
-        <SystemNotice tone="warning" title="Synthetic Installed-Base Demonstration Data">
-          Asset and warranty indicators below describe synthetic demonstration records, not verified AMU equipment.
-        </SystemNotice>
-      )}
-      {installedBase?.missingDataWarnings.length ? (
-        <SystemNotice tone="info" title="Installed-Base Data Readiness">
-          {installedBase.missingDataWarnings.join(' · ')}
-        </SystemNotice>
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>
-          Observed sales window: {summary.sales.periodRange.start ?? 'No dated orders'} to {summary.sales.periodRange.end ?? 'No dated orders'}
-        </span>
-        <span>Reference date: {summary.provenance.referenceDate} · Scope: {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All authorized branches' : branchFilter}</span>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <span>Sales window: {summary.sales.periodRange.start ?? '—'} → {summary.sales.periodRange.end ?? '—'}</span>
+        <span>As of {summary.provenance.referenceDate} · {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All branches' : branchFilter}</span>
       </div>
 
       {showDefinitions && (
-        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Canonical Business Metric Definitions</h2>
-              <p className="text-xs text-slate-500">
-                Observed period: {summary.sales.periodRange.start ?? 'No dates'} to {summary.sales.periodRange.end ?? 'No dates'} · Reference date: {summary.provenance.referenceDate}
-              </p>
-            </div>
-            <StatusBadge tone="neutral">{summary.definitions.length} indicators</StatusBadge>
+        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <h2 className="text-sm font-semibold text-slate-900">Metric Definitions</h2>
+            <StatusBadge tone="neutral">{summary.definitions.length} metrics</StatusBadge>
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {definitionPage.pageItems.map((def) => (
-              <div key={def.id} className="p-3 rounded-md border border-slate-200 bg-slate-50/70 space-y-1 text-xs">
+              <div key={def.id} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-900">{def.name}</span>
                   <StatusBadge tone="info">{def.category}</StatusBadge>
                 </div>
                 <p className="text-slate-600">{def.businessMeaning}</p>
-                <div className="text-[11px] text-slate-500">
-                  <span className="font-medium text-slate-700">Formula:</span> {def.calculation}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  <span className="font-medium text-slate-700">Source:</span> {def.sourceFields.join(', ')} · <span className="font-medium text-slate-700">Window:</span> {def.timePeriod}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  <span className="font-medium text-slate-700">Missing data:</span> {def.missingDataBehavior}
-                </div>
+                <div className="text-[11px] text-slate-400">Formula: {def.calculation}</div>
+                <div className="text-[11px] text-slate-400">Source: {def.sourceFields.join(', ')}</div>
               </div>
             ))}
           </div>
@@ -363,7 +338,7 @@ export const OverviewView: React.FC<Props> = ({
         </section>
       )}
 
-      {/* 4-Module KPI Strip */}
+      {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {(() => {
           const canOpenSales = canNavigateTo('sales', perms, role, allowedAgents);
@@ -372,24 +347,23 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenSales}
               onClick={() => canOpenSales && onNavigate('sales')}
-              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenSales ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenSales ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
               }`}
             >
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Observed Sales</span>
-                {canOpenSales && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Sales</span>
+                {canOpenSales && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
               </div>
-              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {!perms.viewCostsAndMargins
                   ? 'Restricted'
                   : summary.sales.orderCount > 0
                     ? `$${metrics.totalRevenue.toLocaleString()}`
-                    : 'No recorded sales'}
+                    : '—'}
               </div>
-              <div className="mt-2 text-xs text-slate-500 tabular-nums">
-                {metrics.quotesCount} quotes · {metrics.conversionRate === null ? 'Conversion unavailable' : `${metrics.conversionRate}% conversion`}
-                {' · '}Avg {!perms.viewCostsAndMargins ? 'restricted' : metrics.avgOrderValue === null ? 'unavailable' : `$${Math.round(metrics.avgOrderValue).toLocaleString()}`}
+              <div className="mt-1.5 text-xs text-slate-400">
+                {metrics.quotesCount} quotes · {metrics.conversionRate === null ? '—' : `${metrics.conversionRate}% converted`}
               </div>
             </button>
           );
@@ -402,30 +376,22 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenInventory}
               onClick={() => canOpenInventory && onNavigate('inventory')}
-              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenInventory ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenInventory ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
               }`}
             >
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Inventory Health</span>
-                {canOpenInventory && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Inventory</span>
+                {canOpenInventory && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
               </div>
-              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {metrics.totalInventoryValue !== null
                   ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
-                  : metrics.inventoryRecordCount > 0
-                    ? `${metrics.totalInventoryUnits.toLocaleString()} Units`
-                    : 'No inventory records'}
+                  : `${metrics.totalInventoryUnits.toLocaleString()} units`}
               </div>
-              <div className="mt-2 text-xs tabular-nums">
-                <span className={metrics.stockoutRiskCount > 0 ? 'text-red-700 font-medium' : 'text-emerald-700 font-medium'}>
+              <div className="mt-1.5 text-xs">
+                <span className={metrics.stockoutRiskCount > 0 ? 'text-red-600 font-medium' : 'text-emerald-600 font-medium'}>
                   {metrics.stockoutRiskCount} reorder alerts
-                </span>
-                <span className="text-slate-400"> · </span>
-                <span className="text-slate-500">
-                  {metrics.excessValue !== null
-                    ? `Excess $${Math.round(metrics.excessValue).toLocaleString()}`
-                    : 'Valuation unavailable or restricted'}
                 </span>
               </div>
             </button>
@@ -439,22 +405,21 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenCustomer}
               onClick={() => canOpenCustomer && onNavigate('replenishment')}
-              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenCustomer ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenCustomer ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
               }`}
             >
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Customer Retention</span>
-                {canOpenCustomer && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Customers</span>
+                {canOpenCustomer && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
               </div>
-              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {metrics.dueReplenishment} Due
               </div>
-              <div className="mt-2 text-xs tabular-nums">
-                <span className="text-slate-600">{metrics.activeCustomers} active accounts</span>
-                <span className="text-slate-400"> · </span>
-                <span className={metrics.atRiskCount > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
-                  {metrics.atRiskCount} declining activity
+              <div className="mt-1.5 text-xs text-slate-400">
+                {metrics.activeCustomers} active ·{' '}
+                <span className={metrics.atRiskCount > 0 ? 'text-amber-600 font-medium' : 'text-emerald-600'}>
+                  {metrics.atRiskCount} at risk
                 </span>
               </div>
             </button>
@@ -468,53 +433,35 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenAssets}
               onClick={() => canOpenAssets && onNavigate('assets')}
-              className={`rounded-md border border-slate-200 bg-white p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenAssets ? 'hover:border-blue-300 hover:bg-blue-50/20' : 'cursor-default'
+              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                canOpenAssets ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
               }`}
             >
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Hardware &amp; Assets</span>
-                {canOpenAssets && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Assets</span>
+                {canOpenAssets && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
               </div>
-              <div className="mt-2 text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-                {installedBaseLoading
-                  ? 'Loading'
-                  : installedBase
-                    ? `${installedBase.summary.assetCount} Units`
-                    : 'Unavailable'}
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {installedBaseLoading ? '…' : installedBase ? `${installedBase.summary.assetCount}` : '—'}
               </div>
-              <div className="mt-2 text-xs tabular-nums">
-                <span className="text-slate-600">
-                  {installedBase
-                    ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty follow-ups`
-                    : 'Warranty status unavailable'}
-                </span>
-                <span className="text-slate-400"> · </span>
-                <span className="text-slate-500">
-                  {installedBase
-                    ? `${installedBase.summary.incompleteRecordCount} incomplete records`
-                    : 'Installed-base data unavailable'}
-                </span>
+              <div className="mt-1.5 text-xs text-slate-400">
+                {installedBase
+                  ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty alerts`
+                  : 'Loading…'}
               </div>
             </button>
           );
         })()}
       </div>
 
-      <section className="rounded-md border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 px-4 py-3">
-          <h2 className="text-sm font-semibold text-slate-900">Management attention</h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Follow-up signals from the current authorized snapshot; no deal values or outcome probabilities are inferred.
-          </p>
+      {/* Action Items */}
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-100 px-5 py-4">
+          <h2 className="text-sm font-semibold text-slate-900">Items needing attention</h2>
         </div>
         {attentionItems.length === 0 ? (
-          <p className="px-4 py-4 text-xs text-slate-500">
-            {installedBaseLoading
-              ? 'Checking recorded warranty follow-up signals…'
-              : installedBaseError
-                ? 'No inventory or customer-activity follow-ups are available. Warranty indicators could not be loaded.'
-                : 'No inventory, customer-activity, or recorded warranty follow-up signals are available in this snapshot.'}
+          <p className="px-5 py-5 text-sm text-slate-400">
+            {installedBaseLoading ? 'Checking…' : 'Nothing urgent to review right now.'}
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
@@ -534,12 +481,12 @@ export const OverviewView: React.FC<Props> = ({
                   type="button"
                   disabled={!canOpen}
                   onClick={() => canOpen && onNavigate(item.destination)}
-                  className={`flex w-full items-center justify-between gap-4 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                  className={`flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
                     canOpen ? 'hover:bg-slate-50' : 'cursor-default'
                   }`}
                 >
                   <span>
-                    <span className="block text-sm font-medium text-slate-900">{item.title}</span>
+                    <span className="block text-sm font-semibold text-slate-900">{item.title}</span>
                     <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
                   </span>
                   <StatusBadge tone={item.tone}>{item.count} to review</StatusBadge>
@@ -551,275 +498,226 @@ export const OverviewView: React.FC<Props> = ({
       </section>
 
       {showBriefing && (
-        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              AI Business Intelligence Briefing
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Synthesized server-side from persisted orders, ROP calculations, replenishment predictions, and asset lifecycles.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleGenerateBriefing}
-            disabled={briefingLoading}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
-            {briefingLoading ? 'Synthesizing Briefing...' : 'Generate Executive Briefing'}
-          </button>
-        </div>
-
-        {briefingError && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-            {briefingError}
-          </div>
-        )}
-
-        {!briefing && !briefingLoading && !briefingError && (
-          <p className="text-sm text-slate-500">
-            Click &ldquo;Generate Executive Briefing&rdquo; to produce a live, evidence-grounded management summary distinguishing verified actuals from forecasts and recommended actions.
-          </p>
-        )}
-
-        {briefing && (
-          <div className="space-y-5">
-            <div className="text-base font-semibold text-slate-900">{briefing.headline}</div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div>
-                <div className="text-xs font-semibold text-slate-500 mb-1">Verified Actual Performance</div>
-                <p className="text-sm text-slate-700 leading-relaxed">{briefing.actualPerformanceSummary}</p>
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-slate-500 mb-1">Statistical Forecasts &amp; Risk Outlook</div>
-                <p className="text-sm text-slate-700 leading-relaxed">{briefing.forecastAndRiskOutlook}</p>
-              </div>
-            </div>
+        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
             <div>
-              <div className="text-xs font-semibold text-slate-500 mb-2">Prioritized Management Actions</div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500">
-                      <th className="py-2 pr-4 font-medium">Module</th>
-                      <th className="py-2 pr-4 font-medium">Priority</th>
-                      <th className="py-2 pr-4 font-medium">Recommended Action</th>
-                      <th className="py-2 font-medium">Expected Impact</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {briefingActionPage.pageItems.map((act, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2.5 pr-4 font-medium text-slate-800 whitespace-nowrap">{act.module}</td>
-                        <td className="py-2.5 pr-4 whitespace-nowrap">
-                          <span
-                            className={`text-xs font-medium ${
-                              act.priority.toLowerCase().includes('high') || act.priority.toLowerCase().includes('critical')
-                                ? 'text-red-700'
-                                : 'text-amber-700'
-                            }`}
-                          >
-                            {act.priority}
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-4 text-slate-700">{act.action}</td>
-                        <td className="py-2.5 text-slate-500">{act.impact}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <PaginationControls
-                page={briefingActionPage.page}
-                pageCount={briefingActionPage.pageCount}
-                pageSize={briefingActionPage.pageSize}
-                totalItems={briefingActionPage.totalItems}
-                onPageChange={briefingActionPage.setPage}
-                label="actions"
-              />
+              <h2 className="text-base font-semibold text-slate-900">AI Executive Briefing</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Generated from your current data scope.</p>
             </div>
+            <button
+              type="button"
+              onClick={handleGenerateBriefing}
+              disabled={briefingLoading}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
+              {briefingLoading ? 'Generating…' : 'Generate Briefing'}
+            </button>
           </div>
-        )}
+
+          {briefingError && <SystemNotice tone="error">{briefingError}</SystemNotice>}
+
+          {!briefing && !briefingLoading && !briefingError && (
+            <p className="text-sm text-slate-400">Click "Generate Briefing" to get a live summary of priorities and risks.</p>
+          )}
+
+          {briefing && (
+            <div className="space-y-5">
+              <div className="text-base font-semibold text-slate-900">{briefing.headline}</div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div>
+                  <div className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Actual Performance</div>
+                  <p className="text-sm text-slate-700 leading-relaxed">{briefing.actualPerformanceSummary}</p>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Forecast & Risk Outlook</div>
+                  <p className="text-sm text-slate-700 leading-relaxed">{briefing.forecastAndRiskOutlook}</p>
+                </div>
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-slate-500 mb-3 uppercase tracking-wide">Recommended Actions</div>
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead className="bg-slate-50">
+                      <tr className="border-b border-slate-200 text-xs text-slate-500">
+                        <th className="py-2.5 px-4 font-medium">Module</th>
+                        <th className="py-2.5 px-4 font-medium">Priority</th>
+                        <th className="py-2.5 px-4 font-medium">Action</th>
+                        <th className="py-2.5 px-4 font-medium">Impact</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {briefingActionPage.pageItems.map((act, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">{act.module}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span className={`text-xs font-medium ${
+                              act.priority.toLowerCase().includes('high') || act.priority.toLowerCase().includes('critical')
+                                ? 'text-red-600'
+                                : 'text-amber-600'
+                            }`}>{act.priority}</span>
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-700">{act.action}</td>
+                          <td className="py-2.5 px-4 text-slate-500">{act.impact}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationControls
+                  page={briefingActionPage.page}
+                  pageCount={briefingActionPage.pageCount}
+                  pageSize={briefingActionPage.pageSize}
+                  totalItems={briefingActionPage.totalItems}
+                  onPageChange={briefingActionPage.setPage}
+                  label="actions"
+                />
+              </div>
+            </div>
+          )}
         </section>
       )}
 
-      {/* Visualizations */}
-      <details className="rounded-lg border border-slate-200 bg-white p-4">
-        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-          View sales, category, and retention charts
-        </summary>
-        <div className="mt-4">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white border border-slate-200 rounded-md p-4">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-sm font-semibold text-slate-900">Revenue Trend (Observed)</h3>
-            <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'info' : 'warning'}>
-              {summary.sales.periodRange.monthsCovered} mo
-            </StatusBadge>
-          </div>
-          {summary.sales.revenueTrend.length === 0 ? (
-            <div className="h-56 flex items-center justify-center text-xs text-slate-500">
-              No sales orders available in this branch scope.
+      {/* Charts */}
+      <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-800">Charts — Sales, Categories & Retention</summary>
+        <div className="mt-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-semibold text-slate-900">Revenue Trend</h3>
+              <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'info' : 'warning'}>
+                {summary.sales.periodRange.monthsCovered} months
+              </StatusBadge>
             </div>
-          ) : (
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={summary.sales.revenueTrend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
-                  <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
-                  <Bar dataKey="revenue" fill="#1d4ed8" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            {summary.sales.revenueTrend.length === 0 ? (
+              <div className="h-48 flex items-center justify-center text-xs text-slate-400">No sales data available.</div>
+            ) : (
+              <div className="h-48">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.sales.revenueTrend}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <Bar dataKey="revenue" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 className="text-sm font-semibold text-slate-900 mb-1">Revenue by Category</h3>
+            <div className="h-48">
+              {categoryChart.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={categoryChart}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                    <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <Bar dataKey="revenue" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <EmptyState title="No data" />
+              )}
             </div>
-          )}
-        </div>
+          </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-1">Category Performance (Revenue)</h3>
-          <p className="text-xs text-slate-500 mb-3">Observed revenue in the current authorized scope.</p>
-          <div className="h-56">
-            {categoryChart.length > 0 ? <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={categoryChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
-                <Bar dataKey="revenue" fill="#0284c7" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer> : <EmptyState title="No category data">No category revenue is available for this scope.</EmptyState>}
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 className="text-sm font-semibold text-slate-900 mb-1">Customer Segments</h3>
+            <div className="h-48">
+              {retentionChart.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={retentionChart}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                    <XAxis dataKey="tier" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                      {retentionChart.map((entry, idx) => (
+                        <Cell
+                          key={idx}
+                          fill={
+                            entry.tier === 'At-Risk' ? '#f59e0b'
+                              : entry.tier === 'Inactive' ? '#ef4444'
+                              : entry.tier === 'High-Value' ? '#3b82f6'
+                              : '#10b981'
+                          }
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <EmptyState title="No data" />
+              )}
+            </div>
           </div>
         </div>
-
-        <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-4">Customer Retention Segments</h3>
-          <p className="text-xs text-slate-500 -mt-3 mb-3">Classification counts are based on recorded customer purchase history.</p>
-          <div className="h-56">
-            {retentionChart.length > 0 ? <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={retentionChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="tier" tick={{ fontSize: 12, fill: '#64748b' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748b' }} />
-                <Tooltip />
-                <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                  {retentionChart.map((entry, idx) => (
-                    <Cell
-                      key={idx}
-                      fill={
-                        entry.tier === 'At-Risk'
-                          ? '#d97706'
-                          : entry.tier === 'Inactive'
-                            ? '#dc2626'
-                            : entry.tier === 'High-Value'
-                              ? '#1d4ed8'
-                              : '#16a34a'
-                      }
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer> : <EmptyState title="No retention data">No customer retention classifications are available.</EmptyState>}
-          </div>
-        </div>
-      </div>
-
-      {/* Product, Customer & Branch Intelligence Tables */}
-      </div>
       </details>
-      <details className="rounded-lg border border-slate-200 bg-white p-4">
-        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
-          View product, customer, and branch details
-        </summary>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">Best-Selling Products</h3>
-            <button
-              type="button"
-              onClick={() => onNavigate('products')}
-              className="text-xs text-blue-700 hover:underline font-medium"
-            >
-              Open Catalog
-            </button>
+
+      <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-800">Details — Products, Customers & Branches</summary>
+        <div className="mt-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">Top Products</h3>
+              <button type="button" onClick={() => onNavigate('products')} className="text-xs text-blue-600 hover:underline font-medium">View All</button>
+            </div>
+            {summary.products.bestSellingProducts.length === 0 ? (
+              <p className="text-xs text-slate-400">No orders yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
+                  <div key={prod.productId} className="py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 truncate">{prod.name}</div>
+                      <div className="text-slate-400 font-mono">{prod.sku} · {prod.unitsSold} units</div>
+                    </div>
+                    <div className="font-mono font-semibold text-slate-900 shrink-0">${prod.revenue.toLocaleString()}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          {summary.products.bestSellingProducts.length === 0 ? (
-            <p className="text-xs text-slate-500">No recorded orders in scope.</p>
-          ) : (
-            <div className="divide-y divide-slate-100 text-xs">
-              {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
-                <div key={prod.productId} className="py-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-900 truncate">{prod.name}</div>
-                    <div className="text-slate-500 font-mono">{prod.sku} · {prod.unitsSold} units</div>
-                  </div>
-                  <div className="font-mono font-semibold text-slate-900 shrink-0">
-                    ${prod.revenue.toLocaleString()}
-                  </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">Customer Activity</h3>
+              <button type="button" onClick={() => onNavigate('customers')} className="text-xs text-blue-600 hover:underline font-medium">View All</button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {[
+                { label: 'Repeat Buyers', value: summary.customers.repeatCustomers },
+                { label: 'New Accounts', value: summary.customers.newCustomers },
+                { label: 'At Risk', value: summary.customers.decliningCustomers, warning: true },
+                { label: 'Avg. Frequency', value: summary.customers.averagePurchaseFrequencyDays !== null ? `${summary.customers.averagePurchaseFrequencyDays}d` : '—' },
+              ].map(({ label, value, warning }) => (
+                <div key={label} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                  <div className="text-slate-500 text-[11px]">{label}</div>
+                  <div className={`text-base font-semibold mt-0.5 tabular-nums ${warning && Number(value) > 0 ? 'text-amber-600' : 'text-slate-900'}`}>{value}</div>
                 </div>
               ))}
             </div>
-          )}
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">Customer Activity Breakdown</h3>
-            <button
-              type="button"
-              onClick={() => onNavigate('customers')}
-              className="text-xs text-blue-700 hover:underline font-medium"
-            >
-              View Directory
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Repeat Buyers</div>
-              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                {summary.customers.repeatCustomers}
-              </div>
-            </div>
-            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">New Accounts</div>
-              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                {summary.customers.newCustomers}
-              </div>
-            </div>
-            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Declining Activity</div>
-              <div className="text-base font-semibold text-amber-700 tabular-nums mt-0.5">
-                {summary.customers.decliningCustomers}
-              </div>
-            </div>
-            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Avg Frequency</div>
-              <div className="text-base font-semibold text-slate-900 tabular-nums mt-0.5">
-                {summary.customers.averagePurchaseFrequencyDays !== null
-                  ? `${summary.customers.averagePurchaseFrequencyDays}d`
-                  : 'N/A'}
-              </div>
-            </div>
-              </div>
           </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900">Branch Revenue Mix</h3>
-          <div className="h-44">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={branchSalesChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="branch" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} />
-                <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-slate-900">Revenue by Branch</h3>
+            <div className="h-40">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={branchSalesChart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis dataKey="branch" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                  <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         </div>
-      </div>
       </details>
     </div>
   );

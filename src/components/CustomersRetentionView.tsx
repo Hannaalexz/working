@@ -117,6 +117,8 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [relationshipFilter, setRelationshipFilter] = useState('all');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'with-history' | 'without-history'>('all');
+  const [branchAssignmentFilter, setBranchAssignmentFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
   const [retentionFilter, setRetentionFilter] = useState('all');
   const [replenishmentSearch, setReplenishmentSearch] = useState('');
   const [replenishmentPriority, setReplenishmentPriority] = useState('all');
@@ -176,11 +178,18 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
           .includes(query);
       const matchesRelationship =
         relationshipFilter === 'all' || profile.relationshipClassification === relationshipFilter;
+      const matchesHistory =
+        historyFilter === 'all' ||
+        (historyFilter === 'with-history' ? profile.purchaseCount > 0 : profile.purchaseCount === 0);
+      const isUnassignedBranch = !profile.branchId || profile.branchId === 'unassigned Depot' || profile.branchId === 'unassigned';
+      const matchesBranchAssign =
+        branchAssignmentFilter === 'all' ||
+        (branchAssignmentFilter === 'unassigned' ? isUnassignedBranch : !isUnassignedBranch);
       const matchesRetention =
         retentionFilter === 'all' || profile.retentionClassification === retentionFilter;
-      return matchesSearch && matchesRelationship && matchesRetention;
+      return matchesSearch && matchesRelationship && matchesHistory && matchesBranchAssign && matchesRetention;
     });
-  }, [profiles, customerSearch, relationshipFilter, retentionFilter]);
+  }, [profiles, customerSearch, relationshipFilter, historyFilter, branchAssignmentFilter, retentionFilter]);
   const retentionCustomers = useMemo(() => {
     const query = customerSearch.trim().toLowerCase();
     return profiles.filter((profile) => {
@@ -323,12 +332,18 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
         <>
           {activeTab === 'customers' && (
             <section className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <KpiCard label="Customers in scope" value={result.summary.customerCount} />
-                <KpiCard label="With order history" value={result.summary.customersWithOrderHistory} />
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                <KpiCard label="All authorized records" value={result.summary.customerCount} />
+                <KpiCard label="With purchasing history" value={result.summary.customersWithOrderHistory} tone="success" />
                 <KpiCard
-                  label="Repeat customers"
-                  value={`${result.summary.repeatCustomerCount} (${result.summary.repeatCustomerRatePct ?? '—'}%)`}
+                  label="Without purchase history"
+                  value={Math.max(0, result.summary.customerCount - result.summary.customersWithOrderHistory)}
+                  tone="neutral"
+                />
+                <KpiCard
+                  label="Unassigned branch"
+                  value={profiles.filter((p) => !p.branchId || p.branchId === 'unassigned').length}
+                  tone="warning"
                 />
                 <KpiCard
                   label="Observed revenue"
@@ -342,14 +357,34 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
 
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]">
                 <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                  <div className="flex flex-col gap-3 border-b border-slate-200 p-4 md:flex-row">
+                  <div className="flex flex-col flex-wrap gap-3 border-b border-slate-200 p-4 md:flex-row">
                     <SearchField
                       label="Search customers"
                       value={customerSearch}
                       onChange={setCustomerSearch}
                       placeholder="Search name, segment, branch, or product"
-                      className="flex-1"
+                      className="min-w-48 flex-1"
                     />
+                    <select
+                      value={historyFilter}
+                      onChange={(event) => setHistoryFilter(event.target.value as typeof historyFilter)}
+                      aria-label="Filter by purchasing history"
+                      className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="all">All purchase states</option>
+                      <option value="with-history">With purchasing history</option>
+                      <option value="without-history">Without purchasing history</option>
+                    </select>
+                    <select
+                      value={branchAssignmentFilter}
+                      onChange={(event) => setBranchAssignmentFilter(event.target.value as typeof branchAssignmentFilter)}
+                      aria-label="Filter by branch assignment"
+                      className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="all">All branch assignments</option>
+                      <option value="assigned">Confirmed branch</option>
+                      <option value="unassigned">Unassigned branch</option>
+                    </select>
                     <select
                       value={relationshipFilter}
                       onChange={(event) => setRelationshipFilter(event.target.value)}
@@ -400,7 +435,11 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                               </td>
                               <td className="px-3 py-3 text-slate-600">
                                 {profile.segment}
-                                <div className="mt-0.5 text-slate-400">{profile.branchName ?? profile.city}</div>
+                                <div className="mt-0.5 text-slate-400">
+                                  {profile.branchId === 'unassigned'
+                                    ? 'Unassigned branch (Odoo)'
+                                    : profile.branchName ?? profile.city}
+                                </div>
                               </td>
                               <td className="px-3 py-3">
                                 <StatusBadge tone={relationshipTone(profile.relationshipClassification)}>
@@ -408,7 +447,9 @@ export const CustomersRetentionView: React.FC<Props> = ({ mode, branchFilter, au
                                 </StatusBadge>
                               </td>
                               <td className="px-3 py-3 text-right tabular-nums">{profile.purchaseCount}</td>
-                              <td className="px-3 py-3 text-slate-600">{profile.lastPurchaseDate ?? 'Unknown'}</td>
+                              <td className="px-3 py-3 text-slate-600">
+                                {profile.lastPurchaseDate ?? 'No order history'}
+                              </td>
                               <td className="px-4 py-3 text-right font-mono tabular-nums">
                                 {result.redactions?.customerFinancialsRedacted
                                   ? 'Restricted'

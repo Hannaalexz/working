@@ -5,6 +5,7 @@ import type {
   Customer,
   DataProvenance,
   DomainReadinessEntry,
+  GoodsReceiptRecord,
   IntegrationDiagnosticsResponse,
   InventoryItem,
   KnowledgeDoc,
@@ -49,6 +50,7 @@ import {
   mapOdooIctTicketToServiceAndAsset,
   mapOdooKnowledgeDoc,
   mapOdooPartnerToCustomer,
+  mapOdooPickingToGoodsReceipt,
   mapOdooPurchaseOrderLineToDto,
   mapOdooSaleOrderLineToSalesOrder,
   mapOdooSaleOrderToQuotation,
@@ -598,7 +600,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           client,
           'stock.warehouse',
           ['id', 'name', 'code', 'partner_id', 'lot_stock_id'],
-          ['x_city', 'x_manager_name'],
+          ['company_id', 'x_city', 'x_manager_name'],
           warnings,
           false,
         ),
@@ -606,7 +608,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           client,
           'product.template',
           ['id', 'default_code', 'name', 'categ_id', 'list_price', 'standard_price', 'description_sale', 'active'],
-          ['x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
+          ['specification', 'x_web_specs', 'x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
           warnings,
           false,
         ),
@@ -614,7 +616,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           client,
           'product.product',
           ['id', 'product_tmpl_id', 'default_code', 'name', 'display_name', 'categ_id', 'lst_price', 'standard_price', 'active'],
-          ['incoming_qty', 'x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
+          ['incoming_qty', 'specification', 'x_web_specs', 'x_brand', 'x_model', 'x_max_discount_pct', 'x_warranty_months', 'x_yield_pages', 'x_monthly_duty_cycle', 'x_compatible_skus'],
           warnings,
           false,
         ),
@@ -820,7 +822,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           client,
           'res.partner',
           ['id', 'name', 'is_company', 'parent_id', 'type', 'city', 'email', 'phone', 'user_id', 'category_id', 'customer_rank'],
-          ['mobile', 'total_invoiced', 'x_segment', 'x_branch_id', 'x_contact_name', 'x_consent_email', 'x_consent_sms', 'x_consent_whatsapp', 'x_retention_tier', 'x_purchase_frequency_days', 'x_last_purchase_date'],
+          ['user_ids', 'supplier_rank', 'mobile', 'total_invoiced', 'x_segment', 'x_branch_id', 'x_contact_name', 'x_consent_email', 'x_consent_sms', 'x_consent_whatsapp', 'x_retention_tier', 'x_purchase_frequency_days', 'x_last_purchase_date'],
           warnings,
           false,
         ),
@@ -850,12 +852,16 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         ),
       ]);
 
-      const partnerDomain: unknown[] =
-        orderPartnerIds.length > 0
+      const warehousePartnerIdSet = new Set(warehousePartnerIds);
+      const partnerDomain: unknown[] = partnerSchema.discovered?.has('user_ids')
+        ? orderPartnerIds.length > 0
+          ? ['|', ['customer_rank', '>', 0], '|', ['id', 'in', orderPartnerIds], '&', ['active', '=', true], ['user_ids', '=', false]]
+          : ['|', ['customer_rank', '>', 0], '&', ['active', '=', true], ['user_ids', '=', false]]
+        : orderPartnerIds.length > 0
           ? ['|', ['customer_rank', '>', 0], ['id', 'in', orderPartnerIds]]
           : [['customer_rank', '>', 0]];
 
-      const [rawOrderLines, rawPartners, rawQuants, rawOrderpoints, rawPos] = await Promise.all([
+      const [rawOrderLines, queriedPartners, rawQuants, rawOrderpoints, rawPos] = await Promise.all([
         orderIds.length > 0
           ? this.fetchByIdBatches(client, 'sale.order.line', 'order_id', orderIds, solSchema.fieldsToRead, {
               domainLabel: 'saleOrderLines',
@@ -950,8 +956,27 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         }
       }
 
+      // Exclude own Odoo company / warehouse depot records unless explicitly referenced on a sales order/quotation
+      const ownCompanyPartnerNames = new Set(
+        rawWarehouses
+          .map((w) => extractMany2OneName(w.company_id, '').toLowerCase())
+          .concat(['my company'])
+          .filter(Boolean),
+      );
+      const orderPartnerIdSet = new Set(orderPartnerIds);
+      const rawPartners = queriedPartners.filter((p) => {
+        const pidNum = asPositiveInt(p.id);
+        if (!pidNum) return false;
+        if (orderPartnerIdSet.has(pidNum)) return true;
+        if (warehousePartnerIdSet.has(pidNum)) return false;
+        const pname = String(p.name ?? '').trim().toLowerCase();
+        if (ownCompanyPartnerNames.has(pname)) return false;
+        return true;
+      });
+
       // Custom sales quotation fallback when standard quotations are absent
       let customQuoteAvailable = false;
+      const customQuotePartnerIds: number[] = [];
       if (quotations.length === 0) {
         const cqSchema = await this.resolveModelFields(
           client,
@@ -961,8 +986,8 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           warnings,
           true,
         );
-        customQuoteAvailable = cqSchema.available;
-        if (cqSchema.available) {
+        customQuoteAvailable = cqSchema.available && (cqSchema.discovered?.size ?? 0) > 0;
+        if (customQuoteAvailable) {
           const rawCustomQuotes = await this.fetchAllPaginated(
             client,
             'custom.sales.quotation',
@@ -971,6 +996,10 @@ export class Odoo18DomainDataSource implements DomainDataSource {
             { domainLabel: 'customQuotations', order: 'id desc', truncatedDomains, warnings },
           );
           if (rawCustomQuotes.length > 0) {
+            for (const cq of rawCustomQuotes) {
+              const pNum = asPositiveInt(extractMany2OneId(cq.partner_id));
+              if (pNum) customQuotePartnerIds.push(pNum);
+            }
             const cqlSchema = await this.resolveModelFields(
               client,
               'custom.sales.quotation.line',
@@ -1008,6 +1037,28 @@ export class Odoo18DomainDataSource implements DomainDataSource {
                 }),
               );
             }
+          }
+        }
+      }
+
+      // Include any partners referenced by custom quotations if not already fetched
+      const fetchedPartnerIdSet = new Set(rawPartners.map((p) => String(p.id)));
+      const missingQuotePartnerIds = Array.from(new Set(customQuotePartnerIds)).filter(
+        (idNum) => !fetchedPartnerIdSet.has(String(idNum)),
+      );
+      if (missingQuotePartnerIds.length > 0) {
+        const extraPartners = await this.fetchByIdBatches(
+          client,
+          'res.partner',
+          'id',
+          missingQuotePartnerIds,
+          partnerSchema.fieldsToRead,
+          { domainLabel: 'customQuotationPartners', truncatedDomains, warnings },
+        );
+        for (const ep of extraPartners) {
+          if (ep.id !== undefined && !fetchedPartnerIdSet.has(String(ep.id))) {
+            rawPartners.push(ep);
+            fetchedPartnerIdSet.add(String(ep.id));
           }
         }
       }
@@ -1050,44 +1101,76 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         });
       });
 
-      // Hydrate purchase.order.line + stock.picking.type for warehouse ownership and incoming qty
+      // Hydrate purchase.order.line + stock.picking.type for warehouse ownership and incoming qty + goods receipts
       const purchaseOrders: PurchaseOrder[] = [];
+      const goodsReceipts: GoodsReceiptRecord[] = [];
       const incomingByVariantWarehouse = new Map<string, number>();
+
+      const ptSchemaGlobal = await this.resolveModelFields(
+        client,
+        'stock.picking.type',
+        ['id', 'name', 'warehouse_id'],
+        [],
+        warnings,
+        true,
+      );
+      const warehouseIdByPickingTypeId = new Map<string, string>();
+      if (ptSchemaGlobal.available && (ptSchemaGlobal.discovered?.size ?? 0) > 0) {
+        const allPts = await this.fetchAllPaginated(
+          client,
+          'stock.picking.type',
+          [],
+          ptSchemaGlobal.fieldsToRead,
+          { domainLabel: 'pickingTypes', order: 'id asc', truncatedDomains, warnings },
+        );
+        for (const pt of allPts) {
+          const whId = extractMany2OneId(pt.warehouse_id);
+          if (pt.id !== undefined && whId) {
+            warehouseIdByPickingTypeId.set(String(pt.id), whId);
+          }
+        }
+      }
+
+      const pickingSchema = await this.resolveModelFields(
+        client,
+        'stock.picking',
+        ['id', 'name', 'picking_type_id', 'state', 'location_id', 'location_dest_id'],
+        ['origin', 'scheduled_date', 'date_done'],
+        warnings,
+        true,
+      );
+      if (pickingSchema.available && (pickingSchema.discovered?.size ?? 0) > 0) {
+        const rawPickings = await this.fetchAllPaginated(
+          client,
+          'stock.picking',
+          [],
+          pickingSchema.fieldsToRead,
+          { domainLabel: 'goodsReceipts', order: 'id desc', truncatedDomains, warnings },
+        );
+        for (const picking of rawPickings) {
+          goodsReceipts.push(
+            mapOdooPickingToGoodsReceipt({ picking, warehouseIdByPickingTypeId }),
+          );
+        }
+      }
 
       if (poSchema.available && rawPos.length > 0) {
         const poIds = rawPos
           .map((po) => asPositiveInt(po.id))
           .filter((n): n is number => n !== null);
-        const pickingTypeIds = Array.from(
-          new Set(
-            rawPos
-              .map((po) => asPositiveInt(extractMany2OneId(po.picking_type_id)))
-              .filter((n): n is number => n !== null),
-          ),
+
+        const polSchema = await this.resolveModelFields(
+          client,
+          'purchase.order.line',
+          ['id', 'order_id', 'product_id', 'name', 'product_qty', 'price_unit', 'price_subtotal', 'date_planned'],
+          ['display_type', 'qty_received'],
+          warnings,
+          true,
         );
 
-        const [polSchema, ptSchema] = await Promise.all([
-          this.resolveModelFields(
-            client,
-            'purchase.order.line',
-            ['id', 'order_id', 'product_id', 'name', 'product_qty', 'price_unit', 'price_subtotal', 'date_planned'],
-            ['display_type', 'qty_received'],
-            warnings,
-            true,
-          ),
-          this.resolveModelFields(
-            client,
-            'stock.picking.type',
-            ['id', 'name', 'warehouse_id'],
-            [],
-            warnings,
-            true,
-          ),
-        ]);
-
-        const [rawPoLines, rawPickingTypes] = await Promise.all([
+        const rawPoLines =
           polSchema.available && poIds.length > 0
-            ? this.fetchByIdBatches(
+            ? await this.fetchByIdBatches(
                 client,
                 'purchase.order.line',
                 'order_id',
@@ -1095,26 +1178,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
                 polSchema.fieldsToRead,
                 { domainLabel: 'purchaseOrderLines', truncatedDomains, warnings },
               )
-            : Promise.resolve([]),
-          ptSchema.available && pickingTypeIds.length > 0
-            ? this.fetchByIdBatches(
-                client,
-                'stock.picking.type',
-                'id',
-                pickingTypeIds,
-                ptSchema.fieldsToRead,
-                { domainLabel: 'pickingTypes', truncatedDomains, warnings },
-              )
-            : Promise.resolve([]),
-        ]);
-
-        const warehouseIdByPickingTypeId = new Map<string, string>();
-        for (const pt of rawPickingTypes) {
-          const whId = extractMany2OneId(pt.warehouse_id);
-          if (pt.id !== undefined && whId) {
-            warehouseIdByPickingTypeId.set(String(pt.id), whId);
-          }
-        }
+            : [];
 
         const poById = new Map<string, Record<string, unknown>>();
         for (const po of rawPos) {
@@ -1282,20 +1346,34 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           'ict.helpdesk.ticket',
           ['id', 'name', 'state'],
           [
+            'ticket_no',
             'serial_number',
             'product_model',
             'product_type',
+            'product_version',
             'product_description',
+            'service_type',
+            'vendor',
+            'issue_summary',
+            'problem',
+            'escalation_state',
+            'priority',
+            'ict_priority',
             'customer_name',
+            'end_user',
             'customer_company_name',
             'company_name',
             'customer_account',
+            'contract_id',
+            'contract_number',
+            'csi_number',
             'contract_start_date',
             'contract_end_date',
             'employee_id',
             'assigned_resource',
             'created_date',
             'create_date',
+            'updated_date',
             'closed_date',
             'description',
             'company_id',
@@ -1303,8 +1381,8 @@ export class Odoo18DomainDataSource implements DomainDataSource {
           warnings,
           true,
         );
-        ictAvailable = ictSchema.available;
-        if (ictSchema.available) {
+        ictAvailable = ictSchema.available && (ictSchema.discovered?.size ?? 0) > 0;
+        if (ictAvailable) {
           const rawTickets = await this.fetchAllPaginated(
             client,
             'ict.helpdesk.ticket',
@@ -1454,13 +1532,8 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         ),
         classifyReadiness('inventory', 'stock.quant', inventory.length, quantSchema.available, 5),
         classifyReadiness('purchaseOrders', 'purchase.order', purchaseOrders.length, poSchema.available, 1),
-        classifyReadiness(
-          'assets',
-          ictAvailable ? 'ict.helpdesk.ticket' : assetModel,
-          assets.length,
-          assetSchema.available || ictAvailable,
-          1,
-        ),
+        classifyReadiness('goodsReceipts', 'stock.picking', goodsReceipts.length, pickingSchema.available, 1),
+        classifyReadiness('assets', assetModel, assets.length, assetSchema.available, 1),
         classifyReadiness(
           'serviceRecords',
           ictAvailable ? 'ict.helpdesk.ticket' : serviceModel,
@@ -1514,6 +1587,7 @@ export class Odoo18DomainDataSource implements DomainDataSource {
         replenishmentOpportunities,
         assets,
         serviceRecords,
+        goodsReceipts,
         knowledgeDocs,
         integrations: [liveIntg],
       };

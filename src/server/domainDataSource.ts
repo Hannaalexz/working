@@ -15,6 +15,7 @@ import type {
   FilteredSalesOrder,
   FilteredServiceRecord,
   FilteredWorkspacePayload,
+  GoodsReceiptRecord,
   IntegrationConfig,
   InventoryItem,
   KnowledgeDoc,
@@ -80,6 +81,7 @@ export interface DomainDataset {
   replenishmentOpportunities: ReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: ServiceRecord[];
+  goodsReceipts?: GoodsReceiptRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: IntegrationConfig[];
 }
@@ -1405,8 +1407,16 @@ export function filterDatasetByBranchScope(
       .map((r) => ({ ...r })),
     assets: scopedAssets,
     serviceRecords: dataset.serviceRecords
-      .filter((s) => authorizedAssetIds.has(s.assetId) || authorizedCustomerIds.has(s.customerId))
+      .filter((s) => {
+        if (s.branchId) return allowedSet.has(s.branchId);
+        if (s.assetId && authorizedAssetIds.has(s.assetId)) return true;
+        if (s.customerId && authorizedCustomerIds.has(s.customerId)) return true;
+        return !s.assetId && !s.customerId && authContext.allowAllBranches;
+      })
       .map((s) => ({ ...s })),
+    goodsReceipts: (dataset.goodsReceipts ?? [])
+      .filter((gr) => allowedSet.has(gr.branchId))
+      .map((gr) => ({ ...gr })),
     knowledgeDocs: dataset.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext, requestedBranchId))
       .map(cloneKnowledgeDoc),
@@ -1470,6 +1480,9 @@ export function filterWorkspaceDataset(
     assets: allowAssets ? scoped.assets.map((a) => filterAssetForPermissions(a, perms)) : [],
     serviceRecords: allowAssets
       ? scoped.serviceRecords.map((s) => filterServiceRecordForPermissions(s, perms))
+      : [],
+    goodsReceipts: allowInventory || allowSales
+      ? (scoped.goodsReceipts ?? []).map((gr) => ({ ...gr }))
       : [],
     knowledgeDocs: scoped.knowledgeDocs
       .filter((k) => isDocumentAuthorized(k, authContext))

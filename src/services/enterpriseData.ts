@@ -31,6 +31,7 @@ import {
   type FilteredSalesOrder,
   type FilteredServiceRecord,
   type FilteredWorkspacePayload,
+  type GoodsReceiptRecord,
   type InventoryItem,
   type KnowledgeDoc,
   type UserProfile,
@@ -52,6 +53,7 @@ export interface WorkspaceDataset {
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
+  goodsReceipts?: GoodsReceiptRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: FilteredIntegrationConfig[];
   auditLogs: AuditLog[];

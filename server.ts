@@ -2195,7 +2195,24 @@ async function startServer() {
   app.use('/api', apiLimiter);
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'amu-sales-intelligence', port: PORT });
+    const dataSourceMode = (process.env.AMU_DATA_SOURCE_MODE || 'synthetic-demo').trim().toLowerCase();
+    const geminiConfigured = Boolean(
+      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
+    );
+    const authPersistenceStatus = getAuthPersistenceStatus();
+    res.json({
+      status: 'ok',
+      service: 'amu-sales-intelligence',
+      port: PORT,
+      dataSourceMode,
+      aiConfigured: geminiConfigured,
+      aiModel: geminiConfigured ? (process.env.AI_PRIMARY_MODEL || 'gemini-2.0-flash') : 'not-configured',
+      authBackend: authPersistenceStatus.backend,
+      authDurable: authPersistenceStatus.durable,
+      ...(authPersistenceStatus.readinessError ? { authReadinessError: authPersistenceStatus.readinessError } : {}),
+      nodeEnv: process.env.NODE_ENV || 'development',
+      serverTime: new Date().toISOString(),
+    });
   });
 
   registerAuthAndWorkspaceRoutes(app);

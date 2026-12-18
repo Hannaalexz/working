@@ -61,10 +61,10 @@ function getAiClient(): AiInteractionClient {
   }) as unknown as AiInteractionClient;
 }
 
-// Supported production models: gemini-2.0-flash, gemini-1.5-flash, gemini-1.5-pro
-// gemini-4-hydrogen is an AI Studio preview alias — fall back to gemini-2.0-flash for stability
-const _rawModelId = process.env.AI_PRIMARY_MODEL || 'gemini-2.0-flash';
-const MODEL_ID = _rawModelId === 'gemini-4-hydrogen' ? 'gemini-2.0-flash' : _rawModelId;
+function resolvePrimaryModelId(): string {
+  const raw = process.env.AI_PRIMARY_MODEL || 'gemini-2.0-flash';
+  return raw === 'gemini-4-hydrogen' ? 'gemini-2.0-flash' : raw;
+}
 
 function sanitizeTextForPrompt(input: string, maxLen = 2000): string {
   return String(input ?? '')
@@ -1156,12 +1156,12 @@ async function buildDeterministicSalesCopilotFallback(params: {
   }
 
   const queryKeyword = extractMeaningfulKeywords(rawPrompt);
-  const isSales = /sale|order|quot|revenue|trend|pipeline|deal|follow.?up|opportunit|pricing|margin/.test(prompt);
-  const isInventory = /stock|inventory|demand|forecast|reorder|stockout|slow.?moving|warehouse|purchase|po\b|procure/.test(prompt);
-  const isProduct = /product|catalog|printer|mfp|scanner|network|switch|router|ups|server|laptop|monitor|toner|cartridge|solution|compatible|recommend|compare|spec/.test(prompt);
-  const isCustomer = /customer|client|partner|replenish|retention|at.?risk|account|follow.?up/.test(prompt);
-  const isAssets = /asset|hardware|equip|warranty|service|ticket|maint|repair|refresh|installed/.test(prompt);
-  const isExecutive = /executive|summary|brief|overview|dashboard|agent|performance|all|everything|kpi|hello|hi\b/.test(prompt);
+  const isSales = /sale|order|quot|revenue|trend|pipeline|deal|follow.?up|opportunit|pricing|margin|25|unit|before preparing/.test(prompt);
+  const isInventory = /stock|inventory|demand|forecast|reorder|stockout|shortage|slow.?moving|warehouse|purchase|po\b|procure|receipt|grv/.test(prompt);
+  const isProduct = /product|catalog|laptop|computer|notebook|printer|mfp|scanner|network|switch|router|ups|server|monitor|toner|cartridge|software|kaspersky|solution|compatible|recommend|compare|spec/.test(prompt);
+  const isCustomer = /customer|client|partner|replenish|retention|at.?risk|account|follow.?up|purchasing history/.test(prompt);
+  const isAssets = /asset|hardware|equip|warranty|service|ticket|escalat|maint|repair|refresh|installed/.test(prompt);
+  const isExecutive = /executive|summary|brief|overview|dashboard|agent|performance|all|everything|kpi|incomplete|missing|risk|hello|hi\b/.test(prompt);
   const isKnowledge = /doc|manual|datasheet|pdf|warranty|spec|troubleshoot|guide|how|limit|page/.test(prompt);
 
   const isBroad = !isSales && !isInventory && !isProduct && !isCustomer && !isAssets && !isKnowledge;
@@ -1172,12 +1172,20 @@ async function buildDeterministicSalesCopilotFallback(params: {
     const oppCount = filtered.replenishmentOpportunities.length;
     const topQuotes = filtered.quotations.slice(0, 5).map(
       (q) =>
-        `  - ${q.id} | Customer: ${q.customerName || 'Authorized customer'} | Status: ${q.status}${perms.viewCostsAndMargins ? ` | Amount: ${q.totalAmount.toLocaleString()}` : ''}`,
+        `  - ${q.quoteNumber || q.id} | Customer: ${q.customerName || 'Authorized customer'} | Branch: ${q.branchId} | Status: ${q.status}${perms.viewCostsAndMargins ? ` | Amount: ${q.totalAmount.toLocaleString()}` : ''}`,
     );
     const salesLines = [
-      `Sales & Quotations (${filtered.provenance.isSynthetic ? 'Synthetic Demo' : 'Live Odoo'}): ${orderCount} sales order(s), ${quoteCount} quotation(s), ${oppCount} replenishment/follow-up opportunity(ies).`,
+      `Sales & Quotations (${filtered.provenance.isSynthetic ? 'Synthetic Demo' : 'Live Odoo'}): ${orderCount} confirmed sales order(s), ${quoteCount} quotation(s), ${oppCount} replenishment opportunity(ies).`,
       ...(topQuotes.length > 0 ? ['Quotations in scope:', ...topQuotes] : []),
     ];
+    if (/missing|before preparing|prereq|incomplete/.test(prompt)) {
+      salesLines.push(
+        'Quotation prerequisites / missing info:',
+        '  - Confirm customer legal/branch assignment (Odoo customers lacking confirmed branch ownership are marked unassigned).',
+        '  - Confirm official selling price & allowed discount ceiling (software catalog items in mydb11 currently have placeholder list price 1 ETB and no configured x_max_discount_pct).',
+        '  - Official quotations must be finalized in Odoo 18 (AMU creates advisory drafts only).',
+      );
+    }
     if (oppCount > 0 && (canAgent('sales') || canAgent('customer'))) {
       toolCalls.push('get_replenishment_opportunities');
       const opps = filtered.replenishmentOpportunities.slice(0, 4).map(
@@ -1190,31 +1198,91 @@ async function buildDeterministicSalesCopilotFallback(params: {
 
   if ((isProduct || isBroad) && canAgent('product')) {
     toolCalls.push('search_products');
+    const isLaptopQuery = /\blaptop|\bnotebook/.test(prompt);
+    const isCompareQuery = /\bcompare\b/.test(prompt);
+    const qtyMatch = rawPrompt.match(/\b(\d+)\s+units?\b/i);
+    const requestedUnits = qtyMatch ? Number(qtyMatch[1]) : null;
     const matched = executeAiTool(
       'search_products',
-      { query: queryKeyword, branchId: branchFilter },
+      { query: isLaptopQuery ? 'laptop' : queryKeyword, branchId: branchFilter },
       authContext,
       dataset,
       citationsSet,
       [],
       branchFilter,
-    ) as Array<{ sku: string; name: string; category: string; brand?: string; sellingPrice?: number }>;
+    ) as Array<{ id: string; sku: string; name: string; category: string; brand?: string; sellingPrice?: number }>;
     const rawList = Array.isArray(matched) ? matched : [];
-    const list = rawList.length > 0 ? rawList : filtered.products;
-    const matchNote =
-      queryKeyword && rawList.length === 0
-        ? `, no exact match for "${queryKeyword}"; showing sample from catalog`
-        : queryKeyword
-          ? `, matching "${queryKeyword}": ${rawList.length}`
-          : '';
-    const preview = list.slice(0, 6).map((p) => {
-      const displayName = p.sku && p.name.startsWith(`[${p.sku}]`) ? p.name : `[${p.sku || 'NO-SKU'}] ${p.name}`;
-      return `  - ${displayName} (${p.category}${p.brand ? ` · ${p.brand}` : ''})${typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? ` — ${p.sellingPrice.toLocaleString()} ETB` : ''}`;
-    });
-    sections.push(
-      `Product Catalog (${filtered.products.length} total authorized SKUs${matchNote}):\n` +
-        (preview.length > 0 ? preview.join('\n') : '  - Catalog has no authorized items in current scope.'),
-    );
+    if (isLaptopQuery && rawList.length === 0) {
+      const catCounts = new Map<string, number>();
+      for (const p of filtered.products) {
+        catCounts.set(p.category, (catCounts.get(p.category) ?? 0) + 1);
+      }
+      const catSummary = Array.from(catCounts.entries())
+        .map(([c, n]) => `${c} (${n})`)
+        .join(', ');
+      sections.push(
+        `Product Catalog — Laptop Availability:\n` +
+          `  - No laptop or notebook SKUs were found in the authorized catalog (${filtered.products.length} total SKUs).\n` +
+          `  - Available catalog categories in scope: ${catSummary || 'None'}.`,
+      );
+    } else if (isCompareQuery && filtered.products.length >= 2) {
+      toolCalls.push('compare_products');
+      const pair = rawList.length >= 2 ? rawList.slice(0, 2) : filtered.products.slice(0, 2);
+      const cmp = executeAiTool(
+        'compare_products',
+        { skus: pair.map((p) => p.sku) },
+        authContext,
+        dataset,
+        citationsSet,
+        [],
+        branchFilter,
+      ) as {
+        rows?: Array<{ attribute: string; values: Array<{ sku: string; value: string }> }>;
+        unavailableNotice?: string;
+      };
+      const cmpLines = (cmp?.rows ?? []).slice(0, 8).map(
+        (r) => `  - ${r.attribute}: ${r.values.map((v) => `${v.sku}=${v.value}`).join(' vs ')}`,
+      );
+      sections.push(
+        `Product Comparison (${pair.map((p) => p.name).join(' vs ')}):\n` +
+          (cmpLines.length > 0 ? cmpLines.join('\n') : '  - Limited attributes available in source catalog.') +
+          (cmp?.unavailableNotice ? `\n  - Note: ${cmp.unavailableNotice}` : ''),
+      );
+    } else if (requestedUnits !== null) {
+      const availMatches = filtered.inventory
+        .map((inv) => {
+          const prod = filtered.products.find((p) => p.id === inv.productId);
+          const net = Math.max(0, inv.availableQty - inv.committedQty);
+          return { inv, prod, net };
+        })
+        .filter((x) => x.net + x.inv.onOrderQty >= requestedUnits);
+      const stockLines = filtered.inventory.slice(0, 5).map(({ productId, sku, availableQty, committedQty, onOrderQty }) => {
+        const prod = filtered.products.find((p) => p.id === productId);
+        const net = Math.max(0, availableQty - committedQty);
+        return `  - ${prod?.name || sku} (${sku}): net available=${net}, incoming PO=${onOrderQty} (combined=${net + onOrderQty} vs requested ${requestedUnits})`;
+      });
+      sections.push(
+        `Product Availability for ${requestedUnits} Units (${availMatches.length} item(s) reach ${requestedUnits} combined on-hand + PO incoming; note unstocked software licenses have no stock quant tracking in Odoo):\n` +
+          (stockLines.length > 0 ? stockLines.join('\n') : '  - No stocked quants currently reach that quantity.'),
+      );
+    } else {
+      const list = rawList.length > 0 ? rawList : filtered.products;
+      const matchNote =
+        queryKeyword && rawList.length === 0
+          ? `, no exact match for "${queryKeyword}"; showing sample from catalog`
+          : queryKeyword
+            ? `, matching "${queryKeyword}": ${rawList.length}`
+            : '';
+      const preview = list.slice(0, 6).map((p) => {
+        const displayName = p.sku && p.name.startsWith(`[${p.sku}]`) ? p.name : `[${p.sku || 'NO-SKU'}] ${p.name}`;
+        const brandNote = p.brand && !/unavailable|unconfirmed/i.test(p.brand) ? ` · ${p.brand}` : '';
+        return `  - ${displayName} (${p.category}${brandNote})${typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? ` — ${p.sellingPrice.toLocaleString()} ETB` : ''}`;
+      });
+      sections.push(
+        `Product Catalog (${filtered.products.length} total authorized SKUs${matchNote}):\n` +
+          (preview.length > 0 ? preview.join('\n') : '  - Catalog has no authorized items in current scope.'),
+      );
+    }
   }
 
   if ((isCustomer || isExecutive || isBroad) && (canAgent('customer') || canAgent('sales'))) {
@@ -1227,13 +1295,18 @@ async function buildDeterministicSalesCopilotFallback(params: {
       citationsSet,
       [],
       branchFilter,
-    ) as Array<{ name: string; city?: string; segment?: string; retentionTier?: string; piiRedacted?: boolean }>;
+    ) as Array<{ name: string; city?: string; segment?: string; retentionTier?: string; branchId?: string; lifetimeValue?: number; lastPurchaseDate?: string }>;
     const list = Array.isArray(customers) && customers.length > 0 ? customers : filtered.customers;
-    const preview = list.slice(0, 6).map(
-      (c) => `  - ${c.name} (${c.segment || 'Account'}, ${c.city || 'Ethiopia'}) — Retention: ${c.retentionTier || 'N/A'}`,
+    const withHistory = filtered.customers.filter(
+      (c) => Boolean(c.lastPurchaseDate || (c.lifetimeValue ?? 0) > 0 || filtered.salesOrders.some((o) => o.customerId === c.id)),
+    );
+    const unassignedCount = filtered.customers.filter((c) => c.branchId === 'unassigned').length;
+    const preview = list.slice(0, 8).map(
+      (c) =>
+        `  - ${c.name} (${c.segment || 'Account'}, ${c.city || 'Unknown city'}, branch: ${c.branchId || 'unassigned'}) — ${c.lastPurchaseDate ? `Last order: ${c.lastPurchaseDate}` : 'No confirmed purchase history'}`,
     );
     sections.push(
-      `Customer Intelligence (${filtered.customers.length} customer record(s) in authorized scope):\n` +
+      `Customer Intelligence (${filtered.customers.length} authorized customer/partner record(s): ${withHistory.length} with purchase history, ${filtered.customers.length - withHistory.length} without purchase history, ${unassignedCount} unassigned branch):\n` +
         (preview.length > 0
           ? preview.join('\n')
           : '  - No customer records matched your current branch/search filter.'),
@@ -1253,18 +1326,27 @@ async function buildDeterministicSalesCopilotFallback(params: {
     ) as Array<{ sku: string; branchId: string; netAvailableQty: number; healthStatus: string; recommendedOrderQty: number }>;
     const invCount = filtered.inventory.length;
     const poCount = filtered.purchaseOrders.length;
-    const invPreview = filtered.inventory.slice(0, 5).map((inv) => {
+    const invPreview = filtered.inventory.slice(0, 6).map((inv) => {
       const prod = filtered.products.find((p) => p.id === inv.productId);
-      return `  - ${inv.sku} (${prod?.name || inv.productId}): Available ${inv.availableQty}, Committed ${inv.committedQty}, On Order ${inv.onOrderQty}`;
+      const net = Math.max(0, inv.availableQty - inv.committedQty);
+      return `  - ${inv.sku} (${prod?.name || inv.productId}): On Hand ${inv.availableQty}, Reserved ${inv.committedQty}, Available ${net}, Incoming PO ${inv.onOrderQty}`;
     });
+    const poPreview = filtered.purchaseOrders.slice(0, 4).map(
+      (po) => `  - PO ${po.poNumber} (${po.status}): ${po.quantity} x ${po.productName} from ${po.supplierName}`,
+    );
+    const receiptPreview = (filtered.goodsReceipts ?? []).slice(0, 4).map(
+      (gr) => `  - Receipt ${gr.name} (${gr.state}): ${gr.origin || 'No origin'} -> ${gr.destinationLocation || 'Warehouse'}`,
+    );
     const alertPreview = (Array.isArray(stockouts) ? stockouts : []).slice(0, 4).map(
       (s) => `  - ALERT ${s.sku} [${s.healthStatus}]: net=${s.netAvailableQty}, suggested order=${s.recommendedOrderQty}`,
     );
     sections.push(
       [
-        `Inventory & Purchasing (${invCount} stock record(s), ${poCount} purchase order(s)):`,
+        `Inventory, Purchasing & Receipts (${invCount} stock record(s), ${poCount} PO line(s), ${(filtered.goodsReceipts ?? []).length} goods receipt(s); ${filtered.salesOrders.length === 0 ? 'insufficient sales history for demand forecasting' : 'demand analysis active'}):`,
+        ...invPreview,
         ...alertPreview,
-        ...(alertPreview.length === 0 ? invPreview : []),
+        ...poPreview,
+        ...receiptPreview,
         ...(invCount === 0 && poCount === 0 ? ['  - No inventory or PO records are available in scope.'] : []),
       ].join('\n'),
     );
@@ -1273,22 +1355,28 @@ async function buildDeterministicSalesCopilotFallback(params: {
   if ((isAssets || isExecutive || isBroad) && (canAgent('assets') || canAgent('executive'))) {
     toolCalls.push('search_assets');
     toolCalls.push('get_service_history');
+    const escalatedCount = filtered.serviceRecords.filter((s) => s.escalated).length;
     const assetPreview = filtered.assets.slice(0, 4).map(
-      (a) => `  - Asset ${a.serialNumber || a.id}: ${a.model} (${a.customerName}) — ${a.status}, Warranty: ${a.warrantyExpiry || 'N/A'}`,
+      (a) => `  - Equipment ${a.serialNumber || a.id}: ${a.model} (${a.customerName}) — ${a.status}, Warranty: ${a.warrantyExpiry || 'N/A'}`,
     );
-    const servicePreview = filtered.serviceRecords.slice(0, 4).map(
-      (s) => `  - Service ${s.id}: ${s.faultDescription} (${s.customerName}, ${s.resolutionStatus})`,
+    const servicePreview = filtered.serviceRecords.slice(0, 7).map(
+      (s) =>
+        `  - Ticket ${s.ticketReference || s.id} [${s.resolutionStatus}${s.escalated ? ' · ESCALATED' : ''}]: Customer=${s.customerName}, Model/Service=${s.productModel || s.serviceTypeName || s.faultDescription}, Serial=${s.serialNumber}, Contract=${s.contractReference || 'None'} (${s.serviceDate})`,
     );
     sections.push(
       [
-        `Assets & Service (${filtered.assets.length} asset(s), ${filtered.serviceRecords.length} service record(s)):`,
-        ...assetPreview,
+        `Equipment & Service Tickets (${filtered.assets.length} confirmed registered equipment, ${filtered.serviceRecords.length} service ticket(s), ${escalatedCount} escalated):`,
+        ...(filtered.assets.length === 0 ? ['  - Confirmed registered equipment: 0 (maintenance.equipment is not installed in Odoo 18).'] : assetPreview),
         ...servicePreview,
-        ...(assetPreview.length === 0 && servicePreview.length === 0
-          ? ['  - No asset or service records found in authorized scope.']
-          : []),
       ].join('\n'),
     );
+  }
+
+  if (isExecutive && (canAgent('executive') || canAgent('sales'))) {
+    const warningsList = (filtered.provenance.mappingWarnings ?? []).slice(0, 5).map((w) => `  - ${w}`);
+    if (warningsList.length > 0) {
+      sections.push(`Data Completeness & Identified Operational Risks:\n${warningsList.join('\n')}`);
+    }
   }
 
   if (isKnowledge || isProduct || isAssets || queryKeyword) {
@@ -1407,8 +1495,9 @@ STRICT GOVERNANCE RULES:
   const toolCallsUsed: string[] = [];
   const pendingProposals: PendingAiProposal[] = [];
 
+  const activeModel = resolvePrimaryModelId();
   let interaction = await ai.interactions.create({
-    model: MODEL_ID,
+    model: activeModel,
     input: initialInput,
     system_instruction: systemInstruction,
     tools: ASSISTANT_TOOLS,
@@ -1456,7 +1545,7 @@ STRICT GOVERNANCE RULES:
     replaySteps.push(...resultSteps);
 
     interaction = await ai.interactions.create({
-      model: MODEL_ID,
+      model: activeModel,
       input: replaySteps,
       system_instruction: systemInstruction,
       tools: ASSISTANT_TOOLS,
@@ -1471,7 +1560,7 @@ STRICT GOVERNANCE RULES:
     structuredCitations,
     pendingProposals,
     provenance: scopedDataset.provenance,
-    model: MODEL_ID,
+    model: activeModel,
     historySanitized: {
       redactedTurnCount: historyResult.redactedTurnCount,
       redactedCategories: historyResult.redactedCategories,
@@ -1611,7 +1700,7 @@ export async function generateExecutiveBriefing(params: {
   }
 
   const interaction = await ai.interactions.create({
-    model: MODEL_ID,
+    model: resolvePrimaryModelId(),
     input: `Generate the AMU Sales Intelligence executive briefing from this server-filtered operational telemetry:\n${JSON.stringify(summaryPayload)}`,
     system_instruction: `You are an AMU Sales Intelligence analyst. ${provenanceInstruction} Never expose restricted costs, margins, or customer contact PII.`,
     store: false,
@@ -1696,7 +1785,14 @@ export async function generatePersonalizedOutreach(params: {
     throw new Error('Forbidden: Customer PII permission is required to generate personalized outreach drafts.');
   }
 
-  const ai = params.aiClientOverride ?? getAiClient();
+  const ai = params.aiClientOverride ?? (() => {
+    try {
+      return getAiClient();
+    } catch (error) {
+      if (error instanceof AiConfigError) return null;
+      throw error;
+    }
+  })();
   const safeInput = {
     customerName: sanitizeTextForPrompt(params.customerName, 120),
     contactName: sanitizeTextForPrompt(params.contactName, 100),
@@ -1707,8 +1803,20 @@ export async function generatePersonalizedOutreach(params: {
     channel: sanitizeTextForPrompt(params.channel, 32),
   };
 
+  if (!ai) {
+    return {
+      status: 'DRAFT_ONLY_NOT_SENT' as const,
+      sent: false as const,
+      requiresHumanReview: true as const,
+      customerId: params.customerId,
+      channel: params.channel,
+      message: `Hello ${safeInput.contactName},\n\nThis is an advisory replenishment check-in for ${safeInput.customerName} regarding ${safeInput.installedModel}. Based on available records around ${safeInput.expectedDate}, we recommend reviewing an order of ${safeInput.recommendedQty} x ${safeInput.consumableName}.\n\n[Draft prepared in Deterministic Server Mode — live Gemini LLM not configured. Review and confirm in Odoo 18 before sending.]`,
+      provenance: params.provenance,
+    };
+  }
+
   const interaction = await ai.interactions.create({
-    model: MODEL_ID,
+    model: resolvePrimaryModelId(),
     input: `Draft an advisory-only ${safeInput.channel} consumables replenishment outreach draft for ${safeInput.contactName} at ${safeInput.customerName} (AMU account). Installed device: ${safeInput.installedModel}. Estimated consumable needed around ${safeInput.expectedDate}: ${safeInput.recommendedQty} x ${safeInput.consumableName}. Do not claim we know exact physical cartridge levels unless telemetry-backed; do not claim any message has been sent or scheduled.`,
     system_instruction:
       'Write a concise, professional B2B account outreach draft for human review only. Return plain draft text only. Never claim the message was sent.',

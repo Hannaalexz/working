@@ -607,6 +607,19 @@ export interface Asset {
   createdByUid: string;
 }
 
+export interface GoodsReceiptRecord {
+  id: string;
+  name: string;
+  state: string;
+  pickingTypeName: string;
+  sourceLocation: string;
+  destinationLocation: string;
+  origin?: string;
+  scheduledDate?: string;
+  dateDone?: string;
+  branchId: string;
+}
+
 export interface ServiceRecord {
   id: string;
   assetId: string;
@@ -624,6 +637,15 @@ export interface ServiceRecord {
   nextMaintenanceDate?: string;
   resolutionStatus: 'Open' | 'In Progress' | 'Resolved';
   createdByUid: string;
+  ticketReference?: string;
+  vendorName?: string;
+  productTypeName?: string;
+  productModel?: string;
+  serviceTypeName?: string;
+  contractReference?: string;
+  escalated?: boolean;
+  priorityLabel?: string;
+  branchId?: string;
 }
 
 export type KnowledgeCategory =
@@ -809,6 +831,7 @@ export interface FilteredWorkspacePayload {
   replenishmentOpportunities: FilteredReplenishmentOpportunity[];
   assets: Asset[];
   serviceRecords: FilteredServiceRecord[];
+  goodsReceipts?: GoodsReceiptRecord[];
   knowledgeDocs: KnowledgeDoc[];
   integrations: FilteredIntegrationConfig[];
   metricsSummary?: EnterpriseMetricsSummary;

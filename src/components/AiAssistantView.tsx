@@ -40,6 +40,7 @@ import {
   PageHeader,
   PaginationControls,
   SearchField,
+  StatusBadge,
   SystemNotice,
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
@@ -152,6 +153,7 @@ export const AiAssistantView: React.FC<Props> = ({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [draftNotice, setDraftNotice] = useState('');
+  const [aiStatus, setAiStatus] = useState<{ aiConfigured: boolean; aiModel: string } | null>(null);
 
   // RAG Knowledge Intelligence state (backed by server /api/knowledge/documents)
   const [kbQuery, setKbQuery] = useState('');
@@ -183,6 +185,26 @@ export const AiAssistantView: React.FC<Props> = ({
   const authorizedDocuments = kbData?.documents ?? data.knowledgeDocs;
   const historyPage = usePaginatedItems(conversations, 8);
   const documentPage = usePaginatedItems(authorizedDocuments, 8);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { aiConfigured?: boolean; aiModel?: string } | null) => {
+        if (!cancelled && payload && typeof payload.aiConfigured === 'boolean') {
+          setAiStatus({
+            aiConfigured: payload.aiConfigured,
+            aiModel: payload.aiModel || 'not-configured',
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal UI status probe
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -532,6 +554,15 @@ export const AiAssistantView: React.FC<Props> = ({
       <PageHeader
         title="Ask AMU"
         subtitle="Ask a business question in plain language. AMU uses the data and sources your account is allowed to see."
+        badge={
+          aiStatus ? (
+            <StatusBadge tone={aiStatus.aiConfigured ? 'success' : 'warning'}>
+              {aiStatus.aiConfigured
+                ? `Gemini Live (${aiStatus.aiModel})`
+                : 'Deterministic Server Mode (no GEMINI_API_KEY)'}
+            </StatusBadge>
+          ) : undefined
+        }
         actions={
           <ViewTabs
             label="Ask AMU views"
@@ -544,6 +575,12 @@ export const AiAssistantView: React.FC<Props> = ({
           />
         }
       />
+
+      {aiStatus && !aiStatus.aiConfigured && (
+        <SystemNotice tone="info" title="Gemini API key not configured — deterministic mode active">
+          Responses are currently synthesized deterministically from verified live Odoo 18 records and indexed knowledge docs. Add a valid <code>GEMINI_API_KEY</code> in server <code>.env</code> and restart the server for live Gemini LLM reasoning.
+        </SystemNotice>
+      )}
 
       {error && (
         <SystemNotice tone="error" title="AMU could not answer">{error}</SystemNotice>
