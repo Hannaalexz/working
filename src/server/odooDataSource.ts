@@ -180,7 +180,11 @@ export class Odoo18DomainDataSource implements DomainDataSource {
       return null;
     }
     if (Object.prototype.hasOwnProperty.call(this.discoveredFieldsByModel, model)) {
-      return this.discoveredFieldsByModel[model];
+      const cached = this.discoveredFieldsByModel[model];
+      if (cached === null) {
+        warnings.add(`Odoo model '${model}' does not exist in target Odoo 18 instance.`);
+      }
+      return cached;
     }
     try {
       const fieldMeta = await client.fieldsGet(model, ['type', 'string', 'required', 'relation']);

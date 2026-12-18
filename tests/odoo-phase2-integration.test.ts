@@ -196,6 +196,15 @@ test('Phase 2: goodsReceipts mapping filters incoming stock.picking, hydrates st
   assert.equal(dataset.goodsReceipts?.[0]?.totalReceivedQty, 8);
   assert.equal(dataset.integrations[0]?.recordsSynced, 2); // 1 product + 1 goods receipt
 
+  // Subsequent load on the same instance must retain missing-model warnings even when fieldsGet is cached
+  const secondLoad = await ds.loadDomainDataset(createAdminAuthContext());
+  assert.ok(
+    secondLoad.provenance.mappingWarnings?.some((w) => w.includes('maintenance.equipment')),
+  );
+  assert.ok(
+    secondLoad.provenance.mappingWarnings?.some((w) => w.includes('maintenance.request')),
+  );
+
   // Verify mapping registry includes goodsReceipts
   assert.ok(getOdooMappingRegistry().some((spec) => spec.domain === 'goodsReceipts' && spec.odooModel === 'stock.picking'));
 

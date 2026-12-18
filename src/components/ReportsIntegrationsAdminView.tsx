@@ -663,6 +663,22 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                         Read-Only Enforced
                       </div>
                     </div>
+                    {diagnostics.dataSourceLabel && (
+                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-md sm:col-span-2">
+                        <div className="text-slate-500">Source Provenance Label</div>
+                        <div className="font-semibold text-slate-900 mt-1">
+                          {diagnostics.dataSourceLabel}
+                        </div>
+                      </div>
+                    )}
+                    {diagnostics.availableModels && diagnostics.availableModels.length > 0 && (
+                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-md sm:col-span-2">
+                        <div className="text-slate-500">Verified Accessible Models ({diagnostics.availableModels.length})</div>
+                        <div className="font-mono text-[11px] text-slate-900 mt-1">
+                          {diagnostics.availableModels.join(', ')}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {diagnostics.missingEnvVars.length > 0 && (

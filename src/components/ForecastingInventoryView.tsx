@@ -132,6 +132,20 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     };
   }, [branchFilter, horizon]);
 
+  const scopedPurchaseOrders = useMemo(
+    () =>
+      data.purchaseOrders.filter(
+        (po) => !branchFilter || branchFilter === 'all' || po.branchId === branchFilter,
+      ),
+    [data.purchaseOrders, branchFilter],
+  );
+  const scopedGoodsReceipts = useMemo(
+    () =>
+      (data.goodsReceipts ?? []).filter(
+        (gr) => !branchFilter || branchFilter === 'all' || gr.branchId === branchFilter,
+      ),
+    [data.goodsReceipts, branchFilter],
+  );
   const selectedProduct =
     analysis?.products.find((product) => product.productId === selectedProductId) ??
     analysis?.products[0];
@@ -483,17 +497,17 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 onPageChange={inventoryPage.setPage}
                 label="inventory positions"
               />
-              {(data.purchaseOrders.length > 0 || (data.goodsReceipts?.length ?? 0) > 0) && (
+              {(scopedPurchaseOrders.length > 0 || scopedGoodsReceipts.length > 0) && (
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                      Purchase Orders ({data.purchaseOrders.length})
+                      Purchase Orders ({scopedPurchaseOrders.length})
                     </h3>
-                    {data.purchaseOrders.length === 0 ? (
+                    {scopedPurchaseOrders.length === 0 ? (
                       <p className="text-xs text-slate-500">No purchase order lines in scope.</p>
                     ) : (
                       <div className="divide-y divide-slate-100 text-xs">
-                        {data.purchaseOrders.slice(0, 6).map((po) => (
+                        {scopedPurchaseOrders.slice(0, 6).map((po) => (
                           <div key={po.id} className="py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="font-medium text-slate-900 truncate">{po.poNumber} · {po.productName}</div>
@@ -509,25 +523,46 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                      Goods Receipts ({data.goodsReceipts?.length ?? 0})
+                      Goods Receipts ({scopedGoodsReceipts.length})
                     </h3>
-                    {!data.goodsReceipts || data.goodsReceipts.length === 0 ? (
+                    {scopedGoodsReceipts.length === 0 ? (
                       <p className="text-xs text-slate-500">No stock.picking receipt records in scope.</p>
                     ) : (
                       <div className="divide-y divide-slate-100 text-xs">
-                        {data.goodsReceipts.slice(0, 6).map((gr) => (
-                          <div key={gr.id} className="py-2 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="font-medium text-slate-900 truncate">
-                                {gr.name}{gr.origin ? ` (${gr.origin})` : ''}
+                        {scopedGoodsReceipts.slice(0, 6).map((gr) => (
+                          <div key={gr.id} className="py-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-900 truncate">
+                                  {gr.name}{gr.origin ? ` (${gr.origin})` : ''}
+                                </div>
+                                <div className="text-slate-500 truncate">
+                                  {gr.sourceLocation} → {gr.destinationLocation}
+                                  {gr.dateDone || gr.scheduledDate ? ` · ${gr.dateDone || gr.scheduledDate}` : ''}
+                                  {gr.totalReceivedQty !== undefined ? ` · Total received: ${gr.totalReceivedQty}` : ''}
+                                </div>
                               </div>
-                              <div className="text-slate-500 truncate">
-                                {gr.sourceLocation} → {gr.destinationLocation}
-                              </div>
+                              <StatusBadge tone={gr.state === 'done' ? 'success' : 'neutral'}>
+                                {gr.state}
+                              </StatusBadge>
                             </div>
-                            <StatusBadge tone={gr.state === 'done' ? 'success' : 'neutral'}>
-                              {gr.state}
-                            </StatusBadge>
+                            {gr.receiptLines && gr.receiptLines.length > 0 && (
+                              <ul className="space-y-0.5 pl-2 border-l border-slate-200 text-[11px] text-slate-600">
+                                {gr.receiptLines.slice(0, 4).map((line, idx) => (
+                                  <li key={`${gr.id}_line_${idx}`} className="truncate">
+                                    <span className="font-mono text-slate-700">{line.sku || line.productId || 'SKU'}</span>
+                                    {' · '}
+                                    {line.productName || 'Item'}
+                                    {' — '}
+                                    Received {line.receivedQty}
+                                    {line.demandQty !== undefined ? ` / Demand ${line.demandQty}` : ''}
+                                  </li>
+                                ))}
+                                {gr.receiptLines.length > 4 && (
+                                  <li className="text-slate-400">+{gr.receiptLines.length - 4} more receipt line(s)</li>
+                                )}
+                              </ul>
+                            )}
                           </div>
                         ))}
                       </div>
