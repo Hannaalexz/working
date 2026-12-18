@@ -1101,6 +1101,8 @@ function extractMeaningfulKeywords(promptText: string): string {
     'options', 'products', 'product', 'customers', 'customer', 'sales', 'inventory',
     'assets', 'service', 'right', 'amu', 'agent', 'business', 'question', 'evidence',
     'supports', 'supporting', 'authorized', 'only', 'using', 'based', 'data',
+    'need', 'want', 'looking', 'know', 'info', 'information', 'would', 'could', 'should',
+    'does', 'have', 'there', 'some', 'any', 'that', 'this', 'they', 'them', 'do', 'i',
   ]);
   const tokens = promptText
     .toLowerCase()
@@ -1205,10 +1207,10 @@ async function buildDeterministicSalesCopilotFallback(params: {
         : queryKeyword
           ? `, matching "${queryKeyword}": ${rawList.length}`
           : '';
-    const preview = list.slice(0, 6).map(
-      (p) =>
-        `  - [${p.sku || 'NO-SKU'}] ${p.name} (${p.category}${p.brand ? ` · ${p.brand}` : ''})${typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? ` — ${p.sellingPrice.toLocaleString()} ETB` : ''}`,
-    );
+    const preview = list.slice(0, 6).map((p) => {
+      const displayName = p.sku && p.name.startsWith(`[${p.sku}]`) ? p.name : `[${p.sku || 'NO-SKU'}] ${p.name}`;
+      return `  - ${displayName} (${p.category}${p.brand ? ` · ${p.brand}` : ''})${typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? ` — ${p.sellingPrice.toLocaleString()} ETB` : ''}`;
+    });
     sections.push(
       `Product Catalog (${filtered.products.length} total authorized SKUs${matchNote}):\n` +
         (preview.length > 0 ? preview.join('\n') : '  - Catalog has no authorized items in current scope.'),
