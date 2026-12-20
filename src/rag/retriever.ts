@@ -18,10 +18,30 @@ import {
 } from './vectorIndex.ts';
 
 const STOP_WORDS = new Set([
-  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'in', 'is', 'it',
-  'of', 'on', 'or', 'that', 'the', 'this', 'to', 'with', 'what', 'which', 'how', 'can', 'does',
-  'many', 'much', 'when', 'where', 'who', 'why', 'compare', 'between', 'difference', 'versus', 'vs',
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'have', 'had', 'in', 'is',
+  'it', 'its', 'of', 'on', 'or', 'that', 'the', 'this', 'these', 'those', 'they', 'them', 'their',
+  'to', 'with', 'what', 'whats', 'which', 'how', 'can', 'could', 'would', 'should', 'does', 'did',
+  'do', 'doing', 'many', 'much', 'when', 'where', 'who', 'why', 'compare', 'between', 'difference',
+  'versus', 'vs', 'tell', 'me', 'my', 'our', 'ours', 'us', 'we', 'you', 'your', 'please', 'about',
+  'give', 'show', 'list', 'find', 'check', 'get', 'got', 'need', 'want', 'know', 'any', 'some',
+  'there', 'here', 'been', 'was', 'were', 'will', 'may', 'might', 'also', 'just', 'really',
+  'say', 'says', 'explain', 'help', 'look', 'looking',
 ]);
+
+function normalizeAlphaTerm(token: string): string {
+  // Never alter model/SKU/spec tokens containing digits, hyphens, dots, or slashes.
+  if (!/^[a-z]{4,}$/.test(token)) return token;
+  if (token.endsWith('ies') && token.length >= 5) {
+    return `${token.slice(0, -3)}y`;
+  }
+  if (token.endsWith('ses') || token.endsWith('ches') || token.endsWith('shes') || token.endsWith('xes')) {
+    return token.slice(0, -2);
+  }
+  if (token.endsWith('s') && !token.endsWith('ss') && !token.endsWith('us') && !token.endsWith('is')) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
 
 const KNOWN_OEM_VENDOR_ALIASES: Record<string, string> = {
   dell: 'dell',
@@ -224,14 +244,19 @@ export function assessQueryChunkAlignment(
   // Count content tokens matched on the chunk (with compound sub-token match for C20/IEC60320-C20 etc.)
   const chunkLower = chunk.text.toLowerCase();
   const chunkTokenSet = new Set(tokenizeSearchText(chunk.text));
+  const chunkStemSet = new Set<string>();
+  for (const ct of chunkTokenSet) chunkStemSet.add(normalizeAlphaTerm(ct));
   const uniqueQ = Array.from(new Set(qTokens));
   let matchedContentTerms = 0;
   for (const qt of uniqueQ) {
     if (qt === mfgRaw || (KNOWN_OEM_VENDOR_ALIASES[qt] === normalizedDocVendor && qt === normalizedDocVendor)) {
       continue;
     }
+    const qStem = normalizeAlphaTerm(qt);
     if (
       chunkTokenSet.has(qt) ||
+      (qStem !== qt && chunkStemSet.has(qStem)) ||
+      (qStem.length >= 4 && chunkStemSet.has(qStem)) ||
       (chunk.metadata.model || '').toLowerCase().includes(qt) ||
       (chunk.metadata.productSku || '').toLowerCase().includes(qt) ||
       (qt.length >= 3 && chunkLower.includes(qt))
@@ -353,8 +378,11 @@ export function computeLexicalScore(
 
   const chunkTokens = tokenizeSearchText(chunk.text);
   const tfMap = new Map<string, number>();
+  const stemTfMap = new Map<string, number>();
   for (const t of chunkTokens) {
     tfMap.set(t, (tfMap.get(t) ?? 0) + 1);
+    const stem = normalizeAlphaTerm(t);
+    stemTfMap.set(stem, (stemTfMap.get(stem) ?? 0) + 1);
   }
 
   let bm25Sum = 0;
@@ -369,12 +397,19 @@ export function computeLexicalScore(
 
   for (const qt of uniqueQTokens) {
     let tokenContribution = 0;
+    const qStem = normalizeAlphaTerm(qt);
     const tf = tfMap.get(qt) ?? 0;
+    const stemTf = tf === 0 ? (stemTfMap.get(qStem) ?? 0) : 0;
     if (tf > 0) {
       const idf = idfMap.get(qt) ?? 1.0;
       const numerator = tf * (k1 + 1);
       const denominator = tf + k1 * (1 - b + (b * docLen) / avgDocLen);
       tokenContribution += idf * (numerator / denominator);
+    } else if (stemTf > 0) {
+      const idf = idfMap.get(qt) ?? 1.0;
+      const numerator = stemTf * (k1 + 1);
+      const denominator = stemTf + k1 * (1 - b + (b * docLen) / avgDocLen);
+      tokenContribution += 0.9 * idf * (numerator / denominator);
     } else if (qt.length >= 3 && textLower.includes(qt)) {
       // Matches compound spec tokens like "c20" inside "iec60320-c20"
       tokenContribution += 0.7;

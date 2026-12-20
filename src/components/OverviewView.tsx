@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, BookOpen, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowUpRight, BarChart3, BookOpen, Boxes, RefreshCw, Sparkles, Users, Wrench } from 'lucide-react';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -321,6 +321,16 @@ export const OverviewView: React.FC<Props> = ({
     }
   }
 
+  function handleToggleBriefing() {
+    setShowBriefing((prev) => {
+      const next = !prev;
+      if (next && !briefing && !briefingLoading) {
+        void handleGenerateBriefing();
+      }
+      return next;
+    });
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -336,16 +346,16 @@ export const OverviewView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowDefinitions((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cceb] bg-[#e2ecfa] px-3 py-2 text-xs font-semibold text-[#173f78] transition-colors hover:bg-[#d3e2f7]"
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
               {showDefinitions ? 'Hide Definitions' : 'Metric Definitions'}
             </button>
             <button
               type="button"
-              onClick={() => setShowBriefing((prev) => !prev)}
+              onClick={handleToggleBriefing}
               aria-expanded={showBriefing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#8cdbd0] bg-[#ccf3eb] px-3 py-2 text-xs font-semibold text-[#066862] transition-colors hover:bg-[#b5ebdf]"
             >
               {showBriefing ? 'Hide Briefing' : 'AI Briefing'}
             </button>
@@ -356,7 +366,7 @@ export const OverviewView: React.FC<Props> = ({
                   'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
                 )
               }
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#0ca678] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#098c65] whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Ask AMU
@@ -377,27 +387,27 @@ export const OverviewView: React.FC<Props> = ({
         <SystemNotice tone="warning">Asset indicators could not be loaded.</SystemNotice>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-500">
         <span>Sales window: {summary.sales.periodRange.start ?? '—'} → {summary.sales.periodRange.end ?? '—'}</span>
         <span>As of {summary.provenance.referenceDate} · {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All branches' : branchFilter}</span>
       </div>
 
       {showDefinitions && (
-        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <h2 className="text-sm font-semibold text-slate-900">Metric Definitions</h2>
-            <StatusBadge tone="neutral">{summary.definitions.length} metrics</StatusBadge>
+        <section className="amu-section-band overflow-hidden rounded-xl">
+          <div className="flex items-center justify-between gap-2 border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3">
+            <h2 className="text-sm font-bold text-[#0e2647]">Metric Definitions</h2>
+            <StatusBadge tone="info">{summary.definitions.length} metrics</StatusBadge>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 p-5 md:grid-cols-2">
             {definitionPage.pageItems.map((def) => (
-              <div key={def.id} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5 text-xs">
+              <div key={def.id} className="amu-card-slate space-y-1.5 rounded-xl p-3.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900">{def.name}</span>
-                  <StatusBadge tone="info">{def.category}</StatusBadge>
+                  <span className="font-bold text-[#0e2647]">{def.name}</span>
+                  <StatusBadge tone="coral">{def.category}</StatusBadge>
                 </div>
-                <p className="text-slate-600">{def.businessMeaning}</p>
-                <div className="text-[11px] text-slate-400">Formula: {def.calculation}</div>
-                <div className="text-[11px] text-slate-400">Source: {def.sourceFields.join(', ')}</div>
+                <p className="text-[#2f4b70]">{def.businessMeaning}</p>
+                <div className="text-[11px] text-[#4b688d]">Formula: {def.calculation}</div>
+                <div className="text-[11px] text-[#4b688d]">Source: {def.sourceFields.join(', ')}</div>
               </div>
             ))}
           </div>
@@ -412,8 +422,155 @@ export const OverviewView: React.FC<Props> = ({
         </section>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {showBriefing && (
+        <section className="amu-section-band space-y-4 overflow-hidden rounded-xl">
+          <div className="flex flex-col gap-3 border-b border-[#9fdcd2] bg-[#dcf3ef] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-base font-bold text-[#075953]">AI Executive Briefing</h2>
+              <p className="mt-0.5 text-xs text-[#196b65]">A quick plain-English summary of sales, stock alerts, and follow-ups for your current branch view.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleGenerateBriefing}
+                disabled={briefingLoading}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#098c65] disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
+                {briefingLoading ? 'Preparing…' : briefing ? 'Refresh Briefing' : 'Generate Briefing'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBriefing(false)}
+                className="inline-flex items-center rounded-lg border border-[#8cdbd0] bg-white/80 px-3 py-2 text-xs font-semibold text-[#075953] transition-colors hover:bg-white"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+          <div className="space-y-4 px-5 pb-5">
+            {briefingError && <SystemNotice tone="error">{briefingError}</SystemNotice>}
+
+            {briefingLoading && !briefing && (
+              <div className="flex items-center gap-2.5 rounded-xl bg-[#eefbf5] px-4 py-4 text-sm font-medium text-[#0b5340]">
+                <RefreshCw className="w-4 h-4 animate-spin text-[#0ca678]" />
+                Preparing your briefing from the latest authorized records…
+              </div>
+            )}
+
+            {!briefing && !briefingLoading && !briefingError && (
+              <p className="text-sm text-[#436085]">Click &ldquo;Generate Briefing&rdquo; to get a live summary of priorities and risks.</p>
+            )}
+
+            {briefing && (() => {
+              const isDemoBriefing = /^\[Synthetic Demo Data\]\s*/i.test(briefing.headline);
+              const cleanHeadline = briefing.headline.replace(/^\[Synthetic Demo Data\]\s*/i, '');
+              const standLines = briefing.actualPerformanceSummary
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .filter((l) => !/^Synthetic Demo Notice\b/i.test(l));
+              const watchLines = briefing.forecastAndRiskOutlook
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean);
+              const watchNote =
+                watchLines.length > 1 && /Odoo 18/i.test(watchLines[watchLines.length - 1])
+                  ? watchLines.pop()
+                  : null;
+              return (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="text-base font-bold text-[#0e2647]">{cleanHeadline}</div>
+                  {isDemoBriefing && <StatusBadge tone="warning">Sample Demo Data</StatusBadge>}
+                </div>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div className="amu-card-sky rounded-xl p-4">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#1748a8]">Where Things Stand</div>
+                    {standLines.length > 1 ? (
+                      <ul className="space-y-1.5">
+                        {standLines.map((line, i) => (
+                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-[#1d3b66]">
+                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" aria-hidden="true" />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-[#1d3b66]">{standLines[0] ?? briefing.actualPerformanceSummary}</p>
+                    )}
+                  </div>
+                  <div className="amu-card-amber rounded-xl p-4">
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#925800]">What to Watch Next</div>
+                    {watchLines.length > 1 ? (
+                      <ul className="space-y-1.5">
+                        {watchLines.map((line, i) => (
+                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-[#5e3b06]">
+                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97706]" aria-hidden="true" />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-[#5e3b06]">{watchLines[0] ?? briefing.forecastAndRiskOutlook}</p>
+                    )}
+                    {watchNote && (
+                      <p className="mt-2.5 border-t border-[#e8cf9b] pt-2 text-xs text-[#7c5312]">{watchNote}</p>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-3 text-xs font-bold uppercase tracking-wide text-[#3b577c]">Suggested Next Steps</div>
+                  <div className="overflow-x-auto rounded-xl border border-[#b4cae6]">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="text-xs">
+                          <th className="px-4 py-2.5">Area</th>
+                          <th className="px-4 py-2.5">Priority</th>
+                          <th className="px-4 py-2.5">What to Do</th>
+                          <th className="px-4 py-2.5">Why It Helps</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#d4e0ef]">
+                        {briefingActionPage.pageItems.map((act, i) => (
+                          <tr key={i}>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-bold text-[#0e2647]">{act.module}</td>
+                            <td className="whitespace-nowrap px-4 py-2.5">
+                              <StatusBadge
+                                tone={
+                                  act.priority.toLowerCase().includes('high') || act.priority.toLowerCase().includes('critical')
+                                    ? 'danger'
+                                    : 'warning'
+                                }
+                              >
+                                {act.priority}
+                              </StatusBadge>
+                            </td>
+                            <td className="px-4 py-2.5 text-[#223e64]">{act.action}</td>
+                            <td className="px-4 py-2.5 text-[#496387]">{act.impact}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationControls
+                    page={briefingActionPage.page}
+                    pageCount={briefingActionPage.pageCount}
+                    pageSize={briefingActionPage.pageSize}
+                    totalItems={briefingActionPage.totalItems}
+                    onPageChange={briefingActionPage.setPage}
+                    label="actions"
+                  />
+                </div>
+              </div>
+              );
+            })()}
+          </div>
+        </section>
+      )}
+
+      {/* Section 1: Bright Multi-Tone KPI Strip */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {(() => {
           const canOpenSales = canNavigateTo('sales', perms, role, allowedAgents);
           return (
@@ -421,24 +578,32 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenSales}
               onClick={() => canOpenSales && onNavigate('sales')}
-              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenSales ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
+              className={`amu-kpi-primary relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${
+                canOpenSales ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Sales</span>
-                {canOpenSales && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-semibold text-white/95">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/22 text-white">
+                    <BarChart3 className="h-4 w-4" />
+                  </span>
+                  Sales Revenue
+                </span>
+                {canOpenSales && <ArrowUpRight className="h-4 w-4 text-white/85" />}
               </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-white tabular-nums">
                 {!perms.viewCostsAndMargins
                   ? 'Restricted'
                   : summary.sales.orderCount > 0
                     ? `$${metrics.totalRevenue.toLocaleString()}`
                     : '—'}
               </div>
-              <div className="mt-1.5 text-xs text-slate-400">
+              <div className="relative z-10 mt-1.5 text-xs font-medium text-white/90">
                 {metrics.quotesCount} quotes · {metrics.conversionRate === null ? '—' : `${metrics.conversionRate}% converted`}
               </div>
+              <svg aria-hidden="true" viewBox="0 0 280 54" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-11 w-full">
+                <path d="M0,30 C48,8 92,48 144,24 C192,4 236,42 280,16 L280,54 L0,54 Z" fill="rgba(255,255,255,0.22)" />
+              </svg>
             </button>
           );
         })()}
@@ -450,24 +615,30 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenInventory}
               onClick={() => canOpenInventory && onNavigate('inventory')}
-              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenInventory ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
+              className={`amu-kpi-coral relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] ${
+                canOpenInventory ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Inventory</span>
-                {canOpenInventory && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-semibold text-white/95">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/22 text-white">
+                    <Boxes className="h-4 w-4" />
+                  </span>
+                  Inventory Value
+                </span>
+                {canOpenInventory && <ArrowUpRight className="h-4 w-4 text-white/85" />}
               </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-white tabular-nums">
                 {metrics.totalInventoryValue !== null
                   ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
                   : `${metrics.totalInventoryUnits.toLocaleString()} units`}
               </div>
-              <div className="mt-1.5 text-xs">
-                <span className={metrics.stockoutRiskCount > 0 ? 'text-red-600 font-medium' : 'text-emerald-600 font-medium'}>
-                  {metrics.stockoutRiskCount} reorder alerts
-                </span>
+              <div className="relative z-10 mt-1.5 text-xs font-semibold text-white/90">
+                {metrics.stockoutRiskCount} reorder alerts
               </div>
+              <svg aria-hidden="true" viewBox="0 0 280 54" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-11 w-full">
+                <path d="M0,34 C44,10 88,48 142,26 C194,6 236,42 280,18 L280,54 L0,54 Z" fill="rgba(255,255,255,0.2)" />
+              </svg>
             </button>
           );
         })()}
@@ -479,23 +650,31 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenCustomer}
               onClick={() => canOpenCustomer && onNavigate('replenishment')}
-              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenCustomer ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
+              className={`amu-kpi-success relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0aa89e] ${
+                canOpenCustomer ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Customers</span>
-                {canOpenCustomer && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-semibold text-[#0c6660]">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#0aa89e] text-white">
+                    <Users className="h-4 w-4" />
+                  </span>
+                  Customer Follow-ups
+                </span>
+                {canOpenCustomer && <ArrowUpRight className="h-4 w-4 text-[#077c75]" />}
               </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-[#064a46] tabular-nums">
                 {metrics.dueReplenishment} Due
               </div>
-              <div className="mt-1.5 text-xs text-slate-400">
+              <div className="relative z-10 mt-1.5 text-xs font-medium text-[#1b645f]">
                 {metrics.activeCustomers} active ·{' '}
-                <span className={metrics.atRiskCount > 0 ? 'text-amber-600 font-medium' : 'text-emerald-600'}>
+                <span className={metrics.atRiskCount > 0 ? 'font-bold text-[#c2410c]' : 'font-bold text-[#077c75]'}>
                   {metrics.atRiskCount} at risk
                 </span>
               </div>
+              <svg aria-hidden="true" viewBox="0 0 280 54" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-11 w-full">
+                <path d="M0,32 C54,14 96,46 150,24 C198,8 238,44 280,20 L280,54 L0,54 Z" fill="rgba(10,168,158,0.18)" />
+              </svg>
             </button>
           );
         })()}
@@ -507,292 +686,287 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenAssets}
               onClick={() => canOpenAssets && onNavigate('assets')}
-              className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                canOpenAssets ? 'hover:border-blue-300 hover:shadow-md hover:bg-blue-50/20' : 'cursor-default'
+              className={`amu-kpi-warning relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e69500] ${
+                canOpenAssets ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Assets</span>
-                {canOpenAssets && <ArrowUpRight className="w-3.5 h-3.5 text-blue-500" />}
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-semibold text-[#7c4a08]">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#e69500] text-white">
+                    <Wrench className="h-4 w-4" />
+                  </span>
+                  Installed Assets
+                </span>
+                {canOpenAssets && <ArrowUpRight className="h-4 w-4 text-[#a16207]" />}
               </div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-[#5a3204] tabular-nums">
                 {installedBaseLoading ? '…' : installedBase ? `${installedBase.summary.assetCount}` : '—'}
               </div>
-              <div className="mt-1.5 text-xs text-slate-400">
+              <div className="relative z-10 mt-1.5 text-xs font-semibold text-[#7a4b0b]">
                 {installedBase
                   ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty alerts`
                   : 'Loading…'}
               </div>
+              <svg aria-hidden="true" viewBox="0 0 280 54" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-11 w-full">
+                <path d="M0,36 C46,16 98,50 148,26 C198,6 240,42 280,18 L280,54 L0,54 Z" fill="rgba(230,149,0,0.18)" />
+              </svg>
             </button>
           );
         })()}
       </div>
 
-      {/* Action Items */}
-      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-5 py-4">
-          <h2 className="text-sm font-semibold text-slate-900">Items needing attention</h2>
-        </div>
-        {attentionItems.length === 0 ? (
-          <p className="px-5 py-5 text-sm text-slate-400">
-            {installedBaseLoading ? 'Checking…' : 'Nothing urgent to review right now.'}
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {attentionItems.map((item) => {
-              const mappedDest: NavigationKey =
-                item.destination === 'retention'
-                  ? 'customer-retention'
-                  : item.destination === 'warranty'
-                    ? 'warranty-lifecycle'
-                    : item.destination === 'inventory'
-                      ? 'inventory-health'
-                      : (item.destination as NavigationKey);
-              const canOpen = canNavigateTo(mappedDest, perms, role, allowedAgents);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={!canOpen}
-                  onClick={() => canOpen && onNavigate(item.destination)}
-                  className={`flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
-                    canOpen ? 'hover:bg-slate-50' : 'cursor-default'
-                  }`}
-                >
-                  <span>
-                    <span className="block text-sm font-semibold text-slate-900">{item.title}</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
-                  </span>
-                  <StatusBadge tone={item.tone}>{item.count} to review</StatusBadge>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {showBriefing && (
-        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
+      {/* Section 2: Main Analytics Row — Distinct Banded Cards */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <section className="amu-section-band flex flex-col overflow-hidden rounded-xl xl:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3.5">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">AI Executive Briefing</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Generated from your current data scope.</p>
+              <h2 className="text-sm font-bold text-[#0e2647]">Revenue Trend</h2>
+              <div className="mt-0.5 text-2xl font-bold tracking-tight text-[#123d8a] tabular-nums">
+                {!perms.viewCostsAndMargins
+                  ? 'Restricted'
+                  : summary.sales.orderCount > 0
+                    ? `$${metrics.totalRevenue.toLocaleString()}`
+                    : '—'}
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleGenerateBriefing}
-              disabled={briefingLoading}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
-              {briefingLoading ? 'Generating…' : 'Generate Briefing'}
-            </button>
+            <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'success' : 'warning'}>
+              {summary.sales.periodRange.monthsCovered} months
+            </StatusBadge>
           </div>
-
-          {briefingError && <SystemNotice tone="error">{briefingError}</SystemNotice>}
-
-          {!briefing && !briefingLoading && !briefingError && (
-            <p className="text-sm text-slate-400">Click "Generate Briefing" to get a live summary of priorities and risks.</p>
-          )}
-
-          {briefing && (
-            <div className="space-y-5">
-              <div className="text-base font-semibold text-slate-900">{briefing.headline}</div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Actual Performance</div>
-                  <p className="text-sm text-slate-700 leading-relaxed">{briefing.actualPerformanceSummary}</p>
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Forecast & Risk Outlook</div>
-                  <p className="text-sm text-slate-700 leading-relaxed">{briefing.forecastAndRiskOutlook}</p>
-                </div>
+          <div className="p-5">
+            {summary.sales.revenueTrend.length === 0 ? (
+              <div className="flex h-60 items-center justify-center rounded-xl bg-[#e4ecf8] text-xs font-medium text-[#4a668a]">
+                No sales data available.
               </div>
-              <div>
-                <div className="text-xs font-semibold text-slate-500 mb-3 uppercase tracking-wide">Recommended Actions</div>
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead className="bg-slate-50">
-                      <tr className="border-b border-slate-200 text-xs text-slate-500">
-                        <th className="py-2.5 px-4 font-medium">Module</th>
-                        <th className="py-2.5 px-4 font-medium">Priority</th>
-                        <th className="py-2.5 px-4 font-medium">Action</th>
-                        <th className="py-2.5 px-4 font-medium">Impact</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {briefingActionPage.pageItems.map((act, i) => (
-                        <tr key={i} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4 font-medium text-slate-800 whitespace-nowrap">{act.module}</td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <span className={`text-xs font-medium ${
-                              act.priority.toLowerCase().includes('high') || act.priority.toLowerCase().includes('critical')
-                                ? 'text-red-600'
-                                : 'text-amber-600'
-                            }`}>{act.priority}</span>
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-700">{act.action}</td>
-                          <td className="py-2.5 px-4 text-slate-500">{act.impact}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <PaginationControls
-                  page={briefingActionPage.page}
-                  pageCount={briefingActionPage.pageCount}
-                  pageSize={briefingActionPage.pageSize}
-                  totalItems={briefingActionPage.totalItems}
-                  onPageChange={briefingActionPage.setPage}
-                  label="actions"
-                />
+            ) : (
+              <div className="amu-chart-backdrop h-64 rounded-xl border border-[#c3d5ed] bg-[#edf3fb] p-3">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.sales.revenueTrend}>
+                    <defs>
+                      <linearGradient id="amuRevenueBar" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#2563eb" />
+                        <stop offset="100%" stopColor="#0aa89e" />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#cddcef" vertical={false} />
+                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#2c4a73' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#2c4a73' }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`}
+                      contentStyle={{
+                        borderRadius: '10px',
+                        border: '1px solid #aac4e8',
+                        backgroundColor: '#f3f7fd',
+                        color: '#0e2647',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="revenue" fill="url(#amuRevenueBar)" radius={[8, 8, 0, 0]} maxBarSize={56} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
+            )}
+          </div>
+        </section>
+
+        <section className="amu-section-band flex flex-col overflow-hidden rounded-xl xl:col-span-4">
+          <div className="flex items-center justify-between border-b border-[#9be0c1] bg-[#dcf6ea] px-5 py-3.5">
+            <h2 className="text-sm font-bold text-[#7c2310]">Items Needing Attention</h2>
+            <StatusBadge tone="coral">{attentionItems.length} queues</StatusBadge>
+          </div>
+          {attentionItems.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-[#496387]">
+              {installedBaseLoading ? 'Checking…' : 'Nothing urgent to review right now.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#d4e0ef]">
+              {attentionItems.map((item) => {
+                const mappedDest: NavigationKey =
+                  item.destination === 'retention'
+                    ? 'customer-retention'
+                    : item.destination === 'warranty'
+                      ? 'warranty-lifecycle'
+                      : item.destination === 'inventory'
+                        ? 'inventory-health'
+                        : (item.destination as NavigationKey);
+                const canOpen = canNavigateTo(mappedDest, perms, role, allowedAgents);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={!canOpen}
+                    onClick={() => canOpen && onNavigate(item.destination)}
+                    className={`flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0ca678] ${
+                      canOpen ? 'hover:bg-[#e1ecfa]' : 'cursor-default'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-bold text-[#0e2647]">{item.title}</span>
+                      <span className="mt-0.5 block text-xs text-[#476387]">{item.detail}</span>
+                    </span>
+                    <StatusBadge tone={item.tone}>{item.count}</StatusBadge>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
-      )}
+      </div>
 
-      {/* Charts */}
-      <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <summary className="cursor-pointer text-sm font-semibold text-slate-800">Charts — Sales, Categories & Retention</summary>
-        <div className="mt-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <h3 className="text-sm font-semibold text-slate-900">Revenue Trend</h3>
-              <StatusBadge tone={summary.sales.trendStatus === 'sufficient' ? 'info' : 'warning'}>
-                {summary.sales.periodRange.monthsCovered} months
-              </StatusBadge>
-            </div>
-            {summary.sales.revenueTrend.length === 0 ? (
-              <div className="h-48 flex items-center justify-center text-xs text-slate-400">No sales data available.</div>
-            ) : (
-              <div className="h-48">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={summary.sales.revenueTrend}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                    <Bar dataKey="revenue" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
+      {/* Section 3: Secondary Analytics — Tinted Domain Bands */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="amu-card-sky overflow-hidden rounded-xl">
+          <div className="border-b border-[#abc8f4] bg-[#dce9fd] px-4 py-2.5">
+            <h3 className="text-sm font-bold text-[#143d78]">Revenue by Category</h3>
           </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <h3 className="text-sm font-semibold text-slate-900 mb-1">Revenue by Category</h3>
-            <div className="h-48">
-              {categoryChart.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={categoryChart}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                    <Bar dataKey="revenue" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <EmptyState title="No data" />
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <h3 className="text-sm font-semibold text-slate-900 mb-1">Customer Segments</h3>
-            <div className="h-48">
-              {retentionChart.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={retentionChart}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="tier" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                      {retentionChart.map((entry, idx) => (
-                        <Cell
-                          key={idx}
-                          fill={
-                            entry.tier === 'At-Risk' ? '#f59e0b'
-                              : entry.tier === 'Inactive' ? '#ef4444'
-                              : entry.tier === 'High-Value' ? '#3b82f6'
-                              : '#10b981'
-                          }
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <EmptyState title="No data" />
-              )}
-            </div>
-          </div>
-        </div>
-      </details>
-
-      <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <summary className="cursor-pointer text-sm font-semibold text-slate-800">Details — Products, Customers & Branches</summary>
-        <div className="mt-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Top Products</h3>
-              <button type="button" onClick={() => onNavigate('products')} className="text-xs text-blue-600 hover:underline font-medium">View All</button>
-            </div>
-            {summary.products.bestSellingProducts.length === 0 ? (
-              <p className="text-xs text-slate-400">No orders yet.</p>
-            ) : (
-              <div className="divide-y divide-slate-100 text-xs">
-                {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
-                  <div key={prod.productId} className="py-2 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-slate-900 truncate">{prod.name}</div>
-                      <div className="text-slate-400 font-mono">{prod.sku} · {prod.unitsSold} units</div>
-                    </div>
-                    <div className="font-mono font-semibold text-slate-900 shrink-0">${prod.revenue.toLocaleString()}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Customer Activity</h3>
-              <button type="button" onClick={() => onNavigate('customers')} className="text-xs text-blue-600 hover:underline font-medium">View All</button>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {[
-                { label: 'Repeat Buyers', value: summary.customers.repeatCustomers },
-                { label: 'New Accounts', value: summary.customers.newCustomers },
-                { label: 'At Risk', value: summary.customers.decliningCustomers, warning: true },
-                { label: 'Avg. Frequency', value: summary.customers.averagePurchaseFrequencyDays !== null ? `${summary.customers.averagePurchaseFrequencyDays}d` : '—' },
-              ].map(({ label, value, warning }) => (
-                <div key={label} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <div className="text-slate-500 text-[11px]">{label}</div>
-                  <div className={`text-base font-semibold mt-0.5 tabular-nums ${warning && Number(value) > 0 ? 'text-amber-600' : 'text-slate-900'}`}>{value}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Revenue by Branch</h3>
-            <div className="h-40">
+          <div className="h-56 p-3">
+            {categoryChart.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={branchSalesChart}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                  <XAxis dataKey="branch" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                  <Tooltip formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`} contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                  <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                <BarChart data={categoryChart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#bfd4f3" vertical={false} />
+                  <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#284c7e' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#284c7e' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`}
+                    contentStyle={{ borderRadius: '10px', border: '1px solid #9dbef0', backgroundColor: '#f3f7fd' }}
+                  />
+                  <Bar dataKey="revenue" radius={[7, 7, 0, 0]}>
+                    {categoryChart.map((_, idx) => {
+                      const palette = ['#2563eb', '#0ca678', '#0aa89e', '#e69500', '#334c6e', '#0284c7'];
+                      return <Cell key={idx} fill={palette[idx % palette.length]} />;
+                    })}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+            ) : (
+              <EmptyState title="No data" />
+            )}
           </div>
         </div>
-      </details>
+
+        <div className="amu-card-coral overflow-hidden rounded-xl">
+          <div className="border-b border-[#9be0c1] bg-[#d2f2e3] px-4 py-2.5">
+            <h3 className="text-sm font-bold text-[#0b5340]">Customer Segments</h3>
+          </div>
+          <div className="h-56 p-3">
+            {retentionChart.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={retentionChart}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#b9e3cf" vertical={false} />
+                  <XAxis dataKey="tier" tick={{ fontSize: 11, fill: '#1c5345' }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#1c5345' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ borderRadius: '10px', border: '1px solid #8fd6b5', backgroundColor: '#f2fbf7' }} />
+                  <Bar dataKey="count" radius={[7, 7, 0, 0]}>
+                    {retentionChart.map((entry, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={
+                          entry.tier === 'At-Risk' ? '#e69500'
+                            : entry.tier === 'Inactive' ? '#64748b'
+                            : entry.tier === 'High-Value' ? '#2563eb'
+                            : '#0ca678'
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <EmptyState title="No data" />
+            )}
+          </div>
+        </div>
+
+        <div className="amu-card-teal overflow-hidden rounded-xl">
+          <div className="border-b border-[#96dcd2] bg-[#c9eee8] px-4 py-2.5">
+            <h3 className="text-sm font-bold text-[#075953]">Revenue by Branch</h3>
+          </div>
+          <div className="h-56 p-3">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={branchSalesChart}>
+                <defs>
+                  <linearGradient id="amuBranchBar" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#0aa89e" />
+                    <stop offset="100%" stopColor="#2563eb" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#9fdcd2" vertical={false} />
+                <XAxis dataKey="branch" tick={{ fontSize: 11, fill: '#125a54' }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: '#125a54' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  formatter={(val) => `$${Number(val ?? 0).toLocaleString()}`}
+                  contentStyle={{ borderRadius: '10px', border: '1px solid #82d7ca', backgroundColor: '#eefaf8' }}
+                />
+                <Bar dataKey="revenue" fill="url(#amuBranchBar)" radius={[7, 7, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Section 4: Top Products & Customer Activity */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="amu-section-band overflow-hidden rounded-xl">
+          <div className="flex items-center justify-between border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3">
+            <h3 className="text-sm font-bold text-[#0e2647]">Top Products</h3>
+            <button type="button" onClick={() => onNavigate('products')} className="text-xs font-bold text-[#2563eb] hover:underline">
+              View All →
+            </button>
+          </div>
+          <div className="p-4">
+            {summary.products.bestSellingProducts.length === 0 ? (
+              <p className="text-xs text-[#4a668a]">No orders yet.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[#b4cae6]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3.5 py-2.5">Product</th>
+                      <th className="px-3.5 py-2.5">SKU</th>
+                      <th className="px-3.5 py-2.5 text-right">Units</th>
+                      <th className="px-3.5 py-2.5 text-right">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#d4e0ef]">
+                    {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
+                      <tr key={prod.productId}>
+                        <td className="px-3.5 py-2.5 font-bold text-[#0e2647]">{prod.name}</td>
+                        <td className="px-3.5 py-2.5 font-mono text-[#466287]">{prod.sku}</td>
+                        <td className="px-3.5 py-2.5 text-right tabular-nums text-[#2c4a73]">{prod.unitsSold}</td>
+                        <td className="px-3.5 py-2.5 text-right font-bold tabular-nums text-[#077c75]">${prod.revenue.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="amu-section-band overflow-hidden rounded-xl">
+          <div className="flex items-center justify-between border-b border-[#edd080] bg-[#fdefc7] px-5 py-3">
+            <h3 className="text-sm font-bold text-[#613705]">Customer Activity</h3>
+            <button type="button" onClick={() => onNavigate('customers')} className="text-xs font-bold text-[#b45309] hover:underline">
+              View All →
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 p-4 text-xs">
+            {[
+              { label: 'Repeat Buyers', value: summary.customers.repeatCustomers, style: 'amu-card-sky', labelClass: 'text-[#1c4488]', valClass: 'text-[#0d2d66]' },
+              { label: 'New Accounts', value: summary.customers.newCustomers, style: 'amu-card-teal', labelClass: 'text-[#0c6660]', valClass: 'text-[#064a46]' },
+              { label: 'At Risk', value: summary.customers.decliningCustomers, style: 'amu-card-amber', labelClass: 'text-[#7c4a08]', valClass: 'text-[#965700]' },
+              { label: 'Avg. Frequency', value: summary.customers.averagePurchaseFrequencyDays !== null ? `${summary.customers.averagePurchaseFrequencyDays}d` : '—', style: 'amu-card-coral', labelClass: 'text-[#0b5340]', valClass: 'text-[#0a4d3c]' },
+            ].map(({ label, value, style, labelClass, valClass }) => (
+              <div key={label} className={`rounded-xl ${style} p-4`}>
+                <div className={`text-xs font-bold ${labelClass}`}>{label}</div>
+                <div className={`mt-1.5 text-2xl font-bold tabular-nums ${valClass}`}>
+                  {value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

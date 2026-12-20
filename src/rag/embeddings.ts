@@ -87,7 +87,7 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
       (Number.isInteger(envIndexVersion) && envIndexVersion >= 1 ? envIndexVersion : 1);
 
     this.config = {
-      modelId: (options.modelId || process.env.GEMINI_EMBEDDING_MODEL || 'text-embedding-004').trim(),
+      modelId: (options.modelId || process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2').trim(),
       dimensions: resolvedDims,
       indexVersion: resolvedIndexVersion,
     };
@@ -112,7 +112,10 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
         'Gemini embedding provider is unavailable because GEMINI_API_KEY is not configured.',
       );
     }
-    return new GoogleGenAI({ apiKey }) as unknown as AiEmbeddingClient;
+    return new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    }) as unknown as AiEmbeddingClient;
   }
 
   private sanitizeProviderError(err: unknown): string {

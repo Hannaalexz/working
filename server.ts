@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
@@ -24,6 +24,7 @@ import {
   AiConfigError,
   generateExecutiveBriefing,
   generatePersonalizedOutreach,
+  resolvePrimaryModelId,
   runEnterpriseAssistantChat,
   type AiInteractionClient,
 } from './src/server/aiGateway.ts';
@@ -80,9 +81,25 @@ import {
 import { getServerKnowledgeService } from './src/rag/runtimeKnowledgeStore.ts';
 import {
   EnterpriseRole,
+  type AmuQuotationDraft,
+  type AmuQuotationDraftLine,
+  type CustomerIntakeRecord,
+  type CustomerInteractionRecord,
+  type CustomerInteractionType,
+  type CustomerSegment,
   type KnowledgeCategory,
   type KnowledgeDoc,
 } from './src/types/enterprise.ts';
+import {
+  createWorkflowId,
+  findCustomerDuplicates,
+  generateNextDraftNumber,
+  getSalesWorkflowPersistence,
+  redactDraftForPermissions,
+  redactIntakeForPermissions,
+  redactInteractionForPermissions,
+} from './src/server/salesWorkflowRepository.ts';
+import { validateSolutionCompatibility } from './src/engines/productIntelligence.ts';
 
 const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Product Manual',
@@ -96,7 +113,6 @@ const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Product Catalogue',
 ];
 
-dotenv.config();
 
 function sanitizeServerOdooError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? 'Odoo connection error');
@@ -1673,6 +1689,1119 @@ export function registerSecuredApiRoutes(
     },
   );
 
+  // --- AMU Customer Intake, Duplicate Check, Interactions & Persistent Quotation Drafts ---
+  const VALID_SEGMENTS: readonly CustomerSegment[] = [
+    'Corporate Enterprise',
+    'Banking & Finance',
+    'Government & NGO',
+    'SME',
+    'Education & Healthcare',
+  ];
+  const VALID_INTERACTION_TYPES: readonly CustomerInteractionType[] = [
+    'conversation',
+    'meeting-note',
+    'requirement',
+    'preference',
+    'follow-up',
+    'ai-summary',
+  ];
+
+  function buildServerQuotationDraftLines(
+    rawLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }>,
+    scopedProducts: DomainDataset['products'],
+    scopedInventory: DomainDataset['inventory'],
+    branchId: string,
+    isSynthetic: boolean,
+  ): { lines: AmuQuotationDraftLine[]; subtotal: number | null; unavailablePriceCount: number; totalCost: number; allCostsKnown: boolean } | { error: string } {
+    const built: AmuQuotationDraftLine[] = [];
+    let runningSubtotal = 0;
+    let unavailablePriceCount = 0;
+    let totalCost = 0;
+    let allCostsKnown = true;
+
+    for (const raw of rawLines) {
+      const product = scopedProducts.find(
+        (p) =>
+          (raw.productId && p.id === raw.productId) ||
+          (raw.sku && p.sku.toLowerCase() === raw.sku.toLowerCase()),
+      );
+      if (!product) {
+        return { error: `Product '${raw.sku || raw.productId}' is not available in the authorized catalog.` };
+      }
+
+      const inv = scopedInventory.find((i) => i.productId === product.id && i.branchId === branchId);
+      const netAvailable = inv ? Math.max(0, inv.availableQty - inv.committedQty) : null;
+      const stockStatus =
+        netAvailable === null
+          ? 'Stock unavailable'
+          : netAvailable >= raw.quantity
+            ? 'In Stock'
+            : netAvailable > 0
+              ? 'Partial Stock'
+              : 'Out of Stock';
+
+      const hasValidPrice = typeof product.sellingPrice === 'number' && Number.isFinite(product.sellingPrice) && product.sellingPrice > 0;
+      const unitPrice = hasValidPrice ? product.sellingPrice : null;
+      const lineTotal = unitPrice !== null ? Number((unitPrice * raw.quantity).toFixed(2)) : null;
+      const priceProvenance: AmuQuotationDraftLine['priceProvenance'] = hasValidPrice
+        ? isSynthetic
+          ? 'synthetic-demo'
+          : 'official-odoo'
+        : 'unavailable';
+
+      if (lineTotal !== null) {
+        runningSubtotal += lineTotal;
+      } else {
+        unavailablePriceCount += 1;
+      }
+
+      const hasValidCost = typeof product.costPrice === 'number' && Number.isFinite(product.costPrice) && product.costPrice > 0;
+      if (hasValidCost) {
+        totalCost += product.costPrice * raw.quantity;
+      } else {
+        allCostsKnown = false;
+      }
+
+      built.push({
+        id: createWorkflowId('line'),
+        productId: product.id,
+        sku: product.sku,
+        productName: product.name,
+        quantity: raw.quantity,
+        unitPrice,
+        lineTotal,
+        priceProvenance,
+        stockStatus,
+        netAvailable,
+        compatibilityNote: raw.compatibilityNote,
+        unitCost: hasValidCost ? product.costPrice : undefined,
+      });
+    }
+
+    return {
+      lines: built,
+      subtotal: unavailablePriceCount === built.length && built.length > 0 ? null : Number(runningSubtotal.toFixed(2)),
+      unavailablePriceCount,
+      totalCost,
+      allCostsKnown,
+    };
+  }
+
+  function recomputeDraftTotals(
+    lines: AmuQuotationDraftLine[],
+    discountPct: number,
+    deliveryFee: number,
+    subtotalRaw: number | null,
+    totalCost: number,
+    allCostsKnown: boolean,
+  ) {
+    if (subtotalRaw === null) {
+      return {
+        subtotal: null,
+        discountAmount: null,
+        estimatedTotal: null,
+        estimatedMarginPct: undefined as number | undefined,
+        estimatedGrossProfit: undefined as number | undefined,
+      };
+    }
+    const discountAmount = Number((subtotalRaw * (discountPct / 100)).toFixed(2));
+    const netGoods = Math.max(0, subtotalRaw - discountAmount);
+    const estimatedTotal = Number((netGoods + deliveryFee).toFixed(2));
+    const estimatedGrossProfit =
+      allCostsKnown && lines.length > 0 && lines.every((l) => l.unitPrice !== null)
+        ? Number((netGoods - totalCost).toFixed(2))
+        : undefined;
+    const estimatedMarginPct =
+      estimatedGrossProfit !== undefined && netGoods > 0
+        ? Number(((estimatedGrossProfit / netGoods) * 100).toFixed(1))
+        : undefined;
+    return {
+      subtotal: subtotalRaw,
+      discountAmount,
+      estimatedTotal,
+      estimatedMarginPct,
+      estimatedGrossProfit,
+    };
+  }
+
+  app.get(
+    '/api/customer-intakes',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'product', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const branchFilter = typeof req.query.branchId === 'string' && req.query.branchId.trim() ? req.query.branchId.trim() : undefined;
+        if (branchFilter && !isBranchAuthorized(req.authContext, branchFilter)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
+          res.status(403).json({ error: `Forbidden: Branch '${branchFilter}' is outside your authorized branch scope.` });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const all = await store.intakes.listIntakes();
+        const visible = all
+          .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+          .filter((r) => !branchFilter || r.branchId === branchFilter)
+          .map((r) => redactIntakeForPermissions(r, req.authContext!.permissions));
+        res.json({ intakes: visible, durable: store.durable, backend: store.backend });
+      } catch (error) {
+        console.error('Failed to list customer intakes:', error);
+        res.status(500).json({ error: 'Failed to load AMU customer intakes.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/customer-intakes/duplicate-check',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'product', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const companyName = typeof req.body.companyName === 'string' ? req.body.companyName.trim() : '';
+        if (!companyName || companyName.length > 200) {
+          res.status(400).json({ error: 'companyName is required (max 200 characters).' });
+          return;
+        }
+        const contactEmail = typeof req.body.contactEmail === 'string' ? req.body.contactEmail.trim() : undefined;
+        const contactPhone = typeof req.body.contactPhone === 'string' ? req.body.contactPhone.trim() : undefined;
+        const excludeIntakeId = typeof req.body.excludeIntakeId === 'string' ? req.body.excludeIntakeId.trim() : undefined;
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scoped = filterDatasetByBranchScope(dataset, req.authContext);
+        const store = getSalesWorkflowPersistence();
+        const existingIntakes = (await store.intakes.listIntakes()).filter((i) =>
+          isBranchAuthorized(req.authContext!, i.branchId),
+        );
+        const matches = findCustomerDuplicates(
+          { companyName, contactEmail, contactPhone, excludeIntakeId },
+          scoped.customers,
+          existingIntakes,
+          scoped.provenance.isSynthetic,
+        );
+        res.json({
+          checkedAt: new Date().toISOString(),
+          provenance: scoped.provenance,
+          matchCount: matches.length,
+          highConfidenceCount: matches.filter((m) => m.confidence === 'High').length,
+          matches,
+        });
+      } catch (error) {
+        console.error('Customer duplicate check failed:', error);
+        res.status(500).json({ error: 'Failed to run duplicate check.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/customer-intakes',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const unexpected = findUnexpectedFields(req.body, [
+          'companyName',
+          'segment',
+          'branchId',
+          'contactName',
+          'contactEmail',
+          'contactPhone',
+          'city',
+          'requirementsSummary',
+          'notes',
+          'status',
+        ]);
+        if (unexpected.length > 0) {
+          res.status(400).json({ error: `Unsupported field(s): ${unexpected.join(', ')}.` });
+          return;
+        }
+        const companyName = typeof req.body.companyName === 'string' ? req.body.companyName.trim() : '';
+        if (!companyName || companyName.length > 200) {
+          res.status(400).json({ error: 'companyName is required (max 200 characters).' });
+          return;
+        }
+        const branchId =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim()
+            ? req.body.branchId.trim()
+            : req.authContext.branchId || 'branch_addis_hq';
+        if (!isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+          return;
+        }
+        const segment = VALID_SEGMENTS.includes(req.body.segment as CustomerSegment)
+          ? (req.body.segment as CustomerSegment)
+          : 'Corporate Enterprise';
+        const requirementsSummary =
+          typeof req.body.requirementsSummary === 'string' ? req.body.requirementsSummary.trim().slice(0, 2000) : '';
+        const status: CustomerIntakeRecord['status'] =
+          req.body.status === 'qualified' ? 'qualified' : 'draft-intake';
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scoped = filterDatasetByBranchScope(dataset, req.authContext);
+        const store = getSalesWorkflowPersistence();
+        const existingIntakes = (await store.intakes.listIntakes()).filter((i) =>
+          isBranchAuthorized(req.authContext!, i.branchId),
+        );
+        const contactEmail = typeof req.body.contactEmail === 'string' ? req.body.contactEmail.trim().slice(0, 160) : undefined;
+        const contactPhone = typeof req.body.contactPhone === 'string' ? req.body.contactPhone.trim().slice(0, 60) : undefined;
+        const duplicates = findCustomerDuplicates(
+          { companyName, contactEmail, contactPhone },
+          scoped.customers,
+          existingIntakes,
+          scoped.provenance.isSynthetic,
+        );
+
+        const now = new Date().toISOString();
+        const record: CustomerIntakeRecord = {
+          id: createWorkflowId('intake'),
+          companyName,
+          segment,
+          branchId,
+          contactName: typeof req.body.contactName === 'string' ? req.body.contactName.trim().slice(0, 140) : undefined,
+          contactEmail,
+          contactPhone,
+          city: typeof req.body.city === 'string' ? req.body.city.trim().slice(0, 100) : undefined,
+          requirementsSummary,
+          notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : undefined,
+          status,
+          officialOdooCustomerId: null,
+          handoffConfirmed: false,
+          duplicateCheckSummary: {
+            checkedAt: now,
+            matchCount: duplicates.length,
+            highConfidenceCount: duplicates.filter((m) => m.confidence === 'High').length,
+          },
+          ownerUid: req.authContext.uid,
+          createdByEmail: req.authContext.email,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await store.intakes.saveIntake(record);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'AMU_CUSTOMER_INTAKE_CREATE',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: record.id,
+          branchId: record.branchId,
+          detail: `Created AMU customer intake "${record.companyName}" (not an official Odoo customer).`,
+        });
+
+        res.status(201).json({
+          intake: redactIntakeForPermissions(record, req.authContext.permissions),
+          duplicates,
+          officialOdooRecordCreated: false,
+        });
+      } catch (error) {
+        console.error('Failed to create customer intake:', error);
+        res.status(500).json({ error: 'Failed to create AMU customer intake.' });
+      }
+    },
+  );
+
+  app.patch(
+    '/api/customer-intakes/:id',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.intakes.getIntakeById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Customer intake not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, existing.branchId);
+          res.status(403).json({ error: 'Forbidden: Intake is outside your authorized branch scope.' });
+          return;
+        }
+        const updated: CustomerIntakeRecord = {
+          ...existing,
+          companyName:
+            typeof req.body.companyName === 'string' && req.body.companyName.trim()
+              ? req.body.companyName.trim().slice(0, 200)
+              : existing.companyName,
+          segment: VALID_SEGMENTS.includes(req.body.segment as CustomerSegment)
+            ? (req.body.segment as CustomerSegment)
+            : existing.segment,
+          contactName: typeof req.body.contactName === 'string' ? req.body.contactName.trim().slice(0, 140) : existing.contactName,
+          contactEmail: typeof req.body.contactEmail === 'string' ? req.body.contactEmail.trim().slice(0, 160) : existing.contactEmail,
+          contactPhone: typeof req.body.contactPhone === 'string' ? req.body.contactPhone.trim().slice(0, 60) : existing.contactPhone,
+          city: typeof req.body.city === 'string' ? req.body.city.trim().slice(0, 100) : existing.city,
+          requirementsSummary:
+            typeof req.body.requirementsSummary === 'string'
+              ? req.body.requirementsSummary.trim().slice(0, 2000)
+              : existing.requirementsSummary,
+          notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : existing.notes,
+          status:
+            req.body.status === 'draft-intake' ||
+            req.body.status === 'qualified' ||
+            req.body.status === 'archived'
+              ? req.body.status
+              : existing.status,
+          updatedAt: new Date().toISOString(),
+        };
+        await store.intakes.saveIntake(updated);
+        res.json({ intake: redactIntakeForPermissions(updated, req.authContext.permissions) });
+      } catch (error) {
+        console.error('Failed to update customer intake:', error);
+        res.status(500).json({ error: 'Failed to update AMU customer intake.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/customer-intakes/:id/confirm-odoo-handoff',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body) || req.body.confirmHandoff !== true) {
+          res.status(400).json({
+            error: 'Explicit human confirmation (confirmHandoff: true) is required before queuing an Odoo 18 customer handoff.',
+          });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.intakes.getIntakeById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Customer intake not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, existing.branchId);
+          res.status(403).json({ error: 'Forbidden: Intake is outside your authorized branch scope.' });
+          return;
+        }
+
+        const now = new Date().toISOString();
+        const diagnostics = await buildIntegrationDiagnostics(resolveDataSource(), { probe: false });
+        const odooConnected =
+          diagnostics.mode === 'odoo-readonly' &&
+          diagnostics.configPresent &&
+          diagnostics.connectionStatus === 'connected';
+        const message = odooConnected
+          ? 'Handoff confirmed in AMU and queued for Odoo 18 customer creation. Write endpoint is pending connector enablement.'
+          : 'Handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 connector is not reachable from this runtime — no official Odoo customer was created.';
+
+        const updated: CustomerIntakeRecord = {
+          ...existing,
+          status: 'handoff-queued',
+          handoffConfirmed: true,
+          handoffRequestedAt: now,
+          handoffRequestedByUid: req.authContext.uid,
+          handoffStatusMessage: message,
+          officialOdooCustomerId: null,
+          updatedAt: now,
+        };
+        await store.intakes.saveIntake(updated);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'AMU_CUSTOMER_ODOO_HANDOFF_CONFIRMED',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: updated.id,
+          branchId: updated.branchId,
+          detail: `Human-confirmed Odoo 18 customer handoff queued for "${updated.companyName}" (odooConnected=${odooConnected}, officialOdooCustomerId=null).`,
+        });
+
+        res.json({
+          intake: redactIntakeForPermissions(updated, req.authContext.permissions),
+          odooConnected,
+          officialOdooCustomerId: null,
+          message,
+        });
+      } catch (error) {
+        console.error('Customer intake handoff confirmation failed:', error);
+        res.status(500).json({ error: 'Failed to confirm customer handoff.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/customer-interactions',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'product', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const customerId = typeof req.query.customerId === 'string' && req.query.customerId.trim() ? req.query.customerId.trim() : undefined;
+        const intakeId = typeof req.query.intakeId === 'string' && req.query.intakeId.trim() ? req.query.intakeId.trim() : undefined;
+        const store = getSalesWorkflowPersistence();
+        const records = await store.interactions.listInteractions({ customerId, intakeId });
+        const visible = records
+          .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+          .map((r) => redactInteractionForPermissions(r, req.authContext!.permissions));
+        res.json({ interactions: visible, durable: store.durable });
+      } catch (error) {
+        console.error('Failed to list customer interactions:', error);
+        res.status(500).json({ error: 'Failed to load AMU interaction history.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/customer-interactions',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const customerId = typeof req.body.customerId === 'string' && req.body.customerId.trim() ? req.body.customerId.trim() : undefined;
+        const intakeId = typeof req.body.intakeId === 'string' && req.body.intakeId.trim() ? req.body.intakeId.trim() : undefined;
+        if (!customerId && !intakeId) {
+          res.status(400).json({ error: 'Either customerId or intakeId is required.' });
+          return;
+        }
+        const type = VALID_INTERACTION_TYPES.includes(req.body.type as CustomerInteractionType)
+          ? (req.body.type as CustomerInteractionType)
+          : 'conversation';
+        const title = typeof req.body.title === 'string' ? req.body.title.trim().slice(0, 180) : '';
+        const content = typeof req.body.content === 'string' ? req.body.content.trim().slice(0, 4000) : '';
+        if (!title || !content) {
+          res.status(400).json({ error: 'title and content are required.' });
+          return;
+        }
+        const branchId =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim()
+            ? req.body.branchId.trim()
+            : req.authContext.branchId || 'branch_addis_hq';
+        if (!isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        if (intakeId) {
+          const intake = await store.intakes.getIntakeById(intakeId);
+          if (!intake) {
+            res.status(404).json({ error: 'Referenced AMU customer intake not found.' });
+            return;
+          }
+          if (!isBranchAuthorized(req.authContext, intake.branchId)) {
+            res.status(403).json({ error: 'Forbidden: Intake is outside your authorized branch scope.' });
+            return;
+          }
+        }
+        const now = new Date().toISOString();
+        const record: CustomerInteractionRecord = {
+          id: createWorkflowId('int'),
+          branchId,
+          targetType: intakeId && !customerId ? 'intake' : 'customer',
+          customerId,
+          intakeId,
+          type,
+          title,
+          content,
+          followUpDueDate:
+            typeof req.body.followUpDueDate === 'string' && req.body.followUpDueDate.trim()
+              ? req.body.followUpDueDate.trim().slice(0, 32)
+              : undefined,
+          followUpCompleted: Boolean(req.body.followUpCompleted),
+          tags: Array.isArray(req.body.tags)
+            ? req.body.tags.filter((t): t is string => typeof t === 'string').map((t) => t.trim().slice(0, 40)).filter(Boolean).slice(0, 8)
+            : undefined,
+          source: req.body.source === 'amu-ai-advisory' ? 'amu-ai-advisory' : 'amu-user',
+          createdByUid: req.authContext.uid,
+          createdByEmail: req.authContext.email,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await store.interactions.saveInteraction(record);
+        res.status(201).json({
+          interaction: redactInteractionForPermissions(record, req.authContext.permissions),
+        });
+      } catch (error) {
+        console.error('Failed to save customer interaction:', error);
+        res.status(500).json({ error: 'Failed to save interaction record.' });
+      }
+    },
+  );
+
+  app.patch(
+    '/api/customer-interactions/:id',
+    authMiddleware,
+    requireAnyAgent('customer', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.interactions.getInteractionById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Interaction record not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          res.status(403).json({ error: 'Forbidden: Interaction is outside your authorized branch scope.' });
+          return;
+        }
+        const updated: CustomerInteractionRecord = {
+          ...existing,
+          title: typeof req.body.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 180) : existing.title,
+          content: typeof req.body.content === 'string' && req.body.content.trim() ? req.body.content.trim().slice(0, 4000) : existing.content,
+          followUpDueDate: typeof req.body.followUpDueDate === 'string' ? req.body.followUpDueDate.trim().slice(0, 32) || undefined : existing.followUpDueDate,
+          followUpCompleted: typeof req.body.followUpCompleted === 'boolean' ? req.body.followUpCompleted : existing.followUpCompleted,
+          updatedAt: new Date().toISOString(),
+        };
+        await store.interactions.saveInteraction(updated);
+        res.json({
+          interaction: redactInteractionForPermissions(updated, req.authContext.permissions),
+        });
+      } catch (error) {
+        console.error('Failed to update customer interaction:', error);
+        res.status(500).json({ error: 'Failed to update interaction record.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/quotation-drafts',
+    authMiddleware,
+    requireAnyAgent('sales', 'product', 'customer', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const all = await store.drafts.listDrafts();
+        const visible = all
+          .filter((d) => isBranchAuthorized(req.authContext!, d.branchId))
+          .map((d) => redactDraftForPermissions(d, req.authContext!.permissions));
+        res.json({ drafts: visible, durable: store.durable, backend: store.backend });
+      } catch (error) {
+        console.error('Failed to list quotation drafts:', error);
+        res.status(500).json({ error: 'Failed to load AMU quotation drafts.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/quotation-drafts',
+    authMiddleware,
+    requireAnyAgent('sales', 'product', 'executive'),
+    requirePermission('createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const branchId =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim()
+            ? req.body.branchId.trim()
+            : req.authContext.branchId || 'branch_addis_hq';
+        if (!isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({ error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.` });
+          return;
+        }
+
+        const customerId = typeof req.body.customerId === 'string' && req.body.customerId.trim() ? req.body.customerId.trim() : undefined;
+        const intakeId = typeof req.body.intakeId === 'string' && req.body.intakeId.trim() ? req.body.intakeId.trim() : undefined;
+        if (!customerId && !intakeId) {
+          res.status(400).json({ error: 'Link either an existing customerId or an AMU intakeId.' });
+          return;
+        }
+
+        const rawLinesInput = Array.isArray(req.body.lines) ? req.body.lines : [];
+        if (rawLinesInput.length === 0 || rawLinesInput.length > 40) {
+          res.status(400).json({ error: 'lines must contain 1 to 40 product line items.' });
+          return;
+        }
+        const parsedLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }> = [];
+        for (const item of rawLinesInput) {
+          if (!isPlainObject(item)) {
+            res.status(400).json({ error: 'Each line must be an object.' });
+            return;
+          }
+          const qty = Number(item.quantity);
+          if (!Number.isInteger(qty) || qty < 1 || qty > 5000) {
+            res.status(400).json({ error: 'Line quantity must be an integer between 1 and 5000.' });
+            return;
+          }
+          const pid = typeof item.productId === 'string' && item.productId.trim() ? item.productId.trim() : undefined;
+          const sku = typeof item.sku === 'string' && item.sku.trim() ? item.sku.trim() : undefined;
+          if (!pid && !sku) {
+            res.status(400).json({ error: 'Each line requires productId or sku.' });
+            return;
+          }
+          parsedLines.push({
+            productId: pid,
+            sku,
+            quantity: qty,
+            compatibilityNote: typeof item.compatibilityNote === 'string' ? item.compatibilityNote.trim().slice(0, 300) : undefined,
+          });
+        }
+
+        const discountPct = req.body.discountPct === undefined ? 0 : Number(req.body.discountPct);
+        const deliveryFee = req.body.deliveryFee === undefined ? 0 : Number(req.body.deliveryFee);
+        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) {
+          res.status(400).json({ error: 'discountPct must be between 0 and 50.' });
+          return;
+        }
+        if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+          res.status(400).json({ error: 'deliveryFee must be a non-negative number.' });
+          return;
+        }
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scoped = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+        const store = getSalesWorkflowPersistence();
+
+        let customerName = '';
+        let customerSource: AmuQuotationDraft['customerSource'] = scoped.provenance.isSynthetic ? 'synthetic-customer' : 'odoo-customer';
+        let officialOdooCustomerId: string | null = null;
+        let requirementsSnapshot = typeof req.body.requirementsSnapshot === 'string' ? req.body.requirementsSnapshot.trim().slice(0, 2500) : '';
+
+        if (customerId) {
+          const customer = scoped.customers.find((c) => c.id === customerId);
+          if (!customer) {
+            res.status(400).json({ error: 'Selected customerId is not found in the authorized branch scope.' });
+            return;
+          }
+          customerName = customer.name;
+          officialOdooCustomerId = scoped.provenance.isSynthetic ? null : customer.id;
+        } else if (intakeId) {
+          const intake = await store.intakes.getIntakeById(intakeId);
+          if (!intake) {
+            res.status(404).json({ error: 'Linked AMU customer intake not found.' });
+            return;
+          }
+          if (!isBranchAuthorized(req.authContext, intake.branchId)) {
+            res.status(403).json({ error: 'Forbidden: Intake is outside your authorized branch scope.' });
+            return;
+          }
+          customerName = intake.companyName;
+          customerSource = 'amu-intake';
+          officialOdooCustomerId = intake.officialOdooCustomerId ?? null;
+          if (!requirementsSnapshot) {
+            requirementsSnapshot = intake.requirementsSummary || '';
+          }
+        }
+
+        const builtLines = buildServerQuotationDraftLines(
+          parsedLines,
+          scoped.products,
+          scoped.inventory,
+          branchId,
+          scoped.provenance.isSynthetic,
+        );
+        if ('error' in builtLines) {
+          res.status(400).json({ error: builtLines.error });
+          return;
+        }
+
+        const totals = recomputeDraftTotals(
+          builtLines.lines,
+          discountPct,
+          deliveryFee,
+          builtLines.subtotal,
+          builtLines.totalCost,
+          builtLines.allCostsKnown,
+        );
+
+        let compatibilitySummary =
+          typeof req.body.compatibilitySummary === 'string' && req.body.compatibilitySummary.trim()
+            ? req.body.compatibilitySummary.trim().slice(0, 800)
+            : undefined;
+        if (!compatibilitySummary && builtLines.lines.length >= 2) {
+          const compat = validateSolutionCompatibility(
+            builtLines.lines.map((l) => ({
+              productId: l.productId,
+              quantity: l.quantity,
+            })),
+            scoped.products,
+            {},
+          );
+          compatibilitySummary = `${compat.overallStatus}: ${compat.summary}`;
+        }
+
+        const now = new Date().toISOString();
+        const draftNumber = await generateNextDraftNumber();
+        const draft: AmuQuotationDraft = {
+          id: createWorkflowId('draft'),
+          draftNumber,
+          title:
+            typeof req.body.title === 'string' && req.body.title.trim()
+              ? req.body.title.trim().slice(0, 180)
+              : `Advisory Quote — ${customerName}`,
+          branchId,
+          customerSource,
+          customerId,
+          intakeId,
+          customerName,
+          status: req.body.status === 'Pending Review' ? 'Pending Review' : 'AMU Advisory Draft',
+          officialOdooQuoteRef: null,
+          officialOdooCustomerId,
+          currency: scoped.provenance.isSynthetic ? 'USD (Demo)' : 'ETB',
+          provenanceLabel: scoped.provenance.label,
+          isSynthetic: scoped.provenance.isSynthetic,
+          paymentTerms:
+            typeof req.body.paymentTerms === 'string' && req.body.paymentTerms.trim()
+              ? req.body.paymentTerms.trim().slice(0, 120)
+              : 'Review required',
+          discountPct,
+          deliveryFee,
+          subtotal: totals.subtotal,
+          discountAmount: totals.discountAmount,
+          estimatedTotal: totals.estimatedTotal,
+          pricingComplete: builtLines.unavailablePriceCount === 0,
+          unavailablePriceCount: builtLines.unavailablePriceCount,
+          taxNote: 'Taxes and final commercial terms are calculated strictly by Odoo 18.',
+          estimatedMarginPct: totals.estimatedMarginPct,
+          estimatedGrossProfit: totals.estimatedGrossProfit,
+          requirementsSnapshot,
+          compatibilitySummary,
+          notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : undefined,
+          lines: builtLines.lines,
+          handoffConfirmed: false,
+          ownerUid: req.authContext.uid,
+          createdByEmail: req.authContext.email,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await store.drafts.saveDraft(draft);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'AMU_QUOTATION_DRAFT_CREATE',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: draft.id,
+          branchId: draft.branchId,
+          detail: `Created AMU advisory quotation draft ${draft.draftNumber} for "${draft.customerName}" (${draft.lines.length} line(s), officialOdooQuoteRef=null).`,
+        });
+
+        res.status(201).json({
+          draft: redactDraftForPermissions(draft, req.authContext.permissions),
+        });
+      } catch (error) {
+        console.error('Failed to create quotation draft:', error);
+        res.status(500).json({ error: 'Failed to create AMU advisory quotation draft.' });
+      }
+    },
+  );
+
+  app.patch(
+    '/api/quotation-drafts/:id',
+    authMiddleware,
+    requireAnyAgent('sales', 'product', 'executive'),
+    requirePermission('createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.drafts.getDraftById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Quotation draft not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          res.status(403).json({ error: 'Forbidden: Draft is outside your authorized branch scope.' });
+          return;
+        }
+        if (existing.status === 'Official Odoo Quotation') {
+          res.status(409).json({ error: 'Official Odoo quotations must be modified in Odoo 18.' });
+          return;
+        }
+
+        const discountPct = req.body.discountPct === undefined ? existing.discountPct : Number(req.body.discountPct);
+        const deliveryFee = req.body.deliveryFee === undefined ? existing.deliveryFee : Number(req.body.deliveryFee);
+        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) {
+          res.status(400).json({ error: 'discountPct must be between 0 and 50.' });
+          return;
+        }
+        if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+          res.status(400).json({ error: 'deliveryFee must be a non-negative number.' });
+          return;
+        }
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scoped = filterDatasetByBranchScope(dataset, req.authContext, existing.branchId);
+
+        let lines = existing.lines;
+        let pricingComplete = existing.pricingComplete;
+        let unavailablePriceCount = existing.unavailablePriceCount;
+        let subtotalRaw = existing.subtotal;
+        let totalCost = 0;
+        let allCostsKnown = true;
+
+        if (Array.isArray(req.body.lines)) {
+          if (req.body.lines.length === 0 || req.body.lines.length > 40) {
+            res.status(400).json({ error: 'lines must contain 1 to 40 items.' });
+            return;
+          }
+          const parsedLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }> = [];
+          for (const item of req.body.lines) {
+            if (!isPlainObject(item)) {
+              res.status(400).json({ error: 'Each line must be an object.' });
+              return;
+            }
+            const qty = Number(item.quantity);
+            if (!Number.isInteger(qty) || qty < 1 || qty > 5000) {
+              res.status(400).json({ error: 'Line quantity must be an integer between 1 and 5000.' });
+              return;
+            }
+            parsedLines.push({
+              productId: typeof item.productId === 'string' && item.productId.trim() ? item.productId.trim() : undefined,
+              sku: typeof item.sku === 'string' && item.sku.trim() ? item.sku.trim() : undefined,
+              quantity: qty,
+              compatibilityNote: typeof item.compatibilityNote === 'string' ? item.compatibilityNote.trim().slice(0, 300) : undefined,
+            });
+          }
+          const rebuilt = buildServerQuotationDraftLines(
+            parsedLines,
+            scoped.products,
+            scoped.inventory,
+            existing.branchId,
+            scoped.provenance.isSynthetic,
+          );
+          if ('error' in rebuilt) {
+            res.status(400).json({ error: rebuilt.error });
+            return;
+          }
+          lines = rebuilt.lines;
+          subtotalRaw = rebuilt.subtotal;
+          unavailablePriceCount = rebuilt.unavailablePriceCount;
+          pricingComplete = rebuilt.unavailablePriceCount === 0;
+          totalCost = rebuilt.totalCost;
+          allCostsKnown = rebuilt.allCostsKnown;
+        } else {
+          for (const l of lines) {
+            if (typeof l.unitCost === 'number' && Number.isFinite(l.unitCost) && l.unitCost > 0) {
+              totalCost += l.unitCost * l.quantity;
+            } else {
+              allCostsKnown = false;
+            }
+          }
+        }
+
+        const totals = recomputeDraftTotals(lines, discountPct, deliveryFee, subtotalRaw, totalCost, allCostsKnown);
+
+        const nextStatus: AmuQuotationDraft['status'] =
+          req.body.status === 'AMU Advisory Draft' || req.body.status === 'Pending Review'
+            ? req.body.status
+            : existing.status;
+
+        const updated: AmuQuotationDraft = {
+          ...existing,
+          title: typeof req.body.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 180) : existing.title,
+          paymentTerms: typeof req.body.paymentTerms === 'string' && req.body.paymentTerms.trim() ? req.body.paymentTerms.trim().slice(0, 120) : existing.paymentTerms,
+          requirementsSnapshot: typeof req.body.requirementsSnapshot === 'string' ? req.body.requirementsSnapshot.trim().slice(0, 2500) : existing.requirementsSnapshot,
+          notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : existing.notes,
+          discountPct,
+          deliveryFee,
+          lines,
+          pricingComplete,
+          unavailablePriceCount,
+          subtotal: totals.subtotal,
+          discountAmount: totals.discountAmount,
+          estimatedTotal: totals.estimatedTotal,
+          estimatedMarginPct: totals.estimatedMarginPct,
+          estimatedGrossProfit: totals.estimatedGrossProfit,
+          status: nextStatus,
+          updatedAt: new Date().toISOString(),
+        };
+        await store.drafts.saveDraft(updated);
+        res.json({
+          draft: redactDraftForPermissions(updated, req.authContext.permissions),
+        });
+      } catch (error) {
+        console.error('Failed to update quotation draft:', error);
+        res.status(500).json({ error: 'Failed to update AMU quotation draft.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/quotation-drafts/:id',
+    authMiddleware,
+    requireAnyAgent('sales', 'product', 'executive'),
+    requirePermission('createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.drafts.getDraftById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Quotation draft not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          res.status(403).json({ error: 'Forbidden: Draft is outside your authorized branch scope.' });
+          return;
+        }
+        if (existing.status === 'Official Odoo Quotation') {
+          res.status(409).json({ error: 'Cannot delete an official Odoo quotation from AMU.' });
+          return;
+        }
+        await store.drafts.deleteDraft(existing.id);
+        res.json({ deleted: true, id: existing.id });
+      } catch (error) {
+        console.error('Failed to delete quotation draft:', error);
+        res.status(500).json({ error: 'Failed to delete AMU quotation draft.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/quotation-drafts/:id/confirm-odoo-handoff',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive'),
+    requirePermission('createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body) || req.body.confirmHandoff !== true) {
+          res.status(400).json({
+            error: 'Explicit human confirmation (confirmHandoff: true) is required before requesting Odoo 18 quotation creation.',
+          });
+          return;
+        }
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.drafts.getDraftById(String(req.params.id || '').trim());
+        if (!existing) {
+          res.status(404).json({ error: 'Quotation draft not found.' });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          res.status(403).json({ error: 'Forbidden: Draft is outside your authorized branch scope.' });
+          return;
+        }
+        if (existing.customerSource === 'amu-intake' && !existing.officialOdooCustomerId) {
+          if (req.body.acknowledgeCustomerHandoffFirst !== true) {
+            res.status(409).json({
+              error: 'This draft is linked to an AMU Customer Intake, not an official Odoo customer. Create or hand off the official Odoo customer first, or acknowledge the prerequisite.',
+              requiresCustomerHandoff: true,
+            });
+            return;
+          }
+        }
+
+        const now = new Date().toISOString();
+        const diagnostics = await buildIntegrationDiagnostics(resolveDataSource(), { probe: false });
+        const odooConnected =
+          diagnostics.mode === 'odoo-readonly' &&
+          diagnostics.configPresent &&
+          diagnostics.connectionStatus === 'connected';
+        const message = odooConnected
+          ? 'Quotation handoff confirmed and queued for Odoo 18. Official quotation creation requires Odoo write-connector enablement.'
+          : 'Quotation handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';
+
+        const updated: AmuQuotationDraft = {
+          ...existing,
+          status: 'Handoff Queued (Odoo Pending)',
+          officialOdooQuoteRef: null,
+          handoffConfirmed: true,
+          handoffRequestedAt: now,
+          handoffRequestedByUid: req.authContext.uid,
+          handoffStatusMessage: message,
+          updatedAt: now,
+        };
+        await store.drafts.saveDraft(updated);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'AMU_QUOTATION_ODOO_HANDOFF_CONFIRMED',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: updated.id,
+          branchId: updated.branchId,
+          detail: `Human-confirmed Odoo 18 quotation handoff queued for ${updated.draftNumber} (odooConnected=${odooConnected}, officialOdooQuoteRef=null).`,
+        });
+
+        res.json({
+          draft: redactDraftForPermissions(updated, req.authContext.permissions),
+          odooConnected,
+          officialOdooQuoteRef: null,
+          message,
+        });
+      } catch (error) {
+        console.error('Quotation handoff confirmation failed:', error);
+        res.status(500).json({ error: 'Failed to confirm quotation handoff.' });
+      }
+    },
+  );
+
   app.post(
     '/api/pricing/calculate',
     authMiddleware,
@@ -1827,7 +2956,14 @@ export function registerSecuredApiRoutes(
         res.status(400).json({ error: 'Request body must be a JSON object.' });
         return;
       }
-      const unexpected = findUnexpectedFields(req.body, ['prompt', 'history', 'branchFilter']);
+      const unexpected = findUnexpectedFields(req.body, [
+        'prompt',
+        'history',
+        'branchFilter',
+        'activeCustomerId',
+        'activeIntakeId',
+        'activeDraftId',
+      ]);
       if (unexpected.length > 0) {
         res.status(400).json({
           error: `Unsupported request field(s): ${unexpected.join(', ')}. AI assistant uses server-authorized data only.`,
@@ -1835,7 +2971,7 @@ export function registerSecuredApiRoutes(
         return;
       }
 
-      const { prompt, history, branchFilter } = req.body;
+      const { prompt, history, branchFilter, activeCustomerId, activeIntakeId, activeDraftId } = req.body;
       if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) {
         res.status(400).json({ error: 'prompt must be a non-empty string of at most 12,000 characters.' });
         return;
@@ -1880,6 +3016,93 @@ export function registerSecuredApiRoutes(
       if (dataset.knowledgeDocs.length > 0 && !dataset.provenance.isSynthetic) {
         await knowledgeSvc.syncOdooKnowledgeDocs(dataset.knowledgeDocs);
       }
+
+      // Build sanitized, branch-authorized AMU workflow context (no contact PII or costs/margins sent to LLM)
+      const workflowStore = getSalesWorkflowPersistence();
+      const canSeeWorkflow =
+        !Array.isArray(req.authContext.allowedAgents) ||
+        req.authContext.allowedAgents.some((a) => ['customer', 'sales', 'product', 'executive'].includes(a));
+      let workflowContext: Parameters<typeof runEnterpriseAssistantChat>[0]['workflowContext'];
+      if (canSeeWorkflow && (activeCustomerId || activeIntakeId || activeDraftId)) {
+        const scopedForWf = filterDatasetByBranchScope(dataset, req.authContext, cleanBranchFilter);
+        let activeCustomer: NonNullable<typeof workflowContext>['activeCustomer'];
+        let recentInteractions: NonNullable<typeof workflowContext>['recentInteractions'];
+        let activeDraft: NonNullable<typeof workflowContext>['activeDraft'];
+
+        const cleanCustId = typeof activeCustomerId === 'string' && activeCustomerId.trim() ? activeCustomerId.trim() : undefined;
+        const cleanIntakeId = typeof activeIntakeId === 'string' && activeIntakeId.trim() ? activeIntakeId.trim() : undefined;
+        const cleanDraftId = typeof activeDraftId === 'string' && activeDraftId.trim() ? activeDraftId.trim() : undefined;
+
+        if (cleanCustId) {
+          const found = scopedForWf.customers.find((c) => c.id === cleanCustId);
+          if (found) {
+            activeCustomer = {
+              id: found.id,
+              name: found.name,
+              source: scopedForWf.provenance.isSynthetic ? 'synthetic-customer' : 'odoo-customer',
+              branchId: found.branchId,
+            };
+            const ints = await workflowStore.interactions.listInteractions({ customerId: found.id });
+            recentInteractions = ints
+              .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+              .slice(0, 6)
+              .map((r) => ({
+                type: r.type,
+                title: r.title,
+                content: r.content,
+                followUpDueDate: r.followUpDueDate,
+                createdAt: r.createdAt,
+              }));
+          }
+        } else if (cleanIntakeId) {
+          const intake = await workflowStore.intakes.getIntakeById(cleanIntakeId);
+          if (intake && isBranchAuthorized(req.authContext, intake.branchId)) {
+            activeCustomer = {
+              id: intake.id,
+              name: intake.companyName,
+              source: 'amu-intake',
+              branchId: intake.branchId,
+              requirementsSummary: intake.requirementsSummary,
+            };
+            const ints = await workflowStore.interactions.listInteractions({ intakeId: intake.id });
+            recentInteractions = ints
+              .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+              .slice(0, 6)
+              .map((r) => ({
+                type: r.type,
+                title: r.title,
+                content: r.content,
+                followUpDueDate: r.followUpDueDate,
+                createdAt: r.createdAt,
+              }));
+          }
+        }
+
+        if (cleanDraftId) {
+          const draft = await workflowStore.drafts.getDraftById(cleanDraftId);
+          if (draft && isBranchAuthorized(req.authContext, draft.branchId)) {
+            activeDraft = {
+              id: draft.id,
+              draftNumber: draft.draftNumber,
+              customerName: draft.customerName,
+              status: draft.status,
+              lines: draft.lines.map((l) => ({
+                sku: l.sku,
+                productName: l.productName,
+                quantity: l.quantity,
+                unitPrice: l.unitPrice,
+                priceProvenance: l.priceProvenance,
+              })),
+              requirementsSnapshot: draft.requirementsSnapshot,
+            };
+          }
+        }
+
+        if (activeCustomer || (recentInteractions && recentInteractions.length > 0) || activeDraft) {
+          workflowContext = { activeCustomer, recentInteractions, activeDraft };
+        }
+      }
+
       const response = await runEnterpriseAssistantChat({
         prompt,
         history: cleanHistory,
@@ -1888,6 +3111,7 @@ export function registerSecuredApiRoutes(
         branchFilter: cleanBranchFilter,
         aiClientOverride: deps.aiClientOverride,
         knowledgeRetriever: knowledgeSvc,
+        workflowContext,
       });
       res.json(response);
     } catch (error: unknown) {
@@ -2206,7 +3430,9 @@ async function startServer() {
       port: PORT,
       dataSourceMode,
       aiConfigured: geminiConfigured,
-      aiModel: geminiConfigured ? (process.env.AI_PRIMARY_MODEL || 'gemini-2.0-flash') : 'not-configured',
+      aiModel: geminiConfigured ? resolvePrimaryModelId() : 'not-configured',
+      embeddingConfigured: geminiConfigured,
+      ragMode: geminiConfigured ? 'hybrid-ready' : 'lexical-only',
       authBackend: authPersistenceStatus.backend,
       authDurable: authPersistenceStatus.durable,
       ...(authPersistenceStatus.readinessError ? { authReadinessError: authPersistenceStatus.readinessError } : {}),

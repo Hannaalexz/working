@@ -3,22 +3,172 @@
 @layer base {
   :root {
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Vibrant Azure + Fresh Emerald + Aqua-Teal + Warm Amber Design System */
+    --amu-sidebar-top: #2673d9;
+    --amu-sidebar-bottom: #1953b8;
+    --amu-navy: #102a4e;
+    --amu-blue: #2563eb;
+    --amu-blue-hover: #1d4ed8;
+    --amu-coral: #0ca678;
+    --amu-coral-hover: #098c65;
+    --amu-teal: #0aa89e;
+    --amu-teal-dark: #077c75;
+    --amu-amber: #e69500;
+
+    /* Lighter airy cool-white workspace canvas with clean tinted cards */
+    --amu-canvas: #f5f8fc;
+    --amu-surface: #fafcff;
+    --amu-surface-alt: #f0f5fc;
+    --amu-table-head: #dce8f8;
+    --amu-border: #ccd9eb;
+    --amu-border-strong: #a7bfe0;
   }
 
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--amu-canvas);
+    color: #0f2544;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
-  h1, h2, h3, h4 {
+  h1,
+  h2,
+  h3,
+  h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.02em;
+    color: #0f2544;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  :focus-visible {
+    outline-color: var(--amu-blue);
+  }
+
+  /* Crisp structured tables with light alternating tints */
+  table thead {
+    background-color: var(--amu-table-head);
+    color: var(--amu-navy);
+  }
+
+  table thead th {
+    color: var(--amu-navy);
+    font-weight: 700;
+    border-bottom: 1px solid #b4cae7;
+  }
+
+  table tbody tr {
+    background-color: #fbfdff;
+    transition: background-color 140ms ease;
+  }
+
+  table tbody tr:nth-child(even) {
+    background-color: #f1f6fc;
+  }
+
+  table tbody tr:hover {
+    background-color: #e4eefb;
+  }
+}
+
+/* Vibrant azure anchor sidebar */
+.amu-sidebar {
+  background: linear-gradient(180deg, var(--amu-sidebar-top) 0%, var(--amu-sidebar-bottom) 100%);
+}
+
+/* Clean airy section & tinted card surfaces */
+.amu-section-band {
+  background: linear-gradient(180deg, #fafcff 0%, #f1f5fc 100%);
+  border: 1px solid #cbd9ec;
+  box-shadow: 0 1px 3px rgba(16, 42, 78, 0.045);
+}
+
+.amu-card-sky {
+  background: linear-gradient(145deg, #edf4ff 0%, #dceaff 100%);
+  border: 1px solid #b4cff6;
+}
+
+/* Fresh emerald-mint accent (replaces peach/coral so neutral cards never look like errors) */
+.amu-card-coral {
+  background: linear-gradient(145deg, #eefbf5 0%, #d8f5e8 100%);
+  border: 1px solid #9be0c1;
+}
+
+.amu-card-teal {
+  background: linear-gradient(145deg, #ebfafa 0%, #d4f2ef 100%);
+  border: 1px solid #9adfd6;
+}
+
+.amu-card-amber {
+  background: linear-gradient(145deg, #fff9ea 0%, #fdedc2 100%);
+  border: 1px solid #f2d282;
+}
+
+.amu-card-slate {
+  background: linear-gradient(145deg, #f3f6fb 0%, #e4ebf5 100%);
+  border: 1px solid #c5d1e2;
+}
+
+/* Signature bright multi-tone KPI gradient cards */
+.amu-kpi-primary {
+  background: linear-gradient(130deg, #2563eb 0%, #1d87d8 58%, #0aa89e 100%);
+  border: 1px solid #1b56be;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+}
+
+.amu-kpi-coral {
+  background: linear-gradient(135deg, #10b981 0%, #0ca678 52%, #0891b2 100%);
+  border: 1px solid #098c65;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(12, 166, 120, 0.22);
+}
+
+.amu-kpi-info {
+  background: linear-gradient(145deg, #ebf3ff 0%, #d5e5fd 100%);
+  border: 1px solid #a8c6f4;
+}
+
+.amu-kpi-success {
+  background: linear-gradient(145deg, #eafaf3 0%, #c8f1df 100%);
+  border: 1px solid #8adab7;
+}
+
+.amu-kpi-warning {
+  background: linear-gradient(145deg, #fff7e0 0%, #fde6a8 100%);
+  border: 1px solid #f1cb72;
+}
+
+.amu-kpi-danger {
+  background: linear-gradient(145deg, #ffece7 0%, #fccbc0 100%);
+  border: 1px solid #f29d8b;
+}
+
+.amu-kpi-neutral {
+  background: linear-gradient(145deg, #f1f5fa 0%, #dde6f2 100%);
+  border: 1px solid #bcc9dc;
+}
+
+.amu-panel {
+  background-color: var(--amu-surface);
+  border: 1px solid var(--amu-border);
+}
+
+.amu-chart-backdrop {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(37, 99, 235, 0.055),
+    rgba(37, 99, 235, 0.055) 3px,
+    rgba(255, 255, 255, 0) 3px,
+    rgba(255, 255, 255, 0) 9px
+  );
 }

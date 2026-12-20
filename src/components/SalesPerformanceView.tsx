@@ -38,18 +38,15 @@ export function SalesPerformanceView({
 
       {summary ? (
         <>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400" />
-              Period: {periodLabel}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className={`inline-block h-1.5 w-1.5 rounded-full ${summary.trendStatus === 'sufficient' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {summary.trendStatus === 'sufficient' ? 'Sufficient data for trend analysis' : 'Not enough history for reliable trend'}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span>Period: {periodLabel}</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className={summary.trendStatus === 'sufficient' ? 'text-emerald-800' : 'text-amber-900'}>
+              {summary.trendStatus === 'sufficient' ? 'Sufficient history for trend analysis' : 'Limited history for reliable trend'}
             </span>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
             <KpiCard
               label="Total Revenue"
               value={
@@ -60,7 +57,7 @@ export function SalesPerformanceView({
                     : 'No sales yet'
               }
               subtext={`${summary.orderCount} orders in this period`}
-              tone="info"
+              variant="blue-teal"
             />
             <KpiCard
               label="Average Order Value"
@@ -72,35 +69,47 @@ export function SalesPerformanceView({
                     : new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(summary.averageOrderValue)
               }
               subtext={financialsAllowed ? 'Per confirmed order' : 'Not available for your role'}
+              variant="coral"
             />
             <KpiCard
               label="Quote Conversion Rate"
               value={summary.quotationConversionPct === null ? '—' : `${summary.quotationConversionPct}%`}
               subtext="Quotes that became orders"
+              tone="success"
             />
           </div>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-1 text-sm font-semibold text-slate-900">Revenue Over Time</h2>
-            <p className="mb-5 text-xs text-slate-400">Actual recorded revenue — no forecast included.</p>
+          <section className="amu-section-band overflow-hidden rounded-xl">
+            <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
+              <h2 className="text-sm font-bold text-[#0f2544]">Revenue Over Time</h2>
+              <p className="mt-0.5 text-xs text-slate-600">Actual recorded revenue — no forecast included.</p>
+            </div>
+            <div className="p-5">
             {summary.revenueTrend.length > 0 ? (
               <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={summary.revenueTrend} margin={{ top: 8, right: 12, left: 8, bottom: 4 }}>
-                    <CartesianGrid stroke="#f1f5f9" strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} tickFormatter={(value: number) => `$${Number(value).toLocaleString()}`} />
+                    <CartesianGrid stroke="#c8d8ee" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#334e70' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#334e70' }} axisLine={false} tickLine={false} tickFormatter={(value: number) => `$${Number(value).toLocaleString()}`} />
                     <Tooltip
-                      contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' }}
+                      contentStyle={{ borderRadius: '8px', border: '1px solid #b6cef0', backgroundColor: '#f4f8fd', boxShadow: '0 4px 12px rgba(15,37,68,0.1)' }}
                       formatter={(value) => [new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Number(value)), 'Revenue']}
                     />
-                    <Bar dataKey="revenue" name="Revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} />
+                    <defs>
+                      <linearGradient id="amuSalesPerfBar" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#2563eb" />
+                        <stop offset="100%" stopColor="#0aa89e" />
+                      </linearGradient>
+                    </defs>
+                    <Bar dataKey="revenue" name="Revenue" fill="url(#amuSalesPerfBar)" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             ) : (
               <EmptyState title="No revenue data yet" description="No dated orders found for the current scope." />
             )}
+            </div>
           </section>
 
           {data.metricsSummary?.provenance.missingDataWarnings.length ? (

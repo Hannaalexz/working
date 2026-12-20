@@ -26,6 +26,7 @@ export type NavigationKey =
   | 'product-catalog'
   | 'solution-builder'
   | 'customer-360'
+  | 'customer-intakes'
   | 'customer-retention'
   | 'customer-replenishment'
   | 'demand-forecast'
@@ -116,6 +117,7 @@ const DETAIL_NAVIGATION: Array<{
   { key: 'product-catalog', title: 'Product discovery', parent: 'product' },
   { key: 'solution-builder', title: 'Solution Builder', parent: 'product' },
   { key: 'customer-360', title: 'Customer 360°', parent: 'customer' },
+  { key: 'customer-intakes', title: 'Intake & Leads', parent: 'customer' },
   { key: 'customer-retention', title: 'Retention follow-up', parent: 'customer' },
   { key: 'customer-replenishment', title: 'Repeat-purchase planning', parent: 'customer' },
   { key: 'demand-forecast', title: 'Demand forecasts', parent: 'inventory' },

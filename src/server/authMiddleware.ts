@@ -991,14 +991,34 @@ export async function resolveServerAuthContextAsync(
       detail: `Provisioned verified user as ${record.role} (${record.branchId}).`,
     });
   } else if (isBootstrapAdmin && (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active)) {
+    const nextGroupIds =
+      !isTestFixtureBootstrap && (!record.groupIds || record.groupIds.length === 0)
+        ? [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN]
+        : record.groupIds;
     record = {
       ...record,
       role: EnterpriseRole.SYSTEM_ADMIN,
+      ...(nextGroupIds ? { groupIds: nextGroupIds } : {}),
       active: true,
       updatedAt: new Date().toISOString(),
       updatedByUid: 'bootstrap-config',
+      lastChangeReason: 'Bootstrap administrator configuration promotion',
     };
     await activePersistence.users.saveUserAssignment(record);
+
+    await recordAuditAsync({
+      actorUid: uid,
+      actorEmail: email,
+      actorRole: record.role,
+      targetUid: uid,
+      category: 'ADMIN',
+      action: 'ADMIN_BOOTSTRAP',
+      outcome: 'SUCCESS',
+      path: '/api/auth',
+      resourceId: uid,
+      branchId: record.branchId,
+      detail: `Promoted existing verified user to ${record.role} via bootstrap configuration.`,
+    });
   }
 
   const allGroups = record.groupIds?.length ? await listServerAmuGroupsAsync() : undefined;

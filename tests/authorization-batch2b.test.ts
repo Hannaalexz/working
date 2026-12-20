@@ -768,7 +768,7 @@ async function runBatch2BTests() {
       });
       assert.equal(rFallback.status, 200);
       const fallbackJson = await rFallback.json() as { reply: string; model: string };
-      assert.match(fallbackJson.reply, /Deterministic AMU Sales Copilot mode/i);
+      assert.match(fallbackJson.reply, /structured fallback mode|Deterministic AMU Sales Copilot mode/i);
       assert.equal(fallbackJson.model, 'deterministic-sales-copilot-fallback');
     } finally {
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;

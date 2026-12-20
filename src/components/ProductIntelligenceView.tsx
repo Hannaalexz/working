@@ -41,12 +41,14 @@ import {
   saveAdvisoryDraft,
   type WorkspaceDataset,
 } from '../services/enterpriseData.ts';
+import { listCustomerIntakesApi } from '../services/salesWorkflowApi.ts';
 import {
   EnterpriseRole,
   PRODUCT_CATEGORIES,
   ROLE_PERMISSIONS,
   type AdvisoryDraftRecord,
   type AuthContext,
+  type CustomerIntakeRecord,
   type FilteredProduct,
   type ProductCategory,
   type ProductLifecycleStatus,
@@ -116,10 +118,10 @@ function getCompatibilityBadgeStyle(status: CompatibilityOverallStatus): {
       };
     case 'Incompatible':
       return {
-        bg: 'bg-rose-50',
-        text: 'text-rose-800',
-        border: 'border-rose-200',
-        icon: <ShieldAlert className="w-4 h-4 text-rose-600" />,
+        bg: 'bg-red-50',
+        text: 'text-red-800',
+        border: 'border-red-200',
+        icon: <ShieldAlert className="w-4 h-4 text-red-600" />,
       };
     case 'Incomplete Information':
       return {
@@ -131,10 +133,10 @@ function getCompatibilityBadgeStyle(status: CompatibilityOverallStatus): {
     case 'Requires Manual Verification':
     default:
       return {
-        bg: 'bg-indigo-50',
-        text: 'text-indigo-900',
-        border: 'border-indigo-200',
-        icon: <AlertTriangle className="w-4 h-4 text-indigo-600" />,
+        bg: 'bg-blue-50',
+        text: 'text-[#1d4ed8]',
+        border: 'border-[#bfd1ea]',
+        icon: <AlertTriangle className="w-4 h-4 text-[#2563eb]" />,
       };
   }
 }
@@ -147,9 +149,9 @@ function getLifecycleBadgeClass(status: ProductLifecycleStatus): string {
       return 'bg-amber-50 text-amber-800 border-amber-200';
     case 'End of Support':
     case 'Deprecated':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-red-50 text-red-700 border-red-200';
     default:
-      return 'bg-slate-100 text-slate-600 border-slate-200';
+      return 'bg-[#dce8f8] text-slate-600 border-[#bfd1ea]';
   }
 }
 
@@ -188,6 +190,22 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
   // Solution Builder persisted draft state (AdvisoryDraftRepository — never written to Odoo)
   const [draft, setDraft] = useState<SolutionDraft>(() => createEmptyDraft(branchFilter));
+  const [linkedCustomerId, setLinkedCustomerId] = useState<string>('');
+  const [linkedIntakeId, setLinkedIntakeId] = useState<string>('');
+  const [availableIntakes, setAvailableIntakes] = useState<CustomerIntakeRecord[]>([]);
+  useEffect(() => {
+    let active = true;
+    listCustomerIntakesApi(branchFilter)
+      .then((res) => {
+        if (active) setAvailableIntakes(res.intakes ?? []);
+      })
+      .catch(() => {
+        if (active) setAvailableIntakes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [branchFilter]);
   const [savedSolutions, setSavedSolutions] = useState<AdvisoryDraftRecord[]>([]);
   const [solutionDraftError, setSolutionDraftError] = useState<string>('');
   const [solutionDraftNotice, setSolutionDraftNotice] = useState<string>('');
@@ -594,6 +612,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     onSendSolutionToQuotation({
       sourceSolutionId: draft.id,
       solutionTitle: draft.title,
+      customerId: linkedCustomerId || undefined,
+      intakeId: linkedIntakeId || undefined,
       customerName: draft.customerName || undefined,
       targetBranchId:
         draft.targetBranchId ||
@@ -636,7 +656,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       {activeTab === 'catalog' ? (
         <div className="space-y-6">
           {/* Search & Multi-Facet Filter Bar */}
-          <div className="rounded-md border border-slate-200 bg-white p-4">
+          <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
               <SearchField
                 label="Search products"
@@ -690,7 +710,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     type="checkbox"
                     checked={inStockOnly}
                     onChange={(e) => setInStockOnly(e.target.checked)}
-                    className="rounded border-slate-300 text-emerald-600"
+                    className="rounded border-[#b0c6e3] text-emerald-600"
                   />
                   <span>In stock only ({branchFilter === 'ALL' ? 'all authorized branches' : branchFilter})</span>
                 </label>
@@ -703,7 +723,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setCompareIds([])}
-                  className="text-rose-600 hover:text-rose-800 font-medium"
+                  className="text-red-600 hover:text-red-800 font-medium"
                 >
                   Clear comparison ({compareIds.length})
                 </button>
@@ -732,10 +752,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   return (
                     <article
                       key={p.id}
-                      className={`flex flex-col justify-between gap-3 rounded-lg border bg-white p-4 transition-colors ${
+                      className={`flex flex-col justify-between gap-3 rounded-lg border bg-[#f4f8fd] p-4 transition-colors ${
                         isSelected
                           ? 'border-blue-600 bg-blue-50/20 ring-1 ring-blue-600/20'
-                          : 'border-slate-200 hover:border-slate-300'
+                          : 'border-[#bfd1ea] hover:border-[#b0c6e3]'
                       }`}
                     >
                       <button
@@ -750,7 +770,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             <span className="text-[11px] font-mono font-semibold text-slate-500">
                               {p.sku}
                             </span>
-                            <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                            <h3 className="text-sm font-bold text-[#0f2544] leading-snug">
                               {p.name}
                             </h3>
                           </div>
@@ -764,17 +784,17 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-[11px]">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                          <span className="px-2 py-0.5 rounded-md bg-[#dce8f8] text-slate-700 font-medium">
                             {p.category}
                           </span>
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                          <span className="px-2 py-0.5 rounded-md bg-[#dce8f8] text-slate-600">
                             {p.brand}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-md font-medium ${
                               item.provenance.isSynthetic
                                 ? 'bg-amber-50 text-amber-800'
-                                : 'bg-blue-50 text-blue-800'
+                                : 'bg-blue-50 text-[#2563eb]'
                             }`}
                           >
                             {item.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18'}
@@ -792,7 +812,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         )}
                       </button>
 
-                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                      <div className="pt-2 border-t border-[#cad9ee] space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-slate-600">
                             Stock:{' '}
@@ -808,7 +828,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 : `${stock.netAvailableQty} net`}
                             </strong>
                           </span>
-                          <span className="font-semibold text-slate-900">
+                          <span className="font-semibold text-[#0f2544]">
                             {p.sellingPrice > 0
                               ? `$${p.sellingPrice.toLocaleString()}${
                                   item.provenance.isSynthetic ? ' (Demo)' : ''
@@ -823,8 +843,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             onClick={() => toggleCompare(p.id)}
                             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
                               isCompared
-                                ? 'bg-blue-50 border-blue-300 text-blue-800'
-                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                ? 'bg-blue-50 border-[#94a3b8] text-[#2563eb]'
+                                : 'bg-[#f4f8fd] border-[#bfd1ea] text-slate-700 hover:bg-blue-50'
                             }`}
                           >
                             {isCompared ? 'Compared ✓' : '+ Compare'}
@@ -835,7 +855,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                               addProductToSolution(p, 1);
                               setActiveTab('solutions');
                             }}
-                            className="flex-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-800"
+                            className="flex-1 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1d4ed8]"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             Solution
@@ -858,7 +878,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           </div>
 
             {/* Product Detail Panel */}
-            <div className="xl:sticky xl:top-6 xl:col-span-5 space-y-5 rounded-lg border border-slate-200 bg-white p-5">
+            <div className="xl:sticky xl:top-6 xl:col-span-5 space-y-5 amu-section-band rounded-xl p-5">
               {!selectedNormalized ? (
                 <p className="text-sm text-slate-500">Select a product to inspect specifications.</p>
               ) : (
@@ -876,11 +896,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         >
                           {selectedNormalized.lifecycleStatus}
                         </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#dce8f8] text-slate-700 font-medium">
                           {selectedNormalized.productType}
                         </span>
                       </div>
-                      <h2 className="text-lg font-bold text-slate-900">
+                      <h2 className="text-lg font-bold text-[#0f2544]">
                         {selectedNormalized.product.name}
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
@@ -897,9 +917,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                   {/* Provenance & Commercial Reference */}
                   <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
                       <div className="text-slate-500 mb-0.5">Data Provenance</div>
-                      <div className="font-semibold text-slate-900">
+                      <div className="font-semibold text-[#0f2544]">
                         {selectedNormalized.provenance.isSynthetic
                           ? 'Synthetic Demo Data'
                           : 'Odoo 18 Operational'}
@@ -911,9 +931,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
                       <div className="text-slate-500 mb-0.5">Reference Pricing & Stock</div>
-                      <div className="font-semibold text-slate-900">
+                      <div className="font-semibold text-[#0f2544]">
                         {selectedNormalized.product.sellingPrice > 0
                           ? `$${selectedNormalized.product.sellingPrice.toLocaleString()}${
                               selectedNormalized.provenance.isSynthetic ? ' (Demo)' : ''
@@ -940,7 +960,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
                       Technical Specifications
                     </h3>
-                    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                    <div className="border border-[#bfd1ea] rounded-lg divide-y divide-[#cad9ee] text-xs">
                       {[
                         [
                           'Form Factor',
@@ -1016,7 +1036,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             className={`text-right font-medium ${
                               val === 'Unavailable'
                                 ? 'text-slate-400 italic'
-                                : 'text-slate-900'
+                                : 'text-[#0f2544]'
                             }`}
                           >
                             {val}
@@ -1040,7 +1060,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         {relatedProducts.map((rel) => (
                           <div
                             key={rel.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-xs"
                           >
                             <button
                               type="button"
@@ -1048,7 +1068,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                               className="text-left hover:underline"
                             >
                               <span className="font-mono text-slate-500 mr-1.5">{rel.sku}</span>
-                              <span className="font-medium text-slate-900">{rel.name}</span>
+                              <span className="font-medium text-[#0f2544]">{rel.name}</span>
                             </button>
                             <button
                               type="button"
@@ -1077,7 +1097,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         {alternativeProducts.map((alt) => (
                           <div
                             key={alt.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-xs"
                           >
                             <button
                               type="button"
@@ -1085,12 +1105,12 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                               className="text-left hover:underline"
                             >
                               <span className="font-mono text-slate-500 mr-1.5">{alt.sku}</span>
-                              <span className="font-medium text-slate-900">{alt.name}</span>
+                              <span className="font-medium text-[#0f2544]">{alt.name}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => toggleCompare(alt.id)}
-                              className="text-indigo-700 hover:text-indigo-900 font-semibold shrink-0"
+                              className="text-[#2563eb] hover:text-[#1d4ed8] font-semibold shrink-0"
                             >
                               Compare
                             </button>
@@ -1103,7 +1123,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   {/* Supporting Manufacturer Documentation (Advisory RAG Reference Only) */}
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                      <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
                       Supporting Knowledge Documentation ({selectedSupportingDocs.length})
                     </h3>
                     {selectedSupportingDocs.length === 0 ? (
@@ -1115,11 +1135,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         {selectedSupportingDocs.map(({ doc, matchReason, needsReviewNotice }) => (
                           <div
                             key={doc.id}
-                            className="px-3 py-2 rounded-lg bg-blue-50/60 border border-blue-200 text-xs space-y-1"
+                            className="px-3 py-2 rounded-lg bg-blue-50/80 border border-[#bfd1ea] text-xs space-y-1"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-slate-900">{doc.title}</span>
-                              <span className="text-[11px] text-blue-800 font-medium">
+                              <span className="font-semibold text-[#0f2544]">{doc.title}</span>
+                              <span className="text-[11px] text-[#2563eb] font-medium">
                                 {doc.category}
                                 {doc.pageCount ? ` · ${doc.pageCount}p` : ''}
                               </span>
@@ -1146,14 +1166,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   </div>
 
                   {/* Actions */}
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-[#cad9ee]">
                     <button
                       type="button"
                       onClick={() => {
                         addProductToSolution(selectedNormalized.product, 1);
                         setActiveTab('solutions');
                       }}
-                      className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center justify-center gap-1.5"
                     >
                       <Plus className="w-4 h-4" />
                       Add to Solution Draft
@@ -1161,9 +1181,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
-                      className="py-2 px-3 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
                     >
-                      <Sparkles className="w-4 h-4 text-indigo-600" />
+                      <Sparkles className="w-4 h-4 text-[#2563eb]" />
                       AI Explain Specs (Advisory)
                     </button>
                   </div>
@@ -1174,11 +1194,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
           {/* Side-by-Side Comparison Matrix */}
           {comparedProducts.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+            <div className="amu-section-band rounded-xl p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <ArrowLeftRight className="w-4 h-4 text-indigo-600" />
+                  <h2 className="text-base font-bold text-[#0f2544] flex items-center gap-2">
+                    <ArrowLeftRight className="w-4 h-4 text-[#2563eb]" />
                     Deterministic Product Comparison ({comparedProducts.length}/4)
                   </h2>
                   <p className="text-xs text-slate-500">
@@ -1195,7 +1215,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={handleExplainComparisonWithAi}
-                  className="py-2 px-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 inline-flex items-center gap-1.5 self-start"
+                  className="py-2 px-3 rounded-lg border border-[#bfd1ea] bg-blue-50 text-[#2563eb] text-xs font-semibold hover:bg-slate-200/70 inline-flex items-center gap-1.5 self-start"
                 >
                   <Sparkles className="w-4 h-4" />
                   Summarize Differences (Advisory AI)
@@ -1203,7 +1223,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               </div>
 
               {comparisonResult.unavailableNotice && (
-                <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                   {comparisonResult.unavailableNotice}
                 </div>
               )}
@@ -1211,10 +1231,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
+                    <tr className="border-b border-[#bfd1ea] text-slate-500">
                       <th className="py-2 pr-4 font-semibold">Attribute</th>
                       {comparisonResult.products.map((item) => (
-                        <th key={item.product.id} className="py-2 px-3 font-bold text-slate-900">
+                        <th key={item.product.id} className="py-2 px-3 font-bold text-[#0f2544]">
                           <div>{item.product.name}</div>
                           <div className="font-mono text-[11px] font-normal text-slate-500">
                             {item.product.sku}
@@ -1223,9 +1243,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#cad9ee]">
                     {comparisonResult.rows.map((row) => (
-                      <tr key={row.attribute} className={row.differs ? 'bg-slate-50/60' : ''}>
+                      <tr key={row.attribute} className={row.differs ? 'bg-amber-50/50' : ''}>
                         <td className="py-2 pr-4 font-medium text-slate-600">
                           {row.attribute}
                         </td>
@@ -1234,7 +1254,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             key={`${row.attribute}_${val.sku}`}
                             className={`py-2 px-3 ${
                               val.available
-                                ? 'text-slate-900'
+                                ? 'text-[#0f2544]'
                                 : 'text-slate-400 italic'
                             }`}
                           >
@@ -1253,7 +1273,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         /* Solution Builder Workspace */
         <div className="space-y-6">
           {/* Strict Advisory Governance Banner */}
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-900">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-900">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div>
@@ -1266,7 +1286,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 type="button"
                 disabled={savingSolution}
                 onClick={() => void handleSaveSolutionDraft()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 {savingSolution ? 'Saving…' : 'Save Draft'}
@@ -1277,7 +1297,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   setDraft(createEmptyDraft(branchFilter));
                   setSolutionDraftNotice('');
                 }}
-                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100"
+                className="px-3 py-1.5 rounded-lg bg-[#f4f8fd] border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100"
               >
                 New Draft
               </button>
@@ -1296,22 +1316,22 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           )}
 
           {savedSolutions.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
-              <div className="text-xs font-semibold text-slate-900">
+            <div className="amu-section-band rounded-xl p-4 space-y-2">
+              <div className="text-xs font-semibold text-[#0f2544]">
                 Saved Solution Drafts ({savedSolutions.length})
               </div>
-              <div className="divide-y divide-slate-100 text-xs">
+              <div className="divide-y divide-[#cad9ee] text-xs">
                 {savedSolutions.map((record) => (
                   <div key={record.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="font-semibold text-slate-900">{record.title}</span>
+                      <span className="font-semibold text-[#0f2544]">{record.title}</span>
                       <span className="ml-2 text-slate-500">Branch: {record.branchId}</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleLoadSolutionDraft(record)}
-                        className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-700 font-medium hover:bg-blue-100"
+                        className="px-2.5 py-1 rounded border border-[#bfd1ea] bg-blue-50 text-[#2563eb] font-medium hover:bg-slate-200/70"
                       >
                         Load
                       </button>
@@ -1333,8 +1353,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
             {/* Left Column: Draft Context, Groups & Items */}
             <div className="xl:col-span-7 space-y-5">
               {/* Customer Context & Requirements */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                <h2 className="text-sm font-bold text-slate-900">
+              <div className="amu-section-band rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-[#0f2544]">
                   1. Solution Context & Requirements
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
@@ -1352,17 +1372,77 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           updatedAt: new Date().toISOString(),
                         }))
                       }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Customer / Account Name
+                      Customer / Account Context
                     </label>
+                    <select
+                      value={linkedIntakeId ? `intake:${linkedIntakeId}` : linkedCustomerId ? `customer:${linkedCustomerId}` : ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (!raw) {
+                          setLinkedCustomerId('');
+                          setLinkedIntakeId('');
+                          return;
+                        }
+                        if (raw.startsWith('intake:')) {
+                          const iid = raw.slice('intake:'.length);
+                          setLinkedCustomerId('');
+                          setLinkedIntakeId(iid);
+                          const match = availableIntakes.find((i) => i.id === iid);
+                          if (match) {
+                            setDraft((prev) => ({
+                              ...prev,
+                              customerName: match.companyName,
+                              targetBranchId: prev.targetBranchId || match.branchId,
+                              requirementsNotes: prev.requirementsNotes || match.requirementsSummary || '',
+                              updatedAt: new Date().toISOString(),
+                            }));
+                          }
+                        } else if (raw.startsWith('customer:')) {
+                          const cid = raw.slice('customer:'.length);
+                          setLinkedIntakeId('');
+                          setLinkedCustomerId(cid);
+                          const match = data.customers.find((c) => c.id === cid);
+                          if (match) {
+                            setDraft((prev) => ({
+                              ...prev,
+                              customerName: match.name,
+                              targetBranchId: prev.targetBranchId || match.branchId,
+                              updatedAt: new Date().toISOString(),
+                            }));
+                          }
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm bg-[#f4f8fd] mb-2"
+                    >
+                      <option value="">Link existing customer or AMU intake (optional)...</option>
+                      {data.customers.length > 0 && (
+                        <optgroup label="Existing Customers">
+                          {data.customers.map((c) => (
+                            <option key={c.id} value={`customer:${c.id}`}>
+                              {c.name} ({c.branchId})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {availableIntakes.length > 0 && (
+                        <optgroup label="AMU Customer Intakes (Pre-Odoo)">
+                          {availableIntakes.map((i) => (
+                            <option key={i.id} value={`intake:${i.id}`}>
+                              {i.companyName} ({i.branchId})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
                     <input
                       type="text"
                       value={draft.customerName}
-                      placeholder="e.g. Abyssinia Commercial Bank — HQ"
+                      placeholder="Or enter prospect / intake name..."
                       onChange={(e) =>
                         setDraft((prev) => ({
                           ...prev,
@@ -1370,7 +1450,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           updatedAt: new Date().toISOString(),
                         }))
                       }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
                     />
                   </div>
                 </div>
@@ -1390,7 +1470,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         updatedAt: new Date().toISOString(),
                       }))
                     }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
                   />
                 </div>
 
@@ -1400,7 +1480,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       type="checkbox"
                       checked={requireBackupPower}
                       onChange={(e) => setRequireBackupPower(e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-600"
+                      className="rounded border-[#b0c6e3] text-emerald-600"
                     />
                     Require UPS / power protection check for servers
                   </label>
@@ -1409,7 +1489,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       type="checkbox"
                       checked={requireRackEnclosure}
                       onChange={(e) => setRequireRackEnclosure(e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-600"
+                      className="rounded border-[#b0c6e3] text-emerald-600"
                     />
                     Require rack enclosure fit verification
                   </label>
@@ -1417,8 +1497,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               </div>
 
               {/* Add Product to Solution Group */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-                <h2 className="text-sm font-bold text-slate-900">
+              <div className="amu-section-band rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-[#0f2544]">
                   2. Assemble Products & Solution Groups
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
@@ -1426,7 +1506,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     value={quickAddProductId}
                     onChange={(e) => setQuickAddProductId(e.target.value)}
                     aria-label="Select product to add"
-                    className="md:col-span-5 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                    className="md:col-span-5 px-3 py-2 border border-[#b0c6e3] rounded-lg text-xs bg-[#f4f8fd]"
                   >
                     {data.products.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1438,7 +1518,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     value={quickAddGroup}
                     onChange={(e) => setQuickAddGroup(e.target.value)}
                     aria-label="Select solution group"
-                    className="md:col-span-4 px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                    className="md:col-span-4 px-3 py-2 border border-[#b0c6e3] rounded-lg text-xs bg-[#f4f8fd]"
                   >
                     {draft.groups.map((g) => (
                       <option key={g} value={g}>
@@ -1455,7 +1535,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       setQuickAddQty(Math.max(1, Number(e.target.value) || 1))
                     }
                     aria-label="Quantity"
-                    className="md:col-span-1 px-2 py-2 border border-slate-300 rounded-lg text-xs"
+                    className="md:col-span-1 px-2 py-2 border border-[#b0c6e3] rounded-lg text-xs"
                   />
                   <button
                     type="button"
@@ -1477,7 +1557,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     value={newGroupName}
                     onChange={(e) => setNewGroupName(e.target.value)}
                     placeholder="Optional new solution group name (e.g. Branch DR Rack)"
-                    className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
+                    className="flex-1 px-3 py-1.5 border border-[#b0c6e3] rounded-lg text-xs"
                   />
                   <button
                     type="button"
@@ -1493,7 +1573,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       setQuickAddGroup(trimmed);
                       setNewGroupName('');
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="px-3 py-1.5 rounded-lg border border-[#b0c6e3] text-xs font-medium text-slate-700 hover:bg-blue-50"
                   >
                     Add Group
                   </button>
@@ -1501,7 +1581,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                 {/* Current Solution Items */}
                 {draft.items.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-xl">
+                  <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-[#b0c6e3] rounded-lg">
                     Your solution draft is empty. Add products above or from the Product Catalog tab.
                   </div>
                 ) : (
@@ -1511,12 +1591,12 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     ).map((group) => (
                       <div
                         key={group}
-                        className="border border-slate-200 rounded-xl overflow-hidden"
+                        className="border border-[#bfd1ea] rounded-lg overflow-hidden"
                       >
-                        <div className="bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 border-b border-slate-200">
+                        <div className="bg-[#e6eef8] px-3 py-2 text-xs font-bold text-slate-700 border-b border-[#bfd1ea]">
                           {group}
                         </div>
-                        <div className="divide-y divide-slate-100">
+                        <div className="divide-y divide-[#cad9ee]">
                           {draft.items.map((entry, idx) => {
                             if ((entry.groupName || 'Core Infrastructure') !== group) {
                               return null;
@@ -1529,7 +1609,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
                               >
                                 <div>
-                                  <div className="font-semibold text-slate-900">
+                                  <div className="font-semibold text-[#0f2544]">
                                     {p.name}{' '}
                                     <span className="font-mono text-slate-500">
                                       ({p.sku})
@@ -1559,7 +1639,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         updatedAt: new Date().toISOString(),
                                       }));
                                     }}
-                                    className="w-16 px-2 py-1 border border-slate-300 rounded-md text-xs"
+                                    className="w-16 px-2 py-1 border border-[#b0c6e3] rounded-md text-xs"
                                   />
                                   <button
                                     type="button"
@@ -1571,7 +1651,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                       }))
                                     }
                                     aria-label={`Remove ${p.sku}`}
-                                    className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md"
+                                    className="p-1.5 text-red-600 hover:bg-red-50 rounded-md"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1589,9 +1669,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
             {/* Right Column: Deterministic Compatibility Engine & Advisory Export */}
             <div className="xl:col-span-5 space-y-5">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="amu-section-band rounded-xl p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-[#0f2544] flex items-center gap-2">
                     <Wrench className="w-4 h-4 text-slate-700" />
                     Deterministic Compatibility Validation
                   </h2>
@@ -1607,7 +1687,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   );
                   return (
                     <div
-                      className={`p-3.5 rounded-xl border ${style.bg} ${style.border} ${style.text} space-y-1`}
+                      className={`p-3.5 rounded-lg border ${style.bg} ${style.border} ${style.text} space-y-1`}
                     >
                       <div className="flex items-center gap-2 font-bold text-sm">
                         {style.icon}
@@ -1622,9 +1702,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                 {/* Power & Rack Metrics */}
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
                     <div className="text-slate-500">Electrical Power Budget</div>
-                    <div className="font-bold text-slate-900 mt-0.5">
+                    <div className="font-bold text-[#0f2544] mt-0.5">
                       {solutionValidation.powerSummary.totalLoadWatts}W Load
                       {solutionValidation.powerSummary.upsCapacityWatts > 0
                         ? ` / ${solutionValidation.powerSummary.upsCapacityWatts}W UPS`
@@ -1637,9 +1717,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       </div>
                     )}
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
                     <div className="text-slate-500">Rack Mount Space</div>
-                    <div className="font-bold text-slate-900 mt-0.5">
+                    <div className="font-bold text-[#0f2544] mt-0.5">
                       {solutionValidation.rackSummary.requiredRackUnits}U Required
                       {solutionValidation.rackSummary.availableCabinetUnits > 0
                         ? ` / ${solutionValidation.rackSummary.availableCabinetUnits}U Cabinet`
@@ -1661,10 +1741,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     return (
                       <div
                         key={chk.id}
-                        className="p-3 rounded-xl border border-slate-200 text-xs space-y-1"
+                        className="p-3 rounded-lg border border-[#bfd1ea] text-xs space-y-1"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-900">
+                          <span className="font-semibold text-[#0f2544]">
                             {chk.dimension}: {chk.title}
                           </span>
                           <span
@@ -1693,10 +1773,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       return (
                         <div
                           key={`${miss.requiredBySku}_${i}`}
-                          className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2 text-xs"
+                          className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2 text-xs"
                         >
                           <div>
-                            <div className="font-semibold text-slate-900">
+                            <div className="font-semibold text-[#0f2544]">
                               {miss.sku ? `${miss.sku} — ` : ''}
                               {miss.name}
                             </div>
@@ -1726,29 +1806,29 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     {solutionValidation.suggestedAlternatives.map((group) => (
                       <div
                         key={group.forSku}
-                        className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2 text-xs"
+                        className="p-3 rounded-lg bg-blue-50 border border-[#bfd1ea] space-y-2 text-xs"
                       >
-                        <div className="font-semibold text-indigo-950">
+                        <div className="font-semibold text-[#1d4ed8]">
                           Replace {group.forSku}: {group.reason}
                         </div>
                         <div className="space-y-1">
                           {group.alternatives.map((alt) => (
                             <div
                               key={alt.id}
-                              className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-indigo-100"
+                              className="flex items-center justify-between gap-2 bg-[#f4f8fd] px-2.5 py-1.5 rounded-lg border border-[#bfd1ea]"
                             >
                               <span>
                                 <span className="font-mono text-slate-500 mr-1">
                                   {alt.sku}
                                 </span>
-                                <span className="font-medium text-slate-900">
+                                <span className="font-medium text-[#0f2544]">
                                   {alt.name}
                                 </span>
                               </span>
                               <button
                                 type="button"
                                 onClick={() => swapSolutionProduct(group.forSku, alt)}
-                                className="text-indigo-700 hover:text-indigo-900 font-semibold shrink-0"
+                                className="text-[#2563eb] hover:text-[#1d4ed8] font-semibold shrink-0"
                               >
                                 Swap
                               </button>
@@ -1762,18 +1842,18 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                 {/* Supporting Documentation Referenced (Informational Only) */}
                 {solutionSupportingDocs.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="space-y-2 pt-2 border-t border-[#cad9ee]">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                      <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
                       Supporting Technical Documentation ({solutionSupportingDocs.length})
                     </h3>
                     <div className="space-y-1.5">
                       {solutionSupportingDocs.map(({ doc, matchReason }) => (
                         <div
                           key={doc.id}
-                          className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-200 text-xs"
+                          className="p-2.5 rounded-lg bg-blue-50/80 border border-[#bfd1ea] text-xs"
                         >
-                          <div className="font-semibold text-slate-900">{doc.title}</div>
+                          <div className="font-semibold text-[#0f2544]">{doc.title}</div>
                           <div className="text-[11px] text-slate-600">
                             {doc.category} · {matchReason}
                             {doc.pageCount ? ` · ${doc.pageCount} page(s)` : ''}
@@ -1788,12 +1868,12 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 )}
 
                 {/* Export & Advisory AI Actions */}
-                <div className="pt-3 border-t border-slate-100 space-y-2">
+                <div className="pt-3 border-t border-[#cad9ee] space-y-2">
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={handleDownloadAdvisoryMarkdown}
-                      className="flex-1 py-2 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2 px-3 rounded-lg bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#1d4ed8] inline-flex items-center justify-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Export Advisory Summary (.md)
@@ -1801,7 +1881,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={handleCopyMarkdown}
-                      className="py-2 px-3 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
                     >
                       <ClipboardCopy className="w-3.5 h-3.5" />
                       Copy
@@ -1809,7 +1889,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setShowMarkdownPreview((v) => !v)}
-                      className="py-2 px-3 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       {showMarkdownPreview ? 'Hide Preview' : 'Preview'}
@@ -1820,7 +1900,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     type="button"
                     disabled={draft.items.length === 0}
                     onClick={handleExplainValidationWithAi}
-                    className="w-full py-2 px-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                    className="w-full py-2 px-3 rounded-lg border border-[#bfd1ea] bg-blue-50 text-[#2563eb] text-xs font-semibold hover:bg-slate-200/70 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-4 h-4" />
                     AI Copilot: Explain Findings & Customer Discovery Questions (Advisory)
@@ -1832,13 +1912,13 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         type="button"
                         disabled={draft.items.length === 0}
                         onClick={handleHandoffToQuotation}
-                        className="w-full py-2 px-3 rounded-xl bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                        className="w-full py-2 px-3 rounded-lg bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#1d4ed8] disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
                       >
                         Send to Quotation Draft
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                       {solutionValidation.overallStatus === 'Incompatible' && draft.items.length > 0 && (
-                        <p className="text-[11px] text-rose-700">
+                        <p className="text-[11px] text-red-700">
                           Warning: This solution currently has incompatibility flags. Findings will carry over to the quotation notes.
                         </p>
                       )}
@@ -1852,7 +1932,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   )}
 
                   {showMarkdownPreview && (
-                    <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto whitespace-pre-wrap max-h-72">
+                    <pre className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-slate-800 text-[11px] overflow-x-auto whitespace-pre-wrap max-h-72">
                       {advisoryMarkdown}
                     </pre>
                   )}

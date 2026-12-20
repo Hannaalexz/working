@@ -10,8 +10,8 @@
 | Variable | Status | Effect |
 |---|---|---|
 | `GEMINI_API_KEY` | Placeholder in `.env` — **not set** | Deterministic fallback is active for all AI features |
-| `AI_PRIMARY_MODEL` | Not set | Defaults to `gemini-2.0-flash`; placeholder `gemini-4-hydrogen` is auto-corrected |
-| `GEMINI_EMBEDDING_MODEL` | Not set | Embedding-based vector search unavailable; lexical RAG is active |
+| `AI_PRIMARY_MODEL` | Not set | Defaults to `gemini-helium`; deprecated aliases (e.g., `gemini-2.0-flash`) auto-resolve to `gemini-helium` |
+| `GEMINI_EMBEDDING_MODEL` | Not set | Defaults to `gemini-embedding-2` when `GEMINI_API_KEY` is configured |
 | `GEMINI_EMBEDDING_DIMENSIONS` | Not set | Defaults to 768 when embedding is configured |
 | `GEMINI_EMBEDDING_INDEX_VERSION` | Not set | Defaults to 1 |
 
@@ -66,11 +66,11 @@ Do not commit `.env`. It is listed in `.gitignore`.
 ### Step 3 — Optionally configure the model and embeddings
 
 ```
-# Override the default model (gemini-2.0-flash)
-AI_PRIMARY_MODEL=gemini-2.0-flash
+# Override the default model (gemini-helium)
+AI_PRIMARY_MODEL=gemini-helium
 
-# Enable Gemini text-embedding-004 for vector RAG
-GEMINI_EMBEDDING_MODEL=text-embedding-004
+# Enable Gemini gemini-embedding-2 for vector RAG
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
 GEMINI_EMBEDDING_DIMENSIONS=768
 GEMINI_EMBEDDING_INDEX_VERSION=1
 ```
@@ -85,7 +85,7 @@ Verify at `GET /api/health`:
 ```json
 {
   "aiConfigured": true,
-  "aiModel": "gemini-2.0-flash"
+  "aiModel": "gemini-helium"
 }
 ```
 

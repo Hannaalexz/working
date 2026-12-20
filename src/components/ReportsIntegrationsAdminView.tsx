@@ -55,9 +55,9 @@ function IntegrationStatusCard({
   detail: string;
 }) {
   return (
-    <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+    <section className="space-y-2 amu-section-band rounded-xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        <h3 className="text-sm font-semibold text-[#0f2544]">{title}</h3>
         <StatusBadge tone={tone}>{status}</StatusBadge>
       </div>
       <p className="text-xs leading-relaxed text-slate-600">{detail}</p>
@@ -520,21 +520,21 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
             const reports = REPORT_CATALOG.filter((report) => report.category === category);
             return (
               <section key={category} className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h2 className="text-sm font-semibold text-slate-900">{category}</h2>
+                <div className="flex items-center justify-between border-b border-[#bfd1ea] pb-2">
+                  <h2 className="text-sm font-semibold text-[#0f2544]">{category}</h2>
                   <StatusBadge tone="neutral">{reports.length} reports</StatusBadge>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {reports.map((rep) => (
                     <article
                       key={rep.id}
-                      className="flex min-w-0 flex-col justify-between gap-3 rounded-md border border-slate-200 bg-white p-4"
+                      className="flex min-w-0 flex-col justify-between gap-3 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4"
                     >
                       <div>
-                        <h3 className="text-sm font-semibold text-slate-900">{rep.title}</h3>
+                        <h3 className="text-sm font-semibold text-[#0f2544]">{rep.title}</h3>
                         <p className="mt-1 text-xs leading-relaxed text-slate-600">{rep.desc}</p>
                       </div>
-                      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                      <div className="flex flex-wrap gap-2 border-t border-[#cad9ee] pt-3">
                         {(['pdf', 'xlsx', 'csv'] as const).map((format) => (
                           <button
                             key={format}
@@ -543,8 +543,8 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                             onClick={() => void handleExport(rep.id, rep.title, format)}
                             className={`inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
                               format === 'pdf'
-                                ? 'bg-blue-700 text-white hover:bg-blue-800'
-                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                ? 'bg-[#2563eb] text-white hover:bg-[#1d4ed8]'
+                                : 'bg-[#dce8f8] text-slate-700 hover:bg-slate-200'
                             }`}
                           >
                             <Download className="h-3 w-3" />
@@ -570,18 +570,18 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
           {/* Permission-Gated Odoo 18 Integration Diagnostics */}
           {!perms.manageUsersAndIntegrations ? (
-            <div className="p-4 bg-white border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center gap-2">
+            <div className="p-4 amu-section-band rounded-xl text-xs text-slate-600 flex items-center gap-2">
               <Lock className="w-4 h-4 text-slate-400 shrink-0" />
               <span>
                 Integration health &amp; Odoo 18 model-mapping diagnostics are restricted to System Administrator and Executive Management roles.
               </span>
             </div>
           ) : (
-            <div className="rounded-md border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+            <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4 sm:p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-blue-700" />
+                  <h2 className="text-sm font-semibold text-[#0f2544] flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-[#2563eb]" />
                     Odoo 18 ERP · Read-Only
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -592,7 +592,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                   type="button"
                   disabled={loadingDiag}
                   onClick={() => void loadDiagnostics(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md disabled:opacity-50 self-start"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-md disabled:opacity-50 self-start"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
                   Run Connection Check
@@ -617,64 +617,64 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               {diagnostics && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Data Source Mode</div>
-                      <div className="font-mono font-semibold text-slate-900 mt-1">
+                      <div className="font-mono font-semibold text-[#0f2544] mt-1">
                         {diagnostics.mode}
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Odoo Config Present</div>
-                      <div className="font-semibold text-slate-900 mt-1">
+                      <div className="font-semibold text-[#0f2544] mt-1">
                         {diagnostics.configPresent ? 'Configured' : 'Not Configured'}
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Connection Status</div>
-                      <div className="font-semibold mt-1 text-slate-900">{diagnostics.connectionStatus}</div>
+                      <div className="font-semibold mt-1 text-[#0f2544]">{diagnostics.connectionStatus}</div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Authentication Status</div>
-                      <div className="font-semibold text-slate-900 mt-1">
+                      <div className="font-semibold text-[#0f2544] mt-1">
                         {diagnostics.authenticationStatus} ({diagnostics.authMethod})
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">API Latency</div>
-                      <div className="font-mono text-slate-900 mt-1">
+                      <div className="font-mono text-[#0f2544] mt-1">
                         {diagnostics.latencyMs !== null ? `${diagnostics.latencyMs} ms` : 'N/A'}
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Last Health Check</div>
-                      <div className="font-mono text-[11px] text-slate-900 mt-1 truncate">
+                      <div className="font-mono text-[11px] text-[#0f2544] mt-1 truncate">
                         {diagnostics.lastSuccessfulHealthCheckAt || 'None yet'}
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Last Odoo Retrieval</div>
-                      <div className="font-mono text-[11px] text-slate-900 mt-1 truncate">
+                      <div className="font-mono text-[11px] text-[#0f2544] mt-1 truncate">
                         {diagnostics.lastRetrievalAt || 'None yet'}
                       </div>
                     </div>
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+                    <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md">
                       <div className="text-slate-500">Write-Back Mode</div>
-                      <div className="font-semibold text-slate-900 mt-1">
+                      <div className="font-semibold text-[#0f2544] mt-1">
                         Read-Only Enforced
                       </div>
                     </div>
                     {diagnostics.dataSourceLabel && (
-                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-md sm:col-span-2">
+                      <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md sm:col-span-2">
                         <div className="text-slate-500">Source Provenance Label</div>
-                        <div className="font-semibold text-slate-900 mt-1">
+                        <div className="font-semibold text-[#0f2544] mt-1">
                           {diagnostics.dataSourceLabel}
                         </div>
                       </div>
                     )}
                     {diagnostics.availableModels && diagnostics.availableModels.length > 0 && (
-                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-md sm:col-span-2">
+                      <div className="p-3 bg-[#e6eef8] border border-[#bfd1ea] rounded-md sm:col-span-2">
                         <div className="text-slate-500">Verified Accessible Models ({diagnostics.availableModels.length})</div>
-                        <div className="font-mono text-[11px] text-slate-900 mt-1">
+                        <div className="font-mono text-[11px] text-[#0f2544] mt-1">
                           {diagnostics.availableModels.join(', ')}
                         </div>
                       </div>
@@ -716,20 +716,20 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  <div className="overflow-x-auto border border-slate-200 rounded-md">
+                  <div className="overflow-x-auto border border-[#bfd1ea] rounded-md">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                        <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
                           <th className="py-2.5 px-3 font-medium">Domain</th>
                           <th className="py-2.5 px-3 font-medium">Odoo Model</th>
                           <th className="py-2.5 px-3 font-medium">Mapping Status</th>
                           <th className="py-2.5 px-3 font-medium">Missing / Unconfirmed Fields</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-[#cad9ee]">
                         {diagnostics.mappingStatus.map((m) => (
                           <tr key={m.domain}>
-                            <td className="py-2.5 px-3 font-medium text-slate-900">{m.domain}</td>
+                            <td className="py-2.5 px-3 font-medium text-[#0f2544]">{m.domain}</td>
                             <td className="py-2.5 px-3 font-mono text-slate-700">{m.odooModel}</td>
                             <td className="py-2.5 px-3">
                               <StatusBadge
@@ -760,17 +760,19 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           )}
 
           {data.provenance?.dataReadiness && data.provenance.dataReadiness.length > 0 && (
-            <section className="rounded-md border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+            <section className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4 sm:p-5 space-y-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">Workspace Domain Data Readiness</h2>
+                <h2 className="text-sm font-semibold text-[#0f2544]">Workspace Domain Data Readiness</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Actual availability retrieved from Odoo 18 via the dedicated read-only integration account. Missing or empty models stay empty without synthetic substitution.
+                  {data.provenance?.isSynthetic === false
+                    ? 'Actual availability retrieved from Odoo 18 via the dedicated read-only integration account. Missing or empty models stay empty without synthetic substitution.'
+                    : 'Currently running in synthetic demonstration mode (not live Odoo 18). Domain rows show the demonstration dataset structure and will reflect live Odoo 18 availability once connected.'}
                 </p>
               </div>
-              <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <div className="overflow-x-auto border border-[#bfd1ea] rounded-md">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
                       <th className="py-2 px-3 font-medium">Domain</th>
                       <th className="py-2 px-3 font-medium">Odoo Model</th>
                       <th className="py-2 px-3 font-medium">Readiness</th>
@@ -778,10 +780,10 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                       <th className="py-2 px-3 font-medium">Detail</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#cad9ee]">
                     {data.provenance.dataReadiness.map((item) => (
                       <tr key={item.domain}>
-                        <td className="py-2 px-3 font-medium text-slate-900">{item.domain}</td>
+                        <td className="py-2 px-3 font-medium text-[#0f2544]">{item.domain}</td>
                         <td className="py-2 px-3 font-mono text-slate-700">{item.model}</td>
                         <td className="py-2 px-3">
                           <StatusBadge

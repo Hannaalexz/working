@@ -83,6 +83,7 @@ const AGENTS: Record<AgentKey, AgentDefinition> = {
     purpose: 'Understand customer purchasing behavior and identify evidence-based retention and repeat-purchase follow-ups.',
     tasks: [
       { title: 'Understand a customer', description: 'Review authorized purchase history, relationship details, and buying patterns.', destination: 'customer-360' },
+      { title: 'Intake & Leads', description: 'Create new AMU customer intakes, check for duplicates, capture requirements, and queue Odoo 18 handoff.', destination: 'customer-intakes' },
       { title: 'Review retention signals', description: 'See observed activity indicators and missing history that affects confidence.', destination: 'customer-retention' },
       { title: 'Plan repeat purchases', description: 'Review evidence-based replenishment recommendations and their confidence.', destination: 'customer-replenishment' },
     ],
@@ -265,12 +266,20 @@ function sourceDescription(data: WorkspaceDataset, branchFilter: string): string
   return `${source}; ${scope}. Recommendations use only evidence returned for this scope.`;
 }
 
+export interface ServerAiStatus {
+  dataSourceMode: string;
+  aiConfigured: boolean;
+  aiModel: string;
+}
+
 export function CommandCenterView({
   role,
   permissions,
   allowedAgents,
   groupNames,
+  data,
   dataReadiness,
+  aiStatus,
   onOpen,
   onAsk,
 }: {
@@ -278,100 +287,224 @@ export function CommandCenterView({
   permissions: RolePermissions;
   allowedAgents?: AgentKey[];
   groupNames?: string[];
+  data?: WorkspaceDataset;
   dataReadiness?: DomainReadinessEntry[];
+  aiStatus?: ServerAiStatus | null;
   onOpen: (key: NavigationKey) => void;
   onAsk: (prompt: string) => void;
 }) {
   const visible = getVisibleNavigation(permissions, role, allowedAgents);
-  const availableAgents = AGENT_KEYS.filter((key) => visible.some((item) => item.key === key));
-  const orderedAgents = ROLE_AGENT_ORDER[role].filter((key) => availableAgents.includes(key));
+  const availableAgentSet = new Set(AGENT_KEYS.filter((key) => visible.some((item) => item.key === key)));
+  const orderedAllAgents = ROLE_AGENT_ORDER[role];
+  const assignedCount = orderedAllAgents.filter((key) => availableAgentSet.has(key)).length;
   const titles = PRIMARY_AGENT_TITLES;
   const incompleteDomains = (dataReadiness ?? []).filter((entry) => entry.status !== 'ready');
   const accessLabel = groupNames && groupNames.length > 0 ? groupNames.join(', ') : role;
+  const isSynthetic = data?.provenance?.isSynthetic !== false;
+  const canManageAccess = Boolean(permissions.manageUsersAndIntegrations);
+  const summary = data?.metricsSummary;
+  const hasSalesAccess = availableAgentSet.has('sales') || availableAgentSet.has('executive');
+  const hasInventoryAccess = availableAgentSet.has('inventory') || availableAgentSet.has('executive');
+
+  const dataSourceValue = isSynthetic ? 'Synthetic Demo' : 'Odoo 18 (RO)';
+  const aiModeValue = aiStatus?.aiConfigured
+    ? aiStatus.aiModel || 'Gemini'
+    : aiStatus
+      ? 'Deterministic'
+      : 'Checking…';
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50 to-white p-5 sm:p-7">
-        <div className="max-w-3xl">
-          <StatusBadge tone="info">AMU business agents</StatusBadge>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">
-            Start with the business task
-          </h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            Choose the team of insights you need, or ask AMU in everyday language. Your role and branch scope remain in force.
-          </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="AMU Workspace"
+        subtitle="Select a business agent or open Ask AMU to analyze records within your authorized scope."
+        badge={<StatusBadge tone="neutral">{accessLabel}</StatusBadge>}
+        actions={
           <button
             type="button"
             onClick={() => onAsk('Help me find the right AMU business agent for my question, then answer using only authorized evidence.')}
-            className="mt-4 inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-          >
-            <Sparkles className="h-4 w-4" />
-            Ask AMU
-          </button>
-        </div>
-      </section>
-
-      <section aria-labelledby="agents-heading">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <div>
-              <h2 id="agents-heading" className="text-base font-semibold text-slate-900">Choose an agent</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Each agent brings related AMU tasks and information together.</p>
-          </div>
-          <StatusBadge tone="neutral">{accessLabel}</StatusBadge>
-        </div>
-        {orderedAgents.length === 0 ? (
-          <SystemNotice tone="warning" title="Technical administration / restricted business access">
-            Your assigned AMU group ({accessLabel}) does not grant access to confidential business agents. Use Administration to manage AMU users, groups, integrations, and audit logs.
-          </SystemNotice>
-        ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {orderedAgents.map((key) => {
-              const definition = AGENTS[key];
-              const Icon = titles[key].icon;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => onOpen(key)}
-                  className="group flex min-h-36 flex-col rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                >
-                  <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-md bg-blue-50 text-blue-700">
-                    <Icon className="h-4.5 w-4.5" />
-                  </span>
-                  <span className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
-                    {definition.title}
-                    <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
-                  </span>
-                  <span className="mt-1 text-xs leading-relaxed text-slate-600">{definition.purpose}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {incompleteDomains.length > 0 && (
-        <SystemNotice tone="warning" title="Odoo data readiness limits">
-          {incompleteDomains.map((d) => `${d.domain} (${d.status}: ${d.recordCount})`).join(' · ')}. Missing or unavailable Odoo models stay empty rather than fabricated.
-        </SystemNotice>
-      )}
-
-      <section className="rounded-lg border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">Not sure where to start?</h2>
-            <p className="mt-1 text-xs text-slate-600">Ask one question; the shared assistant uses the current authorized context.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onAsk('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized AMU evidence and explain any gaps.')}
-            className="inline-flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ask AMU
           </button>
+        }
+      />
+
+      <section aria-label="Workspace overview" className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          label="Assigned agents"
+          value={`${assignedCount} / ${AGENT_KEYS.length}`}
+          subtext={assignedCount === 0 ? 'Platform admin only' : 'Available in your group'}
+          variant="blue-teal"
+        />
+        <KpiCard
+          label="Observed sales"
+          value={
+            !hasSalesAccess
+              ? 'Restricted'
+              : !permissions.viewCostsAndMargins
+                ? 'Restricted'
+                : summary
+                  ? formatCurrency(summary.sales.revenue)
+                  : 'Not available'
+          }
+          subtext={
+            !hasSalesAccess
+              ? 'Requires Sales or Executive agent'
+              : !permissions.viewCostsAndMargins
+                ? 'Redacted for role'
+                : summary
+                  ? `${summary.sales.orderCount} recorded orders`
+                  : 'No summary loaded'
+          }
+          variant="coral"
+        />
+        <KpiCard
+          label="Stock review signals"
+          value={
+            !hasInventoryAccess
+              ? 'Restricted'
+              : summary
+                ? summary.inventory.potentialStockoutCount + summary.inventory.reorderRiskCount
+                : 'Not available'
+          }
+          subtext={
+            !hasInventoryAccess
+              ? 'Requires Inventory or Executive agent'
+              : summary
+                ? 'Shortage and reorder flags'
+                : 'No summary loaded'
+          }
+          tone={
+            hasInventoryAccess && summary && (summary.inventory.potentialStockoutCount + summary.inventory.reorderRiskCount > 0)
+              ? 'warning'
+              : 'info'
+          }
+        />
+        <KpiCard
+          label="Source & AI mode"
+          value={dataSourceValue}
+          subtext={`AI: ${aiModeValue}`}
+          tone={isSynthetic ? 'warning' : 'success'}
+        />
+      </section>
+
+      {assignedCount === 0 && (
+        <SystemNotice tone="warning" title="Platform administrator scope — business agents are unassigned">
+          Your assigned AMU group ({accessLabel}) grants platform administration only and does not include confidential business agent data.
+          {canManageAccess && (
+            <>
+              {' '}Manage group entitlements in{' '}
+              <button
+                type="button"
+                onClick={() => onOpen('admin-roles')}
+                className="font-semibold underline hover:text-amber-950"
+              >
+                Roles &amp; Permissions
+              </button>{' '}
+              or review user assignments in{' '}
+              <button
+                type="button"
+                onClick={() => onOpen('admin-users')}
+                className="font-semibold underline hover:text-amber-950"
+              >
+                Users &amp; Access
+              </button>
+              . Note: self-edits are blocked server-side and require another administrator or a separate business account.
+            </>
+          )}
+        </SystemNotice>
+      )}
+
+      <section aria-labelledby="agents-heading" className="amu-section-band overflow-hidden rounded-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
+          <div>
+            <h2 id="agents-heading" className="text-sm font-bold text-[#0f2544]">
+              Business agents
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              All six AMU modules are listed below. Access is controlled strictly by server-enforced AMU group memberships.
+            </p>
+          </div>
+          {canManageAccess && (
+            <button
+              type="button"
+              onClick={() => onOpen('administration')}
+              className="rounded-lg border border-[#b6cef0] bg-[#f4f8fd] px-3 py-1.5 text-xs font-semibold text-[#1e4fa3] transition hover:bg-white"
+            >
+              Open Administration →
+            </button>
+          )}
+        </div>
+        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
+          {orderedAllAgents.map((key) => {
+            const definition = AGENTS[key];
+            const Icon = titles[key].icon;
+            const isAllowed = availableAgentSet.has(key);
+
+            if (!isAllowed) {
+              return (
+                <div
+                  key={key}
+                  className="flex min-h-32 flex-col rounded-xl border border-dashed border-[#a9bdd8] bg-[#e4ecf7] p-4 text-left"
+                >
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d3dfef] text-slate-500">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <StatusBadge tone="neutral">Restricted</StatusBadge>
+                  </div>
+                  <span className="text-sm font-semibold text-[#1d3354]">{definition.title}</span>
+                  <span className="mt-1 text-xs leading-relaxed text-slate-600">
+                    Not assigned to {accessLabel}.
+                  </span>
+                  {canManageAccess && (
+                    <button
+                      type="button"
+                      onClick={() => onOpen('admin-roles')}
+                      className="mt-auto pt-3 text-left text-[11px] font-semibold text-[#087a58] hover:underline"
+                    >
+                      Configure group access →
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
+            const accent = AGENT_ACCENT_STYLES[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onOpen(key)}
+                className={`group flex min-h-32 flex-col rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${accent.card}`}
+              >
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${accent.iconBg}`}>
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <ArrowRight className={`h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 ${accent.arrow}`} />
+                </div>
+                <span className="text-sm font-bold text-[#0f2544]">{definition.title}</span>
+                <span className="mt-1 text-xs leading-relaxed text-slate-700">{definition.purpose}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
+
+      {incompleteDomains.length > 0 && (
+        <SystemNotice
+          tone="warning"
+          title={isSynthetic ? 'Synthetic dataset coverage limits' : 'Odoo 18 data readiness limits'}
+        >
+          {incompleteDomains.map((d) => `${d.domain} (${d.status}: ${d.recordCount})`).join(' · ')}.{' '}
+          {isSynthetic
+            ? 'Active workspace is running in synthetic demonstration mode, not live Odoo 18.'
+            : 'Missing or unavailable Odoo models remain empty rather than fabricated.'}
+        </SystemNotice>
+      )}
     </div>
   );
 }
@@ -392,21 +525,22 @@ export function AgentLandingView({
   const insights = insightCards(agent, data, permissions);
   const readiness = getAgentReadinessEntries(agent, data);
   const limitedReadiness = readiness.filter((entry) => entry.status !== 'ready');
+  const isSynthetic = data.provenance?.isSynthetic !== false;
   const tasks = definition.tasks.filter((task) =>
     canNavigateTo(task.destination, permissions, role, allowedAgents),
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title={definition.title}
         subtitle={definition.purpose}
-        badge={<StatusBadge tone={data.provenance?.isSynthetic ? 'warning' : 'info'}>{data.provenance?.label ?? 'Authorized data'}</StatusBadge>}
+        badge={<StatusBadge tone={isSynthetic ? 'warning' : 'success'}>{data.provenance?.label ?? 'Authorized data'}</StatusBadge>}
         actions={
           <button
             type="button"
             onClick={() => onAsk(definition.questions[0])}
-            className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ask AMU
@@ -415,85 +549,105 @@ export function AgentLandingView({
       />
 
       {insights.length > 0 && (
-        <section aria-label={`${definition.title} indicators`} className="grid gap-3 sm:grid-cols-2">
-          {insights.map((insight) => (
+        <section aria-label={`${definition.title} indicators`} className="grid gap-3.5 sm:grid-cols-2">
+          {insights.map((insight, idx) => (
             <KpiCard
               key={insight.label}
               label={insight.label}
               value={insight.value}
               subtext={insight.subtext}
               tone={insight.tone}
+              variant={idx === 0 ? 'blue-teal' : insight.tone === 'warning' ? 'coral' : undefined}
             />
           ))}
         </section>
       )}
 
-      <section aria-labelledby="agent-solutions-heading">
-        <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-50 text-blue-700">
+      <section aria-labelledby="agent-solutions-heading" className="amu-section-band overflow-hidden rounded-xl">
+        <div className={`flex items-center gap-2.5 border-b border-[#b9cde8] px-5 py-3.5 ${AGENT_ACCENT_STYLES[agent].header}`}>
+          <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${AGENT_ACCENT_STYLES[agent].iconBg}`}>
             <Icon className="h-4 w-4" />
           </span>
           <div>
-            <h2 id="agent-solutions-heading" className="text-sm font-semibold text-slate-900">What I can help with</h2>
-            <p className="text-xs text-slate-500">Choose a task to open its existing detailed workflow.</p>
+            <h2 id="agent-solutions-heading" className="text-sm font-bold text-[#0f2544]">Workflows</h2>
+            <p className="text-xs text-slate-600">Choose a task to open its detailed view.</p>
           </div>
         </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {tasks.map((task) => (
-            <button
-              key={task.destination}
-              type="button"
-              onClick={() => onOpenDetail(task.destination)}
-              className="group flex min-h-28 items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              <span>
-                <span className="block text-sm font-semibold text-slate-900">{task.title}</span>
-                <span className="mt-1 block text-xs leading-relaxed text-slate-600">{task.description}</span>
-              </span>
-              <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
-            </button>
-          ))}
+        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
+          {tasks.map((task, idx) => {
+            const tileClasses = ['amu-card-sky', 'amu-card-teal', 'amu-card-coral', 'amu-card-amber'];
+            const tile = tileClasses[idx % tileClasses.length];
+            return (
+              <button
+                key={task.destination}
+                type="button"
+                onClick={() => onOpenDetail(task.destination)}
+                className={`group flex min-h-24 items-start justify-between gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${tile}`}
+              >
+                <span>
+                  <span className="block text-sm font-bold text-[#0f2544]">{task.title}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-700">{task.description}</span>
+                </span>
+                <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-[#0f2544]" />
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-slate-900">Questions you can ask</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {definition.questions.map((question) => (
-            <button
-              key={question}
-              type="button"
-              onClick={() => onAsk(question)}
-              className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              {question}
-            </button>
-          ))}
+      <section className="amu-section-band overflow-hidden rounded-xl">
+        <div className="border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
+          <h2 className="text-sm font-bold text-[#0a4d3c]">Suggested questions</h2>
+          <p className="text-xs text-[#1c6351]">Click any prompt to ask AMU with your authorized data scope.</p>
+        </div>
+        <div className="flex flex-wrap gap-2.5 p-4">
+          {definition.questions.map((question, idx) => {
+            const pillStyles = [
+              'border-[#b6cef0] bg-[#e6f0fd] text-[#153e80] hover:bg-[#d6e7fc]',
+              'border-[#9dd9d2] bg-[#e0f5f2] text-[#095c56] hover:bg-[#cceee9]',
+              'border-[#a2dfc3] bg-[#e6f9f0] text-[#0b5340] hover:bg-[#ccefe0]',
+            ];
+            return (
+              <button
+                key={question}
+                type="button"
+                onClick={() => onAsk(question)}
+                className={`rounded-lg border px-3.5 py-2 text-left text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${pillStyles[idx % pillStyles.length]}`}
+              >
+                {question}
+              </button>
+            );
+          })}
         </div>
       </section>
 
       <SystemNotice tone="info" title="Evidence and scope">
-        {sourceDescription(data, branchFilter)} Responses may identify missing information; synthetic demonstration records are not verified AMU operational data.
+        {sourceDescription(data, branchFilter)}{' '}
+        {isSynthetic
+          ? 'These are synthetic demonstration records, not live Odoo 18 operational data.'
+          : 'Records reflect read-only live Odoo 18 data within your authorized scope.'}
       </SystemNotice>
 
       {readiness.length > 0 && (
-        <section aria-label="Domain data readiness" className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">Odoo data readiness</h2>
+        <section aria-label="Domain data readiness" className="amu-section-band overflow-hidden rounded-xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-[#085c56]">
+              {isSynthetic ? 'Domain data readiness (synthetic)' : 'Odoo 18 data readiness'}
+            </h2>
             {limitedReadiness.length > 0 ? (
-              <StatusBadge tone="warning">{limitedReadiness.length} domain(s) limited</StatusBadge>
+              <StatusBadge tone="warning">{limitedReadiness.length} limited</StatusBadge>
             ) : (
-              <StatusBadge tone="success">All mapped models ready</StatusBadge>
+              <StatusBadge tone="success">All ready</StatusBadge>
             )}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
             {readiness.map((entry) => (
-              <div key={entry.domain} className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+              <div key={entry.domain} className="amu-card-slate rounded-xl p-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-medium text-slate-800">{entry.model}</span>
+                  <span className="font-mono font-semibold text-[#0f2544]">{entry.model}</span>
                   <StatusBadge tone={readinessTone(entry.status)}>{entry.status}</StatusBadge>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-600">{entry.detail}</p>
+                <p className="mt-1 text-[11px] text-slate-700">{entry.detail}</p>
               </div>
             ))}
           </div>
@@ -506,56 +660,101 @@ export function AgentLandingView({
 export function AdministrationLandingView({
   role,
   permissions,
+  isSynthetic = true,
   onOpen,
 }: {
   role: EnterpriseRole;
   permissions: RolePermissions;
+  isSynthetic?: boolean;
   onOpen: (key: NavigationKey) => void;
 }) {
   const items = getVisibleAdminNavigation(permissions, role);
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Administration"
         subtitle="Manage AMU users, application groups, effective permissions, integrations, and security audit logs."
         badge={<StatusBadge tone="neutral">{role}</StatusBadge>}
       />
-      <SystemNotice tone="info" title="AMU server-controlled governance">
-        Users, AMU groups, agent access, and permission policies are enforced by the AMU backend. Odoo 18 remains strictly the read-only business data source.
+      <SystemNotice tone="info" title="Platform administration vs. business agent access">
+        Users, AMU groups, agent entitlements, and permission policies are enforced by the AMU backend. Platform administration does not automatically grant confidential business-agent access — assign business groups in{' '}
+        <button
+          type="button"
+          onClick={() => onOpen('admin-users')}
+          className="font-semibold underline hover:text-[#1d4ed8]"
+        >
+          Users &amp; Access
+        </button>{' '}
+        or configure them in{' '}
+        <button
+          type="button"
+          onClick={() => onOpen('admin-roles')}
+          className="font-semibold underline hover:text-[#1d4ed8]"
+        >
+          Roles &amp; Permissions
+        </button>
+        .{' '}
+        {isSynthetic
+          ? 'Current data source: synthetic demonstration mode (Odoo 18 is the read-only target connector).'
+          : 'Current data source: live read-only Odoo 18.'}
       </SystemNotice>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {items.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onOpen(item.key)}
-              className="group flex min-h-28 items-start gap-3 rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600">
-                <Icon className="h-4 w-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
-                  {item.title}
-                  <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-700" />
+      <section className="amu-section-band overflow-hidden rounded-xl">
+        <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
+          <h2 className="text-sm font-bold text-[#0f2544]">Administration modules</h2>
+          <p className="text-xs text-slate-600">Select a control panel to manage AMU access, audits, or diagnostics.</p>
+        </div>
+        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const accent = ADMIN_ACCENT_STYLES[item.key] ?? ADMIN_ACCENT_STYLES['admin-settings'];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onOpen(item.key)}
+                className={`group flex min-h-28 items-start gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${accent.card}`}
+              >
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${accent.iconBg}`}>
+                  <Icon className="h-4 w-4" />
                 </span>
-                <span className="mt-1 block text-xs leading-relaxed text-slate-600">
-                  {item.key === 'admin-users' && 'Provision AMU users, assign AMU groups, manage branches, and activate or deactivate accounts.'}
-                  {item.key === 'admin-roles' && 'Create AMU groups, configure agent entitlements, and inspect effective group permissions.'}
-                  {item.key === 'admin-audit' && 'Review server-generated audit events within your permitted scope.'}
-                  {item.key === 'admin-integrations' && 'Inspect supported integration diagnostics without exposing credentials.'}
-                  {item.key === 'admin-settings' && 'View available system information; persistent settings are not exposed.'}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2 text-sm font-bold text-[#0f2544]">
+                    {item.title}
+                    <ArrowRight className={`h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 ${accent.arrow}`} />
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-700">
+                    {item.key === 'admin-users' && 'Provision AMU users, assign business or admin groups, manage branches, and activate or deactivate accounts.'}
+                    {item.key === 'admin-roles' && 'Create AMU groups, configure agent entitlements, and inspect effective group permissions.'}
+                    {item.key === 'admin-audit' && 'Review server-generated audit events within your permitted scope.'}
+                    {item.key === 'admin-integrations' && 'Inspect supported integration diagnostics without exposing credentials.'}
+                    {item.key === 'admin-settings' && 'View available system information; persistent settings are not exposed.'}
+                  </span>
                 </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
+
+const AGENT_ACCENT_STYLES: Record<AgentKey, { card: string; header: string; iconBg: string; arrow: string }> = {
+  sales: { card: 'amu-card-sky', header: 'bg-[#e3edfc]', iconBg: 'bg-[#2563eb] text-white', arrow: 'group-hover:text-[#1d4ed8]' },
+  customer: { card: 'amu-card-teal', header: 'bg-[#dcf3ef]', iconBg: 'bg-[#0aa89e] text-white', arrow: 'group-hover:text-[#087a72]' },
+  product: { card: 'amu-card-coral', header: 'bg-[#dcf6ea]', iconBg: 'bg-[#0ca678] text-white', arrow: 'group-hover:text-[#087a58]' },
+  inventory: { card: 'amu-card-amber', header: 'bg-[#fdefc7]', iconBg: 'bg-[#e08a00] text-white', arrow: 'group-hover:text-[#9c5700]' },
+  assets: { card: 'amu-card-teal', header: 'bg-[#dcf3ef]', iconBg: 'bg-[#0d9488] text-white', arrow: 'group-hover:text-[#0f766e]' },
+  executive: { card: 'amu-card-slate', header: 'bg-[#e2e9f4]', iconBg: 'bg-[#1a3358] text-white', arrow: 'group-hover:text-[#0f2544]' },
+};
+
+const ADMIN_ACCENT_STYLES: Record<string, { card: string; iconBg: string; arrow: string }> = {
+  'admin-users': { card: 'amu-card-sky', iconBg: 'bg-[#2563eb] text-white', arrow: 'group-hover:text-[#1d4ed8]' },
+  'admin-roles': { card: 'amu-card-coral', iconBg: 'bg-[#0ca678] text-white', arrow: 'group-hover:text-[#087a58]' },
+  'admin-audit': { card: 'amu-card-amber', iconBg: 'bg-[#e08a00] text-white', arrow: 'group-hover:text-[#9c5700]' },
+  'admin-integrations': { card: 'amu-card-teal', iconBg: 'bg-[#0aa89e] text-white', arrow: 'group-hover:text-[#087a72]' },
+  'admin-settings': { card: 'amu-card-slate', iconBg: 'bg-[#1a3358] text-white', arrow: 'group-hover:text-[#0f2544]' },
+};
 
 const PRIMARY_AGENT_TITLES: Record<AgentKey, { title: string; icon: LucideIcon }> = {
   sales: { title: 'Sales Intelligence Agent', icon: BarChart3 },

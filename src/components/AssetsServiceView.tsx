@@ -234,7 +234,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                 'Which customer assets have warranties expiring within 90 days, repeated service tickets, or qualify for hardware refresh replacement?',
               )
             }
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-800"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8]"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ask Copilot
@@ -248,7 +248,7 @@ export const AssetsServiceView: React.FC<Props> = ({
       </SystemNotice>
 
       {installedLoading && (
-        <div className="rounded-md border border-slate-200 bg-white p-3 text-xs text-slate-600">
+        <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3 text-xs text-slate-600">
           Loading server-computed installed-base intelligence…
         </div>
       )}
@@ -348,11 +348,11 @@ export const AssetsServiceView: React.FC<Props> = ({
             />
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="amu-section-band rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                  <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
                     <th className="py-3 px-4 font-medium">Serial / Tag</th>
                     <th className="py-3 px-3 font-medium">Hardware Model</th>
                     <th className="py-3 px-3 font-medium">Customer &amp; Location</th>
@@ -362,7 +362,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                     <th className="py-3 px-4 font-medium text-right">QR / History</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[#cad9ee]">
                   {evaluatedAssets.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-4">
@@ -371,13 +371,13 @@ export const AssetsServiceView: React.FC<Props> = ({
                     </tr>
                   ) : (
                     assetPage.pageItems.map((asset) => (
-                      <tr key={asset.assetId} className="hover:bg-slate-50">
+                      <tr key={asset.assetId} className="hover:bg-blue-50">
                         <td className="py-3 px-4">
-                          <div className="font-mono font-semibold text-slate-900">{asset.serialNumber ?? 'Serial unavailable'}</div>
+                          <div className="font-mono font-semibold text-[#0f2544]">{asset.serialNumber ?? 'Serial unavailable'}</div>
                           <div className="font-mono text-[11px] text-slate-400">{asset.assetTag ?? 'Asset ID unavailable'}</div>
                         </td>
                         <td className="py-3 px-3">
-                          <div className="font-medium text-slate-900">{asset.model}</div>
+                          <div className="font-medium text-[#0f2544]">{asset.model}</div>
                           <div className="text-slate-500">{asset.manufacturer} · {asset.sku}</div>
                         </td>
                         <td className="py-3 px-3">
@@ -385,13 +385,13 @@ export const AssetsServiceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onOpenCustomer360(asset.customerId!)}
-                              className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline text-left"
+                              className="inline-flex items-center gap-1 font-medium text-[#2563eb] hover:underline text-left"
                             >
                               <User className="h-3 w-3 shrink-0" />
                               {asset.customerName}
                             </button>
                           ) : (
-                            <div className="font-medium text-slate-900">{asset.customerName}</div>
+                            <div className="font-medium text-[#0f2544]">{asset.customerName}</div>
                           )}
                           <div className="text-slate-500">{asset.location}</div>
                         </td>
@@ -449,7 +449,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => openQrModal(asset)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-[#dce8f8] hover:bg-slate-200 rounded-md"
                           >
                             <QrCode className="w-3.5 h-3.5" />
                             QR
@@ -457,7 +457,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => setSelectedAssetId(asset.assetId)}
-                            className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
+                            className="px-2.5 py-1 text-xs font-medium text-[#2563eb] bg-blue-50 hover:bg-slate-200/70 rounded-md"
                           >
                             Timeline
                           </button>
@@ -479,10 +479,10 @@ export const AssetsServiceView: React.FC<Props> = ({
           </div>
 
           {selectedAsset && (
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+            <div className="amu-section-band rounded-xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="text-sm font-semibold text-[#0f2544]">
                     Chronological Service History · {selectedAsset.serialNumber ?? 'Serial unavailable'} ({selectedAsset.customerName})
                   </h3>
                   <p className="text-xs text-slate-500">
@@ -492,7 +492,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedAssetId(null)}
-                  className="text-xs text-slate-500 hover:text-slate-900"
+                  className="text-xs text-slate-500 hover:text-[#0f2544]"
                 >
                   Close
                 </button>
@@ -501,11 +501,11 @@ export const AssetsServiceView: React.FC<Props> = ({
                 <p className="text-xs text-slate-500">No service interventions recorded for this serial number.</p>
               ) : (
                 <>
-                  <div className="divide-y divide-slate-100 text-xs">
+                  <div className="divide-y divide-[#cad9ee] text-xs">
                     {selectedServicePage.pageItems.map((srv) => (
                       <div key={srv.id} className="py-3 flex justify-between gap-4">
                         <div>
-                          <div className="font-semibold text-slate-900">{srv.faultDescription}</div>
+                          <div className="font-semibold text-[#0f2544]">{srv.faultDescription}</div>
                           <div className="text-slate-600 mt-0.5">
                             Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
                           </div>
@@ -562,11 +562,11 @@ export const AssetsServiceView: React.FC<Props> = ({
             />
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="amu-section-band rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                  <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
                     <th className="py-3 px-4 font-medium">Dates / Ticket Ref</th>
                     <th className="py-3 px-3 font-medium">Serial #</th>
                     <th className="py-3 px-3 font-medium">Customer</th>
@@ -576,7 +576,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                     <th className="py-3 px-4 font-medium text-right">Total Cost</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[#cad9ee]">
                   {filteredServiceRecords.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-4">
@@ -585,17 +585,17 @@ export const AssetsServiceView: React.FC<Props> = ({
                     </tr>
                   ) : (
                     servicePage.pageItems.map((srv) => (
-                      <tr key={srv.id} className="hover:bg-slate-50">
+                      <tr key={srv.id} className="hover:bg-blue-50">
                         <td className="py-3 px-4">
-                          <div className="font-mono font-semibold text-slate-900">{srv.ticketReference || srv.id}</div>
+                          <div className="font-mono font-semibold text-[#0f2544]">{srv.ticketReference || srv.id}</div>
                           <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                             {srv.serviceDate}{srv.nextMaintenanceDate ? ` → ${srv.nextMaintenanceDate}` : ''}
                           </div>
                         </td>
-                        <td className="py-3 px-3 font-mono font-semibold text-slate-900">{srv.serialNumber}</td>
+                        <td className="py-3 px-3 font-mono font-semibold text-[#0f2544]">{srv.serialNumber}</td>
                         <td className="py-3 px-3 font-medium text-slate-800">{srv.customerName}</td>
                         <td className="py-3 px-3 max-w-md">
-                          <div className="font-medium text-slate-900">{srv.faultDescription}</div>
+                          <div className="font-medium text-[#0f2544]">{srv.faultDescription}</div>
                           <div className="text-slate-500">
                             {[srv.vendorName, srv.productModel || srv.serviceTypeName, srv.diagnosis]
                               .filter(Boolean)
@@ -663,23 +663,23 @@ export const AssetsServiceView: React.FC<Props> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="asset-qr-title"
-            className="w-full max-w-sm space-y-4 rounded-lg border border-slate-200 bg-white p-5 text-center shadow-xl"
+            className="w-full max-w-sm space-y-4 amu-section-band rounded-xl p-5 text-center shadow-xl"
           >
-            <h3 id="asset-qr-title" className="text-base font-semibold text-slate-900">Asset Tag &amp; Serial QR Code</h3>
+            <h3 id="asset-qr-title" className="text-base font-semibold text-[#0f2544]">Asset Tag &amp; Serial QR Code</h3>
             <img
               src={qrAsset.dataUrl}
               alt={`QR code for ${qrAsset.asset.serialNumber}`}
-              className="mx-auto border border-slate-200 rounded-md"
+              className="mx-auto border border-[#bfd1ea] rounded-md"
             />
             <div className="text-xs space-y-1">
-              <div className="font-mono font-semibold text-slate-900">{qrAsset.asset.serialNumber}</div>
+              <div className="font-mono font-semibold text-[#0f2544]">{qrAsset.asset.serialNumber}</div>
               <div className="text-slate-600">{qrAsset.asset.model} · {qrAsset.asset.assetTag ?? 'Asset ID unavailable'}</div>
               <div className="text-slate-500">{qrAsset.asset.customerName}</div>
             </div>
             <button
               type="button"
               onClick={() => setQrAsset(null)}
-              className="w-full px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+              className="w-full px-4 py-2 text-xs font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-md"
             >
               Done
             </button>

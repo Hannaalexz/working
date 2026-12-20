@@ -1,14 +1,15 @@
 import type { ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Search, SearchX } from 'lucide-react';
 
-export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'coral';
 
 const BADGE_CLASSES: Record<BadgeTone, string> = {
-  neutral: 'bg-slate-100 text-slate-700 border-slate-200',
-  info: 'bg-blue-50 text-blue-700 border-blue-200',
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  warning: 'bg-amber-50 text-amber-800 border-amber-200',
-  danger: 'bg-red-50 text-red-700 border-red-200',
+  neutral: 'bg-[#dde6f2] text-[#284061] border-[#bccbe0]',
+  info: 'bg-[#d6e7ff] text-[#1748a8] border-[#a5c6fa]',
+  success: 'bg-[#ccf3eb] text-[#066862] border-[#8cdbd0]',
+  warning: 'bg-[#fdebb8] text-[#854d0e] border-[#f2cf70]',
+  danger: 'bg-[#fdd6ce] text-[#9b2714] border-[#f3a89a]',
+  coral: 'bg-[#ffe1d8] text-[#096e50] border-[#f7b19e]',
 };
 
 export function StatusBadge({
@@ -22,7 +23,7 @@ export function StatusBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${BADGE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-tight whitespace-nowrap shrink-0 ${BADGE_CLASSES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -41,18 +42,71 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <header className="flex flex-col gap-3 rounded-xl border border-[#b9cde8] bg-gradient-to-r from-[#eef4fc] via-[#e9f2fc] to-[#e4f5f2] px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">{title}</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#0e2647] sm:text-[22px]">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-500">{subtitle}</p>}
+        {subtitle && (
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#3c597d]">{subtitle}</p>
+        )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
+
+const KPI_STYLE_MAP: Record<BadgeTone, { surface: string; iconBg: string; value: string; label: string; wave: string; sub: string }> = {
+  info: {
+    surface: 'amu-kpi-info',
+    iconBg: 'bg-[#2563eb] text-white',
+    value: 'text-[#0d2d66]',
+    label: 'text-[#1c4488]',
+    wave: 'rgba(37, 99, 235, 0.14)',
+    sub: 'text-[#31598f]',
+  },
+  success: {
+    surface: 'amu-kpi-success',
+    iconBg: 'bg-[#0aa89e] text-white',
+    value: 'text-[#064a46]',
+    label: 'text-[#0c6660]',
+    wave: 'rgba(10, 168, 158, 0.16)',
+    sub: 'text-[#1e6a65]',
+  },
+  warning: {
+    surface: 'amu-kpi-warning',
+    iconBg: 'bg-[#e69500] text-white',
+    value: 'text-[#613705]',
+    label: 'text-[#7c4a08]',
+    wave: 'rgba(230, 149, 0, 0.16)',
+    sub: 'text-[#784e14]',
+  },
+  danger: {
+    surface: 'amu-kpi-danger',
+    iconBg: 'bg-[#e5492d] text-white',
+    value: 'text-[#6e1c10]',
+    label: 'text-[#8c2718]',
+    wave: 'rgba(229, 73, 45, 0.15)',
+    sub: 'text-[#8b382a]',
+  },
+  coral: {
+    surface: 'amu-card-coral',
+    iconBg: 'bg-[#0ca678] text-white',
+    value: 'text-[#0a4d3c]',
+    label: 'text-[#0b5340]',
+    wave: 'rgba(12, 166, 120, 0.16)',
+    sub: 'text-[#1f6452]',
+  },
+  neutral: {
+    surface: 'amu-kpi-neutral',
+    iconBg: 'bg-[#334c6e] text-white',
+    value: 'text-[#0f2544]',
+    label: 'text-[#2c4668]',
+    wave: 'rgba(51, 76, 110, 0.12)',
+    sub: 'text-[#476182]',
+  },
+};
 
 export function KpiCard({
   label,
@@ -60,41 +114,139 @@ export function KpiCard({
   subtext,
   icon,
   tone = 'neutral',
+  featured = false,
+  variant,
 }: {
   label: string;
   value: string | number;
   subtext?: string;
   icon?: ReactNode;
   tone?: BadgeTone;
+  featured?: boolean;
+  variant?: 'blue-teal' | 'coral';
 }) {
-  const accentBorder =
-    tone === 'warning'
-      ? 'border-l-amber-500'
-      : tone === 'danger'
-        ? 'border-l-red-500'
-        : tone === 'success'
-          ? 'border-l-emerald-500'
-          : tone === 'info'
-            ? 'border-l-blue-600'
-            : 'border-l-slate-300';
+  const isBright = featured || Boolean(variant);
+  const brightClass = variant === 'coral' ? 'amu-kpi-coral' : 'amu-kpi-primary';
+  const palette = KPI_STYLE_MAP[tone];
 
   return (
-    <div className={`rounded-md border border-slate-200 border-l-4 ${accentBorder} bg-white px-3.5 py-3`}>
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
-        <span className="truncate">{label}</span>
-        {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
+    <div
+      className={`relative overflow-hidden rounded-xl px-4 py-3.5 transition-transform duration-150 hover:-translate-y-0.5 ${
+        isBright ? brightClass : palette.surface
+      }`}
+    >
+      <div
+        className={`relative z-10 flex items-center justify-between gap-2 text-xs font-semibold ${
+          isBright ? 'text-white/95' : palette.label
+        }`}
+      >
+        <span className="flex items-center gap-2 truncate">
+          {icon && (
+            <span
+              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+                isBright ? 'bg-white/22 text-white' : palette.iconBg
+              }`}
+            >
+              {icon}
+            </span>
+          )}
+          <span className="truncate">{label}</span>
+        </span>
       </div>
-      <div className="mt-1.5 text-xl font-semibold tabular-nums text-slate-950">{value}</div>
-      {subtext && <div className="mt-1 text-[11px] leading-snug text-slate-500">{subtext}</div>}
+      <div
+        className={`relative z-10 mt-2.5 text-2xl font-bold tracking-tight tabular-nums ${
+          isBright ? 'text-white' : palette.value
+        }`}
+      >
+        {value}
+      </div>
+      {subtext && (
+        <div
+          className={`relative z-10 mt-1 text-[11px] font-medium leading-snug ${
+            isBright ? 'text-white/85' : palette.sub
+          }`}
+        >
+          {subtext}
+        </div>
+      )}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 280 54"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-10 w-full opacity-80"
+      >
+        <path
+          d="M0,34 C40,12 80,48 128,26 C174,6 224,42 280,18 L280,54 L0,54 Z"
+          fill={isBright ? 'rgba(255,255,255,0.22)' : palette.wave}
+        />
+      </svg>
+    </div>
+  );
+}
+
+const SECTION_ACCENTS = {
+  blue: 'bg-[#e3edfc] border-[#b7cef0]',
+  coral: 'bg-[#dcf6ea] border-[#9be0c1]',
+  teal: 'bg-[#dcf3ef] border-[#9fdcd2]',
+  amber: 'bg-[#fdefc7] border-[#edd080]',
+  slate: 'bg-[#e2e9f4] border-[#bccbe0]',
+} as const;
+
+export function SectionCard({
+  title,
+  subtitle,
+  actions,
+  children,
+  accent = 'blue',
+  className = '',
+}: {
+  title?: string;
+  subtitle?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+  accent?: keyof typeof SECTION_ACCENTS;
+  className?: string;
+}) {
+  return (
+    <section className={`amu-section-band overflow-hidden rounded-xl ${className}`}>
+      {(title || actions) && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5 ${SECTION_ACCENTS[accent]}`}>
+          <div className="min-w-0">
+            {title && <h2 className="text-sm font-bold text-[#0e2647]">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-xs text-[#3f5b80]">{subtitle}</p>}
+          </div>
+          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      )}
+      <div className="p-4 sm:p-5">{children}</div>
+    </section>
+  );
+}
+
+export function LoadingPanel({ label = 'Loading authorized data…' }: { label?: string }) {
+  return (
+    <div
+      role="status"
+      className="amu-section-band space-y-3 rounded-xl p-4"
+      aria-label={label}
+    >
+      <div className="h-3.5 w-40 animate-pulse rounded bg-[#c9d9ee]" />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="h-14 animate-pulse rounded-lg bg-[#d9e5f5]" />
+        <div className="h-14 animate-pulse rounded-lg bg-[#d9e5f5]" />
+        <div className="h-14 animate-pulse rounded-lg bg-[#d9e5f5]" />
+      </div>
+      <div className="h-24 animate-pulse rounded-lg bg-[#e3ecf7]" />
+      <p className="sr-only">{label}</p>
     </div>
   );
 }
 
 const NOTICE_STYLES: Record<'info' | 'warning' | 'error' | 'success', string> = {
-  info: 'bg-blue-50 border-blue-200 text-blue-900',
-  warning: 'bg-amber-50 border-amber-200 text-amber-900',
-  error: 'bg-red-50 border-red-200 text-red-900',
-  success: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+  info: 'bg-[#e3eefc] border-[#adc8f0] text-[#143d78]',
+  warning: 'bg-[#fef2cf] border-[#efca6b] text-[#7a4607]',
+  error: 'bg-[#fee6e0] border-[#f2a696] text-[#095944]',
+  success: 'bg-[#daf5ef] border-[#8cdad0] text-[#075953]',
 };
 
 export function SystemNotice({
@@ -120,12 +272,12 @@ export function SystemNotice({
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      className={`flex flex-col justify-between gap-2 rounded-md border px-4 py-3 text-xs sm:flex-row sm:items-center ${NOTICE_STYLES[tone]} ${className}`}
+      className={`flex flex-col justify-between gap-2 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center ${NOTICE_STYLES[tone]} ${className}`}
     >
-      <div className="flex items-start gap-2.5 min-w-0">
-        <Icon className="w-4 h-4 shrink-0 mt-0.5" />
+      <div className="flex min-w-0 items-start gap-2.5">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" />
         <div className="space-y-0.5">
-          {title && <div className="font-semibold">{title}</div>}
+          {title && <div className="font-bold">{title}</div>}
           <div className="leading-relaxed">{children}</div>
         </div>
       </div>
@@ -148,13 +300,13 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={`space-y-2.5 rounded-md border border-dashed border-slate-300 bg-white p-6 text-center ${className}`}>
-      <div className="mx-auto w-9 h-9 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
-        <SearchX className="w-4 h-4" />
+    <div className={`space-y-2 rounded-xl border border-dashed border-[#a9c1df] bg-[#e6eef8] px-5 py-7 text-center ${className}`}>
+      <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg bg-[#d1e1f6] text-[#2563eb]">
+        <SearchX className="h-4 w-4" />
       </div>
-      {title && <div className="text-sm font-semibold text-slate-900">{title}</div>}
+      {title && <div className="text-sm font-semibold text-[#0e2647]">{title}</div>}
       {(description || children) && (
-        <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-500">{description ?? children}</p>
+        <p className="mx-auto max-w-md text-xs leading-relaxed text-[#425e82]">{description ?? children}</p>
       )}
       {action && <div className="pt-1">{action}</div>}
     </div>
@@ -177,14 +329,14 @@ export function SearchField({
   return (
     <label className={`relative block min-w-0 ${className}`}>
       <span className="sr-only">{label}</span>
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#476b99]" />
       <input
         type="search"
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+        className="w-full rounded-lg border border-[#b4cae6] bg-[#f7fafe] py-1.5 pl-8 pr-3 text-xs text-[#0f2544] placeholder:text-[#6680a1] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 sm:text-[13px]"
       />
     </label>
   );
@@ -215,7 +367,7 @@ export function FilterSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+        className="w-full rounded-lg border border-[#b4cae6] bg-[#f7fafe] px-2.5 py-1.5 text-xs font-medium text-[#0f2544] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 sm:text-[13px]"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>
@@ -239,7 +391,10 @@ export function ViewTabs<T extends string>({
   className?: string;
 }) {
   return (
-    <nav aria-label={label} className={`flex min-w-0 gap-1 overflow-x-auto rounded-md border border-slate-200 bg-slate-50 p-1 ${className}`}>
+    <nav
+      aria-label={label}
+      className={`flex min-w-0 gap-1.5 overflow-x-auto rounded-xl border border-[#b6cae6] bg-[#d6e3f4] p-1.5 ${className}`}
+    >
       {items.map((item) => {
         const active = item.id === activeId;
         return (
@@ -248,10 +403,10 @@ export function ViewTabs<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(item.id)}
-            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] ${
               active
-                ? 'bg-white text-blue-800 shadow-sm'
-                : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                ? 'bg-[#2563eb] text-white shadow-sm'
+                : 'text-[#1c3d69] hover:bg-[#ebf2fc] hover:text-[#0d2444]'
             }`}
           >
             {item.label}
@@ -285,24 +440,24 @@ export function PaginationControls({
   return (
     <nav
       aria-label={`${label} pagination`}
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-[#c2d4ec] bg-[#e6eef8] px-4 py-2.5"
     >
-      <span className="text-xs text-slate-500" aria-live="polite">
+      <span className="text-xs font-semibold text-[#3c597d] tabular-nums" aria-live="polite">
         Showing {firstItem}–{lastItem} of {totalItems} {label}
       </span>
       {pageCount > 1 && (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             aria-label={`Previous ${label} page`}
             onClick={() => onPageChange(Math.max(0, page - 1))}
             disabled={page === 0}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-[#abc4e5] bg-[#f4f8fd] px-2.5 py-1 text-xs font-semibold text-[#1d4478] transition-colors hover:bg-[#dce8f8] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
             Previous
           </button>
-          <span className="min-w-20 text-center text-xs tabular-nums text-slate-600">
+          <span className="min-w-20 text-center text-xs font-semibold tabular-nums text-[#2c4e7a]">
             Page {page + 1} of {pageCount}
           </span>
           <button
@@ -310,7 +465,7 @@ export function PaginationControls({
             aria-label={`Next ${label} page`}
             onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}
             disabled={page >= pageCount - 1}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-[#abc4e5] bg-[#f4f8fd] px-2.5 py-1 text-xs font-semibold text-[#1d4478] transition-colors hover:bg-[#dce8f8] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next
             <ChevronRight className="h-3.5 w-3.5" />

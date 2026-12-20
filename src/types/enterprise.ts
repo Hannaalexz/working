@@ -762,12 +762,156 @@ export interface UserWorkspacePreferences {
 export interface SolutionQuotationHandoff {
   sourceSolutionId: string;
   solutionTitle: string;
+  customerId?: string;
+  intakeId?: string;
   customerName?: string;
   targetBranchId?: string;
   compatibilityStatus: string;
   compatibilitySummary: string;
   requirementsNotes?: string;
   items: Array<{ productId: string; sku: string; quantity: number }>;
+}
+
+export interface AiWorkflowLaunchContext {
+  activeCustomerId?: string;
+  activeIntakeId?: string;
+  activeDraftId?: string;
+  label?: string;
+}
+
+export type CustomerIntakeStatus =
+  | 'draft-intake'
+  | 'qualified'
+  | 'handoff-queued'
+  | 'odoo-linked'
+  | 'archived';
+
+export interface CustomerDuplicateMatch {
+  source: 'odoo-customer' | 'synthetic-customer' | 'amu-intake';
+  id: string;
+  name: string;
+  branchId: string;
+  matchReason: string;
+  confidence: 'High' | 'Medium';
+  officialCode?: string;
+}
+
+export interface CustomerIntakeRecord {
+  id: string;
+  companyName: string;
+  segment: CustomerSegment;
+  branchId: string;
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  city?: string;
+  requirementsSummary: string;
+  notes?: string;
+  status: CustomerIntakeStatus;
+  officialOdooCustomerId?: string | null;
+  handoffRequestedAt?: string;
+  handoffRequestedByUid?: string;
+  handoffConfirmed: boolean;
+  handoffStatusMessage?: string;
+  duplicateCheckSummary?: {
+    checkedAt: string;
+    matchCount: number;
+    highConfidenceCount: number;
+  };
+  ownerUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CustomerInteractionType =
+  | 'conversation'
+  | 'meeting-note'
+  | 'requirement'
+  | 'preference'
+  | 'follow-up'
+  | 'ai-summary';
+
+export interface CustomerInteractionRecord {
+  id: string;
+  branchId: string;
+  targetType: 'customer' | 'intake';
+  customerId?: string;
+  intakeId?: string;
+  type: CustomerInteractionType;
+  title: string;
+  content: string;
+  followUpDueDate?: string;
+  followUpCompleted?: boolean;
+  tags?: string[];
+  source: 'amu-user' | 'amu-ai-advisory';
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type QuotationWorkflowStatus =
+  | 'AMU Advisory Draft'
+  | 'Pending Review'
+  | 'Handoff Queued (Odoo Pending)'
+  | 'Official Odoo Quotation';
+
+export type QuotationPriceProvenance = 'official-odoo' | 'synthetic-demo' | 'unavailable';
+
+export interface AmuQuotationDraftLine {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number | null;
+  lineTotal: number | null;
+  priceProvenance: QuotationPriceProvenance;
+  stockStatus?: string;
+  netAvailable?: number | null;
+  compatibilityNote?: string;
+  unitCost?: number;
+}
+
+export interface AmuQuotationDraft {
+  id: string;
+  draftNumber: string;
+  title: string;
+  branchId: string;
+  customerSource: 'odoo-customer' | 'synthetic-customer' | 'amu-intake';
+  customerId?: string;
+  intakeId?: string;
+  customerName: string;
+  status: QuotationWorkflowStatus;
+  officialOdooQuoteRef?: string | null;
+  officialOdooCustomerId?: string | null;
+  currency: string;
+  provenanceLabel: string;
+  isSynthetic: boolean;
+  paymentTerms: string;
+  discountPct: number;
+  deliveryFee: number;
+  subtotal: number | null;
+  discountAmount: number | null;
+  estimatedTotal: number | null;
+  pricingComplete: boolean;
+  unavailablePriceCount: number;
+  taxNote: string;
+  estimatedMarginPct?: number;
+  estimatedGrossProfit?: number;
+  requirementsSnapshot: string;
+  compatibilitySummary?: string;
+  notes?: string;
+  lines: AmuQuotationDraftLine[];
+  handoffConfirmed: boolean;
+  handoffRequestedAt?: string;
+  handoffRequestedByUid?: string;
+  handoffStatusMessage?: string;
+  ownerUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface IntegrationConfig {

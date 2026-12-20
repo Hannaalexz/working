@@ -27,6 +27,7 @@ import {
   EmptyState,
   FilterSelect,
   KpiCard,
+  LoadingPanel,
   PageHeader,
   PaginationControls,
   StatusBadge,
@@ -216,7 +217,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       : `Review current inventory stock health${branchFilter && branchFilter !== 'all' ? ` for branch ${branchFilter}` : ''}, highlight potential shortages and slow-moving items, and explain data gaps.`,
                   )
                 }
-                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-800"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#098c65]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Ask AMU
@@ -243,22 +244,22 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         </details>
       )}
       {error && <SystemNotice tone="error">{error}</SystemNotice>}
-      {loading && <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500" role="status">Loading data…</div>}
+      {loading && <LoadingPanel label="Loading demand and inventory intelligence…" />}
       {!loading && !error && analysis && (
         <>
-          <section aria-label={tab === 'inventory' ? 'Inventory summary' : 'Demand summary'} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <section aria-label={tab === 'inventory' ? 'Inventory summary' : 'Demand summary'} className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
             {tab === 'inventory' ? (
               <>
-                <KpiCard label="Positions tracked" value={analysis.summary.inventoryPositionCount} />
-                <KpiCard label="Potential shortages" value={analysis.summary.potentialShortageCount} tone="danger" />
+                <KpiCard label="Positions tracked" value={analysis.summary.inventoryPositionCount} variant="blue-teal" />
+                <KpiCard label="Potential shortages" value={analysis.summary.potentialShortageCount} variant="coral" />
                 <KpiCard label="Slow-moving items" value={analysis.summary.slowMovingCount} tone="warning" />
-                <KpiCard label="High stock cover" value={analysis.summary.highStockCoverCount} tone="warning" />
+                <KpiCard label="High stock cover" value={analysis.summary.highStockCoverCount} tone="info" />
               </>
             ) : (
               <>
-                <KpiCard label="Products analyzed" value={analysis.summary.productCount} />
-                <KpiCard label="Forecastable" value={analysis.summary.forecastableProductCount} tone="info" subtext={`${horizon}-day horizon`} />
-                <KpiCard label="Rising demand" value={analysis.summary.increasingDemandProductCount} />
+                <KpiCard label="Products analyzed" value={analysis.summary.productCount} variant="blue-teal" />
+                <KpiCard label="Forecastable" value={analysis.summary.forecastableProductCount} tone="success" subtext={`${horizon}-day horizon`} />
+                <KpiCard label="Rising demand" value={analysis.summary.increasingDemandProductCount} variant="coral" />
                 <KpiCard label="Not enough history" value={analysis.summary.insufficientHistoryProductCount} tone="warning" />
               </>
             )}
@@ -281,116 +282,128 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           </div>
 
           {tab === 'products' && (
-            <section className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">
-              <div className="space-y-4">
-                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="demand-product-select">Select Product</label>
-                  <select
-                    id="demand-product-select"
-                    value={selectedProduct?.productId ?? ''}
-                    onChange={(event) => setSelectedProductId(event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                  >
-                    {analysis.products.map((product) => (
-                      <option key={product.productId} value={product.productId}>{product.sku} — {product.productName}</option>
-                    ))}
-                  </select>
-                  {selectedProduct && (
-                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                      <div className="rounded-lg bg-slate-50 p-3"><p className="text-[11px] text-slate-400 uppercase tracking-wide">Trend</p><p className="mt-1 text-sm font-semibold text-slate-900">{trendLabel(selectedProduct.trendDirection)}</p></div>
-                      <div className="rounded-lg bg-slate-50 p-3"><p className="text-[11px] text-slate-400 uppercase tracking-wide">{horizon}-day outlook</p><p className="mt-1 text-sm font-semibold text-slate-900">{forecastTitle(selectedProduct)}</p></div>
-                      <div className="rounded-lg bg-slate-50 p-3"><p className="text-[11px] text-slate-400 uppercase tracking-wide">Reliability</p><p className="mt-1 text-sm font-semibold text-slate-900">{reliabilityLabel(selectedProduct.reliability)}</p></div>
-                    </div>
-                  )}
-                  {selectedProduct && (
-                    <p className="mt-3 text-xs leading-relaxed text-slate-500">{selectedProduct.reliabilityExplanation}</p>
-                  )}
+            <section className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">
+              <div className="space-y-5">
+                <div className="amu-section-band overflow-hidden rounded-xl">
+                  <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3">
+                    <label className="block text-xs font-bold uppercase tracking-wide text-[#173f7d]" htmlFor="demand-product-select">Select Product</label>
+                  </div>
+                  <div className="p-4">
+                    <select
+                      id="demand-product-select"
+                      value={selectedProduct?.productId ?? ''}
+                      onChange={(event) => setSelectedProductId(event.target.value)}
+                      className="w-full rounded-lg border border-[#b0c6e3] bg-[#f7fafe] px-3 py-2 text-xs text-[#0f2544] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 sm:text-[13px]"
+                    >
+                      {analysis.products.map((product) => (
+                        <option key={product.productId} value={product.productId}>{product.sku} — {product.productName}</option>
+                      ))}
+                    </select>
+                    {selectedProduct && (
+                      <div className="mt-3.5 grid gap-2.5 sm:grid-cols-3">
+                        <div className="amu-card-sky rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#1e4fa3]">Trend</p><p className="mt-0.5 text-sm font-bold text-[#0f2544]">{trendLabel(selectedProduct.trendDirection)}</p></div>
+                        <div className="amu-card-coral rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#087a58]">{horizon}-day outlook</p><p className="mt-0.5 text-sm font-bold text-[#0f2544] tabular-nums">{forecastTitle(selectedProduct)}</p></div>
+                        <div className="amu-card-teal rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#087a72]">Reliability</p><p className="mt-0.5 text-sm font-bold text-[#0f2544]">{reliabilityLabel(selectedProduct.reliability)}</p></div>
+                      </div>
+                    )}
+                    {selectedProduct && (
+                      <p className="mt-3 text-xs leading-relaxed text-slate-700">{selectedProduct.reliabilityExplanation}</p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h2 className="text-sm font-semibold text-slate-900">Monthly Sales History</h2>
-                  <p className="mt-0.5 mb-4 text-xs text-slate-400">Actual units sold each month. Gaps indicate missing data.</p>
-                  <div className="h-64">
-                    {chartData.length ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={chartData}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                          <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                          <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }} />
-                          <Legend />
-                          <Area dataKey="actual" name="Actual units" type="monotone" stroke="#3b82f6" fill="#dbeafe" connectNulls={false} />
-                          <Line dataKey="backtest" name="Backtest" type="monotone" stroke="#f59e0b" strokeDasharray="4 4" connectNulls={false} />
-                        </ComposedChart>
-                      </ResponsiveContainer>
-                    ) : <EmptyState title="No history">No dated sales records found for this product.</EmptyState>}
+                <div className="amu-section-band overflow-hidden rounded-xl">
+                  <div className="border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
+                    <h2 className="text-sm font-bold text-[#085c56]">Monthly Sales History</h2>
+                    <p className="mt-0.5 text-xs text-[#196b65]">Actual units sold each month. Gaps indicate missing data.</p>
                   </div>
-                  {selectedProduct?.backtest && (
-                    <div className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-400">
-                      Backtest MAE: {selectedProduct.backtest.meanAbsoluteError} units
-                      {selectedProduct.backtest.weightedAbsolutePercentageError !== null && ` · WAPE ${selectedProduct.backtest.weightedAbsolutePercentageError}%`}
+                  <div className="p-4">
+                    <div className="h-64">
+                      {chartData.length ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <ComposedChart data={chartData}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#c8d8ee" />
+                            <XAxis dataKey="period" tick={{ fontSize: 11, fill: '#334e70' }} axisLine={false} tickLine={false} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#334e70' }} axisLine={false} tickLine={false} />
+                            <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #b6cef0', backgroundColor: '#f4f8fd' }} />
+                            <Legend />
+                            <Area dataKey="actual" name="Actual units" type="monotone" stroke="#0aa89e" fill="#9ee5dc" fillOpacity={0.55} connectNulls={false} />
+                            <Line dataKey="backtest" name="Backtest" type="monotone" stroke="#0ca678" strokeWidth={2.5} strokeDasharray="4 4" connectNulls={false} />
+                          </ComposedChart>
+                        </ResponsiveContainer>
+                      ) : <EmptyState title="No history">No dated sales records found for this product.</EmptyState>}
                     </div>
-                  )}
+                    {selectedProduct?.backtest && (
+                      <div className="mt-3 border-t border-[#c4d5eb] pt-2.5 text-xs tabular-nums text-slate-600">
+                        Backtest MAE: {selectedProduct.backtest.meanAbsoluteError} units
+                        {selectedProduct.backtest.weightedAbsolutePercentageError !== null && ` · WAPE ${selectedProduct.backtest.weightedAbsolutePercentageError}%`}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="text-sm font-semibold text-slate-900">Products to Review</h2>
-                <p className="mb-3 mt-0.5 text-xs text-slate-400">Trending up or down based on recent history.</p>
-                <div className="divide-y divide-slate-100">
-                  {demandReviewPage.pageItems.map((product) => (
-                    <button
-                      key={product.productId}
-                      type="button"
-                      onClick={() => setSelectedProductId(product.productId)}
-                      className="flex w-full items-start justify-between gap-3 py-3 px-2 text-left hover:bg-slate-50 rounded-md transition-colors"
-                    >
-                      <span>
-                        <span className="block text-sm font-medium text-slate-900">{product.sku}</span>
-                        <span className="block text-xs text-slate-400">{product.productName}</span>
-                      </span>
-                      <span className="whitespace-nowrap text-xs font-medium text-slate-600">{trendLabel(product.trendDirection)}</span>
-                    </button>
-                  ))}
-                  {demandReviewProducts.length === 0 && (
-                    <EmptyState title="Nothing to flag">No significant trends in available history.</EmptyState>
-                  )}
+              <div className="amu-section-band overflow-hidden rounded-xl">
+                <div className="border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
+                  <h2 className="text-sm font-bold text-[#0a4d3c]">Products to Review</h2>
+                  <p className="mt-0.5 text-xs text-[#1c6351]">Trending up or down based on recent history.</p>
                 </div>
-                <PaginationControls
-                  page={demandReviewPage.page}
-                  pageCount={demandReviewPage.pageCount}
-                  pageSize={demandReviewPage.pageSize}
-                  totalItems={demandReviewPage.totalItems}
-                  onPageChange={demandReviewPage.setPage}
-                  label="products"
-                />
+                <div className="p-3">
+                  <div className="divide-y divide-[#cad9ee]">
+                    {demandReviewPage.pageItems.map((product) => (
+                      <button
+                        key={product.productId}
+                        type="button"
+                        onClick={() => setSelectedProductId(product.productId)}
+                        className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover:bg-[#dce8f8]"
+                      >
+                        <span>
+                          <span className="block text-sm font-semibold text-[#0f2544]">{product.sku}</span>
+                          <span className="block text-xs text-slate-600">{product.productName}</span>
+                        </span>
+                        <span className="whitespace-nowrap text-xs font-semibold text-[#1e4fa3]">{trendLabel(product.trendDirection)}</span>
+                      </button>
+                    ))}
+                    {demandReviewProducts.length === 0 && (
+                      <EmptyState title="Nothing to flag">No significant trends in available history.</EmptyState>
+                    )}
+                  </div>
+                  <PaginationControls
+                    page={demandReviewPage.page}
+                    pageCount={demandReviewPage.pageCount}
+                    pageSize={demandReviewPage.pageSize}
+                    totalItems={demandReviewPage.totalItems}
+                    onPageChange={demandReviewPage.setPage}
+                    label="products"
+                  />
+                </div>
               </div>
             </section>
           )}
 
           {tab === 'categories' && (
             <section className="space-y-4">
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+              <div className="amu-section-band overflow-x-auto rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#b9cde8] bg-[#d5e4f7] text-xs text-[#0f2544]">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Category</th>
-                      <th className="px-4 py-3 text-right font-medium">Products</th>
-                      <th className="px-4 py-3 text-right font-medium">Units Sold</th>
-                      <th className="px-4 py-3 font-medium">Trend</th>
-                      <th className="px-4 py-3 text-right font-medium">{horizon}-day Outlook</th>
-                      <th className="px-4 py-3 font-medium">Reliability</th>
+                      <th className="px-4 py-2.5 font-semibold">Category</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Products</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Units Sold</th>
+                      <th className="px-4 py-2.5 font-semibold">Trend</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">{horizon}-day Outlook</th>
+                      <th className="px-4 py-2.5 font-semibold">Reliability</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#cad9ee]">
                     {categoryPage.pageItems.map((category) => (
-                      <tr key={category.category} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-medium text-slate-900">{category.category}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{category.productCount}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{category.unitsSold}</td>
-                        <td className="px-4 py-3">{trendLabel(category.trendDirection)}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{forecastTitle(category)}</td>
-                        <td className="px-4 py-3">{reliabilityLabel(category.reliability)}</td>
+                      <tr key={category.category}>
+                        <td className="px-4 py-2.5 font-semibold text-[#0f2544]">{category.category}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{category.productCount}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{category.unitsSold}</td>
+                        <td className="px-4 py-2.5">{trendLabel(category.trendDirection)}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{forecastTitle(category)}</td>
+                        <td className="px-4 py-2.5">{reliabilityLabel(category.reliability)}</td>
                       </tr>
                     ))}
                     {analysis.categories.length === 0 && (
@@ -408,17 +421,17 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 label="categories"
               />
               {selectedCategoryAnalysis && (
-                <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
-                  <label className="text-xs font-medium text-slate-500" htmlFor="demand-category-select">Category details</label>
+                <div className="amu-card-sky rounded-xl p-4 text-xs">
+                  <label className="font-semibold text-[#173f7d]" htmlFor="demand-category-select">Category details</label>
                   <select
                     id="demand-category-select"
                     value={selectedCategoryAnalysis.category}
                     onChange={(event) => setSelectedCategory(event.target.value)}
-                    className="ml-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                    className="ml-3 rounded-lg border border-[#b0c6e3] bg-[#f7fafe] px-2.5 py-1.5 text-xs focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
                   >
                     {analysis.categories.map((category) => <option key={category.category}>{category.category}</option>)}
                   </select>
-                  <p className="mt-3 text-xs text-slate-500 leading-relaxed">{selectedCategoryAnalysis.reliabilityExplanation}</p>
+                  <p className="mt-2.5 leading-relaxed text-slate-700">{selectedCategoryAnalysis.reliabilityExplanation}</p>
                 </div>
               )}
             </section>
@@ -429,12 +442,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               <SystemNotice tone="info">
                 Stock positions shown are from recorded data only. Place orders in Odoo.
               </SystemNotice>
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                <table className="w-full min-w-[980px] text-left text-sm">
-                  <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+              <div className="amu-section-band overflow-x-auto rounded-xl">
+                <table className="w-full min-w-[980px] text-left text-xs">
+                  <thead className="border-b border-[#b9cde8] bg-[#d5e4f7] text-xs text-[#0f2544]">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Product</th>
-                      <th className="px-4 py-3 font-medium">Branch</th>
+                      <th className="px-4 py-3 font-semibold">Product</th>
+                      <th className="px-4 py-3 font-semibold">Branch</th>
                       <th className="px-4 py-3 text-right">Available / committed / on order</th>
                       <th className="px-4 py-3 text-right">90-day sales rate</th>
                       <th className="px-4 py-3 text-right">Stock cover</th>
@@ -442,12 +455,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       <th className="px-4 py-3">Evidence / missing information</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#cad9ee]">
                     {inventoryPage.pageItems.map((position) => (
                       <tr key={position.inventoryId} className="align-top">
                         <td className="px-4 py-3">
-                          <div className="font-medium">{position.sku}</div>
-                          <div className="text-xs text-slate-500">{position.productName} · {position.category ?? 'Category unavailable'}</div>
+                          <div className="font-semibold text-[#0f2544]">{position.sku}</div>
+                          <div className="text-xs text-slate-600">{position.productName} · {position.category ?? 'Category unavailable'}</div>
                         </td>
                         <td className="px-4 py-3 text-xs">{availableBranches.get(position.branchId) ?? position.branchId}</td>
                         <td className="px-4 py-3 text-right tabular-nums">{position.availableQty} / {position.committedQty} / {position.onOrderQty}</td>
@@ -473,9 +486,9 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                           }>
                             {statusLabel(position.status)}
                           </StatusBadge>
-                          <div className="mt-1 text-xs text-slate-500">{reliabilityLabel(position.reliability)} evidence</div>
+                          <div className="mt-1 text-xs text-slate-600">{reliabilityLabel(position.reliability)} evidence</div>
                         </td>
-                        <td className="max-w-md px-4 py-3 text-xs leading-relaxed text-slate-600">
+                        <td className="max-w-md px-4 py-3 text-xs leading-relaxed text-slate-700">
                           <p>{position.reason}</p>
                           {position.missingInformation.length > 0 && (
                             <p className="mt-1 text-amber-800">Missing: {position.missingInformation.join(' ')}</p>
@@ -499,19 +512,22 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               />
               {(scopedPurchaseOrders.length > 0 || scopedGoodsReceipts.length > 0) && (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                      Purchase Orders ({scopedPurchaseOrders.length})
-                    </h3>
+                  <div className="amu-section-band overflow-hidden rounded-xl">
+                    <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-4 py-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#173f7d]">
+                        Purchase Orders ({scopedPurchaseOrders.length})
+                      </h3>
+                    </div>
+                    <div className="p-4">
                     {scopedPurchaseOrders.length === 0 ? (
-                      <p className="text-xs text-slate-500">No purchase order lines in scope.</p>
+                      <p className="text-xs text-slate-600">No purchase order lines in scope.</p>
                     ) : (
-                      <div className="divide-y divide-slate-100 text-xs">
+                      <div className="divide-y divide-[#cad9ee] text-xs">
                         {scopedPurchaseOrders.slice(0, 6).map((po) => (
-                          <div key={po.id} className="py-2 flex items-center justify-between gap-2">
+                          <div key={po.id} className="flex items-center justify-between gap-2 py-2">
                             <div className="min-w-0">
-                              <div className="font-medium text-slate-900 truncate">{po.poNumber} · {po.productName}</div>
-                              <div className="text-slate-500 truncate">{po.supplierName} · Qty {po.quantity}</div>
+                              <div className="truncate font-semibold text-[#0f2544]">{po.poNumber} · {po.productName}</div>
+                              <div className="truncate text-slate-600">{po.supplierName} · Qty {po.quantity}</div>
                             </div>
                             <StatusBadge tone={po.status === 'Received' ? 'success' : po.status === 'Ordered' ? 'info' : 'neutral'}>
                               {po.status}
@@ -520,23 +536,27 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                      Goods Receipts ({scopedGoodsReceipts.length})
-                    </h3>
+                  <div className="amu-section-band overflow-hidden rounded-xl">
+                    <div className="border-b border-[#a7dad4] bg-[#dcf3ef] px-4 py-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#085c56]">
+                        Goods Receipts ({scopedGoodsReceipts.length})
+                      </h3>
+                    </div>
+                    <div className="p-4">
                     {scopedGoodsReceipts.length === 0 ? (
-                      <p className="text-xs text-slate-500">No stock.picking receipt records in scope.</p>
+                      <p className="text-xs text-slate-600">No stock.picking receipt records in scope.</p>
                     ) : (
-                      <div className="divide-y divide-slate-100 text-xs">
+                      <div className="divide-y divide-[#cad9ee] text-xs">
                         {scopedGoodsReceipts.slice(0, 6).map((gr) => (
-                          <div key={gr.id} className="py-2.5 space-y-1.5">
+                          <div key={gr.id} className="space-y-1.5 py-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="font-medium text-slate-900 truncate">
+                                <div className="truncate font-semibold text-[#0f2544]">
                                   {gr.name}{gr.origin ? ` (${gr.origin})` : ''}
                                 </div>
-                                <div className="text-slate-500 truncate">
+                                <div className="truncate text-slate-600">
                                   {gr.sourceLocation} → {gr.destinationLocation}
                                   {gr.dateDone || gr.scheduledDate ? ` · ${gr.dateDone || gr.scheduledDate}` : ''}
                                   {gr.totalReceivedQty !== undefined ? ` · Total received: ${gr.totalReceivedQty}` : ''}
@@ -547,10 +567,10 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                               </StatusBadge>
                             </div>
                             {gr.receiptLines && gr.receiptLines.length > 0 && (
-                              <ul className="space-y-0.5 pl-2 border-l border-slate-200 text-[11px] text-slate-600">
+                              <ul className="space-y-0.5 border-l-2 border-[#0aa89e] pl-2.5 text-[11px] text-slate-700">
                                 {gr.receiptLines.slice(0, 4).map((line, idx) => (
                                   <li key={`${gr.id}_line_${idx}`} className="truncate">
-                                    <span className="font-mono text-slate-700">{line.sku || line.productId || 'SKU'}</span>
+                                    <span className="font-mono text-[#0f2544]">{line.sku || line.productId || 'SKU'}</span>
                                     {' · '}
                                     {line.productName || 'Item'}
                                     {' — '}
@@ -559,7 +579,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                                   </li>
                                 ))}
                                 {gr.receiptLines.length > 4 && (
-                                  <li className="text-slate-400">+{gr.receiptLines.length - 4} more receipt line(s)</li>
+                                  <li className="text-slate-500">+{gr.receiptLines.length - 4} more receipt line(s)</li>
                                 )}
                               </ul>
                             )}
@@ -567,6 +587,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
                 </div>
               )}

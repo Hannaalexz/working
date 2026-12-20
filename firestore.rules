@@ -171,7 +171,8 @@ service cloud.firestore {
 
       match /private/{docId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(docId)
-          && request.auth.uid == userId && existing().ownerUid == request.auth.uid;
+          && request.auth.uid == userId
+          && (resource == null || existing().ownerUid == request.auth.uid);
         allow list: if isSignedIn() && isValidId(userId)
           && request.auth.uid == userId && resource.data.ownerUid == request.auth.uid
           && request.query.limit <= 20;
