@@ -22,7 +22,15 @@ import type {
   RetentionClassification,
   SalesCopilotOpportunity,
 } from '../engines/customerIntelligence.ts';
-import type { AiWorkflowLaunchContext, AuthContext, RolePermissions } from '../types/enterprise.ts';
+import { recordRecentlyViewed } from '../lib/recentlyViewed.ts';
+import type { NavigationKey } from '../navigation.ts';
+import type {
+  AiWorkflowLaunchContext,
+  AuthContext,
+  KnowledgeDoc,
+  RolePermissions,
+} from '../types/enterprise.ts';
+import { OpportunityDiscoveryPanel } from './OpportunityDiscoveryPanel.tsx';
 import { OutreachDraftModal } from './OutreachDraftModal.tsx';
 import { CustomerIntakePanel } from './CustomerIntakePanel.tsx';
 import { CustomerInteractionsPanel } from './CustomerInteractionsPanel.tsx';
@@ -38,11 +46,20 @@ import {
   type BadgeTone,
 } from './ui/WorkspacePrimitives.tsx';
 
-type CustomerViewMode = 'customers' | 'intakes' | 'replenishment' | 'retention' | 'opportunities';
+type CustomerViewMode =
+  | 'overview'
+  | 'directory'
+  | 'customers'
+  | 'intakes'
+  | 'replenishment'
+  | 'retention'
+  | 'opportunities';
 type CustomerIntelligenceTab = CustomerViewMode;
 
 interface Props {
   mode: CustomerViewMode;
+  hideTabs?: boolean;
+  onSelectSection?: (key: NavigationKey) => void;
   branchFilter: string;
   authUid: string;
   permissions?: RolePermissions;
@@ -50,6 +67,9 @@ interface Props {
   availableBranches?: Array<{ id: string; name: string }>;
   focusedCustomerId?: string;
   onClearFocusedCustomer?: () => void;
+  knowledgeDocs?: KnowledgeDoc[];
+  onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
+  onStartRequirementsForCustomer?: (customer: { id: string; name: string }) => void;
   onViewCustomerAssets?: (customerName: string) => void;
   onPrepareQuotationForCustomer?: (customerId: string) => void;
   onPrepareQuotationForIntake?: (intakeId: string) => void;
@@ -85,11 +105,12 @@ const OPPORTUNITY_TYPES: CustomerOpportunityType[] = [
 ];
 
 const TAB_LABELS: Array<{ id: CustomerIntelligenceTab; label: string; icon: React.ReactNode }> = [
-  { id: 'customers', label: 'Customer 360°', icon: <Users className="h-4 w-4" /> },
-  { id: 'intakes', label: 'Intake & Leads', icon: <UserPlus className="h-4 w-4" /> },
-  { id: 'retention', label: 'Retention', icon: <Activity className="h-4 w-4" /> },
-  { id: 'replenishment', label: 'Replenishment', icon: <PackageCheck className="h-4 w-4" /> },
-  { id: 'opportunities', label: 'Opportunities', icon: <Lightbulb className="h-4 w-4" /> },
+  { id: 'overview', label: 'Customer Overview', icon: <Users className="h-4 w-4" /> },
+  { id: 'directory', label: 'Customer Directory', icon: <Users className="h-4 w-4" /> },
+  { id: 'customers', label: 'Customer Profile & Purchase History', icon: <Users className="h-4 w-4" /> },
+  { id: 'intakes', label: 'New Customer Intake & Leads', icon: <UserPlus className="h-4 w-4" /> },
+  { id: 'retention', label: 'Customer Retention & At-Risk Accounts', icon: <Activity className="h-4 w-4" /> },
+  { id: 'replenishment', label: 'Repeat Purchase Opportunities', icon: <PackageCheck className="h-4 w-4" /> },
 ];
 
 function retentionLabel(classification: RetentionClassification): string {
@@ -141,6 +162,8 @@ function branchQuery(branchFilter: string): string {
 
 export const CustomersRetentionView: React.FC<Props> = ({
   mode,
+  hideTabs = false,
+  onSelectSection,
   branchFilter,
   authUid,
   permissions,
@@ -148,6 +171,9 @@ export const CustomersRetentionView: React.FC<Props> = ({
   availableBranches = [],
   focusedCustomerId,
   onClearFocusedCustomer,
+  knowledgeDocs = [],
+  onOpenDocument,
+  onStartRequirementsForCustomer,
   onViewCustomerAssets,
   onPrepareQuotationForCustomer,
   onPrepareQuotationForIntake,
@@ -170,6 +196,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
   const [replenishmentPriority, setReplenishmentPriority] = useState('all');
   const [opportunitySearch, setOpportunitySearch] = useState('');
   const [opportunityType, setOpportunityType] = useState('all');
+  const [opportunitiesSubView, setOpportunitiesSubView] = useState<'external' | 'account-signals'>('external');
   const [outreachTarget, setOutreachTarget] = useState<{
     customerId: string;
     customerName: string;
@@ -327,6 +354,15 @@ export const CustomersRetentionView: React.FC<Props> = ({
   function openCustomer(customerId: string) {
     setSelectedCustomerId(customerId);
     setActiveTab('customers');
+    const found = profiles.find((p) => p.id === customerId);
+    if (found) {
+      recordRecentlyViewed(authUid, {
+        kind: 'customer',
+        id: found.id,
+        title: found.name,
+        subtitle: found.segment,
+      });
+    }
   }
 
   const counts = result?.summary.retentionDistribution ?? {
@@ -338,25 +374,23 @@ export const CustomersRetentionView: React.FC<Props> = ({
   };
   const noCustomers = profiles.length === 0;
   const pageTitle =
-    activeTab === 'customers'
-      ? 'Customer 360°'
-      : activeTab === 'intakes'
-        ? 'Customer Intake & Leads'
-        : activeTab === 'replenishment'
-          ? 'Auto-Replenishment'
-          : activeTab === 'retention'
-            ? 'Retention Analytics'
-            : 'Opportunity Intelligence';
+    activeTab === 'intakes'
+      ? 'New Customer Intake & Leads'
+      : activeTab === 'retention' || activeTab === 'replenishment'
+        ? 'Customer Activity & Retention'
+        : activeTab === 'customers'
+          ? selectedCustomer?.name ?? 'Customer Directory'
+          : 'Customer Directory';
   const pageDescription =
-    activeTab === 'customers'
-      ? 'Authorized customer history, relationships, AMU notes, and recorded purchasing evidence.'
-      : activeTab === 'intakes'
-        ? 'Pre-Odoo customer intakes with server-side duplicate checks and explicit confirmation handoffs.'
+    activeTab === 'intakes'
+      ? 'Pre-Odoo customer intakes with server-side duplicate checks and explicit confirmation handoffs.'
+      : activeTab === 'retention'
+        ? 'Identify changes in customer purchasing activity, review evidence, and prepare follow-up actions.'
         : activeTab === 'replenishment'
-          ? 'Evidence-based replenishment recommendations from observed customer purchase patterns.'
-          : activeTab === 'retention'
-            ? 'Explainable retention signals based on available customer purchase history.'
-            : 'Advisory opportunities supported by recorded customer and product evidence.';
+          ? 'Evidence-based repeat purchase and replenishment recommendations from observed customer purchase patterns.'
+          : activeTab === 'customers'
+            ? 'Complete customer profile with purchase history, interactions, linked documents, retention signals, and replenishment actions.'
+            : 'Overview of authorized customers across branches. Select any account to open its complete profile and purchase history.';
 
   return (
     <div className="space-y-5">
@@ -365,14 +399,26 @@ export const CustomersRetentionView: React.FC<Props> = ({
         subtitle={pageDescription}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {activeTab === 'customers' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('directory')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
+              >
+                ← Back to Directory
+              </button>
+            )}
             {activeTab !== 'intakes' && (
               <button
                 type="button"
-                onClick={() => setActiveTab('intakes')}
+                onClick={() => {
+                  setActiveTab('intakes');
+                  onSelectSection?.('customers-intake');
+                }}
                 className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8]"
               >
                 <UserPlus className="h-4 w-4" />
-                Intake &amp; Leads
+                New Customer Intake &amp; Leads
               </button>
             )}
             <button
@@ -390,7 +436,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
       {result?.provenance.isSynthetic && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          <strong>Synthetic demonstration data.</strong> These examples are not actual AMU customer activity or performance.
+          <strong>Demo Data – Not Live Business Records.</strong> These examples are not actual AMU customer activity or performance. Retention indicators are not definitive churn predictions.
         </div>
       )}
       {result && !result.provenance.isSynthetic && (
@@ -404,15 +450,154 @@ export const CustomersRetentionView: React.FC<Props> = ({
         </div>
       )}
 
-      <ViewTabs
-        label="Customer intelligence views"
-        activeId={activeTab}
-        onChange={setActiveTab}
-        items={TAB_LABELS.map((tab) => ({
-          id: tab.id,
-          label: <>{tab.icon}{tab.label}</>,
-        }))}
-      />
+      {(activeTab === 'retention' || activeTab === 'replenishment') && (
+        <ViewTabs
+          label="Customer Activity & Retention tabs"
+          activeId={activeTab}
+          onChange={(next) => setActiveTab(next)}
+          items={[
+            {
+              id: 'retention',
+              label: (
+                <>
+                  <Activity className="h-3.5 w-3.5" />
+                  Retention &amp; At-Risk Accounts ({counts.declining + counts.inactive})
+                </>
+              ),
+            },
+            {
+              id: 'replenishment',
+              label: (
+                <>
+                  <PackageCheck className="h-3.5 w-3.5" />
+                  Repeat Purchase Opportunities ({result?.replenishmentRecommendations.length ?? 0})
+                </>
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {!hideTabs && activeTab !== 'retention' && activeTab !== 'replenishment' && (
+        <ViewTabs
+          label="Customer intelligence views"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          items={TAB_LABELS.map((tab) => ({
+            id: tab.id,
+            label: <>{tab.icon}{tab.label}</>,
+          }))}
+        />
+      )}
+
+      {activeTab === 'overview' && result && (
+        <section className="space-y-5">
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+            <KpiCard label="Total customers" value={result.summary.customerCount} variant="blue-teal" />
+            <KpiCard label="With order history" value={result.summary.customersWithOrderHistory} tone="success" />
+            <KpiCard label="Declining activity" value={counts.declining} tone={counts.declining > 0 ? 'warning' : 'neutral'} />
+            <KpiCard label="Inactive accounts" value={counts.inactive} tone={counts.inactive > 0 ? 'danger' : 'neutral'} />
+            <KpiCard
+              label="Replenishment signals"
+              value={result.replenishmentRecommendations.length}
+              tone="info"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              {
+                key: 'customers-directory' as NavigationKey,
+                title: 'Customer Directory',
+                desc: 'Browse and filter all authorized customer accounts.',
+                meta: `${profiles.length} accounts`,
+              },
+              {
+                key: 'customers-profile' as NavigationKey,
+                title: 'Customer Profile & Purchase History',
+                desc: 'View orders, notes, interactions, linked RFPs, and assets.',
+                meta: `${result.summary.customersWithOrderHistory} with orders`,
+              },
+              {
+                key: 'customers-intake' as NavigationKey,
+                title: 'New Customer Intake & Leads',
+                desc: 'Create pre-Odoo intakes with duplicate checking and handoff.',
+                meta: 'Pre-Odoo workflow',
+              },
+              {
+                key: 'customers-retention' as NavigationKey,
+                title: 'Customer Retention & At-Risk Accounts',
+                desc: 'Identify changes in customer purchasing activity and prepare follow-ups.',
+                meta: `${counts.declining + counts.inactive} need review`,
+              },
+              {
+                key: 'customers-replenishment' as NavigationKey,
+                title: 'Repeat Purchase Opportunities',
+                desc: 'Review observed consumable and hardware reorder intervals.',
+                meta: `${result.replenishmentRecommendations.length} opportunities`,
+              },
+            ].map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                onClick={() => {
+                  if (card.key === 'customers-directory') setActiveTab('directory');
+                  else if (card.key === 'customers-profile') setActiveTab('customers');
+                  else if (card.key === 'customers-intake') setActiveTab('intakes');
+                  else if (card.key === 'customers-retention') setActiveTab('retention');
+                  else setActiveTab('replenishment');
+                  onSelectSection?.(card.key);
+                }}
+                className="flex flex-col justify-between gap-2 rounded-xl border border-[#c8d8ee] bg-white p-4 text-left transition-colors hover:border-[#8bb3e8] hover:bg-[#f6faff]"
+              >
+                <div>
+                  <div className="text-sm font-bold text-[#0f2544]">{card.title}</div>
+                  <p className="mt-0.5 text-xs text-slate-600">{card.desc}</p>
+                </div>
+                <div className="text-xs font-semibold text-[#173f7d] tabular-nums">{card.meta} →</div>
+              </button>
+            ))}
+          </div>
+          {profiles.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
+              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
+                <h2 className="text-sm font-bold text-[#0f2544]">Recent Customer Activity</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('directory');
+                    onSelectSection?.('customers-directory');
+                  }}
+                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                >
+                  Open Directory →
+                </button>
+              </div>
+              <ul className="divide-y divide-[#edf2f9]">
+                {profiles.slice(0, 6).map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => openCustomer(c.id)}
+                      className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-xs hover:bg-[#f4f8fd]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[#0f2544]">{c.name}</div>
+                        <div className="truncate text-[11px] text-slate-500">
+                          {c.segment || 'Standard'} · {c.purchaseCount} order(s)
+                          {c.lastPurchaseDate ? ` · Last ${c.lastPurchaseDate}` : ''}
+                        </div>
+                      </div>
+                      <StatusBadge tone={retentionTone(c.retentionClassification)}>
+                        {retentionLabel(c.retentionClassification)}
+                      </StatusBadge>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
       {activeTab === 'intakes' ? (
         <CustomerIntakePanel
@@ -422,6 +607,116 @@ export const CustomersRetentionView: React.FC<Props> = ({
           onPrepareQuotationForIntake={onPrepareQuotationForIntake}
           onOpenAiWithPrompt={onOpenAiWithPrompt}
         />
+      ) : activeTab === 'opportunities' ? (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#b7cef0] bg-[#edf3fb] p-2">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Opportunities & Tenders views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={opportunitiesSubView === 'external'}
+                onClick={() => setOpportunitiesSubView('external')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  opportunitiesSubView === 'external'
+                    ? 'bg-[#1d4ed8] text-white shadow-xs'
+                    : 'bg-white/80 text-[#1e3e6b] hover:bg-white'
+                }`}
+              >
+                <Lightbulb className="h-3.5 w-3.5" />
+                External Tenders &amp; Discovery
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={opportunitiesSubView === 'account-signals'}
+                onClick={() => setOpportunitiesSubView('account-signals')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  opportunitiesSubView === 'account-signals'
+                    ? 'bg-[#1d4ed8] text-white shadow-xs'
+                    : 'bg-white/80 text-[#1e3e6b] hover:bg-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Account Signals ({matchingOpportunities.length})
+              </button>
+            </div>
+            <span className="px-2 text-[11px] font-medium text-[#3b5b84]">
+              Public procurement portals &amp; internal saved tracking
+            </span>
+          </div>
+
+          {opportunitiesSubView === 'external' ? (
+            <OpportunityDiscoveryPanel
+              branchFilter={branchFilter}
+              canManageSaved={Boolean(
+                effectivePerms?.createQuotations ||
+                  effectivePerms?.approveQuotations ||
+                  effectivePerms?.manageUsersAndIntegrations,
+              )}
+              onOpenAiWithPrompt={
+                onOpenAiWithPrompt
+                  ? (prompt) => onOpenAiWithPrompt(prompt, { label: 'External Opportunity Evaluation' })
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-4 py-3 text-xs text-slate-700">
+                Advisory cross-sell, up-sell, and replacement suggestions derived from authorized purchase history and catalog relationships.
+              </div>
+              {copilotError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
+                  {copilotError}
+                </div>
+              )}
+              <FilterBar
+                search={opportunitySearch}
+                onSearch={setOpportunitySearch}
+                placeholder="Search customer, product, SKU, or recommended action"
+                filter={opportunityType}
+                onFilter={setOpportunityType}
+                filterLabel="Opportunity type"
+                options={OPPORTUNITY_TYPES.map((type) => [type, type.replace('-', ' ')])}
+              />
+              {copilotLoading ? (
+                <div className="amu-section-band rounded-xl p-6 text-center text-sm text-slate-500" role="status">
+                  Loading account opportunity signals…
+                </div>
+              ) : matchingOpportunities.length === 0 ? (
+                <EmptyState>No evidence-backed account opportunities match this scope.</EmptyState>
+              ) : (
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {opportunityPage.pageItems.map((opportunity) => (
+                    <OpportunityCard
+                      key={opportunity.id}
+                      opportunity={opportunity}
+                      onOpenCustomer={openCustomer}
+                      canDraftOutreach={canDraftOutreach}
+                      canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+                      onDraftOutreach={() =>
+                        setOutreachTarget({
+                          customerId: opportunity.customerId,
+                          customerName: opportunity.customerName,
+                          sku: opportunity.relevantProductSku,
+                          contextLabel: `Opportunity (${opportunity.opportunityType}) · ${opportunity.relevantProductSku}`,
+                        })
+                      }
+                      onPrepareQuotation={onPrepareQuotationForCustomer}
+                    />
+                  ))}
+                </div>
+              )}
+              <PaginationControls
+                page={opportunityPage.page}
+                pageCount={opportunityPage.pageCount}
+                pageSize={opportunityPage.pageSize}
+                totalItems={opportunityPage.totalItems}
+                onPageChange={opportunityPage.setPage}
+                label="opportunities"
+              />
+            </div>
+          )}
+        </section>
       ) : loading && !result ? (
         <div className="amu-section-band rounded-xl p-8 text-center text-sm text-slate-600" role="status">
           Loading server-verified customer intelligence…
@@ -443,7 +738,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
         </div>
       ) : (
         <>
-          {activeTab === 'customers' && (
+          {(activeTab === 'customers' || activeTab === 'directory') && (
             <section className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <KpiCard label="All authorized records" value={result.summary.customerCount} />
@@ -468,7 +763,13 @@ export const CustomersRetentionView: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]">
+              <div
+                className={
+                  activeTab === 'directory'
+                    ? 'grid gap-4'
+                    : 'grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]'
+                }
+              >
                 <div className="overflow-hidden amu-section-band rounded-xl">
                   <div className="flex flex-col flex-wrap gap-3 border-b border-[#bfd1ea] p-4 md:flex-row">
                     <SearchField
@@ -540,7 +841,12 @@ export const CustomersRetentionView: React.FC<Props> = ({
                               <td className="px-4 py-3">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedCustomerId(profile.id)}
+                                  onClick={() => {
+                                    setSelectedCustomerId(profile.id);
+                                    if (activeTab === 'directory') {
+                                      openCustomer(profile.id);
+                                    }
+                                  }}
                                   className="text-left font-semibold text-[#2563eb] hover:underline"
                                 >
                                   {profile.name}
@@ -584,23 +890,28 @@ export const CustomersRetentionView: React.FC<Props> = ({
                   />
                 </div>
 
-                <CustomerDetail
-                  customer={selectedCustomer}
-                  financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
-                  piiRestricted={result.redactions?.customerPiiRedacted ?? false}
-                  canDraftOutreach={canDraftOutreach}
-                  canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
-                  onDraftOutreach={(customer) =>
-                    setOutreachTarget({
-                      customerId: customer.id,
-                      customerName: customer.name,
-                      contextLabel: `Customer 360° · ${retentionLabel(customer.retentionClassification)}`,
-                    })
-                  }
-                  onViewCustomerAssets={onViewCustomerAssets}
-                  onPrepareQuotationForCustomer={onPrepareQuotationForCustomer}
-                  onOpenAiWithPrompt={onOpenAiWithPrompt}
-                />
+                {activeTab === 'customers' && (
+                  <CustomerDetail
+                    customer={selectedCustomer}
+                    knowledgeDocs={knowledgeDocs}
+                    financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
+                    piiRestricted={result.redactions?.customerPiiRedacted ?? false}
+                    canDraftOutreach={canDraftOutreach}
+                    canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+                    onOpenDocument={onOpenDocument}
+                    onStartRequirementsForCustomer={onStartRequirementsForCustomer}
+                    onDraftOutreach={(customer) =>
+                      setOutreachTarget({
+                        customerId: customer.id,
+                        customerName: customer.name,
+                        contextLabel: `Customer Profile & Purchase History · ${retentionLabel(customer.retentionClassification)}`,
+                      })
+                    }
+                    onViewCustomerAssets={onViewCustomerAssets}
+                    onPrepareQuotationForCustomer={onPrepareQuotationForCustomer}
+                    onOpenAiWithPrompt={onOpenAiWithPrompt}
+                  />
+                )}
               </div>
             </section>
           )}
@@ -667,7 +978,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                                 className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
                               >
                                 <Mail className="h-3.5 w-3.5" />
-                                Draft Outreach
+                                Prepare Customer Message
                               </button>
                             )}
                           </div>
@@ -742,63 +1053,6 @@ export const CustomersRetentionView: React.FC<Props> = ({
             </section>
           )}
 
-          {activeTab === 'opportunities' && (
-            <section className="space-y-4">
-              <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-4 py-3 text-xs text-slate-700">
-                Loaded from server endpoint <code>/api/sales-copilot/opportunities</code>. Advisory possibilities only based on documented catalog relationships, lifecycle status, or purchase history.
-              </div>
-              {copilotError && (
-                <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
-                  {copilotError}
-                </div>
-              )}
-              <FilterBar
-                search={opportunitySearch}
-                onSearch={setOpportunitySearch}
-                placeholder="Search customer, product, SKU, or recommended action"
-                filter={opportunityType}
-                onFilter={setOpportunityType}
-                filterLabel="Opportunity type"
-                options={OPPORTUNITY_TYPES.map((type) => [type, type.replace('-', ' ')])}
-              />
-              {copilotLoading ? (
-                <div className="amu-section-band rounded-xl p-6 text-center text-sm text-slate-500" role="status">
-                  Loading server-computed sales opportunities…
-                </div>
-              ) : matchingOpportunities.length === 0 ? (
-                <EmptyState>No evidence-backed opportunities match this scope.</EmptyState>
-              ) : (
-                <div className="grid gap-3 lg:grid-cols-2">
-                  {opportunityPage.pageItems.map((opportunity) => (
-                    <OpportunityCard
-                      key={opportunity.id}
-                      opportunity={opportunity}
-                      onOpenCustomer={openCustomer}
-                      canDraftOutreach={canDraftOutreach}
-                      canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
-                      onDraftOutreach={() =>
-                        setOutreachTarget({
-                          customerId: opportunity.customerId,
-                          customerName: opportunity.customerName,
-                          sku: opportunity.relevantProductSku,
-                          contextLabel: `Opportunity (${opportunity.opportunityType}) · ${opportunity.relevantProductSku}`,
-                        })
-                      }
-                      onPrepareQuotation={onPrepareQuotationForCustomer}
-                    />
-                  ))}
-                </div>
-              )}
-              <PaginationControls
-                page={opportunityPage.page}
-                pageCount={opportunityPage.pageCount}
-                pageSize={opportunityPage.pageSize}
-                totalItems={opportunityPage.totalItems}
-                onPageChange={opportunityPage.setPage}
-                label="opportunities"
-              />
-            </section>
-          )}
 
           {categories.length > 0 && activeTab === 'customers' && (
             <p className="text-xs text-slate-500">
@@ -872,31 +1126,47 @@ function FilterBar({
 
 function CustomerDetail({
   customer,
+  knowledgeDocs = [],
   financialsRestricted,
   piiRestricted,
   canDraftOutreach,
   canCreateQuotations,
+  onOpenDocument,
+  onStartRequirementsForCustomer,
   onDraftOutreach,
   onViewCustomerAssets,
   onPrepareQuotationForCustomer,
   onOpenAiWithPrompt,
 }: {
   customer?: Customer360Profile;
+  knowledgeDocs?: KnowledgeDoc[];
   financialsRestricted: boolean;
   piiRestricted: boolean;
   canDraftOutreach: boolean;
   canCreateQuotations: boolean;
+  onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
+  onStartRequirementsForCustomer?: (customer: { id: string; name: string }) => void;
   onDraftOutreach: (customer: Customer360Profile) => void;
   onViewCustomerAssets?: (customerName: string) => void;
   onPrepareQuotationForCustomer?: (customerId: string) => void;
   onOpenAiWithPrompt?: (prompt: string, context?: AiWorkflowLaunchContext) => void;
 }) {
   const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 5);
+  const customerDocs = useMemo(() => {
+    if (!customer) return [];
+    const nameLower = customer.name.toLowerCase();
+    return knowledgeDocs.filter(
+      (doc) =>
+        doc.linkedCustomerId === customer.id ||
+        (doc.linkedOpportunityRef && doc.linkedOpportunityRef.toLowerCase().includes(nameLower)) ||
+        doc.title.toLowerCase().includes(nameLower),
+    );
+  }, [customer, knowledgeDocs]);
 
   if (!customer) {
     return (
       <div className="rounded-lg border border-dashed border-[#b0c6e3] bg-[#f4f8fd] p-8 text-center text-sm text-slate-500">
-        Select a customer to review purchase and product history.
+        Select a customer to review purchase history, linked documents, and account signals.
       </div>
     );
   }
@@ -911,6 +1181,16 @@ function CustomerDetail({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {onStartRequirementsForCustomer && (
+            <button
+              type="button"
+              onClick={() => onStartRequirementsForCustomer({ id: customer.id, name: customer.name })}
+              className="inline-flex items-center gap-1 rounded-md bg-[#0ca678] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Requirements &amp; Solution
+            </button>
+          )}
           {canDraftOutreach && (
             <button
               type="button"
@@ -918,7 +1198,7 @@ function CustomerDetail({
               className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
             >
               <Mail className="h-3.5 w-3.5" />
-              Draft Outreach
+              Prepare Customer Message
             </button>
           )}
           {onViewCustomerAssets && (
@@ -928,7 +1208,7 @@ function CustomerDetail({
               className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
             >
               <Wrench className="h-3.5 w-3.5" />
-              View Installed Assets
+              Installed Assets
             </button>
           )}
           {onPrepareQuotationForCustomer && canCreateQuotations && (
@@ -938,11 +1218,54 @@ function CustomerDetail({
               className="inline-flex items-center gap-1 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8]"
             >
               <FileText className="h-3.5 w-3.5" />
-              Prepare Draft Quote
+              Prepare Quotation
             </button>
           )}
         </div>
       </header>
+
+      {/* Contextual Customer Documents & RFPs */}
+      <div className="space-y-2 rounded-lg border border-[#d2e1f3] bg-[#f8fbff] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-[#0f2544]">
+            Documents &amp; RFPs ({customerDocs.length})
+          </h3>
+        </div>
+        {customerDocs.length === 0 ? (
+          <p className="text-[11px] text-slate-500">
+            No customer-linked RFPs, clarifications, or reference documents yet.
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {customerDocs.map((doc) => (
+              <li
+                key={doc.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#dbe7f5] bg-white px-2.5 py-1.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-[#0f2544]">{doc.title}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {doc.category}
+                    {doc.version ? ` · v${doc.version}` : ''}
+                    {doc.extractedRequirements?.length
+                      ? ` · ${doc.extractedRequirements.length} requirement(s)`
+                      : ''}
+                  </div>
+                </div>
+                {onOpenDocument && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDocument(doc)}
+                    className="shrink-0 text-[11px] font-semibold text-[#1d4ed8] hover:underline"
+                  >
+                    Open →
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-3">
         <DetailMetric label="First purchase" value={customer.firstPurchaseDate ?? 'Unknown'} />
@@ -1121,7 +1444,7 @@ function ReplenishmentCard({
             className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
           >
             <Mail className="h-3.5 w-3.5" />
-            Draft Outreach
+            Prepare Customer Message
           </button>
         </div>
       )}
@@ -1192,7 +1515,7 @@ function OpportunityCard({
             className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
           >
             <Mail className="h-3.5 w-3.5" />
-            Draft Outreach
+            Prepare Customer Message
           </button>
         )}
         {onPrepareQuotation && canCreateQuotations && (
@@ -1202,7 +1525,7 @@ function OpportunityCard({
             className="inline-flex items-center gap-1 rounded-md border border-[#bfd1ea] bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-[#2563eb] hover:bg-slate-200/70"
           >
             <FileText className="h-3.5 w-3.5" />
-            Prepare Draft Quote
+            Prepare Quotation Draft
           </button>
         )}
       </div>

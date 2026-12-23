@@ -22,6 +22,7 @@ import {
 } from './src/engines/pricingAndAssets.ts';
 import {
   AiConfigError,
+  analyzeOpportunityIntelligence,
   generateExecutiveBriefing,
   generatePersonalizedOutreach,
   resolvePrimaryModelId,
@@ -87,8 +88,17 @@ import {
   type CustomerInteractionRecord,
   type CustomerInteractionType,
   type CustomerSegment,
+  type ExtractedRequirementItem,
   type KnowledgeCategory,
   type KnowledgeDoc,
+  type KnowledgeResourceGroup,
+  type SolutionComplianceAssessment,
+  SAVED_OPPORTUNITY_STATUSES,
+  type DiscoveredOpportunityRecord,
+  type ExternalOpportunitySourceType,
+  type OpportunityPriority,
+  type SavedOpportunityRecord,
+  type SavedOpportunityStatus,
 } from './src/types/enterprise.ts';
 import {
   createWorkflowId,
@@ -99,7 +109,19 @@ import {
   redactIntakeForPermissions,
   redactInteractionForPermissions,
 } from './src/server/salesWorkflowRepository.ts';
-import { validateSolutionCompatibility } from './src/engines/productIntelligence.ts';
+import {
+  evaluateMultiProductCompliance,
+  validateSolutionCompatibility,
+} from './src/engines/productIntelligence.ts';
+import { deriveResourceGroup } from './src/rag/documentIntelligence.ts';
+import { computeWorkspaceNotifications } from './src/engines/notifications.ts';
+import {
+  PUBLIC_OPPORTUNITY_SOURCES,
+  discoverOpportunitiesFromPublicUrl,
+  discoverPublicOpportunities,
+  isSafePublicUrl,
+  sanitizeExternalLink,
+} from './src/server/opportunityDiscovery.ts';
 
 const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Product Manual',
@@ -111,7 +133,24 @@ const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Installation Guide',
   'Troubleshooting Guide',
   'Product Catalogue',
+  'Technical Certificate',
+  'Customer RFP',
+  'Customer RFQ',
+  'Customer Requirements',
+  'Clarification Document',
 ];
+
+const VALID_RESOURCE_GROUPS: readonly KnowledgeResourceGroup[] = [
+  'product-docs',
+  'commercial-resources',
+  'customer-requirements',
+];
+
+function parseStringArrayField(raw: unknown): string[] | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string')) return null;
+  return Array.from(new Set(raw.map((v) => v.trim()).filter(Boolean))).slice(0, 100);
+}
 
 
 function sanitizeServerOdooError(error: unknown): string {
@@ -945,16 +984,34 @@ export function registerSecuredApiRoutes(
       const parsedQ = parseOptionalQueryString(req.query.q, 'q');
       const parsedCategory = parseOptionalQueryString(req.query.category, 'category');
       const parsedSku = parseOptionalQueryString(req.query.sku, 'sku');
+      const parsedProductId = parseOptionalQueryString(req.query.productId, 'productId');
+      const parsedProductName = parseOptionalQueryString(req.query.productName, 'productName');
+      const parsedResourceGroup = parseOptionalQueryString(req.query.resourceGroup, 'resourceGroup');
+      const parsedCustomerId = parseOptionalQueryString(req.query.linkedCustomerId, 'linkedCustomerId');
+      const parsedIntakeId = parseOptionalQueryString(req.query.linkedIntakeId, 'linkedIntakeId');
+      const parsedOppRef = parseOptionalQueryString(req.query.linkedOpportunityRef, 'linkedOpportunityRef');
       const parsedManufacturer = parseOptionalQueryString(req.query.manufacturer, 'manufacturer');
       const parsedBranchFilter = parseOptionalQueryString(req.query.branchFilter, 'branchFilter');
       if (!parsedQ.ok) { res.status(400).json({ error: parsedQ.error }); return; }
       if (!parsedCategory.ok) { res.status(400).json({ error: parsedCategory.error }); return; }
       if (!parsedSku.ok) { res.status(400).json({ error: parsedSku.error }); return; }
+      if (!parsedProductId.ok) { res.status(400).json({ error: parsedProductId.error }); return; }
+      if (!parsedProductName.ok) { res.status(400).json({ error: parsedProductName.error }); return; }
+      if (!parsedResourceGroup.ok) { res.status(400).json({ error: parsedResourceGroup.error }); return; }
+      if (!parsedCustomerId.ok) { res.status(400).json({ error: parsedCustomerId.error }); return; }
+      if (!parsedIntakeId.ok) { res.status(400).json({ error: parsedIntakeId.error }); return; }
+      if (!parsedOppRef.ok) { res.status(400).json({ error: parsedOppRef.error }); return; }
       if (!parsedManufacturer.ok) { res.status(400).json({ error: parsedManufacturer.error }); return; }
       if (!parsedBranchFilter.ok) { res.status(400).json({ error: parsedBranchFilter.error }); return; }
       const q = parsedQ.value ?? '';
       const category = parsedCategory.value as KnowledgeCategory | undefined;
       const productSku = parsedSku.value;
+      const productId = parsedProductId.value;
+      const productName = parsedProductName.value?.toLowerCase();
+      const resourceGroup = parsedResourceGroup.value as KnowledgeResourceGroup | undefined;
+      const linkedCustomerId = parsedCustomerId.value;
+      const linkedIntakeId = parsedIntakeId.value;
+      const linkedOpportunityRef = parsedOppRef.value;
       const manufacturer = parsedManufacturer.value;
       const branchFilter = parsedBranchFilter.value;
 
@@ -967,11 +1024,33 @@ export function registerSecuredApiRoutes(
       }
 
       const svc = await resolveKnowledgeService();
+      const canViewPricingDocs = Boolean(req.authContext.permissions.viewCostsAndMargins);
       const authorizedDocs = await svc.listAuthorizedDocuments(req.authContext, branchFilter);
       const filteredDocs = authorizedDocs
+        .map((d) => ({
+          ...d,
+          resourceGroup: d.resourceGroup ?? deriveResourceGroup(d.category),
+        }))
+        .filter((d) => (canViewPricingDocs || d.category !== 'Pricing Policy'))
         .filter((d) => (!category || d.category === category))
-        .filter((d) => (!productSku || (d.productSku || '').toLowerCase() === productSku.toLowerCase()))
+        .filter((d) => (!resourceGroup || d.resourceGroup === resourceGroup))
+        .filter((d) => {
+          if (!productSku) return true;
+          const needle = productSku.toLowerCase();
+          return (
+            (d.productSku || '').toLowerCase() === needle ||
+            (d.linkedSkus ?? []).some((s) => s.toLowerCase() === needle)
+          );
+        })
+        .filter((d) => (!productId || (d.linkedProductIds ?? []).includes(productId)))
+        .filter((d) => (!linkedCustomerId || d.linkedCustomerId === linkedCustomerId))
+        .filter((d) => (!linkedIntakeId || d.linkedIntakeId === linkedIntakeId))
+        .filter((d) => (!linkedOpportunityRef || (d.linkedOpportunityRef || '').toLowerCase() === linkedOpportunityRef.toLowerCase()))
         .filter((d) => (!manufacturer || (d.manufacturer || '').toLowerCase() === manufacturer.toLowerCase()))
+        .filter((d) => {
+          if (!productName) return true;
+          return `${d.title} ${d.model ?? ''} ${d.productSku ?? ''} ${(d.linkedSkus ?? []).join(' ')} ${d.contentText.slice(0, 600)}`.toLowerCase().includes(productName);
+        })
         .filter((d) => isDocumentAuthorized(d, req.authContext, branchFilter));
 
       const retrieval = q
@@ -982,24 +1061,41 @@ export function registerSecuredApiRoutes(
             category,
             productSku,
             manufacturer,
-            topK: 8,
+            topK: 10,
           })
         : null;
 
-      const indexConfig = await svc.vectorIndex.getConfig();
-      const vectorCount = await svc.vectorIndex.count();
+      // Redact Pricing Policy chunks from retrieval results if user lacks cost/margin permission
+      const safeRetrieval =
+        retrieval && !canViewPricingDocs
+          ? {
+              ...retrieval,
+              results: retrieval.results.filter((r) => r.chunk.metadata.category !== 'Pricing Policy'),
+              citations: retrieval.citations.filter((c) => c.category !== 'Pricing Policy'),
+            }
+          : retrieval;
+
+      const diagnostics = await svc.getIndexDiagnostics();
 
       res.json({
         documents: filteredDocs,
-        retrieval,
+        retrieval: safeRetrieval,
         indexStatus: {
-          embeddingConfigured: Boolean(svc.embeddingProvider?.isAvailable()),
-          embeddingModel: indexConfig?.modelId ?? svc.embeddingProvider?.config.modelId ?? null,
-          embeddingDimensions: indexConfig?.dimensions ?? svc.embeddingProvider?.config.dimensions ?? null,
-          embeddingIndexVersion: indexConfig?.indexVersion ?? svc.embeddingProvider?.config.indexVersion ?? 1,
-          vectorCount,
+          indexingEnabled: diagnostics.indexingEnabled,
+          embeddingConfigured: diagnostics.embeddingConfigured,
+          vectorsGenerated: diagnostics.vectorsGenerated,
+          activeRetrievalMode: diagnostics.activeRetrievalMode,
+          modeExplanation: diagnostics.modeExplanation,
+          embeddingModel: diagnostics.embeddingModel ?? null,
+          embeddingDimensions: diagnostics.embeddingDimensions ?? null,
+          embeddingIndexVersion: diagnostics.embeddingIndexVersion ?? 1,
+          vectorCount: diagnostics.vectorCount,
         },
         canManageKnowledge: Boolean(req.authContext.permissions.manageUsersAndIntegrations),
+        canUploadCustomerRequirements: Boolean(
+          req.authContext.permissions.manageUsersAndIntegrations ||
+            req.authContext.permissions.createQuotations,
+        ),
       });
     } catch (error) {
       console.error('Failed to load or search knowledge documents:', error);
@@ -1025,6 +1121,7 @@ export function registerSecuredApiRoutes(
           'id',
           'title',
           'category',
+          'resourceGroup',
           'sourceFilename',
           'sourceUrl',
           'sourceUrlType',
@@ -1034,6 +1131,11 @@ export function registerSecuredApiRoutes(
           'manufacturer',
           'productSku',
           'model',
+          'linkedProductIds',
+          'linkedSkus',
+          'linkedCustomerId',
+          'linkedIntakeId',
+          'linkedOpportunityRef',
           'version',
           'retrievedAt',
           'allowedRoles',
@@ -1050,6 +1152,7 @@ export function registerSecuredApiRoutes(
           id,
           title,
           category,
+          resourceGroup,
           sourceFilename,
           sourceUrl,
           sourceUrlType,
@@ -1059,6 +1162,11 @@ export function registerSecuredApiRoutes(
           manufacturer,
           productSku,
           model,
+          linkedProductIds,
+          linkedSkus,
+          linkedCustomerId,
+          linkedIntakeId,
+          linkedOpportunityRef,
           version,
           retrievedAt,
           allowedRoles,
@@ -1076,12 +1184,26 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'Valid knowledge document category is required.' });
           return;
         }
+        if (
+          resourceGroup !== undefined &&
+          (typeof resourceGroup !== 'string' ||
+            !VALID_RESOURCE_GROUPS.includes(resourceGroup as KnowledgeResourceGroup))
+        ) {
+          res.status(400).json({ error: 'Invalid resourceGroup value.' });
+          return;
+        }
         if (typeof sourceFilename !== 'string' || !sourceFilename.trim()) {
           res.status(400).json({ error: 'sourceFilename is required.' });
           return;
         }
         if (typeof mimeType !== 'string' || !mimeType.trim()) {
           res.status(400).json({ error: 'mimeType is required.' });
+          return;
+        }
+        const parsedLinkedProductIds = parseStringArrayField(linkedProductIds);
+        const parsedLinkedSkus = parseStringArrayField(linkedSkus);
+        if (parsedLinkedProductIds === null || parsedLinkedSkus === null) {
+          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
           return;
         }
         if (
@@ -1108,6 +1230,10 @@ export function registerSecuredApiRoutes(
           id: typeof id === 'string' ? id.trim() : undefined,
           title: title.trim(),
           category: category as KnowledgeCategory,
+          resourceGroup:
+            typeof resourceGroup === 'string'
+              ? (resourceGroup as KnowledgeResourceGroup)
+              : undefined,
           sourceFilename: sourceFilename.trim(),
           sourceUrl: typeof sourceUrl === 'string' ? sourceUrl.trim() : undefined,
           sourceUrlType:
@@ -1122,6 +1248,11 @@ export function registerSecuredApiRoutes(
           manufacturer: typeof manufacturer === 'string' ? manufacturer.trim() : undefined,
           productSku: typeof productSku === 'string' ? productSku.trim() : undefined,
           model: typeof model === 'string' ? model.trim() : undefined,
+          linkedProductIds: parsedLinkedProductIds,
+          linkedSkus: parsedLinkedSkus,
+          linkedCustomerId: typeof linkedCustomerId === 'string' ? linkedCustomerId.trim() : undefined,
+          linkedIntakeId: typeof linkedIntakeId === 'string' ? linkedIntakeId.trim() : undefined,
+          linkedOpportunityRef: typeof linkedOpportunityRef === 'string' ? linkedOpportunityRef.trim() : undefined,
           version: typeof version === 'string' ? version.trim() : undefined,
           retrievedAt: typeof retrievedAt === 'string' ? retrievedAt.trim() : undefined,
           provenance: 'amu-uploaded',
@@ -1202,6 +1333,12 @@ export function registerSecuredApiRoutes(
           'manufacturer',
           'productSku',
           'model',
+          'resourceGroup',
+          'linkedProductIds',
+          'linkedSkus',
+          'linkedCustomerId',
+          'linkedIntakeId',
+          'linkedOpportunityRef',
           'sourceUrl',
           'sourceUrlType',
           'retrievedAt',
@@ -1211,6 +1348,12 @@ export function registerSecuredApiRoutes(
           return;
         }
         const buffer = decodeBase64Payload(body.fileBase64);
+        const parsedLinkedProductIds = parseStringArrayField(body.linkedProductIds);
+        const parsedLinkedSkus = parseStringArrayField(body.linkedSkus);
+        if (parsedLinkedProductIds === null || parsedLinkedSkus === null) {
+          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
+          return;
+        }
 
         const svc = await resolveKnowledgeService();
         const result = await svc.reprocessDocument(docId, {
@@ -1220,6 +1363,16 @@ export function registerSecuredApiRoutes(
           manufacturer: typeof body.manufacturer === 'string' ? body.manufacturer : undefined,
           productSku: typeof body.productSku === 'string' ? body.productSku : undefined,
           model: typeof body.model === 'string' ? body.model : undefined,
+          resourceGroup:
+            typeof body.resourceGroup === 'string' &&
+            VALID_RESOURCE_GROUPS.includes(body.resourceGroup as KnowledgeResourceGroup)
+              ? (body.resourceGroup as KnowledgeResourceGroup)
+              : undefined,
+          linkedProductIds: parsedLinkedProductIds,
+          linkedSkus: parsedLinkedSkus,
+          linkedCustomerId: typeof body.linkedCustomerId === 'string' ? body.linkedCustomerId : undefined,
+          linkedIntakeId: typeof body.linkedIntakeId === 'string' ? body.linkedIntakeId : undefined,
+          linkedOpportunityRef: typeof body.linkedOpportunityRef === 'string' ? body.linkedOpportunityRef : undefined,
           sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : undefined,
           sourceUrlType:
             body.sourceUrlType === 'direct-pdf' ||
@@ -1335,6 +1488,852 @@ export function registerSecuredApiRoutes(
         }
         console.error('Failed to delete knowledge document:', error);
         res.status(500).json({ error: 'Failed to delete knowledge document.' });
+      }
+    },
+  );
+
+  // Update document metadata (multi-product links, linked customer/intake/opp, reviewed extracted requirements)
+  app.patch(
+    '/api/knowledge/documents/:id',
+    authMiddleware,
+    requireAnyPermission('manageUsersAndIntegrations', 'createQuotations', 'approveQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId || !isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Document ID and JSON object body are required.' });
+          return;
+        }
+        const svc = await resolveKnowledgeService();
+        const existing = await svc.repository.getDocumentById(docId);
+        if (!existing || !isDocumentAuthorized(existing, req.authContext)) {
+          res.status(404).json({ error: `Knowledge document '${docId}' not found.` });
+          return;
+        }
+        const isAdmin = Boolean(req.authContext.permissions.manageUsersAndIntegrations);
+        const isCustomerReqDoc =
+          deriveResourceGroup(existing.category, existing.resourceGroup) === 'customer-requirements';
+        if (!isAdmin && !isCustomerReqDoc) {
+          res.status(403).json({
+            error: 'Forbidden: Only administrators can modify manufacturer or commercial policy document links.',
+          });
+          return;
+        }
+
+        const parsedProductIds = parseStringArrayField(req.body.linkedProductIds);
+        const parsedSkus = parseStringArrayField(req.body.linkedSkus);
+        if (parsedProductIds === null || parsedSkus === null) {
+          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
+          return;
+        }
+
+        let sanitizedRequirements: ExtractedRequirementItem[] | undefined;
+        if (Array.isArray(req.body.extractedRequirements)) {
+          const now = new Date().toISOString();
+          sanitizedRequirements = req.body.extractedRequirements
+            .filter((item): item is Record<string, unknown> => isPlainObject(item))
+            .slice(0, 100)
+            .map((item, idx) => {
+              const reviewStatus =
+                item.reviewStatus === 'approved' ||
+                item.reviewStatus === 'edited' ||
+                item.reviewStatus === 'rejected'
+                  ? item.reviewStatus
+                  : 'pending-review';
+              return {
+                id: String(item.id || `req_${docId}_${idx + 1}`),
+                requirementCode: String(item.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`),
+                title: String(item.title || 'Requirement').slice(0, 140),
+                specification: String(item.specification || '').slice(0, 1000),
+                category: (
+                  ['hardware', 'connectivity', 'power', 'display', 'accessories', 'software', 'warranty', 'quantity', 'general'].includes(
+                    String(item.category),
+                  )
+                    ? String(item.category)
+                    : 'general'
+                ) as ExtractedRequirementItem['category'],
+                mandatory: item.mandatory !== false,
+                sourceDocumentId: docId,
+                sourceDocumentTitle: existing.title,
+                sourcePage: typeof item.sourcePage === 'number' && item.sourcePage > 0 ? Math.floor(item.sourcePage) : 1,
+                sourceExcerpt: String(item.sourceExcerpt || item.specification || '').slice(0, 260),
+                reviewStatus,
+                reviewedByUid:
+                  reviewStatus !== 'pending-review' ? req.authContext!.uid : undefined,
+                reviewedByName:
+                  reviewStatus !== 'pending-review'
+                    ? (req.authContext!.displayName || req.authContext!.email)
+                    : undefined,
+                reviewedAt: reviewStatus !== 'pending-review' ? now : undefined,
+                reviewerNotes:
+                  typeof item.reviewerNotes === 'string' ? item.reviewerNotes.slice(0, 400) : undefined,
+              };
+            });
+        }
+
+        const updated = await svc.updateDocumentMetadata(docId, {
+          title: typeof req.body.title === 'string' ? req.body.title : undefined,
+          productSku: typeof req.body.productSku === 'string' ? req.body.productSku : undefined,
+          manufacturer: typeof req.body.manufacturer === 'string' ? req.body.manufacturer : undefined,
+          model: typeof req.body.model === 'string' ? req.body.model : undefined,
+          resourceGroup:
+            typeof req.body.resourceGroup === 'string' &&
+            VALID_RESOURCE_GROUPS.includes(req.body.resourceGroup as KnowledgeResourceGroup)
+              ? (req.body.resourceGroup as KnowledgeResourceGroup)
+              : undefined,
+          linkedProductIds: parsedProductIds,
+          linkedSkus: parsedSkus,
+          linkedCustomerId:
+            typeof req.body.linkedCustomerId === 'string' ? req.body.linkedCustomerId : undefined,
+          linkedIntakeId:
+            typeof req.body.linkedIntakeId === 'string' ? req.body.linkedIntakeId : undefined,
+          linkedOpportunityRef:
+            typeof req.body.linkedOpportunityRef === 'string' ? req.body.linkedOpportunityRef : undefined,
+          extractedRequirements: sanitizedRequirements,
+        });
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_DOCUMENT_METADATA_UPDATE',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: docId,
+          detail: `Updated metadata/links/requirements for "${updated.title}" (${updated.linkedProductIds?.length ?? 0} product IDs, ${updated.extractedRequirements?.length ?? 0} requirements).`,
+        });
+
+        res.json({ document: updated });
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to update document metadata:', error);
+        res.status(500).json({ error: 'Failed to update document metadata.' });
+      }
+    },
+  );
+
+  // Multi-product compliance evaluation (Levels A, B, C) against authorized catalog & docs
+  app.post(
+    '/api/solutions/evaluate-compliance',
+    authMiddleware,
+    requireAnyAgent('product', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const rawItems = Array.isArray(req.body.items) ? req.body.items : [];
+        const items = rawItems
+          .filter((i): i is Record<string, unknown> => isPlainObject(i))
+          .map((i) => ({
+            productId: String(i.productId || '').trim(),
+            quantity: Number(i.quantity || 0),
+          }))
+          .filter((i) => i.productId && Number.isFinite(i.quantity) && i.quantity > 0);
+
+        const rawReqs = Array.isArray(req.body.requirements) ? req.body.requirements : [];
+        const requirements = rawReqs
+          .filter((r): r is Record<string, unknown> => isPlainObject(r))
+          .slice(0, 80)
+          .map((r, idx) => ({
+            id: String(r.id || `custom_req_${idx + 1}`),
+            requirementCode: String(r.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`),
+            title: String(r.title || 'Requirement').slice(0, 140),
+            specification: String(r.specification || '').slice(0, 1000),
+            category: (
+              ['hardware', 'connectivity', 'power', 'display', 'accessories', 'software', 'warranty', 'quantity', 'general'].includes(
+                String(r.category),
+              )
+                ? String(r.category)
+                : 'general'
+            ) as ExtractedRequirementItem['category'],
+            mandatory: r.mandatory !== false,
+            sourceDocumentId: typeof r.sourceDocumentId === 'string' ? r.sourceDocumentId : undefined,
+            sourceDocumentTitle: typeof r.sourceDocumentTitle === 'string' ? r.sourceDocumentTitle : undefined,
+            sourcePage: typeof r.sourcePage === 'number' ? r.sourcePage : undefined,
+          }))
+          .filter((r) => r.specification.trim().length > 0);
+
+        const branchFilter =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim()
+            ? req.body.branchId.trim()
+            : undefined;
+        if (branchFilter && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
+          res.status(403).json({ error: `Forbidden: Branch '${branchFilter}' is outside your authorized scope.` });
+          return;
+        }
+
+        const ds = resolveDataSource();
+        const rawDataset = await ds.loadDomainDataset(req.authContext);
+        const scopedDataset = filterDatasetByBranchScope(rawDataset, req.authContext, branchFilter);
+        const filteredWorkspace = filterWorkspaceDataset(scopedDataset, req.authContext);
+        const svc = await resolveKnowledgeService();
+        const docs = (await svc.listAuthorizedDocuments(req.authContext, branchFilter)).filter(
+          (d) => req.authContext!.permissions.viewCostsAndMargins || d.category !== 'Pricing Policy',
+        );
+
+        const assessment = evaluateMultiProductCompliance({
+          solutionId: typeof req.body.solutionId === 'string' ? req.body.solutionId : undefined,
+          solutionTitle: typeof req.body.solutionTitle === 'string' ? req.body.solutionTitle : undefined,
+          customerName: typeof req.body.customerName === 'string' ? req.body.customerName : undefined,
+          linkedCustomerId: typeof req.body.linkedCustomerId === 'string' ? req.body.linkedCustomerId : undefined,
+          linkedIntakeId: typeof req.body.linkedIntakeId === 'string' ? req.body.linkedIntakeId : undefined,
+          linkedOpportunityRef: typeof req.body.linkedOpportunityRef === 'string' ? req.body.linkedOpportunityRef : undefined,
+          items,
+          catalog: filteredWorkspace.products,
+          requirements,
+          knowledgeDocs: docs,
+          solutionRequirements: isPlainObject(req.body.solutionRequirements)
+            ? {
+                requireBackupPower: Boolean(req.body.solutionRequirements.requireBackupPower),
+                requireRackEnclosure: Boolean(req.body.solutionRequirements.requireRackEnclosure),
+                notes:
+                  typeof req.body.solutionRequirements.notes === 'string'
+                    ? req.body.solutionRequirements.notes
+                    : undefined,
+              }
+            : undefined,
+          branchId: branchFilter && branchFilter !== 'ALL' ? branchFilter : req.authContext.branchId,
+        });
+
+        res.json({ assessment });
+      } catch (error) {
+        console.error('Compliance evaluation error:', error);
+        res.status(500).json({ error: 'Failed to evaluate multi-product compliance.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/solutions/compliance-assessments',
+    authMiddleware,
+    requireAnyAgent('product', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const store = getSalesWorkflowPersistence();
+        const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : undefined;
+        const solutionId = typeof req.query.solutionId === 'string' ? req.query.solutionId.trim() : undefined;
+        const linkedCustomerId =
+          typeof req.query.linkedCustomerId === 'string' ? req.query.linkedCustomerId.trim() : undefined;
+        const all = await store.complianceAssessments.listAssessments({
+          productId: productId || undefined,
+          solutionId: solutionId || undefined,
+          linkedCustomerId: linkedCustomerId || undefined,
+        });
+        const scoped = all.filter(
+          (a) => !a.branchId || a.branchId === 'ALL' || isBranchAuthorized(req.authContext!, a.branchId),
+        );
+        res.json({ assessments: scoped });
+      } catch (error) {
+        console.error('Failed to list compliance assessments:', error);
+        res.status(500).json({ error: 'Failed to load compliance assessments.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/solutions/compliance-assessments',
+    authMiddleware,
+    requireAnyAgent('product', 'sales'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        if (!isPlainObject(req.body) || !isPlainObject(req.body.assessment)) {
+          res.status(400).json({ error: 'Request body must contain assessment object.' });
+          return;
+        }
+        const raw = req.body.assessment as unknown as SolutionComplianceAssessment;
+        const now = new Date().toISOString();
+        const saved: SolutionComplianceAssessment = {
+          ...raw,
+          id: raw.id || createWorkflowId('cmp'),
+          branchId: raw.branchId || req.authContext.branchId,
+          // Always reset human sign-off on save; approval happens via the dedicated review route
+          reviewStatus: 'pending-review',
+          reviewedByUid: undefined,
+          reviewedByName: undefined,
+          reviewedAt: undefined,
+          updatedAt: now,
+        };
+        const store = getSalesWorkflowPersistence();
+        await store.complianceAssessments.saveAssessment(saved);
+        res.status(201).json({ assessment: saved });
+      } catch (error) {
+        console.error('Failed to save compliance assessment:', error);
+        res.status(500).json({ error: 'Failed to save compliance assessment.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/admin/retention-policy',
+    authMiddleware,
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const store = getSalesWorkflowPersistence();
+        const policy = await store.retentionPolicy.getRetentionPolicy();
+        res.json({ policy });
+      } catch (error) {
+        console.error('Failed to read retention policy:', error);
+        res.status(500).json({ error: 'Failed to load retention policy.' });
+      }
+    },
+  );
+
+  app.put(
+    '/api/admin/retention-policy',
+    authMiddleware,
+    requireAnyPermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const draftInactivityDays = Number(req.body.draftInactivityDays);
+        const archivedDraftRetentionDays = Number(req.body.archivedDraftRetentionDays);
+        const defaultAction =
+          req.body.defaultAction === 'manual-review' ? 'manual-review' : 'archive';
+
+        if (!Number.isFinite(draftInactivityDays) || draftInactivityDays < 7 || draftInactivityDays > 730) {
+          res.status(400).json({ error: 'draftInactivityDays must be between 7 and 730.' });
+          return;
+        }
+        if (
+          !Number.isFinite(archivedDraftRetentionDays) ||
+          archivedDraftRetentionDays < 30 ||
+          archivedDraftRetentionDays > 3650
+        ) {
+          res.status(400).json({ error: 'archivedDraftRetentionDays must be between 30 and 3650.' });
+          return;
+        }
+
+        const store = getSalesWorkflowPersistence();
+        const saved = await store.retentionPolicy.saveRetentionPolicy({
+          draftInactivityDays: Math.round(draftInactivityDays),
+          archivedDraftRetentionDays: Math.round(archivedDraftRetentionDays),
+          defaultAction,
+          preserveApprovedAssessments: true,
+          preserveAuditHistory: true,
+          preserveOdooLinkedRecords: true,
+          updatedAt: new Date().toISOString(),
+          updatedByUid: req.authContext.uid,
+        });
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          branchId: req.authContext.branchId,
+          category: 'ADMIN',
+          action: 'retention_policy.updated',
+          outcome: 'SUCCESS',
+          path: req.path,
+          detail: `Updated draft retention policy: inactivity=${saved.draftInactivityDays}d, archivedRetention=${saved.archivedDraftRetentionDays}d, defaultAction=${saved.defaultAction}.`,
+        });
+
+        res.json({ policy: saved });
+      } catch (error) {
+        console.error('Failed to update retention policy:', error);
+        res.status(500).json({ error: 'Failed to update retention policy.' });
+      }
+    },
+  );
+
+  app.patch(
+    '/api/solutions/compliance-assessments/:id/review',
+    authMiddleware,
+    requireAnyPermission('approveQuotations', 'manageUsersAndIntegrations', 'createQuotations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const id = String(req.params.id || '').trim();
+        const store = getSalesWorkflowPersistence();
+        const existing = await store.complianceAssessments.getAssessmentById(id);
+        if (!existing) {
+          res.status(404).json({ error: `Compliance assessment '${id}' not found.` });
+          return;
+        }
+        if (existing.branchId && !isBranchAuthorized(req.authContext, existing.branchId)) {
+          res.status(403).json({ error: 'Forbidden: Assessment is outside your branch scope.' });
+          return;
+        }
+        const reviewStatus = req.body?.reviewStatus;
+        if (!['approved', 'changes-requested', 'rejected', 'pending-review'].includes(reviewStatus)) {
+          res.status(400).json({ error: 'Invalid reviewStatus value.' });
+          return;
+        }
+        const now = new Date().toISOString();
+        const updated: SolutionComplianceAssessment = {
+          ...existing,
+          reviewStatus,
+          reviewedByUid: req.authContext.uid,
+          reviewedByName: req.authContext.displayName || req.authContext.email,
+          reviewedAt: now,
+          reviewerNotes:
+            typeof req.body?.reviewerNotes === 'string'
+              ? req.body.reviewerNotes.slice(0, 800)
+              : existing.reviewerNotes,
+          updatedAt: now,
+        };
+        await store.complianceAssessments.saveAssessment(updated);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'COMPLIANCE_REVIEW_SIGN_OFF',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: id,
+          branchId: existing.branchId,
+          detail: `Technical compliance review set to '${reviewStatus}' for "${existing.solutionTitle}".`,
+        });
+        res.json({ assessment: updated });
+      } catch (error) {
+        console.error('Failed to record compliance review:', error);
+        res.status(500).json({ error: 'Failed to record compliance review.' });
+      }
+    },
+  );
+
+  // External Public Tender & Opportunity Discovery (no separate ALTA tender app required)
+  app.get(
+    '/api/opportunities/sources',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (_req: AuthRequest, res) => {
+      res.json({
+        sources: PUBLIC_OPPORTUNITY_SOURCES,
+        extensibleBoundaryNote:
+          'Public procurement sources are active. A future external API connector can be added via the ExternalOpportunityAdapter interface without changing this workspace.',
+      });
+    },
+  );
+
+  app.get(
+    '/api/opportunities/discover',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const includeDemo = req.query.includeDemo !== 'false';
+        const result = await discoverPublicOpportunities({
+          q: typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : undefined,
+          sourceId: typeof req.query.sourceId === 'string' ? req.query.sourceId : undefined,
+          category: typeof req.query.category === 'string' ? req.query.category : undefined,
+          organization: typeof req.query.organization === 'string' ? req.query.organization.slice(0, 120) : undefined,
+          country: typeof req.query.country === 'string' ? req.query.country.slice(0, 80) : undefined,
+          opportunityType: typeof req.query.opportunityType === 'string' ? req.query.opportunityType : undefined,
+          publishedAfter: typeof req.query.publishedAfter === 'string' ? req.query.publishedAfter : undefined,
+          deadlineBefore: typeof req.query.deadlineBefore === 'string' ? req.query.deadlineBefore : undefined,
+          includeDemo,
+        });
+        res.json(result);
+      } catch (error) {
+        console.error('Opportunity discovery error:', error);
+        res.status(500).json({ error: 'Failed to search external public opportunities.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/opportunities/discover-url',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        if (!isPlainObject(req.body) || typeof req.body.url !== 'string' || !req.body.url.trim()) {
+          res.status(400).json({ error: 'Provide a valid public procurement URL or feed link.' });
+          return;
+        }
+        const rawUrl = req.body.url.trim();
+        if (!isSafePublicUrl(rawUrl)) {
+          res.status(400).json({
+            error: 'URL blocked by public-network safety checks. Use a valid public http:// or https:// address.',
+          });
+          return;
+        }
+        const allowedSourceTypes: ExternalOpportunitySourceType[] = [
+          'public-portal',
+          'government-tender',
+          'institutional-procurement',
+          'corporate-announcement',
+          'public-feed',
+        ];
+        const sourceType = allowedSourceTypes.includes(req.body.sourceType as ExternalOpportunitySourceType)
+          ? (req.body.sourceType as ExternalOpportunitySourceType)
+          : 'public-portal';
+
+        const discovered = await discoverOpportunitiesFromPublicUrl(rawUrl, sourceType);
+        res.status(discovered.blockedByPolicy ? 403 : 200).json(discovered);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unable to reach public URL.';
+        res.status(502).json({
+          opportunities: [],
+          notice: `External source could not be read: ${msg}`,
+        });
+      }
+    },
+  );
+
+  app.post(
+    '/api/opportunities/analyze',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        if (!isPlainObject(req.body) || !isPlainObject(req.body.opportunity)) {
+          res.status(400).json({ error: 'Request body must include an opportunity object.' });
+          return;
+        }
+        const raw = req.body.opportunity as unknown as DiscoveredOpportunityRecord;
+        const safeLink = sanitizeExternalLink(raw.originalLink) || sanitizeExternalLink(raw.sourceUrl) || '';
+        const opportunity: DiscoveredOpportunityRecord = {
+          ...raw,
+          title: String(raw.title || '').slice(0, 200),
+          description: String(raw.description || '').slice(0, 1200),
+          rawSourceText: String(raw.rawSourceText || raw.description || raw.title || '').slice(0, 5000),
+          procuringOrganization: String(raw.procuringOrganization || 'External Organization').slice(0, 160),
+          originalLink: safeLink,
+          sourceUrl: sanitizeExternalLink(raw.sourceUrl) || safeLink,
+        };
+        if (!opportunity.title) {
+          res.status(400).json({ error: 'Opportunity title is required for analysis.' });
+          return;
+        }
+
+        const ds = resolveDataSource();
+        const rawDataset = await ds.loadDomainDataset(req.authContext);
+        const scopedDataset = filterDatasetByBranchScope(rawDataset, req.authContext);
+        const filteredWorkspace = filterWorkspaceDataset(scopedDataset, req.authContext);
+
+        const assessment = await analyzeOpportunityIntelligence({
+          opportunity,
+          catalog: filteredWorkspace.products,
+          isLiveOdooCatalog: !scopedDataset.provenance.isSynthetic,
+        });
+
+        res.json({
+          assessment,
+          catalogSource: scopedDataset.provenance.isSynthetic ? 'synthetic-demo' : 'odoo-live',
+        });
+      } catch (error) {
+        console.error('Opportunity AI analysis error:', error);
+        res.status(500).json({ error: 'Failed to analyze opportunity intelligence.' });
+      }
+    },
+  );
+
+  // Saved External Opportunities (Internal AMU tracking only — uses existing sales-workflows repository)
+  app.get(
+    '/api/opportunities/saved',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const branchFilter =
+          typeof req.query.branchId === 'string' && req.query.branchId.trim()
+            ? req.query.branchId.trim()
+            : undefined;
+        if (branchFilter && branchFilter !== 'all' && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
+          res.status(403).json({ error: `Forbidden: Branch '${branchFilter}' is outside your authorized scope.` });
+          return;
+        }
+        const statusParam = typeof req.query.status === 'string' ? req.query.status : undefined;
+        const internalStatus = SAVED_OPPORTUNITY_STATUSES.includes(statusParam as SavedOpportunityStatus)
+          ? (statusParam as SavedOpportunityStatus)
+          : undefined;
+        const all = await getSalesWorkflowPersistence().savedOpportunities.listOpportunities({
+          internalStatus,
+          branchId: branchFilter && branchFilter !== 'all' && branchFilter !== 'ALL' ? branchFilter : undefined,
+        });
+        const scoped = all.filter((o) => isBranchAuthorized(req.authContext!, o.branchId));
+        res.json({ opportunities: scoped });
+      } catch (error) {
+        console.error('Failed to list saved opportunities:', error);
+        res.status(500).json({ error: 'Failed to load saved opportunities.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/opportunities/saved',
+    authMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        if (!isPlainObject(req.body) || !isPlainObject(req.body.opportunity)) {
+          res.status(400).json({ error: 'Request body must contain an opportunity object.' });
+          return;
+        }
+        const raw = req.body.opportunity as unknown as DiscoveredOpportunityRecord;
+        const targetBranch =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim() && req.body.branchId !== 'all'
+            ? req.body.branchId.trim()
+            : req.authContext.branchId;
+        if (!isBranchAuthorized(req.authContext, targetBranch)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, targetBranch);
+          res.status(403).json({ error: `Forbidden: Branch '${targetBranch}' is outside your authorized scope.` });
+          return;
+        }
+
+        const safeOriginalLink = sanitizeExternalLink(raw.originalLink) || sanitizeExternalLink(raw.sourceUrl);
+        if (!safeOriginalLink) {
+          res.status(400).json({ error: 'A valid http:// or https:// original source link is required to save an opportunity.' });
+          return;
+        }
+        const validPriorities: OpportunityPriority[] = ['High', 'Medium', 'Low'];
+        const priority: OpportunityPriority = validPriorities.includes(req.body.priority as OpportunityPriority)
+          ? (req.body.priority as OpportunityPriority)
+          : 'Medium';
+        const internalStatus: SavedOpportunityStatus = SAVED_OPPORTUNITY_STATUSES.includes(req.body.internalStatus as SavedOpportunityStatus)
+          ? (req.body.internalStatus as SavedOpportunityStatus)
+          : 'New';
+
+        const now = new Date().toISOString();
+        const assessment = isPlainObject(req.body.aiAssessment)
+          ? (req.body.aiAssessment as unknown as SavedOpportunityRecord['aiAssessment'])
+          : undefined;
+        const record: SavedOpportunityRecord = {
+          id: createWorkflowId('opp'),
+          sourceId: String(raw.sourceId || 'manual'),
+          sourceName: String(raw.sourceName || 'Public Source').slice(0, 140),
+          sourceType: raw.sourceType || 'public-portal',
+          discoveryMode: raw.discoveryMode || 'live-public-page',
+          isDemoFixture: Boolean(raw.isDemoFixture),
+          sourceUrl: sanitizeExternalLink(raw.sourceUrl) || safeOriginalLink,
+          originalLink: safeOriginalLink,
+          referenceNumber: typeof raw.referenceNumber === 'string' ? raw.referenceNumber.slice(0, 80) : undefined,
+          title: String(raw.title || '').slice(0, 200),
+          procuringOrganization: String(raw.procuringOrganization || 'External Organization').slice(0, 160),
+          country: typeof raw.country === 'string' ? raw.country.slice(0, 80) : undefined,
+          region: typeof raw.region === 'string' ? raw.region.slice(0, 80) : undefined,
+          category: String(raw.category || 'Public Procurement').slice(0, 80),
+          opportunityType: raw.opportunityType || 'Public Tender',
+          publicationDate: typeof raw.publicationDate === 'string' && raw.publicationDate ? raw.publicationDate : undefined,
+          deadline: typeof raw.deadline === 'string' && raw.deadline ? raw.deadline : undefined,
+          description: String(raw.description || '').slice(0, 1200),
+          extractedRequirements: assessment?.extractedRequirements ?? [],
+          relevantProductMatches: assessment?.productMatches ?? [],
+          aiAssessment: assessment,
+          assignedOwnerUid: req.authContext.uid,
+          assignedOwnerName:
+            typeof req.body.assignedOwnerName === 'string' && req.body.assignedOwnerName.trim()
+              ? req.body.assignedOwnerName.trim().slice(0, 100)
+              : req.authContext.displayName || req.authContext.email,
+          priority,
+          internalStatus,
+          followUpDate: typeof req.body.followUpDate === 'string' && req.body.followUpDate ? req.body.followUpDate : undefined,
+          followUpNotes: typeof req.body.followUpNotes === 'string' ? req.body.followUpNotes.slice(0, 1000) : undefined,
+          branchId: targetBranch,
+          createdByUid: req.authContext.uid,
+          createdByEmail: req.authContext.email,
+          createdAt: now,
+          updatedAt: now,
+          isInternalTrackingOnly: true,
+        };
+        if (!record.title) {
+          res.status(400).json({ error: 'Opportunity title is required.' });
+          return;
+        }
+
+        const saved = await getSalesWorkflowPersistence().savedOpportunities.saveOpportunity(record);
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'SYSTEM',
+          action: 'OPPORTUNITY_SAVED',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: saved.id,
+          branchId: saved.branchId,
+          detail: `Saved external opportunity "${saved.title}" (${saved.isDemoFixture ? 'demo' : 'live'}).`,
+        });
+        res.status(201).json({ opportunity: saved });
+      } catch (error) {
+        console.error('Failed to save opportunity:', error);
+        res.status(500).json({ error: 'Failed to save opportunity.' });
+      }
+    },
+  );
+
+  app.patch(
+    '/api/opportunities/saved/:id',
+    authMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const id = String(req.params.id || '').trim();
+        const repo = getSalesWorkflowPersistence().savedOpportunities;
+        const existing = await repo.getOpportunityById(id);
+        if (!existing) {
+          res.status(404).json({ error: `Saved opportunity '${id}' not found.` });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, existing.branchId);
+          res.status(403).json({ error: 'Forbidden: Opportunity is outside your branch scope.' });
+          return;
+        }
+        const validPriorities: OpportunityPriority[] = ['High', 'Medium', 'Low'];
+        const updated: SavedOpportunityRecord = {
+          ...existing,
+          internalStatus: SAVED_OPPORTUNITY_STATUSES.includes(req.body?.internalStatus)
+            ? req.body.internalStatus
+            : existing.internalStatus,
+          priority: validPriorities.includes(req.body?.priority)
+            ? req.body.priority
+            : existing.priority,
+          assignedOwnerName:
+            typeof req.body?.assignedOwnerName === 'string'
+              ? req.body.assignedOwnerName.trim().slice(0, 100)
+              : existing.assignedOwnerName,
+          followUpDate:
+            typeof req.body?.followUpDate === 'string'
+              ? req.body.followUpDate.trim() || undefined
+              : existing.followUpDate,
+          followUpNotes:
+            typeof req.body?.followUpNotes === 'string'
+              ? req.body.followUpNotes.slice(0, 1000)
+              : existing.followUpNotes,
+          aiAssessment: isPlainObject(req.body?.aiAssessment)
+            ? (req.body.aiAssessment as unknown as SavedOpportunityRecord['aiAssessment'])
+            : existing.aiAssessment,
+          extractedRequirements: isPlainObject(req.body?.aiAssessment) && Array.isArray((req.body.aiAssessment as { extractedRequirements?: unknown }).extractedRequirements)
+            ? ((req.body.aiAssessment as { extractedRequirements: string[] }).extractedRequirements).map(String).slice(0, 12)
+            : existing.extractedRequirements,
+          relevantProductMatches: isPlainObject(req.body?.aiAssessment) && Array.isArray((req.body.aiAssessment as { productMatches?: unknown }).productMatches)
+            ? (req.body.aiAssessment as { productMatches: SavedOpportunityRecord['relevantProductMatches'] }).productMatches.slice(0, 8)
+            : existing.relevantProductMatches,
+          updatedAt: new Date().toISOString(),
+        };
+        const saved = await repo.saveOpportunity(updated);
+        res.json({ opportunity: saved });
+      } catch (error) {
+        console.error('Failed to update saved opportunity:', error);
+        res.status(500).json({ error: 'Failed to update saved opportunity.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/opportunities/saved/:id',
+    authMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const id = String(req.params.id || '').trim();
+        const repo = getSalesWorkflowPersistence().savedOpportunities;
+        const existing = await repo.getOpportunityById(id);
+        if (!existing) {
+          res.status(404).json({ error: `Saved opportunity '${id}' not found.` });
+          return;
+        }
+        if (!isBranchAuthorized(req.authContext, existing.branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, existing.branchId);
+          res.status(403).json({ error: 'Forbidden: Opportunity is outside your branch scope.' });
+          return;
+        }
+        await repo.deleteOpportunity(id);
+        res.json({ deleted: true, id });
+      } catch (error) {
+        console.error('Failed to delete saved opportunity:', error);
+        res.status(500).json({ error: 'Failed to delete saved opportunity.' });
+      }
+    },
+  );
+
+  // Kept only as an unconfigured extensible stub — separate ALTA tender app integration is not required now.
+  app.get(
+    '/api/tenders/opportunities',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (_req: AuthRequest, res) => {
+      res.json({
+        configured: false,
+        mode: 'unconfigured',
+        tenders: [],
+        missingIntegrationFields: [],
+        notice:
+          'Direct integration with a separate ALTA tender management application is not required. Use External Opportunity Discovery (/api/opportunities/discover) to find and track public tenders.',
+      });
+    },
+  );
+
+  // Proactive Notifications: low stock, quiet customers, warranty expiry, pending quotes, unreviewed RFPs, saved opportunity alerts
+  app.get(
+    '/api/notifications',
+    authMiddleware,
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) { res.status(401).json({ error: 'Unauthorized.' }); return; }
+        const branchFilter =
+          typeof req.query.branchFilter === 'string' && req.query.branchFilter.trim()
+            ? req.query.branchFilter.trim()
+            : undefined;
+        if (branchFilter && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
+          res.status(403).json({ error: `Forbidden: Branch '${branchFilter}' is outside your authorized scope.` });
+          return;
+        }
+        const ds = resolveDataSource();
+        const rawDataset = await ds.loadDomainDataset(req.authContext);
+        const scopedDataset = filterDatasetByBranchScope(rawDataset, req.authContext, branchFilter);
+        const svc = await resolveKnowledgeService();
+        const docs = (await svc.listAuthorizedDocuments(req.authContext, branchFilter)).filter(
+          (d) => req.authContext!.permissions.viewCostsAndMargins || d.category !== 'Pricing Policy',
+        );
+        const allSavedOpps = await getSalesWorkflowPersistence().savedOpportunities.listOpportunities();
+        const scopedSavedOpps = allSavedOpps.filter((o) =>
+          isBranchAuthorized(req.authContext!, o.branchId),
+        );
+
+        const notifications = computeWorkspaceNotifications({
+          authContext: req.authContext,
+          products: scopedDataset.products,
+          inventory: scopedDataset.inventory,
+          customers: scopedDataset.customers,
+          assets: scopedDataset.assets,
+          quotations: scopedDataset.quotations,
+          branches: scopedDataset.branches,
+          knowledgeDocs: docs,
+          savedOpportunities: scopedSavedOpps,
+        });
+
+        res.json({
+          notifications,
+          generatedAt: new Date().toISOString(),
+          isDemoData: scopedDataset.provenance.isSynthetic,
+        });
+      } catch (error) {
+        console.error('Failed to compute notifications:', error);
+        res.status(500).json({ error: 'Failed to load workspace notifications.' });
       }
     },
   );

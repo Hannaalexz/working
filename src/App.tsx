@@ -3,7 +3,6 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
   BarChart3,
-  BookOpen,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -18,21 +17,27 @@ import {
 } from 'lucide-react';
 import {
   AdministrationLandingView,
-  AgentLandingView,
   CommandCenterView,
   type ServerAiStatus,
 } from './components/AgentExperienceView.tsx';
 import { AiAssistantView } from './components/AiAssistantView.tsx';
 import { AssetsServiceView } from './components/AssetsServiceView.tsx';
+import { BusinessInsightsView } from './components/BusinessInsightsView.tsx';
 import { CustomersRetentionView } from './components/CustomersRetentionView.tsx';
+import { DocumentPreviewModal } from './components/DocumentPreviewModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
-import { OverviewView } from './components/OverviewView.tsx';
+import { HomeWorkspaceView } from './components/HomeWorkspaceView.tsx';
+import { NotificationCenter } from './components/NotificationCenter.tsx';
+import { OpportunitiesWorkspaceView } from './components/OpportunitiesWorkspaceView.tsx';
 import { PlatformAdministrationView } from './components/PlatformAdministrationView.tsx';
-import { ProductIntelligenceView } from './components/ProductIntelligenceView.tsx';
+import { ProductsReferencesWorkspace } from './components/ProductsReferencesWorkspace.tsx';
 import { ReportsIntegrationsAdminView } from './components/ReportsIntegrationsAdminView.tsx';
+import {
+  RequirementsSolutionsWorkspace,
+  type SolutionPrefillPayload,
+} from './components/RequirementsSolutionsWorkspace.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
-import { SalesPerformanceView } from './components/SalesPerformanceView.tsx';
 import {
   ApiRequestError,
   auth,
@@ -46,10 +51,12 @@ import {
   canNavigateTo,
   getNavigationTitle,
   getPrimaryNavigationKey,
-  getVisibleAdminNavigation,
   getVisibleNavigation,
+  resolveCanonicalNavigationKey,
   type NavigationKey,
+  type PrimaryNavigationKey,
 } from './navigation.ts';
+import { TERMS } from './lib/terminology.ts';
 import {
   createSessionSnapshotGuard,
   filterAuthorizedBranches,
@@ -66,6 +73,7 @@ import {
 import {
   type AuthContext,
   type Branch,
+  type KnowledgeDoc,
   type SolutionQuotationHandoff,
   type UserWorkspacePreferences,
 } from './types/enterprise.ts';
@@ -105,12 +113,32 @@ function AmuWorkspace() {
   const [preferredHorizon, setPreferredHorizon] = useState<ForecastHorizon>(30);
   const [pendingQuotationHandoff, setPendingQuotationHandoff] = useState<SolutionQuotationHandoff | null>(null);
   const [focusedCustomerId, setFocusedCustomerId] = useState<string>('');
+  const [focusedProductId, setFocusedProductId] = useState<string>('');
   const [focusedIntakeId, setFocusedIntakeId] = useState<string>('');
   const [focusedAssetSearch, setFocusedAssetSearch] = useState<string>('');
+  const [focusedNotificationId, setFocusedNotificationId] = useState<string>('');
+  const [productsSubView, setProductsSubView] = useState<'catalog' | 'references'>('catalog');
+  const [productsInitialSection, setProductsInitialSection] = useState<'catalogue' | 'documents' | 'compatibility'>('catalogue');
+  const [requirementsStep, setRequirementsStep] = useState<'requirements' | 'intakes' | 'solution'>('solution');
+  const [requirementsInitialSection, setRequirementsInitialSection] = useState<'rfps' | 'extracted' | 'matching' | 'solution-builder'>('rfps');
+  const [opportunityInitialSection, setOpportunityInitialSection] = useState<'discover' | 'saved' | 'pipeline' | 'followups'>('discover');
+  const [quotationInitialSection, setQuotationInitialSection] = useState<'overview' | 'prepare' | 'drafts' | 'official' | 'followups'>('overview');
+  const [inventoryInitialSection, setInventoryInitialSection] = useState<'availability' | 'warehouse' | 'risks' | 'forecast'>('availability');
+  const [adminUsersInitialTab, setAdminUsersInitialTab] = useState<'users' | 'roles'>('users');
+  const [solutionPrefill, setSolutionPrefill] = useState<SolutionPrefillPayload | null>(null);
+  const [insightsInitialTab, setInsightsInitialTab] = useState<'overview' | 'sales' | 'customers' | 'products' | 'inventory' | 'executive' | 'reports'>('executive');
+  const [inventoryInitialMode, setInventoryInitialMode] = useState<'inventory' | 'forecasting'>('inventory');
+  const [serviceInitialMode, setServiceInitialMode] = useState<'assets' | 'warranty' | 'service'>('assets');
+  const [customerInitialMode, setCustomerInitialMode] = useState<'directory' | 'customers' | 'retention' | 'replenishment'>('directory');
+  const [previewDoc, setPreviewDoc] = useState<{ doc: KnowledgeDoc; page?: number } | null>(null);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string>('');
+  const [knowledgeResourceTab, setKnowledgeResourceTab] = useState<'product-docs' | 'commercial-resources' | 'customer-requirements' | 'search'>('product-docs');
   const [aiWorkflowContext, setAiWorkflowContext] = useState<import('./types/enterprise.ts').AiWorkflowLaunchContext | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [expandedMenus, setExpandedMenus] = useState<Set<PrimaryNavigationKey>>(
+    () => new Set<PrimaryNavigationKey>(['home']),
+  );
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
   const [emailInput, setEmailInput] = useState('');
@@ -131,9 +159,27 @@ function AmuWorkspace() {
     setPreferredHorizon(30);
     setPendingQuotationHandoff(null);
     setFocusedCustomerId('');
+    setFocusedProductId('');
+    setFocusedIntakeId('');
     setFocusedAssetSearch('');
+    setFocusedNotificationId('');
+    setProductsSubView('catalog');
+    setProductsInitialSection('catalogue');
+    setRequirementsStep('solution');
+    setRequirementsInitialSection('rfps');
+    setOpportunityInitialSection('discover');
+    setQuotationInitialSection('overview');
+    setInventoryInitialSection('availability');
+    setAdminUsersInitialTab('users');
+    setSolutionPrefill(null);
+    setInsightsInitialTab('executive');
+    setInventoryInitialMode('inventory');
+    setServiceInitialMode('assets');
+    setCustomerInitialMode('directory');
+    setPreviewDoc(null);
     setActiveNav('home');
     setAssistantReturnNav('home');
+    setExpandedMenus(new Set<PrimaryNavigationKey>(['home']));
     setAiInitialPrompt('');
     setAuthError('');
     setAuthStatusCode(null);
@@ -526,9 +572,195 @@ function AmuWorkspace() {
     ) {
       return;
     }
-    setActiveNav(key);
+
+    // Map consolidated, retired, and legacy keys to the exact target tab inside each unified workspace
+    switch (key) {
+      // Products & References
+      case 'knowledge':
+      case 'products-documents':
+        setProductsSubView('references');
+        setProductsInitialSection('documents');
+        break;
+      case 'products-compatibility':
+        setProductsSubView('catalog');
+        setProductsInitialSection('compatibility');
+        break;
+      case 'product':
+      case 'product-catalog':
+      case 'products':
+      case 'products-catalogue':
+      case 'products-specs':
+        setProductsSubView('catalog');
+        setProductsInitialSection('catalogue');
+        break;
+      // Opportunities
+      case 'opportunities-saved':
+        setOpportunityInitialSection('saved');
+        break;
+      case 'opportunities-pipeline':
+        setOpportunityInitialSection('pipeline');
+        break;
+      case 'opportunities-followups':
+        setOpportunityInitialSection('followups');
+        break;
+      case 'opportunities':
+      case 'opportunities-workspace':
+      case 'opportunities-discover':
+      case 'sales-opportunities':
+        setOpportunityInitialSection('discover');
+        break;
+      // Requirements & Solutions
+      case 'requirements-extracted':
+        setRequirementsStep('requirements');
+        setRequirementsInitialSection('extracted');
+        break;
+      case 'requirements-rfps':
+      case 'requirements-solutions':
+        setRequirementsStep('requirements');
+        setRequirementsInitialSection('rfps');
+        break;
+      case 'requirements-matching':
+        setRequirementsStep('solution');
+        setRequirementsInitialSection('matching');
+        break;
+      case 'solution-builder':
+      case 'requirements-solution-design':
+      case 'requirements-solution-builder':
+      case 'requirements-compliance':
+        setRequirementsStep('solution');
+        setRequirementsInitialSection('solution-builder');
+        break;
+      case 'customer-intakes':
+        setRequirementsStep('intakes');
+        break;
+      // Quotations
+      case 'quotations-prepare':
+        setQuotationInitialSection('prepare');
+        break;
+      case 'quotations-drafts':
+        setQuotationInitialSection('drafts');
+        break;
+      case 'quotations-official':
+        setQuotationInitialSection('official');
+        break;
+      case 'quotations-followups':
+        setQuotationInitialSection('followups');
+        break;
+      case 'quotations':
+      case 'quotations-workspace':
+      case 'sales-quotations':
+        setQuotationInitialSection('overview');
+        break;
+      // Business Insights
+      case 'sales-performance':
+      case 'insights-sales':
+      case 'sales':
+        setInsightsInitialTab('sales');
+        break;
+      case 'insights-customers':
+        setInsightsInitialTab('customers');
+        break;
+      case 'insights-products':
+        setInsightsInitialTab('products');
+        break;
+      case 'insights-inventory':
+        setInsightsInitialTab('inventory');
+        break;
+      case 'executive-reports':
+        setInsightsInitialTab('reports');
+        break;
+      case 'executive':
+      case 'executive-overview':
+      case 'insights':
+      case 'insights-reports':
+      case 'insights-executive':
+        setInsightsInitialTab('executive');
+        break;
+      // Inventory & Availability
+      case 'demand-forecast':
+      case 'inventory-forecast':
+        setInventoryInitialMode('forecasting');
+        setInventoryInitialSection('forecast');
+        break;
+      case 'inventory-warehouse':
+        setInventoryInitialMode('inventory');
+        setInventoryInitialSection('warehouse');
+        break;
+      case 'inventory-risks':
+      case 'inventory-health':
+        setInventoryInitialMode('inventory');
+        setInventoryInitialSection('risks');
+        break;
+      case 'inventory':
+      case 'inventory-workspace':
+      case 'inventory-availability':
+        setInventoryInitialMode('inventory');
+        setInventoryInitialSection('availability');
+        break;
+      // Contextual Service & Warranty
+      case 'warranty-lifecycle':
+        setServiceInitialMode('warranty');
+        break;
+      case 'service-history':
+        setServiceInitialMode('service');
+        break;
+      case 'hardware-assets':
+      case 'assets':
+      case 'service-warranty':
+        setServiceInitialMode('assets');
+        break;
+      // Customers
+      case 'customer-retention':
+      case 'customers-retention':
+        setCustomerInitialMode('retention');
+        break;
+      case 'customer-replenishment':
+      case 'customers-replenishment':
+        setCustomerInitialMode('replenishment');
+        break;
+      case 'customers-profile':
+      case 'customer-360':
+        setCustomerInitialMode('customers');
+        break;
+      case 'customer':
+      case 'customers':
+      case 'customers-directory':
+        setCustomerInitialMode('directory');
+        break;
+      // Administration
+      case 'admin-roles':
+        setAdminUsersInitialTab('roles');
+        break;
+      case 'admin-users':
+        setAdminUsersInitialTab('users');
+        break;
+      default:
+        break;
+    }
+
+    const canonical = resolveCanonicalNavigationKey(key);
+    const parentKey = getPrimaryNavigationKey(canonical);
+    setExpandedMenus((prev) => {
+      if (prev.has(parentKey)) return prev;
+      const next = new Set(prev);
+      next.add(parentKey);
+      return next;
+    });
+    setActiveNav(canonical);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
+  }
+
+  function toggleMenuExpanded(menuKey: PrimaryNavigationKey) {
+    setExpandedMenus((prev) => {
+      const next = new Set(prev);
+      if (next.has(menuKey)) {
+        next.delete(menuKey);
+      } else {
+        next.add(menuKey);
+      }
+      return next;
+    });
   }
 
   if (!authReady) {
@@ -779,83 +1011,155 @@ function AmuWorkspace() {
       ? authContext.groupNames.join(', ')
       : activeRole;
   const safeNav: NavigationKey = canNavigateTo(activeNav, activePermissions, activeRole, allowedAgents)
-    ? activeNav
+    ? resolveCanonicalNavigationKey(activeNav)
     : 'home';
   const visibleNavigation = getVisibleNavigation(activePermissions, activeRole, allowedAgents);
-  const visibleAdminNavigation = getVisibleAdminNavigation(activePermissions, activeRole);
   const activePrimaryNav = getPrimaryNavigationKey(safeNav);
   const activeNavTitle = getNavigationTitle(safeNav);
+  const activePrimaryTitle = getNavigationTitle(activePrimaryNav);
+  const isOnSubmenu = safeNav !== activePrimaryNav && safeNav !== 'assistant';
   const assistantReturnTitle = getNavigationTitle(assistantReturnNav);
-  const activeAgent = (['sales', 'product', 'customer', 'inventory', 'assets', 'executive'] as const)
-    .find((key) => key === safeNav);
   const compactSidebar = sidebarCollapsed && !mobileMenuOpen;
 
   const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
   const singleBranchLocked = !authContext.allowAllBranches && authContext.allowedBranchIds.length <= 1;
 
   const hasAssignedBusinessAgents = visibleNavigation.some((item) =>
-    (['sales', 'product', 'customer', 'inventory', 'assets', 'executive'] as const).includes(
-      item.key as 'sales' | 'product' | 'customer' | 'inventory' | 'assets' | 'executive',
+    ([
+      'customers',
+      'products',
+      'opportunities',
+      'requirements-solutions',
+      'quotations',
+      'inventory',
+      'insights',
+    ] as const).includes(
+      item.key as
+        | 'customers'
+        | 'products'
+        | 'opportunities'
+        | 'requirements-solutions'
+        | 'quotations'
+        | 'inventory'
+        | 'insights',
     ),
   );
 
   const renderNavSections = () => (
     <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto px-2.5 py-3">
       {!compactSidebar && (
-        <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-slate-400">Workspace</p>
+        <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-white/60">
+          Workspace
+        </p>
       )}
       <div className="space-y-0.5">
         {visibleNavigation.map((item) => {
           const Icon = item.icon;
-          const active = activePrimaryNav === item.key;
-          const isAdministration = item.key === 'administration';
-          const showAdminItems = isAdministration && active;
+          const isParentActive = activePrimaryNav === item.key;
+          const isDirectActive = safeNav === item.key;
+          const children = item.children ?? [];
+          const hasChildren = children.length > 0;
+          const isExpanded = hasChildren && (expandedMenus.has(item.key) || isParentActive);
+
           return (
             <div key={item.key}>
-              <button
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                aria-expanded={isAdministration ? showAdminItems : undefined}
-                title={item.title}
-                onClick={() => handleSelectNav(item.key)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-all ${
-                  compactSidebar ? 'justify-center px-1.5' : ''
+              <div
+                className={`flex w-full items-center rounded-lg transition-all ${
+                  compactSidebar ? 'justify-center' : ''
                 } ${
-                  active
-                    ? 'bg-white font-semibold text-[#2a74cb] shadow-sm'
-                    : 'font-medium text-white/90 hover:bg-white/15 hover:text-white'
+                  isDirectActive
+                    ? 'bg-white text-[#1e5cb3] shadow-sm'
+                    : isParentActive
+                      ? 'bg-white/20 text-white'
+                      : 'text-white/90 hover:bg-white/15 hover:text-white'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#2a74cb]' : 'text-white/85'}`} />
-                {!compactSidebar && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
-                {!compactSidebar && isAdministration && (
-                  showAdminItems
-                    ? <ChevronDown className={`h-3.5 w-3.5 ${active ? 'text-[#2a74cb]' : 'text-white/75'}`} />
-                    : <ChevronRight className={`h-3.5 w-3.5 ${active ? 'text-[#2a74cb]' : 'text-white/75'}`} />
+                <button
+                  type="button"
+                  aria-current={isDirectActive ? 'page' : undefined}
+                  title={item.title}
+                  onClick={() => {
+                    if (hasChildren) {
+                      setExpandedMenus((prev) => {
+                        const next = new Set(prev);
+                        next.add(item.key);
+                        return next;
+                      });
+                    }
+                    handleSelectNav(item.key);
+                  }}
+                  className={`flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left text-[13px] ${
+                    compactSidebar ? 'justify-center px-1.5' : 'pl-3 pr-1.5'
+                  } ${isDirectActive || isParentActive ? 'font-semibold' : 'font-medium'}`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isDirectActive ? 'text-[#1e5cb3]' : 'text-white/85'
+                    }`}
+                  />
+                  {!compactSidebar && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
+                </button>
+                {!compactSidebar && hasChildren && (
+                  <button
+                    type="button"
+                    aria-label={isExpanded ? `Collapse ${item.title} menu` : `Expand ${item.title} menu`}
+                    aria-expanded={isExpanded}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleMenuExpanded(item.key);
+                    }}
+                    className={`mr-1 rounded-md p-1 transition-colors ${
+                      isDirectActive
+                        ? 'text-[#1e5cb3] hover:bg-[#e6f0fc]'
+                        : 'text-white/75 hover:bg-white/15 hover:text-white'
+                    }`}
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 )}
-              </button>
-              {showAdminItems && (
-                <div role="group" aria-label="Administration pages" className="ml-4 mt-1 space-y-0.5 border-l border-white/25 pl-2.5">
-                  {visibleAdminNavigation.map((adminItem) => {
-                    const AdminIcon = adminItem.icon;
-                    const adminActive = safeNav === adminItem.key;
+              </div>
+
+              {!compactSidebar && hasChildren && isExpanded && (
+                <div
+                  role="group"
+                  aria-label={`${item.title} submenu`}
+                  className="ml-4 mt-1 mb-1.5 space-y-0.5 border-l border-white/25 pl-2.5"
+                >
+                  {children.map((child) => {
+                    const ChildIcon = child.icon;
+                    const childActive =
+                      safeNav === child.key ||
+                      (safeNav === 'home' && child.key === 'home-dashboard') ||
+                      (safeNav === 'customers' && child.key === 'customers-directory') ||
+                      (safeNav === 'products' && child.key === 'products-catalogue') ||
+                      (safeNav === 'opportunities' && child.key === 'opportunities-workspace') ||
+                      (safeNav === 'requirements-solutions' && child.key === 'requirements-rfps') ||
+                      (safeNav === 'quotations' && child.key === 'quotations-workspace') ||
+                      (safeNav === 'inventory' && child.key === 'inventory-workspace') ||
+                      (safeNav === 'insights' && child.key === 'insights-reports');
                     return (
                       <button
-                        key={adminItem.key}
+                        key={child.key}
                         type="button"
-                        aria-current={adminActive ? 'page' : undefined}
-                        title={adminItem.title}
-                        onClick={() => handleSelectNav(adminItem.key)}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          compactSidebar ? 'justify-center px-1' : ''
-                        } ${
-                          adminActive
-                            ? 'bg-white font-semibold text-[#2a74cb] shadow-sm'
+                        aria-current={childActive ? 'page' : undefined}
+                        title={child.title}
+                        onClick={() => handleSelectNav(child.key)}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-snug transition-colors ${
+                          childActive
+                            ? 'bg-white font-semibold text-[#1e5cb3] shadow-sm'
                             : 'font-medium text-white/85 hover:bg-white/15 hover:text-white'
                         }`}
                       >
-                        <AdminIcon className={`h-3.5 w-3.5 shrink-0 ${adminActive ? 'text-[#2a74cb]' : 'text-white/80'}`} />
-                        {!compactSidebar && <span className="truncate">{adminItem.title}</span>}
+                        <ChildIcon
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            childActive ? 'text-[#1e5cb3]' : 'text-white/75'
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{child.title}</span>
                       </button>
                     );
                   })}
@@ -867,32 +1171,9 @@ function AmuWorkspace() {
       </div>
       {!hasAssignedBusinessAgents && !compactSidebar && (
         <p className="mx-2 mt-3 rounded-lg border border-dashed border-white/30 bg-white/10 px-2.5 py-2 text-[11px] leading-snug text-white/90">
-          No business agents assigned to {activeGroupLabel}.
+          No business workspaces assigned to {activeGroupLabel}.
         </p>
       )}
-      <div className="mt-4 border-t border-white/20 pt-3">
-        {!compactSidebar && (
-          <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-widest text-white/65">
-            Resources
-          </p>
-        )}
-        <button
-          type="button"
-          aria-current={safeNav === 'knowledge' ? 'page' : undefined}
-          title="Knowledge Library"
-          onClick={() => handleSelectNav('knowledge')}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-all ${
-            compactSidebar ? 'justify-center px-1.5' : ''
-          } ${
-            safeNav === 'knowledge'
-              ? 'bg-white font-semibold text-[#2a74cb] shadow-sm'
-              : 'font-medium text-white/90 hover:bg-white/15 hover:text-white'
-          }`}
-        >
-          <BookOpen className={`h-4 w-4 shrink-0 ${safeNav === 'knowledge' ? 'text-[#2a74cb]' : 'text-white/85'}`} />
-          {!compactSidebar && <span className="min-w-0 flex-1 truncate">Knowledge Library</span>}
-        </button>
-      </div>
     </nav>
   );
 
@@ -991,8 +1272,32 @@ function AmuWorkspace() {
             </button>
             <div aria-label="Breadcrumb" className="min-w-0">
               <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                AMU Workspace
-                {activePrimaryNav !== 'home' && <span> / {getNavigationTitle(activePrimaryNav)}</span>}
+                <button
+                  type="button"
+                  onClick={() => handleSelectNav('home')}
+                  className="hover:text-[#1d4ed8] hover:underline"
+                >
+                  AMU Workspace
+                </button>
+                {activePrimaryNav !== 'home' && (
+                  <>
+                    <span> / </span>
+                    {isOnSubmenu ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectNav(activePrimaryNav)}
+                        className="hover:text-[#1d4ed8] hover:underline"
+                      >
+                        {activePrimaryTitle}
+                      </button>
+                    ) : (
+                      <span>{activePrimaryTitle}</span>
+                    )}
+                  </>
+                )}
+                {isOnSubmenu && activePrimaryNav === 'home' && (
+                  <span> / Home</span>
+                )}
               </div>
               <div className="truncate text-[15px] font-bold text-slate-900">
                 {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
@@ -1046,6 +1351,20 @@ function AmuWorkspace() {
               </select>
             </div>
 
+            <NotificationCenter
+              authUid={authContext.uid}
+              branchFilter={branchFilter}
+              onNavigate={(navKey) => handleSelectNav(navKey)}
+              onViewAll={() => {
+                setFocusedNotificationId('');
+                handleSelectNav('home-notifications');
+              }}
+              onOpenDetail={(notificationId) => {
+                setFocusedNotificationId(notificationId);
+                handleSelectNav('home-notifications');
+              }}
+            />
+
             <button
               type="button"
               onClick={handleRefresh}
@@ -1091,7 +1410,7 @@ function AmuWorkspace() {
                       </span>
                     </div>
                     <div className="mt-2 text-[11px] text-slate-500">
-                      Scope: {authContext.allowAllBranches ? 'All authorized branches' : authContext.allowedBranchIds.join(', ')}
+                      {TERMS.selectedBranch}: {authContext.allowAllBranches ? 'All authorized branches' : authContext.allowedBranchIds.join(', ')}
                     </div>
                   </div>
                   <div className="py-2 sm:hidden">
@@ -1142,7 +1461,7 @@ function AmuWorkspace() {
               {dataset.provenance?.isSynthetic !== false ? (
                 <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
                   <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                  Synthetic demo data (not live Odoo 18)
+                  {TERMS.demoDataNotice}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
@@ -1162,7 +1481,7 @@ function AmuWorkspace() {
                   {serverHealth?.aiConfigured
                     ? `Gemini (${serverHealth.aiModel})`
                     : serverHealth
-                      ? 'Deterministic fallback'
+                      ? TERMS.aiUnavailableBasicAnalysis
                       : 'Checking…'}
                 </strong>
               </span>
@@ -1176,7 +1495,7 @@ function AmuWorkspace() {
               )}
             </div>
             <span className="font-mono text-[10px] text-slate-500">
-              Scope: {branchFilter || (authContext.allowAllBranches ? 'All branches' : authContext.allowedBranchIds.join(', '))}
+              {TERMS.selectedBranch}: {branchFilter || (authContext.allowAllBranches ? 'All branches' : authContext.allowedBranchIds.join(', '))}
             </span>
           </div>
 
@@ -1199,8 +1518,13 @@ function AmuWorkspace() {
             </div>
           )}
 
-          {safeNav === 'home' &&
-            (Array.isArray(allowedAgents) && allowedAgents.length === 0 ? (
+          {(safeNav === 'home' ||
+            safeNav === 'home-dashboard' ||
+            safeNav === 'home-activities' ||
+            safeNav === 'home-notifications') &&
+            ((safeNav === 'home' || safeNav === 'home-dashboard') &&
+            Array.isArray(allowedAgents) &&
+            allowedAgents.length === 0 ? (
               <CommandCenterView
                 role={activeRole}
                 permissions={activePermissions}
@@ -1213,37 +1537,430 @@ function AmuWorkspace() {
                 onAsk={handleOpenAiWithPrompt}
               />
             ) : (
-              <OverviewView
+              <HomeWorkspaceView
                 data={dataset}
                 role={activeRole}
                 permissions={activePermissions}
                 allowedAgents={allowedAgents}
+                authContext={authContext}
                 branchFilter={branchFilter}
-                onNavigate={(key) => {
-                  const destination: Record<string, NavigationKey> = {
-                    sales: 'sales',
-                    inventory: 'inventory',
-                    retention: 'customer',
-                    replenishment: 'customer',
-                    assets: 'assets',
-                    warranty: 'assets',
-                  };
-                  handleSelectNav(destination[key] ?? 'home');
+                section={
+                  safeNav === 'home-activities'
+                    ? 'activities'
+                    : safeNav === 'home-notifications'
+                      ? 'notifications'
+                      : 'dashboard'
+                }
+                selectedNotificationId={focusedNotificationId}
+                onClearSelectedNotification={() => setFocusedNotificationId('')}
+                onNavigate={(key, opts) => {
+                  if (opts?.customerId) {
+                    setFocusedCustomerId(opts.customerId);
+                  }
+                  if (opts?.productId) {
+                    setFocusedProductId(opts.productId);
+                    setProductsSubView('catalog');
+                    setProductsInitialSection('catalogue');
+                  }
+                  if (opts?.resourceTab === 'product-docs') {
+                    setKnowledgeResourceTab('product-docs');
+                    setProductsSubView('references');
+                    setProductsInitialSection('documents');
+                    handleSelectNav('products-documents');
+                    return;
+                  }
+                  if (opts?.resourceTab === 'customer-requirements') {
+                    setRequirementsStep('requirements');
+                    setRequirementsInitialSection('rfps');
+                    handleSelectNav('requirements-rfps');
+                    return;
+                  }
+                  handleSelectNav(key);
                 }}
                 onOpenAiWithPrompt={handleOpenAiWithPrompt}
               />
             ))}
 
-          {activeAgent && (
-            <AgentLandingView
-              agent={activeAgent}
+          {(safeNav === 'customers' ||
+            safeNav === 'customers-directory' ||
+            safeNav === 'customers-profile' ||
+            safeNav === 'customers-intake' ||
+            safeNav === 'customers-retention' ||
+            safeNav === 'customers-replenishment') && (
+            <CustomersRetentionView
+              mode={
+                safeNav === 'customers-intake'
+                  ? 'intakes'
+                  : safeNav === 'customers-retention' || safeNav === 'customers-replenishment'
+                    ? customerInitialMode === 'replenishment' || safeNav === 'customers-replenishment'
+                      ? 'replenishment'
+                      : 'retention'
+                    : safeNav === 'customers-profile' || customerInitialMode === 'customers'
+                      ? 'customers'
+                      : 'directory'
+              }
+              hideTabs={true}
+              onSelectSection={handleSelectNav}
+              branchFilter={branchFilter}
+              authUid={authContext.uid}
+              permissions={activePermissions}
+              authContext={authContext}
+              availableBranches={dataset.branches.map((b) => ({ id: b.id, name: b.name }))}
+              focusedCustomerId={focusedCustomerId}
+              onClearFocusedCustomer={() => setFocusedCustomerId('')}
+              knowledgeDocs={dataset.knowledgeDocs}
+              onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
+              onStartRequirementsForCustomer={(customer) => {
+                setSolutionPrefill({
+                  title: `Solution for ${customer.name}`,
+                  organization: customer.name,
+                  customerId: customer.id,
+                });
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('solution-builder');
+                handleSelectNav('requirements-solution-design');
+              }}
+              onViewCustomerAssets={(customerName) => {
+                setFocusedAssetSearch(customerName);
+                setServiceInitialMode('assets');
+                handleSelectNav('service-warranty');
+              }}
+              onPrepareQuotationForCustomer={(customerId) => {
+                setFocusedIntakeId('');
+                setFocusedCustomerId(customerId);
+                setQuotationInitialSection('prepare');
+                handleSelectNav('quotations-prepare');
+              }}
+              onPrepareQuotationForIntake={(intakeId) => {
+                setFocusedCustomerId('');
+                setFocusedIntakeId(intakeId);
+                setQuotationInitialSection('prepare');
+                handleSelectNav('quotations-prepare');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'products' ||
+            safeNav === 'products-catalogue' ||
+            safeNav === 'products-specs' ||
+            safeNav === 'products-documents' ||
+            safeNav === 'products-compatibility') && (
+            <ProductsReferencesWorkspace
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              authUid={authContext.uid}
+              authContext={authContext}
+              branchFilter={branchFilter}
+              section={
+                safeNav === 'products-documents'
+                  ? 'documents'
+                  : safeNav === 'products-compatibility'
+                    ? 'compatibility'
+                    : productsInitialSection
+              }
+              hideTabs={true}
+              onSelectSection={handleSelectNav}
+              initialSubView={productsSubView}
+              initialResourceTab={knowledgeResourceTab}
+              focusedProductId={focusedProductId}
+              onClearFocusedProduct={() => setFocusedProductId('')}
+              onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
+              onStartSolutionWithProduct={(product) => {
+                setSolutionPrefill({
+                  title: `${product.name} solution`,
+                  productId: product.id,
+                  notes: `Starting from catalog SKU ${product.sku}.`,
+                });
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('solution-builder');
+                handleSelectNav('requirements-solution-design');
+              }}
+              onRefreshData={handleRefresh}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'opportunities' ||
+            safeNav === 'opportunities-workspace' ||
+            safeNav === 'opportunities-discover' ||
+            safeNav === 'opportunities-pipeline' ||
+            safeNav === 'opportunities-saved' ||
+            safeNav === 'opportunities-followups') && (
+            <OpportunitiesWorkspaceView
+              branchFilter={branchFilter}
+              permissions={activePermissions}
+              authContext={authContext}
+              section={
+                safeNav === 'opportunities-discover'
+                  ? 'discover'
+                  : safeNav === 'opportunities-pipeline'
+                    ? 'pipeline'
+                    : safeNav === 'opportunities-saved'
+                      ? 'saved'
+                      : safeNav === 'opportunities-followups'
+                        ? 'followups'
+                        : opportunityInitialSection
+              }
+              onSelectSection={handleSelectNav}
+              onStartRequirements={(payload) => {
+                setSolutionPrefill({
+                  title: payload.title,
+                  organization: payload.organization,
+                  customerId: payload.customerId,
+                  reference: payload.reference,
+                  notes: payload.notes,
+                });
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('solution-builder');
+                handleSelectNav('requirements-solution-design');
+              }}
+              onOpenCustomer={(customerId) => {
+                setFocusedCustomerId(customerId);
+                setCustomerInitialMode('customers');
+                handleSelectNav('customers-profile');
+              }}
+              onPrepareQuotationForCustomer={(customerId) => {
+                setFocusedIntakeId('');
+                setFocusedCustomerId(customerId);
+                setQuotationInitialSection('prepare');
+                handleSelectNav('quotations-prepare');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'requirements-solutions' ||
+            safeNav === 'requirements-rfps' ||
+            safeNav === 'requirements-solution-design' ||
+            safeNav === 'requirements-extracted' ||
+            safeNav === 'requirements-matching' ||
+            safeNav === 'requirements-solution-builder' ||
+            safeNav === 'requirements-compliance') && (
+            <RequirementsSolutionsWorkspace
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              authUid={authContext.uid}
+              authContext={authContext}
+              branchFilter={branchFilter}
+              section={
+                safeNav === 'requirements-solution-design'
+                  ? requirementsInitialSection === 'matching'
+                    ? 'matching'
+                    : 'solution-builder'
+                  : safeNav === 'requirements-rfps'
+                    ? requirementsInitialSection === 'extracted'
+                      ? 'extracted'
+                      : 'rfps'
+                    : safeNav === 'requirements-extracted'
+                      ? 'extracted'
+                      : safeNav === 'requirements-matching'
+                        ? 'matching'
+                        : safeNav === 'requirements-solution-builder' ||
+                            safeNav === 'requirements-compliance'
+                          ? 'solution-builder'
+                          : requirementsInitialSection
+              }
+              hideStepper={true}
+              onSelectSection={handleSelectNav}
+              initialStep={requirementsStep}
+              solutionPrefill={solutionPrefill}
+              onClearSolutionPrefill={() => setSolutionPrefill(null)}
+              onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
+              onSendSolutionToQuotation={(handoff) => {
+                setPendingQuotationHandoff(handoff);
+                setQuotationInitialSection('prepare');
+                handleSelectNav('quotations-prepare');
+              }}
+              onPrepareQuotationForIntake={(intakeId) => {
+                setFocusedCustomerId('');
+                setFocusedIntakeId(intakeId);
+                setQuotationInitialSection('prepare');
+                handleSelectNav('quotations-prepare');
+              }}
+              onRefreshData={handleRefresh}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'quotations' ||
+            safeNav === 'quotations-workspace' ||
+            safeNav === 'quotations-prepare' ||
+            safeNav === 'quotations-drafts' ||
+            safeNav === 'quotations-official' ||
+            safeNav === 'quotations-followups') && (
+            <SalesQuotationsView
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              authUid={authContext.uid}
+              authContext={authContext}
+              branchFilter={branchFilter}
+              section={
+                safeNav === 'quotations-prepare'
+                  ? 'prepare'
+                  : safeNav === 'quotations-drafts'
+                    ? 'drafts'
+                    : safeNav === 'quotations-official'
+                      ? 'official'
+                      : safeNav === 'quotations-followups'
+                        ? 'followups'
+                        : quotationInitialSection
+              }
+              hideTabs={true}
+              onSelectSection={handleSelectNav}
+              handoff={pendingQuotationHandoff}
+              onClearHandoff={() => setPendingQuotationHandoff(null)}
+              focusedCustomerId={focusedCustomerId}
+              focusedIntakeId={focusedIntakeId}
+              onClearFocusedCustomer={() => setFocusedCustomerId('')}
+              onClearFocusedIntake={() => setFocusedIntakeId('')}
+              onOpenProductCatalog={() => {
+                setProductsSubView('catalog');
+                setProductsInitialSection('catalogue');
+                handleSelectNav('products-catalogue');
+              }}
+              onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
+              onRefreshData={handleRefresh}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'inventory' ||
+            safeNav === 'inventory-workspace' ||
+            safeNav === 'inventory-availability' ||
+            safeNav === 'inventory-warehouse' ||
+            safeNav === 'inventory-risks' ||
+            safeNav === 'inventory-forecast') && (
+            <ForecastingInventoryView
+              mode={
+                safeNav === 'inventory-forecast' || inventoryInitialSection === 'forecast'
+                  ? 'forecasting'
+                  : inventoryInitialMode
+              }
+              section={
+                safeNav === 'inventory-availability'
+                  ? 'availability'
+                  : safeNav === 'inventory-warehouse'
+                    ? 'warehouse'
+                    : safeNav === 'inventory-risks'
+                      ? 'risks'
+                      : safeNav === 'inventory-forecast'
+                        ? 'forecast'
+                        : inventoryInitialSection
+              }
+              hideTabs={true}
+              onSelectSection={handleSelectNav}
+              data={dataset}
+              branchFilter={branchFilter}
+              defaultHorizon={preferredHorizon}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {safeNav === 'service-warranty' && (
+            <AssetsServiceView
+              mode={serviceInitialMode}
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
+              initialSearch={focusedAssetSearch}
+              onClearInitialSearch={() => setFocusedAssetSearch('')}
+              onOpenCustomer360={(customerId) => {
+                setFocusedCustomerId(customerId);
+                setCustomerInitialMode('customers');
+                handleSelectNav('customers-profile');
+              }}
+              onRefreshData={handleRefresh}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {(safeNav === 'insights' ||
+            safeNav === 'insights-reports' ||
+            safeNav === 'insights-sales' ||
+            safeNav === 'insights-customers' ||
+            safeNav === 'insights-products' ||
+            safeNav === 'insights-inventory' ||
+            safeNav === 'insights-executive') && (
+            <BusinessInsightsView
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
               allowedAgents={allowedAgents}
+              authContext={authContext}
               branchFilter={branchFilter}
-              onOpenDetail={handleSelectNav}
-              onAsk={handleOpenAiWithPrompt}
+              section={
+                safeNav === 'insights-sales'
+                  ? 'sales'
+                  : safeNav === 'insights-customers'
+                    ? 'customers'
+                    : safeNav === 'insights-products'
+                      ? 'products'
+                      : safeNav === 'insights-inventory'
+                        ? 'inventory'
+                        : safeNav === 'insights-executive'
+                          ? 'executive'
+                          : insightsInitialTab
+              }
+              onSelectSection={handleSelectNav}
+              onNavigate={(key) => {
+                if (key === 'knowledge-product-docs') {
+                  setKnowledgeResourceTab('product-docs');
+                  setProductsSubView('references');
+                  setProductsInitialSection('documents');
+                  handleSelectNav('products-documents');
+                  return;
+                }
+                if (key === 'knowledge-requirements') {
+                  setRequirementsStep('requirements');
+                  setRequirementsInitialSection('rfps');
+                  handleSelectNav('requirements-rfps');
+                  return;
+                }
+                const destination: Record<string, NavigationKey> = {
+                  customers: 'customers-directory',
+                  products: 'products-catalogue',
+                  opportunities: 'opportunities-discover',
+                  solutions: 'requirements-solution-design',
+                  quotations: 'quotations-official',
+                  sales: 'insights-sales',
+                  inventory: 'inventory-availability',
+                  retention: 'customers-retention',
+                  replenishment: 'customers-replenishment',
+                  assets: 'service-warranty',
+                  warranty: 'service-warranty',
+                };
+                handleSelectNav(destination[key] ?? 'home');
+              }}
+              onOpenAiWithPrompt={handleOpenAiWithPrompt}
+            />
+          )}
+
+          {safeNav === 'assistant' && (
+            <AiAssistantView
+              data={dataset}
+              role={activeRole}
+              permissions={activePermissions}
+              branchFilter={branchFilter}
+              initialTab="assistant"
+              initialResourceTab={knowledgeResourceTab}
+              initialPrompt={aiInitialPrompt}
+              workflowContext={aiWorkflowContext}
+              onClearWorkflowContext={() => setAiWorkflowContext(null)}
+              onClearInitialPrompt={() => setAiInitialPrompt('')}
+              onRefreshData={handleRefresh}
+              onBack={() => handleSelectNav(assistantReturnNav)}
+              backLabel={assistantReturnTitle}
+              onOpenProductsReferences={() => {
+                setKnowledgeResourceTab('product-docs');
+                setProductsSubView('references');
+                setProductsInitialSection('documents');
+                handleSelectNav('products-documents');
+              }}
             />
           )}
 
@@ -1256,190 +1973,9 @@ function AmuWorkspace() {
             />
           )}
 
-          {(safeNav === 'assistant' || safeNav === 'knowledge') && (
-            <AiAssistantView
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              branchFilter={branchFilter}
-              initialTab={safeNav === 'knowledge' ? 'knowledge' : 'assistant'}
-              initialPrompt={aiInitialPrompt}
-              workflowContext={aiWorkflowContext}
-              onClearWorkflowContext={() => setAiWorkflowContext(null)}
-              onClearInitialPrompt={() => setAiInitialPrompt('')}
-              onRefreshData={handleRefresh}
-              onBack={() => handleSelectNav(assistantReturnNav)}
-              backLabel={assistantReturnTitle}
-            />
-          )}
-
-          {safeNav === 'sales-performance' && (
-            <SalesPerformanceView data={dataset} permissions={activePermissions} />
-          )}
-
-          {safeNav === 'sales-opportunities' && (
-            <CustomersRetentionView
-              mode="opportunities"
-              branchFilter={branchFilter}
-              authUid={authContext.uid}
-              permissions={activePermissions}
-              authContext={authContext}
-              availableBranches={dataset.branches.map((b) => ({ id: b.id, name: b.name }))}
-              onViewCustomerAssets={(customerName) => {
-                setFocusedAssetSearch(customerName);
-                handleSelectNav('hardware-assets');
-              }}
-              onPrepareQuotationForCustomer={(customerId) => {
-                setFocusedIntakeId('');
-                setFocusedCustomerId(customerId);
-                handleSelectNav('sales-quotations');
-              }}
-              onPrepareQuotationForIntake={(intakeId) => {
-                setFocusedCustomerId('');
-                setFocusedIntakeId(intakeId);
-                handleSelectNav('sales-quotations');
-              }}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {safeNav === 'sales-quotations' && (
-            <SalesQuotationsView
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              authUid={authContext.uid}
-              authContext={authContext}
-              branchFilter={branchFilter}
-              handoff={pendingQuotationHandoff}
-              onClearHandoff={() => setPendingQuotationHandoff(null)}
-              focusedCustomerId={focusedCustomerId}
-              focusedIntakeId={focusedIntakeId}
-              onClearFocusedCustomer={() => setFocusedCustomerId('')}
-              onClearFocusedIntake={() => setFocusedIntakeId('')}
-              onOpenProductCatalog={() => handleSelectNav('product-catalog')}
-              onRefreshData={handleRefresh}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {(safeNav === 'demand-forecast' || safeNav === 'inventory-health') && (
-            <ForecastingInventoryView
-              mode={safeNav === 'demand-forecast' ? 'forecasting' : 'inventory'}
-              data={dataset}
-              branchFilter={branchFilter}
-              defaultHorizon={preferredHorizon}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {(safeNav === 'product-catalog' || safeNav === 'solution-builder') && (
-            <ProductIntelligenceView
-              mode={safeNav === 'solution-builder' ? 'solutions' : 'catalog'}
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              authUid={authContext.uid}
-              authContext={authContext}
-              branchFilter={branchFilter}
-              onSendSolutionToQuotation={(handoff) => {
-                setPendingQuotationHandoff(handoff);
-                handleSelectNav('sales-quotations');
-              }}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {(safeNav === 'customer-360' ||
-            safeNav === 'customer-intakes' ||
-            safeNav === 'customer-replenishment' ||
-            safeNav === 'customer-retention') && (
-            <CustomersRetentionView
-              mode={
-                safeNav === 'customer-360'
-                  ? 'customers'
-                  : safeNav === 'customer-intakes'
-                    ? 'intakes'
-                    : safeNav === 'customer-replenishment'
-                      ? 'replenishment'
-                      : 'retention'
-              }
-              branchFilter={branchFilter}
-              authUid={authContext.uid}
-              permissions={activePermissions}
-              authContext={authContext}
-              availableBranches={dataset.branches.map((b) => ({ id: b.id, name: b.name }))}
-              focusedCustomerId={focusedCustomerId}
-              onClearFocusedCustomer={() => setFocusedCustomerId('')}
-              onViewCustomerAssets={(customerName) => {
-                setFocusedAssetSearch(customerName);
-                handleSelectNav('hardware-assets');
-              }}
-              onPrepareQuotationForCustomer={(customerId) => {
-                setFocusedIntakeId('');
-                setFocusedCustomerId(customerId);
-                handleSelectNav('sales-quotations');
-              }}
-              onPrepareQuotationForIntake={(intakeId) => {
-                setFocusedCustomerId('');
-                setFocusedIntakeId(intakeId);
-                handleSelectNav('sales-quotations');
-              }}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {(safeNav === 'hardware-assets' ||
-            safeNav === 'warranty-lifecycle' ||
-            safeNav === 'service-history') && (
-            <AssetsServiceView
-              mode={
-                safeNav === 'hardware-assets'
-                  ? 'assets'
-                  : safeNav === 'warranty-lifecycle'
-                    ? 'warranty'
-                    : 'service'
-              }
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              branchFilter={branchFilter}
-              initialSearch={focusedAssetSearch}
-              onClearInitialSearch={() => setFocusedAssetSearch('')}
-              onOpenCustomer360={(customerId) => {
-                setFocusedCustomerId(customerId);
-                handleSelectNav('customer-360');
-              }}
-              onRefreshData={handleRefresh}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {safeNav === 'executive-overview' && (
-            <OverviewView
-              data={dataset}
-              role={activeRole}
-              permissions={activePermissions}
-              allowedAgents={allowedAgents}
-              branchFilter={branchFilter}
-              onNavigate={(key) => {
-                const destination: Record<string, NavigationKey> = {
-                  sales: 'sales',
-                  inventory: 'inventory',
-                  retention: 'customer',
-                  replenishment: 'customer',
-                  assets: 'assets',
-                  warranty: 'assets',
-                };
-                handleSelectNav(destination[key] ?? 'home');
-              }}
-              onOpenAiWithPrompt={handleOpenAiWithPrompt}
-            />
-          )}
-
-          {(safeNav === 'executive-reports' || safeNav === 'admin-integrations') && (
+          {safeNav === 'admin-integrations' && (
             <ReportsIntegrationsAdminView
-              mode={safeNav === 'admin-integrations' ? 'integrations' : 'reports'}
+              mode="integrations"
               data={dataset}
               role={activeRole}
               permissions={activePermissions}
@@ -1455,7 +1991,7 @@ function AmuWorkspace() {
             <PlatformAdministrationView
               mode={
                 safeNav === 'admin-users'
-                  ? 'users'
+                  ? adminUsersInitialTab
                   : safeNav === 'admin-roles'
                     ? 'roles'
                     : safeNav === 'admin-audit'
@@ -1482,6 +2018,35 @@ function AmuWorkspace() {
           </div>
         </main>
       </div>
+
+      <DocumentPreviewModal
+        doc={previewDoc?.doc ?? null}
+        highlightPage={previewDoc?.page}
+        onClose={() => setPreviewDoc(null)}
+        onAskAboutDoc={(doc) => {
+          setPreviewDoc(null);
+          handleOpenAiWithPrompt(
+            `Summarize key specifications, compatibility details, and constraints from "${doc.title}"${doc.linkedSkus?.length ? ` (SKUs: ${doc.linkedSkus.join(', ')})` : ''}.`,
+          );
+        }}
+        onOpenInReferences={(doc) => {
+          setPreviewDoc(null);
+          if (doc.resourceGroup === 'customer-requirements') {
+            setRequirementsStep('requirements');
+            setRequirementsInitialSection('rfps');
+            handleSelectNav('requirements-rfps');
+          } else {
+            setKnowledgeResourceTab(
+              doc.resourceGroup === 'commercial-resources'
+                ? 'commercial-resources'
+                : 'product-docs',
+            );
+            setProductsSubView('references');
+            setProductsInitialSection('documents');
+            handleSelectNav('products-documents');
+          }
+        }}
+      />
     </div>
   );
 }

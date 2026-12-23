@@ -10,9 +10,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Sparkles } from 'lucide-react';
+import { ArrowRight, Boxes, AlertTriangle, TrendingUp, Warehouse, Sparkles } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import type { NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
   CategoryDemandAnalysis,
@@ -35,8 +36,13 @@ import {
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
 
+export type InventorySection = 'overview' | 'availability' | 'warehouse' | 'risks' | 'forecast';
+
 interface Props {
   mode: 'forecasting' | 'inventory';
+  section?: InventorySection;
+  hideTabs?: boolean;
+  onSelectSection?: (key: NavigationKey) => void;
   data: WorkspaceDataset;
   branchFilter: string;
   defaultHorizon?: ForecastHorizon;
@@ -82,15 +88,30 @@ function forecastTitle(result: ProductDemandAnalysis | CategoryDemandAnalysis): 
 
 export const ForecastingInventoryView: React.FC<Props> = ({
   mode,
+  section,
+  hideTabs = false,
+  onSelectSection,
   data,
   branchFilter,
   defaultHorizon = 30,
   onOpenAiWithPrompt,
 }) => {
+  const initialSection: InventorySection =
+    section && section !== 'overview'
+      ? section
+      : mode === 'forecasting'
+        ? 'forecast'
+        : 'availability';
+  const [workspaceSection, setWorkspaceSection] = useState<InventorySection>(initialSection);
+  const effectiveSection: InventorySection =
+    workspaceSection === 'overview' ? 'availability' : workspaceSection;
   const [horizon, setHorizon] = useState<ForecastHorizon>(defaultHorizon);
-  const [tab, setTab] = useState<DashboardTab>(mode === 'inventory' ? 'inventory' : 'products');
+  const [tab, setTab] = useState<DashboardTab>(
+    initialSection === 'forecast' ? 'products' : 'inventory',
+  );
   const [selectedProductId, setSelectedProductId] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState('all');
   const [analysis, setAnalysis] = useState<DemandInventoryIntelligence | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +121,20 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   }, [defaultHorizon]);
 
   useEffect(() => {
-    setTab(mode === 'inventory' ? 'inventory' : 'products');
-  }, [mode]);
+    if (section && section !== 'overview') {
+      setWorkspaceSection(section);
+    } else if (mode === 'forecasting') {
+      setWorkspaceSection('forecast');
+    }
+  }, [section, mode]);
+
+  useEffect(() => {
+    if (effectiveSection === 'forecast') {
+      setTab((prev) => (prev === 'categories' ? 'categories' : 'products'));
+    } else {
+      setTab('inventory');
+    }
+  }, [effectiveSection]);
 
   useEffect(() => {
     let active = true;
@@ -188,16 +221,69 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   );
   const demandReviewPage = usePaginatedItems(demandReviewProducts, 8);
   const categoryPage = usePaginatedItems(analysis?.categories ?? [], 10);
-  const inventoryPage = usePaginatedItems(rankedInventory, 10);
+  const riskInventory = useMemo(
+    () =>
+      rankedInventory.filter((p) =>
+        ['potential-shortage', 'slow-moving', 'high-stock-cover', 'rising-demand'].includes(p.status),
+      ),
+    [rankedInventory],
+  );
+  const warehouseInventory = useMemo(
+    () =>
+      selectedWarehouseId === 'all'
+        ? rankedInventory
+        : rankedInventory.filter((p) => p.branchId === selectedWarehouseId),
+    [rankedInventory, selectedWarehouseId],
+  );
+  const warehouseSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        branchId: string;
+        branchName: string;
+        positions: number;
+        available: number;
+        committed: number;
+        onOrder: number;
+        shortages: number;
+      }
+    >();
+    for (const pos of rankedInventory) {
+      const existing = map.get(pos.branchId) ?? {
+        branchId: pos.branchId,
+        branchName: availableBranches.get(pos.branchId) ?? pos.branchId,
+        positions: 0,
+        available: 0,
+        committed: 0,
+        onOrder: 0,
+        shortages: 0,
+      };
+      existing.positions += 1;
+      existing.available += pos.availableQty;
+      existing.committed += pos.committedQty;
+      existing.onOrder += pos.onOrderQty;
+      if (pos.status === 'potential-shortage') existing.shortages += 1;
+      map.set(pos.branchId, existing);
+    }
+    return Array.from(map.values());
+  }, [rankedInventory, availableBranches]);
+  const inventorySource =
+    effectiveSection === 'risks'
+      ? riskInventory
+      : effectiveSection === 'warehouse'
+        ? warehouseInventory
+        : rankedInventory;
+  const inventoryPage = usePaginatedItems(inventorySource, 10);
+
+  const pageTitle = 'Inventory Workspace';
+  const pageSubtitle =
+    'Check stock availability, compare branch warehouses, review stockout risks and incoming POs, and inspect demand forecasts.';
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={mode === 'forecasting' ? 'Demand Forecasting' : 'Inventory & Stock Health'}
-        subtitle={mode === 'forecasting'
-          ? 'See which products are trending up or down and get demand outlooks for planning.'
-          : 'Review stock levels, spot potential shortages, and identify slow-moving items.'
-        }
+        title={pageTitle}
+        subtitle={pageSubtitle}
         actions={
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
             <span>Forecast horizon</span>
@@ -267,19 +353,107 @@ export const ForecastingInventoryView: React.FC<Props> = ({
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <ViewTabs
-              label="Views"
-              activeId={tab}
-              onChange={setTab}
+              label="Inventory Workspace tabs"
+              activeId={effectiveSection}
+              onChange={(next) => setWorkspaceSection(next)}
               items={[
-                { id: 'products', label: 'Product Demand' },
-                { id: 'categories', label: 'By Category' },
-                { id: 'inventory', label: 'Stock Health' },
+                {
+                  id: 'availability',
+                  label: (
+                    <>
+                      <Boxes className="h-3.5 w-3.5" />
+                      Availability
+                    </>
+                  ),
+                },
+                {
+                  id: 'warehouse',
+                  label: (
+                    <>
+                      <Warehouse className="h-3.5 w-3.5" />
+                      By Warehouse
+                    </>
+                  ),
+                },
+                {
+                  id: 'risks',
+                  label: (
+                    <>
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Stock Risks ({riskInventory.length})
+                    </>
+                  ),
+                },
+                {
+                  id: 'forecast',
+                  label: (
+                    <>
+                      <TrendingUp className="h-3.5 w-3.5" />
+                      Demand Forecast
+                    </>
+                  ),
+                },
               ]}
             />
             <span className="text-xs text-slate-400">
               As of {analysis.referenceDate}
             </span>
           </div>
+
+          {effectiveSection === 'forecast' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ViewTabs
+                label="Forecast breakdown"
+                activeId={tab}
+                onChange={setTab}
+                items={[
+                  { id: 'products', label: 'Product Demand' },
+                  { id: 'categories', label: 'By Category' },
+                ]}
+              />
+            </div>
+          )}
+
+          {effectiveSection === 'warehouse' && warehouseSummary.length > 0 && (
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => setSelectedWarehouseId('all')}
+                className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                  selectedWarehouseId === 'all'
+                    ? 'border-[#1d4ed8] bg-[#edf4fc]'
+                    : 'border-[#c8d8ee] bg-white hover:bg-[#f6faff]'
+                }`}
+              >
+                <div className="text-xs font-bold text-[#0f2544]">All Warehouses</div>
+                <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
+                  {rankedInventory.length} positions · {warehouseSummary.reduce((s, w) => s + w.available, 0)} avail
+                </div>
+              </button>
+              {warehouseSummary.map((wh) => (
+                <button
+                  key={wh.branchId}
+                  type="button"
+                  onClick={() => setSelectedWarehouseId(wh.branchId)}
+                  className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                    selectedWarehouseId === wh.branchId
+                      ? 'border-[#1d4ed8] bg-[#edf4fc]'
+                      : 'border-[#c8d8ee] bg-white hover:bg-[#f6faff]'
+                  }`}
+                >
+                  <div className="truncate text-xs font-bold text-[#0f2544]">{wh.branchName}</div>
+                  <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
+                    Avail {wh.available} · Committed {wh.committed} · On order {wh.onOrder}
+                  </div>
+                  {wh.shortages > 0 && (
+                    <div className="mt-0.5 text-[11px] font-semibold text-[#b42318] tabular-nums">
+                      {wh.shortages} shortage alert{wh.shortages === 1 ? '' : 's'}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </section>
+          )}
 
           {tab === 'products' && (
             <section className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">

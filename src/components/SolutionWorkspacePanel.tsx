@@ -1,0 +1,2746 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCopy,
+  Download,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Layers,
+  List,
+  Pencil,
+  Plus,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { apiRequestJson } from '../lib/firebase.ts';
+import { ACTIONS, TERMS } from '../lib/terminology.ts';
+import {
+  compareProductsDeterministic,
+  findAlternativeProducts,
+  findRelatedProducts,
+  findSupportingKnowledgeDocs,
+  getProductStockSummary,
+  type DependencyClassification,
+  type SolutionDraft,
+  type SolutionItemInput,
+  type SolutionRequirementEntry,
+  type SolutionValidationResult,
+} from '../engines/productIntelligence.ts';
+import type {
+  AdvisoryDraftRecord,
+  CustomerIntakeRecord,
+  FilteredCustomer,
+  FilteredProduct,
+  InventoryItem,
+  KnowledgeDoc,
+  ProductCategory,
+  RolePermissions,
+  SolutionComplianceAssessment,
+} from '../types/enterprise.ts';
+import { PRODUCT_CATEGORIES } from '../types/enterprise.ts';
+import { MultiProductCompliancePanel } from './MultiProductCompliancePanel.tsx';
+import { SavedSolutionsList, type SavedSolutionTargetStage } from './SavedSolutionsList.tsx';
+import {
+  ProvenanceLabel,
+  QuotationStageIndicator,
+  complianceLabelTone,
+  toPlainComplianceLabel,
+} from './ui/ProvenanceLabel.tsx';
+import { StatusBadge } from './ui/WorkspacePrimitives.tsx';
+
+export type SolutionWorkflowStep =
+  | 'start'
+  | 'requirements'
+  | 'products'
+  | 'groups'
+  | 'compliance'
+  | 'review'
+  | 'quotation';
+
+export const BUSINESS_GROUP_PRESETS = [
+  'Main Equipment',
+  'Accessories and Consumables',
+  'Power Protection',
+  'Networking Components',
+  'Optional Items',
+] as const;
+
+const WORKFLOW_TABS: Array<{ id: SolutionWorkflowStep; num: number; shortLabel: string; title: string }> = [
+  { id: 'start', num: 1, shortLabel: 'Start', title: 'Start a solution' },
+  { id: 'requirements', num: 2, shortLabel: 'Requirements', title: 'Add customer requirements' },
+  { id: 'products', num: 3, shortLabel: 'Products', title: 'Find suitable products' },
+  { id: 'groups', num: 4, shortLabel: 'Groups', title: 'Product groups (optional)' },
+  { id: 'compliance', num: 5, shortLabel: 'Compliance', title: 'Technical compliance review' },
+  { id: 'review', num: 6, shortLabel: 'Review', title: 'Review the solution' },
+  { id: 'quotation', num: 7, shortLabel: 'Quotation', title: 'Prepare quotation draft' },
+];
+
+const SOLUTION_NAME_EXAMPLES = [
+  'Head Office Printer Solution',
+  'Network Infrastructure Upgrade',
+  'Enterprise Laptop Procurement',
+];
+
+function formatDependencyPlain(cls: DependencyClassification): string {
+  switch (cls) {
+    case 'mandatory-component':
+      return 'Required component';
+    case 'required-accessory':
+      return 'Required accessory';
+    case 'recommended-accessory':
+      return 'Recommended accessory';
+    case 'consumable':
+      return 'Consumable (ongoing)';
+    case 'optional-spare':
+      return 'Optional spare';
+    case 'maintenance-component':
+      return 'Maintenance item';
+    default:
+      return 'Related item';
+  }
+}
+
+function formatPowerBasisPlain(powerType: string): string {
+  switch (powerType) {
+    case 'rated-maximum':
+      return 'Rated maximum';
+    case 'typical-operating':
+      return 'Typical operating';
+    case 'estimated':
+      return 'Estimated';
+    case 'unverified-demo':
+      return 'Demo estimate — verify datasheet';
+    case 'unavailable':
+      return 'Not listed';
+    default:
+      return 'Check datasheet';
+  }
+}
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return 'Not saved yet';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return 'Not saved yet';
+  return dt.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function inferBusinessGroup(product: FilteredProduct): string {
+  switch (product.category) {
+    case 'Power Protection & UPS':
+      return 'Power Protection';
+    case 'Networking Equipment':
+      return 'Networking Components';
+    case 'Toner Cartridge':
+    case 'Ink & Supplies':
+    case 'Maintenance Kit':
+    case 'Accessories & Peripherals':
+      return 'Accessories and Consumables';
+    default:
+      return 'Main Equipment';
+  }
+}
+
+export interface SolutionWorkspacePanelProps {
+  draft: SolutionDraft;
+  setDraft: React.Dispatch<React.SetStateAction<SolutionDraft>>;
+  step: SolutionWorkflowStep;
+  setStep: (step: SolutionWorkflowStep) => void;
+  customers: FilteredCustomer[];
+  availableIntakes: CustomerIntakeRecord[];
+  branches: Array<{ id: string; city: string; warehouseCode: string; name: string }>;
+  branchNameById: Map<string, string>;
+  branchFilter: string;
+  products: FilteredProduct[];
+  inventory: InventoryItem[];
+  knowledgeDocs: KnowledgeDoc[];
+  isSynthetic: boolean;
+  linkedCustomerId: string;
+  setLinkedCustomerId: (id: string) => void;
+  linkedIntakeId: string;
+  setLinkedIntakeId: (id: string) => void;
+  requireBackupPower: boolean;
+  setRequireBackupPower: (v: boolean) => void;
+  requireRackEnclosure: boolean;
+  setRequireRackEnclosure: (v: boolean) => void;
+  solutionValidation: SolutionValidationResult;
+  clarifyingQuestions: string[];
+  solutionSupportingDocs: Array<{ doc: KnowledgeDoc; matchReason: string }>;
+  latestCompliance: SolutionComplianceAssessment | null;
+  onComplianceUpdated: (assessment: SolutionComplianceAssessment | null) => void;
+  isSolutionOutdated: boolean;
+  isComplianceOutdated: boolean;
+  savedSolutions: AdvisoryDraftRecord[];
+  showSavedSolutions: boolean;
+  setShowSavedSolutions: React.Dispatch<React.SetStateAction<boolean>>;
+  inactivityThresholdDays: number;
+  currentUserLabel: string;
+  savingSolution: boolean;
+  solutionDraftError: string;
+  solutionDraftNotice: string;
+  perms: RolePermissions;
+  advisoryMarkdown: string;
+  copyFeedback: string | null;
+  showMarkdownPreview: boolean;
+  setShowMarkdownPreview: React.Dispatch<React.SetStateAction<boolean>>;
+  onSaveDraft: () => void;
+  onNewDraft: () => void;
+  onLoadDraft: (record: AdvisoryDraftRecord, targetStage?: SavedSolutionTargetStage) => void;
+  onDuplicateDraft: (record: AdvisoryDraftRecord) => void;
+  onArchiveDraft: (record: AdvisoryDraftRecord) => void;
+  onRestoreDraft: (record: AdvisoryDraftRecord) => void;
+  onDeleteDraft: (record: AdvisoryDraftRecord) => void;
+  onAddProduct: (
+    product: FilteredProduct,
+    quantity?: number,
+    groupName?: string,
+    extra?: Partial<Pick<SolutionItemInput, 'origin' | 'isOptional' | 'recommendationReason' | 'addressedRequirementCode'>>,
+  ) => void;
+  onSwapProduct: (oldSku: string, replacement: FilteredProduct) => void;
+  onRenameGroup: (oldName: string, nextName: string) => void;
+  onMoveItemGroup: (itemIndex: number, targetGroup: string) => void;
+  onDownloadMarkdown: () => void;
+  onCopyMarkdown: () => void;
+  onExplainValidationWithAi: () => void;
+  onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
+  onPrepareQuotation?: () => void;
+  onUploadRfpSuccess?: (doc: KnowledgeDoc) => void;
+}
+
+export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
+  draft,
+  setDraft,
+  step,
+  setStep,
+  customers,
+  availableIntakes,
+  branches,
+  branchNameById,
+  branchFilter,
+  products,
+  inventory,
+  knowledgeDocs,
+  isSynthetic,
+  linkedCustomerId,
+  setLinkedCustomerId,
+  linkedIntakeId,
+  setLinkedIntakeId,
+  requireBackupPower,
+  setRequireBackupPower,
+  requireRackEnclosure,
+  setRequireRackEnclosure,
+  solutionValidation,
+  clarifyingQuestions,
+  solutionSupportingDocs,
+  latestCompliance,
+  onComplianceUpdated,
+  isSolutionOutdated,
+  isComplianceOutdated,
+  savedSolutions,
+  showSavedSolutions,
+  setShowSavedSolutions,
+  inactivityThresholdDays,
+  currentUserLabel,
+  savingSolution,
+  solutionDraftError,
+  solutionDraftNotice,
+  perms,
+  advisoryMarkdown,
+  copyFeedback,
+  showMarkdownPreview,
+  setShowMarkdownPreview,
+  onSaveDraft,
+  onNewDraft,
+  onLoadDraft,
+  onDuplicateDraft,
+  onArchiveDraft,
+  onRestoreDraft,
+  onDeleteDraft,
+  onAddProduct,
+  onSwapProduct,
+  onRenameGroup,
+  onMoveItemGroup,
+  onDownloadMarkdown,
+  onCopyMarkdown,
+  onExplainValidationWithAi,
+  onOpenDocument,
+  onPrepareQuotation,
+}) => {
+  // Step 2: Requirements state
+  const [newReqText, setNewReqText] = useState('');
+  const [newReqMandatory, setNewReqMandatory] = useState(true);
+  const [editingReqId, setEditingReqId] = useState<string | null>(null);
+  const [editingReqText, setEditingReqText] = useState('');
+  const [selectedRfpImportId, setSelectedRfpImportId] = useState('');
+  const [rfpUploadTitle, setRfpUploadTitle] = useState('');
+  const [rfpUploadText, setRfpUploadText] = useState('');
+  const [rfpUploading, setRfpUploading] = useState(false);
+  const [rfpUploadError, setRfpUploadError] = useState('');
+  const [rfpUploadNotice, setRfpUploadNotice] = useState('');
+  const [showRfpUploadForm, setShowRfpUploadForm] = useState(false);
+  const [localUploadedDocs, setLocalUploadedDocs] = useState<KnowledgeDoc[]>([]);
+
+  // Step 3: Product discovery state
+  const [productSearch, setProductSearch] = useState('');
+  const [productCategory, setProductCategory] = useState<ProductCategory | 'ALL'>('ALL');
+  const [detailProductId, setDetailProductId] = useState<string | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [dismissedRecSkus, setDismissedRecSkus] = useState<string[]>([]);
+
+  // Step 4: Groups state
+  const [newGroupName, setNewGroupName] = useState('');
+  const [editingGroupName, setEditingGroupName] = useState<string | null>(null);
+  const [editingGroupDraft, setEditingGroupDraft] = useState('');
+
+  // Step 5: Progressive disclosure for technical details
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const allDocs = useMemo(() => {
+    const merged = new Map<string, KnowledgeDoc>();
+    for (const d of knowledgeDocs) merged.set(d.id, d);
+    for (const d of localUploadedDocs) merged.set(d.id, d);
+    return Array.from(merged.values());
+  }, [knowledgeDocs, localUploadedDocs]);
+
+  const rfpDocs = useMemo(
+    () =>
+      allDocs.filter(
+        (d) =>
+          d.resourceGroup === 'customer-requirements' ||
+          ['Customer RFP', 'Customer RFQ', 'Customer Requirements', 'Clarification Document'].includes(
+            d.category,
+          ),
+      ),
+    [allDocs],
+  );
+
+  const requirements = draft.requirements ?? [];
+  const activeRequirements = requirements.filter((r) => r.reviewStatus !== 'rejected');
+  const needsReviewReqCount = requirements.filter((r) => r.reviewStatus === 'needs-review').length;
+  const useGroups = Boolean(draft.useProductGroups);
+  const groupOrigins = draft.groupOrigins ?? {};
+
+  const filteredCatalog = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (productCategory !== 'ALL' && p.category !== productCategory) return false;
+      if (!q) return true;
+      return `${p.sku} ${p.name} ${p.brand} ${p.category}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [products, productSearch, productCategory]);
+
+  const detailProduct = detailProductId ? productById.get(detailProductId) ?? null : null;
+  const detailDocs = useMemo(
+    () => (detailProduct ? findSupportingKnowledgeDocs([detailProduct], allDocs) : []),
+    [detailProduct, allDocs],
+  );
+  const detailAlternatives = useMemo(
+    () =>
+      detailProduct
+        ? findAlternativeProducts(detailProduct, products, inventory, draft.targetBranchId || branchFilter, 3)
+        : [],
+    [detailProduct, products, inventory, draft.targetBranchId, branchFilter],
+  );
+  const detailRelated = useMemo(
+    () => (detailProduct ? findRelatedProducts(detailProduct, products, 4) : []),
+    [detailProduct, products],
+  );
+
+  const compareProducts = useMemo(
+    () => compareIds.map((id) => productById.get(id)).filter((p): p is FilteredProduct => Boolean(p)),
+    [compareIds, productById],
+  );
+  const compareResult = useMemo(
+    () => compareProductsDeterministic(compareProducts, inventory, draft.targetBranchId || branchFilter),
+    [compareProducts, inventory, draft.targetBranchId, branchFilter],
+  );
+
+  // Explicit, evidence-grounded recommendations derived strictly from real compatibility findings + active requirements
+  const suggestions = useMemo(() => {
+    const selectedSkus = new Set(
+      draft.items.map((it) => productById.get(it.productId)?.sku).filter(Boolean),
+    );
+    const list: Array<{
+      id: string;
+      product: FilteredProduct;
+      why: string;
+      requirementCode?: string;
+      evidence: string;
+      missingInfo: string;
+      needsHumanReview: boolean;
+      suggestedQty: number;
+      suggestedGroup: string;
+    }> = [];
+
+    for (const miss of solutionValidation.missingComponents) {
+      if (!miss.sku || selectedSkus.has(miss.sku) || dismissedRecSkus.includes(miss.sku)) continue;
+      const found = products.find((p) => p.sku === miss.sku);
+      if (!found) continue;
+      list.push({
+        id: `miss_${miss.sku}`,
+        product: found,
+        why: `${formatDependencyPlain(miss.classification)} for ${miss.parentSku || miss.requiredBySku}: ${miss.reason}`,
+        requirementCode: activeRequirements[0]?.requirementCode,
+        evidence: `Compatibility check linked to ${miss.parentSku || miss.requiredBySku}.`,
+        missingInfo:
+          miss.requiredForInitialOperation === 'unknown'
+            ? 'Not confirmed whether included in the box or required at launch.'
+            : miss.quantityNote || 'Confirm final quantity with the customer before ordering.',
+        needsHumanReview: true,
+        suggestedQty: miss.suggestedQuantity && miss.suggestedQuantity > 0 ? miss.suggestedQuantity : 1,
+        suggestedGroup: inferBusinessGroup(found),
+      });
+    }
+
+    // Suggest catalog matches for confirmed requirements when not yet added
+    for (const req of activeRequirements.slice(0, 4)) {
+      if (list.length >= 6) break;
+      const tokens = `${req.title} ${req.specification}`
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 4 && !['with', 'that', 'from', 'must', 'need', 'have', 'this', 'year', 'minimum'].includes(t));
+      if (tokens.length === 0) continue;
+      const match = products.find((p) => {
+        if (selectedSkus.has(p.sku) || dismissedRecSkus.includes(p.sku)) return false;
+        if (list.some((existing) => existing.product.sku === p.sku)) return false;
+        const hay = `${p.name} ${p.category} ${p.brand}`.toLowerCase();
+        return tokens.some((tok) => hay.includes(tok));
+      });
+      if (!match) continue;
+      const docs = findSupportingKnowledgeDocs([match], allDocs);
+      list.push({
+        id: `req_${req.id}_${match.sku}`,
+        product: match,
+        why: `Text matches requirement ${req.requirementCode} (${req.title}).`,
+        requirementCode: req.requirementCode,
+        evidence:
+          docs.length > 0
+            ? `${docs[0].doc.title}${docs[0].doc.pageCount ? ` (${docs[0].doc.pageCount} pages)` : ''}`
+            : 'Catalog title/category match only — no linked datasheet found.',
+        missingInfo:
+          docs.length === 0
+            ? 'Technical specification sheet is not linked yet. Verify requirements manually.'
+            : 'Verify exact spec values against customer requirement before quoting.',
+        needsHumanReview: true,
+        suggestedQty: 1,
+        suggestedGroup: inferBusinessGroup(match),
+      });
+    }
+
+    return list;
+  }, [draft.items, productById, solutionValidation.missingComponents, dismissedRecSkus, products, activeRequirements, allDocs]);
+
+  const totalUnits = draft.items.reduce((sum, i) => sum + i.quantity, 0);
+  const estimatedSubtotal = draft.items.reduce((sum, item) => {
+    if (item.isOptional) return sum;
+    const p = productById.get(item.productId);
+    const price = typeof p?.sellingPrice === 'number' && Number.isFinite(p.sellingPrice) ? p.sellingPrice : 0;
+    return sum + price * item.quantity;
+  }, 0);
+  const optionalSubtotal = draft.items.reduce((sum, item) => {
+    if (!item.isOptional) return sum;
+    const p = productById.get(item.productId);
+    const price = typeof p?.sellingPrice === 'number' && Number.isFinite(p.sellingPrice) ? p.sellingPrice : 0;
+    return sum + price * item.quantity;
+  }, 0);
+  const canShowPrices = !isSynthetic || true;
+  const currencyPrefix = isSynthetic ? '$' : 'ETB ';
+
+  const currentStepIdx = WORKFLOW_TABS.findIndex((t) => t.id === step);
+  const prevStep = currentStepIdx > 0 ? WORKFLOW_TABS[currentStepIdx - 1] : null;
+  const nextStep = currentStepIdx < WORKFLOW_TABS.length - 1 ? WORKFLOW_TABS[currentStepIdx + 1] : null;
+
+  const activeStepMeta = WORKFLOW_TABS[currentStepIdx] ?? WORKFLOW_TABS[0];
+
+  function addManualRequirement() {
+    const text = newReqText.trim();
+    if (!text) return;
+    const seq = requirements.length + 1;
+    const entry: SolutionRequirementEntry = {
+      id: `req_${Date.now().toString(36)}_${seq}`,
+      requirementCode: `REQ-${String(seq).padStart(2, '0')}`,
+      title: text.slice(0, 60),
+      specification: text,
+      category: /warranty/i.test(text)
+        ? 'warranty'
+        : /monitor|display|dual/i.test(text)
+          ? 'display'
+          : /ups|power|watt/i.test(text)
+            ? 'power'
+            : /print|toner|page/i.test(text)
+              ? 'general'
+              : /windows|linux|software|license|os\b/i.test(text)
+                ? 'software'
+                : 'general',
+      mandatory: newReqMandatory,
+      source: 'user-input',
+      reviewStatus: 'confirmed',
+    };
+    setDraft((prev) => ({
+      ...prev,
+      requirements: [...(prev.requirements ?? []), entry],
+      updatedAt: new Date().toISOString(),
+    }));
+    setNewReqText('');
+  }
+
+  function importRequirementsFromDoc(docId: string) {
+    setSelectedRfpImportId(docId);
+    setRfpUploadError('');
+    const doc = rfpDocs.find((d) => d.id === docId);
+    if (!doc) return;
+    const extracted = doc.extractedRequirements ?? [];
+    if (extracted.length === 0) {
+      setRfpUploadNotice(
+        `"${doc.title}" has no extracted requirements yet. You can add requirements manually below.`,
+      );
+      return;
+    }
+    const existingIds = new Set(requirements.map((r) => r.id));
+    const additions: SolutionRequirementEntry[] = extracted
+      .filter((r) => !existingIds.has(r.id))
+      .map((r) => ({
+        id: r.id,
+        requirementCode: r.requirementCode,
+        title: r.title,
+        specification: r.specification,
+        category: r.category,
+        mandatory: r.mandatory,
+        source: 'extracted-document',
+        reviewStatus: r.reviewStatus === 'approved' ? 'confirmed' : 'needs-review',
+        sourceDocumentId: doc.id,
+        sourceDocumentTitle: doc.title,
+        sourcePage: r.sourcePage,
+      }));
+    if (additions.length === 0) {
+      setRfpUploadNotice(`All requirements from "${doc.title}" are already added.`);
+      return;
+    }
+    setDraft((prev) => ({
+      ...prev,
+      requirements: [...(prev.requirements ?? []), ...additions],
+      updatedAt: new Date().toISOString(),
+    }));
+    setRfpUploadNotice(
+      `Imported ${additions.length} requirement(s) from "${doc.title}". Review and confirm each extracted item below.`,
+    );
+  }
+
+  async function handleUploadRfpFile(e: React.FormEvent) {
+    e.preventDefault();
+    const title = rfpUploadTitle.trim();
+    const content = rfpUploadText.trim();
+    if (!title || !content) {
+      setRfpUploadError('Enter both a document title and the requirements text (or upload a text/markdown file).');
+      return;
+    }
+    setRfpUploading(true);
+    setRfpUploadError('');
+    setRfpUploadNotice('');
+    try {
+      const targetBranch =
+        draft.targetBranchId ||
+        (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : '') ||
+        branches[0]?.id ||
+        'branch_addis_hq';
+      const res = await apiRequestJson<{
+        document: KnowledgeDoc;
+        chunksCreated: number;
+        warnings?: string[];
+      }>('/api/knowledge/documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          category: 'Customer RFP',
+          resourceGroup: 'customer-requirements',
+          branchId: targetBranch,
+          linkedCustomerId: linkedCustomerId || undefined,
+          content,
+          sourceType: 'manual-upload',
+        }),
+      });
+      setLocalUploadedDocs((prev) => [res.document, ...prev]);
+      const extracted = res.document.extractedRequirements ?? [];
+      if (extracted.length > 0) {
+        const mapped: SolutionRequirementEntry[] = extracted.map((r) => ({
+          id: r.id,
+          requirementCode: r.requirementCode,
+          title: r.title,
+          specification: r.specification,
+          category: r.category,
+          mandatory: r.mandatory,
+          source: 'extracted-document',
+          reviewStatus: 'needs-review',
+          sourceDocumentId: res.document.id,
+          sourceDocumentTitle: res.document.title,
+          sourcePage: r.sourcePage,
+        }));
+        setDraft((prev) => ({
+          ...prev,
+          requirements: [...(prev.requirements ?? []), ...mapped],
+          updatedAt: new Date().toISOString(),
+        }));
+        setRfpUploadNotice(
+          `Saved "${res.document.title}" and found ${mapped.length} requirement(s) to review. Nothing is auto-approved.`,
+        );
+      } else {
+        setRfpUploadNotice(
+          `Saved "${res.document.title}" (${res.chunksCreated} section(s)). No requirements were auto-extracted from this file — add requirements manually below.`,
+        );
+      }
+      setRfpUploadTitle('');
+      setRfpUploadText('');
+      setShowRfpUploadForm(false);
+    } catch (err) {
+      setRfpUploadError(
+        err instanceof Error
+          ? `Upload failed: ${err.message}`
+          : 'Could not upload the requirements document right now.',
+      );
+    } finally {
+      setRfpUploading(false);
+    }
+  }
+
+  function handleLocalFilePick(file: File | null) {
+    if (!file) return;
+    if (!rfpUploadTitle.trim()) {
+      setRfpUploadTitle(file.name.replace(/\.[^.]+$/, ''));
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setRfpUploadText(reader.result.slice(0, 60000));
+      }
+    };
+    reader.onerror = () => {
+      setRfpUploadError('Could not read the selected file. Try a .txt, .md, or paste the requirements text.');
+    };
+    reader.readAsText(file);
+  }
+
+  const compatibilityPlain = toPlainComplianceLabel(solutionValidation.overallStatus);
+  const complianceRaw = latestCompliance?.overallStatus ?? draft.lastComplianceSummary?.overallStatus;
+  const compliancePlain = complianceRaw ? toPlainComplianceLabel(complianceRaw) : 'Not checked';
+  const activeGroupsList = useMemo(() => {
+    const names = new Set<string>(
+      draft.items.map((i) => i.groupName || 'Main Equipment'),
+    );
+    for (const g of draft.groups) {
+      if (BUSINESS_GROUP_PRESETS.includes(g as (typeof BUSINESS_GROUP_PRESETS)[number]) || draft.items.some((i) => i.groupName === g)) {
+        names.add(g);
+      }
+    }
+    return Array.from(names);
+  }, [draft.items, draft.groups]);
+
+  function toggleCompareId(id: string) {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) return [...prev.slice(1), id];
+      return [...prev, id];
+    });
+  }
+
+  const warningCount =
+    solutionValidation.checks.filter((c) => c.status !== 'Compatible').length +
+    solutionValidation.missingComponents.length;
+
+  return (
+    <div className="space-y-5">
+      {/* Calm, single-level summary header */}
+      <div className="rounded-xl border border-[#cbd9ec] bg-white px-4 py-4 sm:px-5 space-y-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 className="text-base font-bold text-[#102a4e] truncate">
+                {draft.title || 'Untitled Solution'}
+              </h2>
+              <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                {compatibilityPlain}
+              </StatusBadge>
+              {isSolutionOutdated && (
+                <StatusBadge tone="warning">Changed — re-check compliance</StatusBadge>
+              )}
+              {draft.lifecycleState === 'archived' && (
+                <StatusBadge tone="neutral">Archived</StatusBadge>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 tabular-nums">
+              <span>
+                Customer: <strong className="text-[#102a4e]">{draft.customerName || 'Not selected yet'}</strong>
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span>
+                {draft.items.length} product(s), {totalUnits} unit(s)
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span>Updated {formatShortDate(draft.updatedAt)}</span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="text-slate-500">Draft only (not an official Odoo quotation)</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSavedSolutions((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc] whitespace-nowrap"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Saved ({savedSolutions.length})
+            </button>
+            <button
+              type="button"
+              disabled={savingSolution}
+              onClick={onSaveDraft}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] disabled:opacity-50 whitespace-nowrap"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingSolution ? 'Saving…' : 'Save solution'}
+            </button>
+            <button
+              type="button"
+              onClick={onNewDraft}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc] whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 7-step horizontal progress tabs */}
+        <nav
+          aria-label="Solution workspace steps"
+          className="flex gap-1 overflow-x-auto border-t border-[#e3ebf6] pt-3 pb-0.5"
+        >
+          {WORKFLOW_TABS.map((tab) => {
+            const active = tab.id === step;
+            const badgeCount =
+              tab.id === 'requirements'
+                ? activeRequirements.length
+                : tab.id === 'products'
+                  ? draft.items.length
+                  : tab.id === 'review'
+                    ? warningCount
+                    : undefined;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'step' : undefined}
+                onClick={() => setStep(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-[#163a70] text-white'
+                    : 'text-[#314c70] hover:bg-[#eef4fc] hover:text-[#102a4e]'
+                }`}
+              >
+                <span className={`tabular-nums text-[11px] ${active ? 'text-white/80' : 'text-slate-400'}`}>
+                  {tab.num}.
+                </span>
+                <span>{tab.shortLabel}</span>
+                {typeof badgeCount === 'number' && badgeCount > 0 && (
+                  <span
+                    className={`tabular-nums text-[11px] ${
+                      active ? 'text-white/85' : 'text-slate-500'
+                    }`}
+                  >
+                    ({badgeCount})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Inline Legend: Manual vs AI vs Document vs Odoo */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-slate-500">
+        <span className="font-medium text-slate-600">Labels:</span>
+        <ProvenanceLabel kind="user-input" />
+        <ProvenanceLabel kind="ai-suggestion" />
+        <ProvenanceLabel kind="document" />
+        <ProvenanceLabel kind={isSynthetic ? 'demo-data' : 'odoo-data'} />
+        <ProvenanceLabel kind="verified" />
+        <ProvenanceLabel kind="needs-review" />
+      </div>
+
+      {solutionDraftError && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+          {solutionDraftError}
+        </div>
+      )}
+      {solutionDraftNotice && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
+          {solutionDraftNotice}
+        </div>
+      )}
+
+      {showSavedSolutions && (
+        <SavedSolutionsList
+          records={savedSolutions}
+          activeSolutionId={draft.id}
+          currentUserLabel={currentUserLabel}
+          branchNameById={branchNameById}
+          inactivityThresholdDays={inactivityThresholdDays}
+          onOpen={(record, target) => onLoadDraft(record, target)}
+          onDuplicate={onDuplicateDraft}
+          onArchive={onArchiveDraft}
+          onRestore={onRestoreDraft}
+          onDelete={onDeleteDraft}
+        />
+      )}
+
+      {/* Main single-surface step container */}
+      <div className="rounded-xl border border-[#cbd9ec] bg-white px-5 py-6 sm:px-6 space-y-6">
+        {/* Step Heading */}
+        <div className="flex flex-col gap-2 border-b border-[#e3ebf6] pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-base font-bold text-[#102a4e]">
+              Step {activeStepMeta.num} — {activeStepMeta.title}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600">
+              {step === 'start' &&
+                'Pick the customer and give this solution a clear business name so your team can find it later.'}
+              {step === 'requirements' &&
+                'Record what the customer needs. Anything extracted from a document stays marked Needs review until you confirm it.'}
+              {step === 'products' &&
+                'Search the catalog, inspect product details and documents, compare alternatives, and add suitable items.'}
+              {step === 'groups' &&
+                'A group organizes products into logical parts of one customer solution. It is not a separate quotation, warehouse, or product category.'}
+              {step === 'compliance' &&
+                'Review how your selected products cover each customer requirement, with supporting evidence where available.'}
+              {step === 'review' &&
+                'Check the full solution summary, warnings, and missing information before preparing a quotation draft.'}
+              {step === 'quotation' &&
+                'Review what will be sent to your AMU quotation draft. Creating a draft here does not create an official Odoo quotation.'}
+            </p>
+          </div>
+          {nextStep && (
+            <button
+              type="button"
+              onClick={() => setStep(nextStep.id)}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
+            >
+              Next: {nextStep.shortLabel}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* STEP 1: START A SOLUTION */}
+        {step === 'start' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <div className="space-y-1.5 md:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="solution-title-input" className="text-xs font-semibold text-[#102a4e]">
+                    Solution name
+                  </label>
+                  <ProvenanceLabel kind="user-input" />
+                </div>
+                <input
+                  id="solution-title-input"
+                  type="text"
+                  value={draft.title}
+                  placeholder="e.g. Head Office Printer Solution"
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      title: e.target.value,
+                      updatedAt: new Date().toISOString(),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[11px] text-slate-500">
+                  <span>Examples:</span>
+                  {SOLUTION_NAME_EXAMPLES.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          title: example,
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      }
+                      className="text-[#163a70] underline decoration-[#b7c9e2] underline-offset-2 hover:decoration-[#163a70]"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="solution-customer-link" className="text-xs font-semibold text-[#102a4e]">
+                    Select customer or lead
+                  </label>
+                  <ProvenanceLabel kind={isSynthetic ? 'demo-data' : 'odoo-data'} />
+                </div>
+                <select
+                  id="solution-customer-link"
+                  value={
+                    linkedIntakeId
+                      ? `intake:${linkedIntakeId}`
+                      : linkedCustomerId
+                        ? `customer:${linkedCustomerId}`
+                        : ''
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (!raw) {
+                      setLinkedCustomerId('');
+                      setLinkedIntakeId('');
+                      return;
+                    }
+                    if (raw.startsWith('intake:')) {
+                      const iid = raw.slice('intake:'.length);
+                      setLinkedCustomerId('');
+                      setLinkedIntakeId(iid);
+                      const match = availableIntakes.find((i) => i.id === iid);
+                      if (match) {
+                        setDraft((prev) => ({
+                          ...prev,
+                          customerName: match.companyName,
+                          targetBranchId: prev.targetBranchId || match.branchId,
+                          requirementsNotes: prev.requirementsNotes || match.requirementsSummary || '',
+                          updatedAt: new Date().toISOString(),
+                        }));
+                      }
+                    } else if (raw.startsWith('customer:')) {
+                      const cid = raw.slice('customer:'.length);
+                      setLinkedIntakeId('');
+                      setLinkedCustomerId(cid);
+                      const match = customers.find((c) => c.id === cid);
+                      if (match) {
+                        setDraft((prev) => ({
+                          ...prev,
+                          customerName: match.name,
+                          targetBranchId: prev.targetBranchId || match.branchId,
+                          updatedAt: new Date().toISOString(),
+                        }));
+                      }
+                    }
+                  }}
+                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                >
+                  <option value="">Choose an existing customer or lead…</option>
+                  {customers.length > 0 && (
+                    <optgroup label={isSynthetic ? 'Demo Customers' : 'Odoo Customers'}>
+                      {customers.map((c) => (
+                        <option key={c.id} value={`customer:${c.id}`}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {availableIntakes.length > 0 && (
+                    <optgroup label="New Customer Leads (Pre-Odoo)">
+                      {availableIntakes.map((i) => (
+                        <option key={i.id} value={`intake:${i.id}`}>
+                          {i.companyName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="solution-customer-name" className="text-xs font-semibold text-[#102a4e]">
+                    Or type customer name
+                  </label>
+                  <ProvenanceLabel kind="user-input" />
+                </div>
+                <input
+                  id="solution-customer-name"
+                  type="text"
+                  value={draft.customerName}
+                  placeholder="Leave blank if customer is not confirmed yet"
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      customerName: e.target.value,
+                      updatedAt: new Date().toISOString(),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="solution-branch-select" className="text-xs font-semibold text-[#102a4e]">
+                  Delivery branch
+                </label>
+                <select
+                  id="solution-branch-select"
+                  value={draft.targetBranchId}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      targetBranchId: e.target.value,
+                      updatedAt: new Date().toISOString(),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                >
+                  <option value="">Use active branch</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.city} ({b.warehouseCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <div className="text-xs font-semibold text-[#102a4e]">Site check options</div>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={requireBackupPower}
+                    onChange={(e) => setRequireBackupPower(e.target.checked)}
+                    className="rounded border-[#b7c9e2] text-[#163a70]"
+                  />
+                  Check if backup power protection is needed
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={requireRackEnclosure}
+                    onChange={(e) => setRequireRackEnclosure(e.target.checked)}
+                    className="rounded border-[#b7c9e2] text-[#163a70]"
+                  />
+                  Check rack cabinet fit (only applies to rack-mounted items)
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="solution-notes" className="text-xs font-semibold text-[#102a4e]">
+                  Customer situation and delivery notes (optional)
+                </label>
+                <ProvenanceLabel kind="user-input" />
+              </div>
+              <textarea
+                id="solution-notes"
+                rows={3}
+                value={draft.requirementsNotes}
+                placeholder="e.g. Single head office site, replacing older printers, needs installation within 3 weeks."
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    requirementsNotes: e.target.value,
+                    updatedAt: new Date().toISOString(),
+                  }))
+                }
+                className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+              />
+            </div>
+
+            {/* Quiet status row */}
+            <dl className="grid grid-cols-2 gap-4 border-t border-[#e3ebf6] pt-4 text-xs sm:grid-cols-4">
+              <div>
+                <dt className="text-slate-500">Customer</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {draft.customerName || 'Not set'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Status</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {draft.lifecycleState === 'archived' ? 'Archived' : 'Active draft'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Last updated</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e] tabular-nums">
+                  {formatShortDate(draft.updatedAt)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Owner</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {draft.ownerName || currentUserLabel}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+
+        {/* STEP 2: CUSTOMER REQUIREMENTS */}
+        {step === 'requirements' && (
+          <div className="space-y-6">
+            {/* Add manually */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="step2-req-input" className="text-xs font-semibold text-[#102a4e]">
+                  Add a requirement manually
+                </label>
+                <ProvenanceLabel kind="user-input" />
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  id="step2-req-input"
+                  type="text"
+                  value={newReqText}
+                  onChange={(e) => setNewReqText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addManualRequirement();
+                    }
+                  }}
+                  placeholder="e.g. 12 network laser printers with duplex printing and 2-year warranty"
+                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                />
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={newReqMandatory}
+                      onChange={(e) => setNewReqMandatory(e.target.checked)}
+                      className="rounded border-[#b7c9e2] text-[#163a70]"
+                    />
+                    Required
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addManualRequirement}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add requirement
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Import or upload customer RFP document */}
+            <div className="border-t border-[#e3ebf6] pt-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-semibold text-[#102a4e]">
+                      Import or upload a customer RFP / requirements document
+                    </h4>
+                    <ProvenanceLabel kind="document" />
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Anything extracted automatically stays marked <strong>Needs review</strong> until you confirm it.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRfpUploadForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {showRfpUploadForm ? 'Close upload form' : 'Upload document'}
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  aria-label="Choose an uploaded RFP document"
+                  value={selectedRfpImportId}
+                  onChange={(e) => importRequirementsFromDoc(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e]"
+                >
+                  <option value="">Import requirements from an existing document…</option>
+                  {rfpDocs.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.title} ({d.extractedRequirements?.length ?? 0} extracted)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {showRfpUploadForm && (
+                <form
+                  onSubmit={(e) => void handleUploadRfpFile(e)}
+                  className="space-y-3 rounded-lg bg-[#f4f7fc] p-4"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                        Document title
+                      </label>
+                      <input
+                        type="text"
+                        value={rfpUploadTitle}
+                        onChange={(e) => setRfpUploadTitle(e.target.value)}
+                        placeholder="e.g. Head Office Print RFP 2026"
+                        className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                        Load text file (.txt, .md, .csv)
+                      </label>
+                      <input
+                        type="file"
+                        accept=".txt,.md,.csv"
+                        onChange={(e) => handleLocalFilePick(e.target.files?.[0] ?? null)}
+                        className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-[#b7c9e2] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[#163a70] hover:file:bg-[#edf3fb]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                      Requirements text
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={rfpUploadText}
+                      onChange={(e) => setRfpUploadText(e.target.value)}
+                      placeholder="Paste customer RFP clauses or requirement bullet points here…"
+                      className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowRfpUploadForm(false)}
+                      className="rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={rfpUploading}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] disabled:opacity-50"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {rfpUploading ? 'Uploading…' : 'Save & extract requirements'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {rfpUploadError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  {rfpUploadError}
+                </div>
+              )}
+              {rfpUploadNotice && (
+                <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  {rfpUploadNotice}
+                </div>
+              )}
+            </div>
+
+            {/* Requirements Review List */}
+            <div className="border-t border-[#e3ebf6] pt-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-[#102a4e]">
+                  Customer requirements ({activeRequirements.length})
+                </h4>
+                {needsReviewReqCount > 0 && (
+                  <ProvenanceLabel
+                    kind="needs-review"
+                    detail={`${needsReviewReqCount} waiting for your confirmation`}
+                  />
+                )}
+              </div>
+
+              {requirements.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
+                  No customer requirements added yet. Add one manually above or import an uploaded RFP document.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+                  {requirements.map((req) => {
+                    const isEditing = editingReqId === req.id;
+                    return (
+                      <div key={req.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span className="font-mono text-[11px] font-semibold text-[#163a70]">
+                              {req.requirementCode}
+                            </span>
+                            {req.mandatory && (
+                              <span className="text-[11px] font-medium text-red-700">Required</span>
+                            )}
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <ProvenanceLabel
+                              kind={
+                                req.source === 'extracted-document'
+                                  ? 'document'
+                                  : req.source === 'ai-suggestion'
+                                    ? 'ai-suggestion'
+                                    : 'user-input'
+                              }
+                            />
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            {req.reviewStatus === 'confirmed' ? (
+                              <ProvenanceLabel kind="verified" detail="Reviewed and confirmed" />
+                            ) : req.reviewStatus === 'rejected' ? (
+                              <span className="text-[11px] font-medium text-slate-400">Removed from scope</span>
+                            ) : (
+                              <ProvenanceLabel kind="needs-review" detail="Needs review" />
+                            )}
+                          </div>
+
+                          {isEditing ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <input
+                                type="text"
+                                value={editingReqText}
+                                onChange={(e) => setEditingReqText(e.target.value)}
+                                className="flex-1 min-w-[220px] rounded-md border border-[#b7c9e2] px-2.5 py-1.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleaned = editingReqText.trim();
+                                  if (cleaned) {
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      requirements: (prev.requirements ?? []).map((r) =>
+                                        r.id === req.id
+                                          ? {
+                                              ...r,
+                                              specification: cleaned,
+                                              title: cleaned.slice(0, 60),
+                                              reviewStatus: 'confirmed',
+                                            }
+                                          : r,
+                                      ),
+                                      updatedAt: new Date().toISOString(),
+                                    }));
+                                  }
+                                  setEditingReqId(null);
+                                }}
+                                className="rounded-md bg-[#163a70] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                              >
+                                Save &amp; confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingReqId(null)}
+                                className="rounded-md border border-[#b7c9e2] px-2.5 py-1.5 text-[11px] text-slate-600"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <p
+                              className={`text-sm ${
+                                req.reviewStatus === 'rejected'
+                                  ? 'text-slate-400 line-through'
+                                  : 'text-[#102a4e]'
+                              }`}
+                            >
+                              {req.specification}
+                            </p>
+                          )}
+
+                          {req.sourceDocumentTitle && (
+                            <div className="text-[11px] text-slate-500">
+                              Source: {req.sourceDocumentTitle}
+                              {req.sourcePage ? `, page ${req.sourcePage}` : ''}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {req.reviewStatus !== 'confirmed' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  requirements: (prev.requirements ?? []).map((r) =>
+                                    r.id === req.id ? { ...r, reviewStatus: 'confirmed' } : r,
+                                  ),
+                                  updatedAt: new Date().toISOString(),
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#8cdbd0] bg-[#eefaf8] px-2.5 py-1 text-[11px] font-semibold text-[#066862] hover:bg-[#d8f3ee]"
+                            >
+                              <Check className="h-3 w-3" />
+                              Confirm
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingReqId(req.id);
+                              setEditingReqText(req.specification);
+                            }}
+                            aria-label={`Edit ${req.requirementCode}`}
+                            className="rounded-md border border-[#d6e2f2] p-1.5 text-slate-600 hover:bg-[#f0f5fc]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                requirements: (prev.requirements ?? []).filter((r) => r.id !== req.id),
+                                updatedAt: new Date().toISOString(),
+                              }))
+                            }
+                            aria-label={`Remove ${req.requirementCode}`}
+                            className="rounded-md border border-[#d6e2f2] p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: FIND SUITABLE PRODUCTS */}
+        {step === 'products' && (
+          <div className="space-y-6">
+            {/* Recommendations section */}
+            {suggestions.length > 0 && (
+              <div className="space-y-3 border-b border-[#e3ebf6] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="flex items-center gap-2 text-xs font-bold text-[#102a4e]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#5b3b9c]" />
+                      Suggested items to review ({suggestions.length})
+                    </h4>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Based on current compatibility checks and requirement keywords. Always verify suitability before adding.
+                    </p>
+                  </div>
+                  <ProvenanceLabel kind="ai-suggestion" detail="Recommendation — needs review" />
+                </div>
+
+                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+                  {suggestions.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="flex flex-col gap-3 py-3 md:flex-row md:items-start md:justify-between"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#102a4e]">{rec.product.name}</span>
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {rec.product.sku}
+                          </span>
+                          {rec.requirementCode && (
+                            <span className="text-[11px] font-medium text-[#163a70]">
+                              · Addresses {rec.requirementCode}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-700">
+                          <strong>Why suggested:</strong> {rec.why}
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          <strong>Supporting source:</strong> {rec.evidence}
+                        </p>
+                        <p className="text-[11px] text-amber-800">
+                          <strong>Missing or to check:</strong> {rec.missingInfo}{' '}
+                          {rec.needsHumanReview ? '· Human review needed.' : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddProduct(rec.product, rec.suggestedQty, rec.suggestedGroup, {
+                              origin: 'ai-suggestion',
+                              recommendationReason: rec.why,
+                              addressedRequirementCode: rec.requirementCode,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#163a70] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add to solution
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDismissedRecSkus((prev) => [...prev, rec.product.sku])}
+                          className="rounded-lg border border-[#d6e2f2] px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Inline product detail view if opened */}
+            {detailProduct ? (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setDetailProductId(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#163a70] hover:underline"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to catalog results
+                </button>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[#e3ebf6] pb-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-base font-bold text-[#102a4e]">{detailProduct.name}</h4>
+                      <span className="font-mono text-xs text-slate-500">{detailProduct.sku}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+                      <span>{detailProduct.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{detailProduct.brand}</span>
+                      <span aria-hidden="true">·</span>
+                      <ProvenanceLabel kind={isSynthetic ? 'demo-data' : 'odoo-data'} />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAddProduct(detailProduct, 1, inferBusinessGroup(detailProduct), { origin: 'user' })}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add to solution
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 text-xs">
+                  <div className="space-y-2">
+                    <h5 className="font-semibold text-[#102a4e]">Specifications (only verified catalog fields shown)</h5>
+                    <dl className="divide-y divide-[#edf2f9] border-y border-[#e3ebf6]">
+                      <div className="flex justify-between py-2 gap-4">
+                        <dt className="text-slate-500">Reference unit price</dt>
+                        <dd className="font-semibold tabular-nums text-[#102a4e]">
+                          {typeof detailProduct.sellingPrice === 'number' && detailProduct.sellingPrice > 0
+                            ? `${currencyPrefix}${detailProduct.sellingPrice.toLocaleString()}`
+                            : 'Not available'}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between py-2 gap-4">
+                        <dt className="text-slate-500">Warranty</dt>
+                        <dd className="text-[#102a4e]">
+                          {detailProduct.warrantyMonths
+                            ? `${detailProduct.warrantyMonths} months`
+                            : 'Not specified'}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between py-2 gap-4">
+                        <dt className="text-slate-500">Power draw</dt>
+                        <dd className="text-[#102a4e]">
+                          {(() => {
+                            const watts =
+                              detailProduct.specifications?.maxPowerWatts ??
+                              detailProduct.specifications?.powerRequirementWatts ??
+                              detailProduct.specifications?.typicalOperatingWatts;
+                            return watts
+                              ? `${watts} W (${formatPowerBasisPlain(detailProduct.specifications?.powerBasis || 'unverified-demo')})`
+                              : 'Not specified';
+                          })()}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between py-2 gap-4">
+                        <dt className="text-slate-500">Form factor</dt>
+                        <dd className="text-[#102a4e]">
+                          {detailProduct.specifications?.formFactor || 'Not specified'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <h5 className="font-semibold text-[#102a4e]">Linked documents ({detailDocs.length})</h5>
+                      {detailDocs.length === 0 ? (
+                        <p className="text-slate-500">No linked datasheets or guides found for this product.</p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {detailDocs.map(({ doc }) => (
+                            <li key={doc.id} className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[#102a4e]">{doc.title}</span>
+                              {onOpenDocument && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDocument(doc)}
+                                  className="shrink-0 font-semibold text-[#1d4ed8] hover:underline"
+                                >
+                                  Open
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {detailRelated.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h5 className="font-semibold text-[#102a4e]">Compatible accessories &amp; related items</h5>
+                        {detailRelated.map((rel) => (
+                          <div key={rel.id} className="flex items-center justify-between gap-2 py-1">
+                            <span className="truncate text-slate-700">
+                              {rel.name} <span className="font-mono text-[11px] text-slate-400">({rel.sku})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onAddProduct(rel, 1, inferBusinessGroup(rel), { origin: 'user' })}
+                              className="shrink-0 font-semibold text-[#163a70] hover:underline"
+                            >
+                              + Add
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {detailAlternatives.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h5 className="font-semibold text-[#102a4e]">Similar alternatives</h5>
+                        {detailAlternatives.map((alt) => (
+                          <div key={alt.id} className="flex items-center justify-between gap-2 py-1">
+                            <span className="truncate text-slate-700">
+                              {alt.name} <span className="font-mono text-[11px] text-slate-400">({alt.sku})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompareId(alt.id)}
+                              className="shrink-0 text-[#1d4ed8] hover:underline"
+                            >
+                              Compare
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Search & Browse Catalog */
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="search"
+                      value={productSearch}
+                      onChange={(e) => setProductSearch(e.target.value)}
+                      placeholder="Search by product name, brand, or code (SKU)…"
+                      className="w-full rounded-lg border border-[#b7c9e2] bg-white py-2 pl-9 pr-3 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                    />
+                  </div>
+                  <select
+                    aria-label="Filter by product category"
+                    value={productCategory}
+                    onChange={(e) => setProductCategory(e.target.value as ProductCategory | 'ALL')}
+                    className="rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-[#102a4e]"
+                  >
+                    <option value="ALL">All categories ({products.length})</option>
+                    {PRODUCT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {filteredCatalog.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
+                    No products matched your search. Try a broader term or switch category back to All.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border-y border-[#d6e2f2]">
+                    <table className="w-full min-w-[680px] text-left text-xs">
+                      <thead>
+                        <tr className="bg-[#edf3fb] text-[#102a4e]">
+                          <th className="px-3 py-2.5 font-semibold">Product</th>
+                          <th className="px-3 py-2.5 font-semibold">Category</th>
+                          <th className="px-3 py-2.5 font-semibold">Stock</th>
+                          {canShowPrices && (
+                            <th className="px-3 py-2.5 font-semibold text-right">Ref. price</th>
+                          )}
+                          <th className="px-3 py-2.5 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e3ebf6] bg-white">
+                        {filteredCatalog.slice(0, 12).map((p) => {
+                          const stock = getProductStockSummary(p, inventory, draft.targetBranchId || branchFilter);
+                          const inSolutionQty = draft.items
+                            .filter((i) => i.productId === p.id)
+                            .reduce((s, i) => s + i.quantity, 0);
+                          const inCompare = compareIds.includes(p.id);
+                          return (
+                            <tr key={p.id} className="hover:bg-[#f8fbff]">
+                              <td className="px-3 py-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailProductId(p.id)}
+                                  className="text-left font-semibold text-[#102a4e] hover:text-[#1d4ed8] hover:underline"
+                                >
+                                  {p.name}
+                                </button>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                                  <span className="font-mono">{p.sku}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{p.brand}</span>
+                                  {inSolutionQty > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-semibold text-[#066862]">
+                                        In solution ({inSolutionQty})
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">{p.category}</td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                <span
+                                  className={`font-medium ${
+                                    stock.stockStatus === 'In Stock'
+                                      ? 'text-[#065f46]'
+                                      : stock.stockStatus === 'Low Stock'
+                                        ? 'text-amber-800'
+                                        : 'text-slate-500'
+                                  }`}
+                                >
+                                  {stock.stockStatus === 'No Inventory Record'
+                                    ? 'Not listed'
+                                    : `${stock.stockStatus} (${stock.netAvailableQty})`}
+                                </span>
+                              </td>
+                              {canShowPrices && (
+                                <td className="px-3 py-2.5 text-right tabular-nums font-medium text-[#102a4e]">
+                                  {typeof p.sellingPrice === 'number' && p.sellingPrice > 0
+                                    ? `${currencyPrefix}${p.sellingPrice.toLocaleString()}`
+                                    : 'Unavailable'}
+                                </td>
+                              )}
+                              <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCompareId(p.id)}
+                                  className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                                    inCompare
+                                      ? 'border-[#163a70] bg-[#edf3fb] text-[#163a70]'
+                                      : 'border-[#d6e2f2] bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {inCompare ? 'Comparing' : 'Compare'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#102a52]"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  Add
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {filteredCatalog.length > 12 && (
+                  <p className="text-[11px] text-slate-500">
+                    Showing first 12 of {filteredCatalog.length} products. Use search or category filter to narrow results.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Inline Comparison Table */}
+            {compareProducts.length >= 2 && (
+              <div className="space-y-2 border-t border-[#e3ebf6] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#102a4e]">
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-[#163a70]" />
+                    Side-by-side comparison ({compareProducts.length})
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setCompareIds([])}
+                    className="text-[11px] text-slate-500 hover:text-slate-800"
+                  >
+                    Clear comparison
+                  </button>
+                </div>
+                <div className="overflow-x-auto border-y border-[#d6e2f2]">
+                  <table className="w-full min-w-[540px] text-left text-xs">
+                    <thead>
+                      <tr className="bg-[#edf3fb]">
+                        <th className="px-3 py-2 font-semibold text-[#102a4e]">Feature</th>
+                        {compareProducts.map((cp) => (
+                          <th key={cp.id} className="px-3 py-2 font-semibold text-[#102a4e]">
+                            {cp.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e3ebf6] bg-white">
+                      {compareResult.rows.map((row) => (
+                        <tr key={row.attribute} className={row.differs ? 'bg-[#fdfbf4]' : ''}>
+                          <td className="px-3 py-2 font-medium text-slate-600">{row.attribute}</td>
+                          {row.values.map((val) => (
+                            <td
+                              key={`${row.attribute}_${val.sku}`}
+                              className={`px-3 py-2 ${val.available ? 'text-[#102a4e]' : 'italic text-slate-400'}`}
+                            >
+                              {val.available ? val.value : 'Not listed'}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STEP 4: PRODUCT GROUPS (OPTIONAL) */}
+        {step === 'groups' && (
+          <div className="space-y-5">
+            {/* Simple toggle: flat list vs grouped */}
+            <div className="flex flex-col gap-3 rounded-lg bg-[#f4f7fc] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-slate-700">
+                <strong className="text-[#102a4e]">How do you want to organize products?</strong>{' '}
+                For a simple order, keep a single flat list. Use product groups only when it helps explain a larger solution.
+              </div>
+              <div className="inline-flex shrink-0 rounded-lg border border-[#c3d3e8] bg-white p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDraft((prev) => ({ ...prev, useProductGroups: false }))}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
+                    !useGroups ? 'bg-[#163a70] text-white' : 'text-slate-600 hover:text-[#102a4e]'
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  Simple list
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      useProductGroups: true,
+                      groups: Array.from(new Set([...BUSINESS_GROUP_PRESETS, ...prev.groups])),
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
+                    useGroups ? 'bg-[#163a70] text-white' : 'text-slate-600 hover:text-[#102a4e]'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Use groups
+                </button>
+              </div>
+            </div>
+
+            {useGroups && (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newGroupName.trim()) {
+                      e.preventDefault();
+                      const trimmed = newGroupName.trim();
+                      setDraft((prev) => ({
+                        ...prev,
+                        groups: prev.groups.includes(trimmed) ? prev.groups : [...prev.groups, trimmed],
+                        groupOrigins: { ...(prev.groupOrigins ?? {}), [trimmed]: 'user-defined' },
+                        updatedAt: new Date().toISOString(),
+                      }));
+                      setNewGroupName('');
+                    }
+                  }}
+                  placeholder="Add a custom group (e.g. Branch Office Rollout, Training Room)"
+                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = newGroupName.trim();
+                    if (!trimmed) return;
+                    setDraft((prev) => ({
+                      ...prev,
+                      groups: prev.groups.includes(trimmed) ? prev.groups : [...prev.groups, trimmed],
+                      groupOrigins: { ...(prev.groupOrigins ?? {}), [trimmed]: 'user-defined' },
+                      updatedAt: new Date().toISOString(),
+                    }));
+                    setNewGroupName('');
+                  }}
+                  className="rounded-lg border border-[#163a70] bg-white px-3.5 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#edf3fb] whitespace-nowrap"
+                >
+                  + Add group
+                </button>
+              </div>
+            )}
+
+            {draft.items.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
+                No products selected yet.{' '}
+                <button
+                  type="button"
+                  onClick={() => setStep('products')}
+                  className="font-semibold text-[#163a70] underline"
+                >
+                  Go to Step 3 to add products
+                </button>
+                .
+              </div>
+            ) : !useGroups ? (
+              /* Flat Product List */
+              <div className="overflow-x-auto border-y border-[#d6e2f2]">
+                <table className="w-full min-w-[680px] text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#edf3fb] text-[#102a4e]">
+                      <th className="px-3 py-2.5 font-semibold">Product</th>
+                      <th className="px-3 py-2.5 font-semibold">Added by</th>
+                      <th className="px-3 py-2.5 font-semibold">Type</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Qty</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Est. subtotal</th>
+                      <th className="px-3 py-2.5 text-right" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e3ebf6] bg-white">
+                    {draft.items.map((item, idx) => {
+                      const p = productById.get(item.productId);
+                      if (!p) return null;
+                      const unitPrice = typeof p.sellingPrice === 'number' ? p.sellingPrice : 0;
+                      return (
+                        <tr key={`${item.productId}_${idx}`} className="align-top">
+                          <td className="px-3 py-3">
+                            <div className="font-semibold text-[#102a4e]">{p.name}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{p.sku}</div>
+                            <input
+                              type="text"
+                              value={item.notes || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((it, i) => (i === idx ? { ...it, notes: val } : it)),
+                                  updatedAt: new Date().toISOString(),
+                                }));
+                              }}
+                              placeholder="Optional note (e.g. Floor 2 reception)"
+                              className="mt-1.5 w-full max-w-sm rounded border border-[#e3ebf6] bg-[#f8fbff] px-2 py-1 text-[11px] text-slate-700"
+                            />
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <ProvenanceLabel
+                              kind={item.origin === 'ai-suggestion' ? 'ai-suggestion' : 'user-input'}
+                            />
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((it, i) =>
+                                    i === idx ? { ...it, isOptional: !it.isOptional } : it,
+                                  ),
+                                  updatedAt: new Date().toISOString(),
+                                }))
+                              }
+                              className="text-xs font-medium text-[#163a70] underline decoration-[#b7c9e2] underline-offset-2"
+                            >
+                              {item.isOptional ? 'Optional' : 'Required'}
+                            </button>
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <input
+                              type="number"
+                              min={1}
+                              max={500}
+                              value={item.quantity}
+                              aria-label={`Quantity for ${p.sku}`}
+                              onChange={(e) => {
+                                const qty = Math.max(1, Number(e.target.value) || 1);
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((it, i) => (i === idx ? { ...it, quantity: qty } : it)),
+                                  updatedAt: new Date().toISOString(),
+                                }));
+                              }}
+                              className="w-16 rounded border border-[#b7c9e2] px-2 py-1 text-right text-xs tabular-nums"
+                            />
+                          </td>
+                          <td className="px-3 py-3 text-right font-medium tabular-nums text-[#102a4e]">
+                            {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : 'Unavailable'}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <button
+                              type="button"
+                              aria-label={`Remove ${p.sku}`}
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  items: prev.items.filter((_, i) => i !== idx),
+                                  updatedAt: new Date().toISOString(),
+                                }))
+                              }
+                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              /* Grouped Product List */
+              <div className="space-y-4">
+                {activeGroupsList.map((group) => {
+                  const groupItems = draft.items
+                    .map((item, idx) => ({ item, idx }))
+                    .filter(({ item }) => (item.groupName || 'Main Equipment') === group);
+                  if (groupItems.length === 0) return null;
+                  const groupQty = groupItems.reduce((s, { item }) => s + item.quantity, 0);
+                  const groupSubtotal = groupItems.reduce((s, { item }) => {
+                    const p = productById.get(item.productId);
+                    const price = typeof p?.sellingPrice === 'number' ? p.sellingPrice : 0;
+                    return s + price * item.quantity;
+                  }, 0);
+                  const origin = groupOrigins[group] || 'user-defined';
+
+                  return (
+                    <div key={group} className="overflow-hidden rounded-lg border border-[#d6e2f2]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#f4f7fc] px-4 py-2.5 border-b border-[#e3ebf6]">
+                        {editingGroupName === group ? (
+                          <div className="flex flex-1 items-center gap-2">
+                            <input
+                              type="text"
+                              value={editingGroupDraft}
+                              onChange={(e) => setEditingGroupDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  onRenameGroup(group, editingGroupDraft);
+                                  setEditingGroupName(null);
+                                }
+                                if (e.key === 'Escape') setEditingGroupName(null);
+                              }}
+                              className="max-w-xs flex-1 rounded border border-[#b7c9e2] bg-white px-2.5 py-1 text-xs"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRenameGroup(group, editingGroupDraft);
+                                setEditingGroupName(null);
+                              }}
+                              className="rounded bg-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-white"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupName(null)}
+                              className="rounded border border-[#d6e2f2] bg-white px-2.5 py-1 text-[11px] text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-[#102a4e]">{group}</span>
+                            <ProvenanceLabel
+                              kind={origin === 'ai-suggested' ? 'ai-suggestion' : 'user-input'}
+                              detail={origin === 'ai-suggested' ? 'AI-suggested' : 'User-defined'}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingGroupName(group);
+                                setEditingGroupDraft(group);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#163a70] hover:underline"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Rename
+                            </button>
+                          </div>
+                        )}
+                        <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          <strong>{groupQty}</strong> unit(s)
+                          {groupSubtotal > 0 && (
+                            <>
+                              {' '}
+                              · Est. subtotal{' '}
+                              <strong className="text-[#102a4e]">
+                                {currencyPrefix}
+                                {groupSubtotal.toLocaleString()}
+                              </strong>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-[#edf2f9] bg-white">
+                        {groupItems.map(({ item, idx }) => {
+                          const p = productById.get(item.productId);
+                          if (!p) return null;
+                          const unitPrice = typeof p.sellingPrice === 'number' ? p.sellingPrice : 0;
+                          return (
+                            <div
+                              key={`${item.productId}_${idx}`}
+                              className="flex flex-col gap-2 px-4 py-3 text-xs md:flex-row md:items-center md:justify-between"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-x-2">
+                                  <span className="font-semibold text-[#102a4e]">{p.name}</span>
+                                  <span className="font-mono text-[11px] text-slate-500">{p.sku}</span>
+                                  {item.isOptional && (
+                                    <span className="text-[11px] font-medium text-amber-800">· Optional</span>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={item.notes || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      items: prev.items.map((it, i) => (i === idx ? { ...it, notes: val } : it)),
+                                      updatedAt: new Date().toISOString(),
+                                    }));
+                                  }}
+                                  placeholder="Optional configuration note for this item…"
+                                  className="w-full max-w-md rounded border border-[#e3ebf6] bg-[#f8fbff] px-2 py-1 text-[11px]"
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  aria-label={`Move ${p.sku} to group`}
+                                  value={item.groupName || 'Main Equipment'}
+                                  onChange={(e) => onMoveItemGroup(idx, e.target.value)}
+                                  className="rounded-md border border-[#b7c9e2] bg-white px-2 py-1 text-[11px]"
+                                >
+                                  {Array.from(
+                                    new Set([...BUSINESS_GROUP_PRESETS, ...draft.groups, item.groupName || 'Main Equipment']),
+                                  ).map((g) => (
+                                    <option key={g} value={g}>
+                                      Move to: {g}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      items: prev.items.map((it, i) =>
+                                        i === idx ? { ...it, isOptional: !it.isOptional } : it,
+                                      ),
+                                      updatedAt: new Date().toISOString(),
+                                    }))
+                                  }
+                                  className="rounded-md border border-[#d6e2f2] px-2 py-1 text-[11px] font-medium text-[#163a70] hover:bg-[#f0f5fc]"
+                                >
+                                  {item.isOptional ? 'Optional' : 'Required'}
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={500}
+                                  value={item.quantity}
+                                  aria-label={`Quantity for ${p.sku}`}
+                                  onChange={(e) => {
+                                    const qty = Math.max(1, Number(e.target.value) || 1);
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      items: prev.items.map((it, i) => (i === idx ? { ...it, quantity: qty } : it)),
+                                      updatedAt: new Date().toISOString(),
+                                    }));
+                                  }}
+                                  className="w-16 rounded border border-[#b7c9e2] px-2 py-1 text-right text-xs tabular-nums"
+                                />
+                                <span className="min-w-[72px] text-right font-medium tabular-nums text-[#102a4e]">
+                                  {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : '—'}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${p.sku}`}
+                                  onClick={() =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      items: prev.items.filter((_, i) => i !== idx),
+                                      updatedAt: new Date().toISOString(),
+                                    }))
+                                  }
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {draft.items.length > 0 && (
+              <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 border-t border-[#e3ebf6] pt-3 text-xs tabular-nums">
+                <span className="text-slate-600">
+                  Required total: <strong className="text-[#102a4e]">{currencyPrefix}{estimatedSubtotal.toLocaleString()}</strong>
+                </span>
+                {optionalSubtotal > 0 && (
+                  <span className="text-slate-600">
+                    Optional items: <strong className="text-[#102a4e]">{currencyPrefix}{optionalSubtotal.toLocaleString()}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STEP 5: TECHNICAL COMPLIANCE REVIEW */}
+        {step === 'compliance' && (
+          <div className="space-y-6">
+            <MultiProductCompliancePanel
+              solutionId={draft.id}
+              solutionTitle={draft.title}
+              customerName={draft.customerName}
+              linkedCustomerId={linkedCustomerId || undefined}
+              linkedIntakeId={linkedIntakeId || undefined}
+              branchId={draft.targetBranchId || branchFilter}
+              items={draft.items.map((item) => ({ productId: item.productId, quantity: item.quantity }))}
+              knowledgeDocs={allDocs}
+              requireBackupPower={requireBackupPower}
+              requireRackEnclosure={requireRackEnclosure}
+              requirementsNotes={draft.requirementsNotes}
+              initialRequirements={draft.requirements}
+              isOutdated={isComplianceOutdated}
+              canReviewSignOff={Boolean(
+                perms.approveQuotations || perms.manageUsersAndIntegrations || perms.createQuotations,
+              )}
+              onAssessmentUpdated={onComplianceUpdated}
+              onOpenDocument={onOpenDocument}
+            />
+
+            {/* Progressive disclosure for detailed compatibility, power, rack & dependencies */}
+            <div className="border-t border-[#d6e2f2] pt-4 space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowTechnicalDetails((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#163a70] hover:underline"
+              >
+                <span>
+                  Product compatibility check: <strong>{compatibilityPlain}</strong> —{' '}
+                  {showTechnicalDetails ? 'Hide technical details' : 'Show power, rack & dependency details'}
+                </span>
+                {showTechnicalDetails ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+
+              {showTechnicalDetails && (
+                <div className="space-y-5 pt-1 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-[#f4f7fc] px-4 py-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 font-semibold text-[#102a4e]">
+                        <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                          {compatibilityPlain}
+                        </StatusBadge>
+                        <span>Automatic compatibility check</span>
+                      </div>
+                      <p className="text-slate-700">{solutionValidation.summary}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={draft.items.length === 0}
+                      onClick={onExplainValidationWithAi}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#edf3fb] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Explain with AMU
+                    </button>
+                  </div>
+
+                  {/* Power summary */}
+                  <div className="space-y-2">
+                    <h4 className="font-bold text-[#102a4e]">Electrical power &amp; backup summary</h4>
+                    <p className="text-slate-600">{solutionValidation.powerSummary.backupPowerAssessment}</p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 tabular-nums border-y border-[#e3ebf6] py-3">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Known power total</div>
+                        <div className="font-semibold text-[#102a4e]">
+                          {solutionValidation.powerSummary.totalLoadWatts === null
+                            ? 'Not available'
+                            : `${solutionValidation.powerSummary.totalLoadWatts.toLocaleString()} W`}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Selected backup UPS capacity</div>
+                        <div className="font-semibold text-[#102a4e]">
+                          {solutionValidation.powerSummary.upsCapacityWatts > 0
+                            ? `${solutionValidation.powerSummary.upsCapacityWatts.toLocaleString()} W`
+                            : 'No UPS selected'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Spare capacity</div>
+                        <div className="font-semibold text-[#102a4e]">
+                          {solutionValidation.powerSummary.upsHeadroomWatts === null
+                            ? 'Not calculated'
+                            : `${solutionValidation.powerSummary.upsHeadroomWatts.toLocaleString()} W`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {solutionValidation.powerSummary.perProductBreakdown.length > 0 && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[560px] text-left text-[11px]">
+                          <thead>
+                            <tr className="border-b border-[#d6e2f2] text-slate-600">
+                              <th className="py-2 pr-3 font-semibold">Product</th>
+                              <th className="py-2 pr-3 font-semibold">Calculation</th>
+                              <th className="py-2 pr-3 font-semibold">Total</th>
+                              <th className="py-2 font-semibold">Source</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#edf2f9]">
+                            {solutionValidation.powerSummary.perProductBreakdown.map((row) => (
+                              <tr key={row.sku}>
+                                <td className="py-2 pr-3 font-medium text-[#102a4e]">
+                                  {row.name} ({row.sku})
+                                </td>
+                                <td className="py-2 pr-3 tabular-nums">
+                                  {row.perUnitWatts === null
+                                    ? `${row.quantity} × not listed`
+                                    : `${row.quantity} × ${row.perUnitWatts} W`}
+                                </td>
+                                <td className="py-2 pr-3 font-semibold tabular-nums">
+                                  {row.lineWatts === null ? 'Unknown' : `${row.lineWatts.toLocaleString()} W`}
+                                </td>
+                                <td className="py-2 text-slate-600">
+                                  {formatPowerBasisPlain(row.powerType)} · {row.sourceNote}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Rack fit */}
+                  <div className="space-y-1">
+                    <h4 className="font-bold text-[#102a4e]">Rack cabinet fit</h4>
+                    <p className="text-slate-600">
+                      {!solutionValidation.rackSummary.applicable
+                        ? 'Not applicable — none of the selected products need rack mounting.'
+                        : `${solutionValidation.rackSummary.requiredRackUnits}U required${
+                            solutionValidation.rackSummary.availableCabinetUnits > 0
+                              ? ` out of ${solutionValidation.rackSummary.availableCabinetUnits}U available`
+                              : ' (no cabinet selected)'
+                          }. ${solutionValidation.rackSummary.statusNote}`}
+                    </p>
+                  </div>
+
+                  {/* Missing dependencies */}
+                  {solutionValidation.missingComponents.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-[#102a4e]">
+                        Related accessories &amp; consumables to check ({solutionValidation.missingComponents.length})
+                      </h4>
+                      <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+                        {solutionValidation.missingComponents.map((miss, idx) => {
+                          const matched = miss.sku ? products.find((p) => p.sku === miss.sku) : undefined;
+                          return (
+                            <div
+                              key={`${miss.requiredBySku}_${miss.sku ?? idx}`}
+                              className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="font-semibold text-[#102a4e]">
+                                  {miss.sku ? `${miss.sku} — ` : ''}{miss.name}{' '}
+                                  <span className="font-normal text-slate-500">
+                                    · {formatDependencyPlain(miss.classification)}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-600">{miss.reason}</p>
+                              </div>
+                              {matched && (
+                                <button
+                                  type="button"
+                                  onClick={() => onAddProduct(matched, 1, inferBusinessGroup(matched), { origin: 'user' })}
+                                  className="shrink-0 rounded-md border border-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-[#163a70] hover:bg-[#edf3fb]"
+                                >
+                                  + Add
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Swap alternatives */}
+                  {solutionValidation.suggestedAlternatives.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-[#102a4e]">Alternative products</h4>
+                      {solutionValidation.suggestedAlternatives.map((grp) => (
+                        <div key={grp.forSku} className="space-y-1">
+                          <div className="text-slate-600">
+                            For <strong>{grp.forSku}</strong>: {grp.reason}
+                          </div>
+                          {grp.alternatives.map((alt) => (
+                            <div key={alt.id} className="flex items-center justify-between py-1">
+                              <span>
+                                <strong>{alt.name}</strong> ({alt.sku})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onSwapProduct(grp.forSku, alt)}
+                                className="font-semibold text-[#1d4ed8] hover:underline"
+                              >
+                                Replace
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 4 clarifying questions */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-bold text-[#102a4e]">
+                        Questions to clarify with the customer
+                      </h4>
+                      <ProvenanceLabel kind="ai-suggestion" />
+                    </div>
+                    <ol className="list-decimal space-y-1 pl-5 text-slate-700">
+                      {clarifyingQuestions.map((q, idx) => (
+                        <li key={idx}>{q.replace(/\*\*/g, '')}</li>
+                      ))}
+                    </ol>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* STEP 6: REVIEW THE SOLUTION */}
+        {step === 'review' && (
+          <div className="space-y-6">
+            <dl className="grid grid-cols-2 gap-4 border-b border-[#e3ebf6] pb-5 text-xs sm:grid-cols-4 tabular-nums">
+              <div>
+                <dt className="text-slate-500">Customer requirements</dt>
+                <dd className="mt-1 text-lg font-bold text-[#102a4e]">{activeRequirements.length}</dd>
+                {needsReviewReqCount > 0 && (
+                  <dd className="text-[11px] text-amber-800">{needsReviewReqCount} needs review</dd>
+                )}
+              </div>
+              <div>
+                <dt className="text-slate-500">Selected products</dt>
+                <dd className="mt-1 text-lg font-bold text-[#102a4e]">{draft.items.length}</dd>
+                <dd className="text-[11px] text-slate-500">{totalUnits} total unit(s)</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Compliance status</dt>
+                <dd className="mt-1 text-sm font-bold text-[#102a4e]">{compliancePlain}</dd>
+                <dd className="text-[11px] text-slate-500">Compatibility: {compatibilityPlain}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Estimated total (req.)</dt>
+                <dd className="mt-1 text-lg font-bold text-[#102a4e]">
+                  {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Not available'}
+                </dd>
+                <dd className="text-[11px] text-slate-500">
+                  {isSynthetic ? 'Sample demo pricing' : 'Reference catalog pricing'}
+                </dd>
+              </div>
+            </dl>
+
+            {/* Warnings & missing information */}
+            {(isSolutionOutdated || solutionValidation.overallStatus !== 'Compatible' || needsReviewReqCount > 0) && (
+              <div className="space-y-1.5 rounded-lg bg-[#fff8e6] px-4 py-3 text-xs text-[#7a4607]">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Items to check before preparing a quotation
+                </div>
+                <ul className="list-disc space-y-0.5 pl-5">
+                  {isSolutionOutdated && (
+                    <li>Products or settings changed after the last compliance check. Re-run Step 5.</li>
+                  )}
+                  {needsReviewReqCount > 0 && (
+                    <li>{needsReviewReqCount} requirement(s) extracted from a document are not yet confirmed.</li>
+                  )}
+                  {solutionValidation.overallStatus !== 'Compatible' && (
+                    <li>Compatibility status is &ldquo;{compatibilityPlain}&rdquo;. {solutionValidation.summary}</li>
+                  )}
+                </ul>
+              </div>
+            )}
+
+            {/* Selected products summary */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-[#102a4e]">
+                Selected products {useGroups ? `(organized into ${activeGroupsList.length} group(s))` : ''}
+              </h4>
+              {draft.items.length === 0 ? (
+                <p className="text-xs text-slate-500">No products selected yet.</p>
+              ) : (
+                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2] text-xs">
+                  {draft.items.map((item, idx) => {
+                    const p = productById.get(item.productId);
+                    if (!p) return null;
+                    return (
+                      <div key={`${item.productId}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                        <div>
+                          <span className="font-semibold text-[#102a4e]">{p.name}</span>{' '}
+                          <span className="font-mono text-[11px] text-slate-500">({p.sku})</span>
+                          {useGroups && (
+                            <span className="ml-2 text-[11px] text-slate-500">
+                              · {item.groupName || 'Main Equipment'}
+                            </span>
+                          )}
+                          {item.isOptional && (
+                            <span className="ml-2 text-[11px] font-medium text-amber-800">· Optional</span>
+                          )}
+                        </div>
+                        <div className="tabular-nums text-slate-700">
+                          <strong>{item.quantity}</strong> unit(s)
+                          {typeof p.sellingPrice === 'number' && p.sellingPrice > 0 && (
+                            <span className="ml-3 font-semibold text-[#102a4e]">
+                              {currencyPrefix}
+                              {(p.sellingPrice * item.quantity).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Supporting Documents */}
+            <div className="space-y-2">
+              <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#102a4e]">
+                <BookOpen className="h-3.5 w-3.5 text-[#163a70]" />
+                Supporting documents ({solutionSupportingDocs.length})
+              </h4>
+              {solutionSupportingDocs.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No indexed datasheets match the selected products yet. Verify specifications manually.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#edf2f9] border-y border-[#e3ebf6] text-xs">
+                  {solutionSupportingDocs.map(({ doc, matchReason }) => (
+                    <li key={doc.id} className="flex items-center justify-between gap-2 py-2">
+                      <div>
+                        <span className="font-medium text-[#102a4e]">{doc.title}</span>
+                        <span className="ml-2 text-[11px] text-slate-500">
+                          {doc.category} · {matchReason}
+                        </span>
+                      </div>
+                      {onOpenDocument && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDocument(doc)}
+                          className="font-semibold text-[#1d4ed8] hover:underline"
+                        >
+                          Open
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Export Actions */}
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#e3ebf6] pt-4">
+              <button
+                type="button"
+                onClick={onDownloadMarkdown}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {ACTIONS.exportSolutionReport}
+              </button>
+              <button
+                type="button"
+                onClick={onCopyMarkdown}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc]"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5" />
+                Copy summary
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMarkdownPreview((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {showMarkdownPreview ? 'Hide text preview' : 'Preview summary text'}
+              </button>
+              {copyFeedback && (
+                <span className="text-xs font-medium text-[#066862]">{copyFeedback}</span>
+              )}
+            </div>
+
+            {showMarkdownPreview && (
+              <pre className="max-h-72 overflow-x-auto whitespace-pre-wrap rounded-lg border border-[#d6e2f2] bg-[#f4f7fc] p-3 text-[11px] text-slate-800">
+                {advisoryMarkdown}
+              </pre>
+            )}
+          </div>
+        )}
+
+        {/* STEP 7: PREPARE QUOTATION */}
+        {step === 'quotation' && (
+          <div className="space-y-5">
+            <QuotationStageIndicator stage="draft" />
+
+            <div className="rounded-lg bg-[#f4f7fc] px-4 py-3 text-xs text-slate-700 leading-relaxed">
+              <strong className="text-[#102a4e]">What happens next:</strong> Clicking the button below opens your AMU Quotation Draft pre-filled with the selected products, quantities, customer, and compliance notes. It does <strong>not</strong> create an official quotation in Odoo 18.
+            </div>
+
+            <dl className="grid grid-cols-1 gap-4 border-y border-[#e3ebf6] py-4 text-xs sm:grid-cols-3 tabular-nums">
+              <div>
+                <dt className="text-slate-500">Customer</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {draft.customerName || 'Choose in quotation form'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Products to carry over</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {draft.items.length} line(s) · {totalUnits} unit(s)
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Estimated total (required items)</dt>
+                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                  {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Confirm in quotation'}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {perms.createQuotations && onPrepareQuotation ? (
+                <button
+                  type="button"
+                  disabled={draft.items.length === 0}
+                  onClick={onPrepareQuotation}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#163a70] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#102a52] disabled:opacity-50"
+                >
+                  Prepare AMU Quotation Draft
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <p className="text-xs text-amber-800">
+                  Your current role does not have permission to prepare quotation drafts.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={onSaveDraft}
+                disabled={savingSolution}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-4 py-2.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc] disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Save solution first
+              </button>
+            </div>
+            {draft.items.length === 0 && (
+              <p className="text-xs text-amber-800">
+                Add at least one product in Step 3 before preparing a quotation draft.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Footer step navigation */}
+        <div className="flex items-center justify-between border-t border-[#e3ebf6] pt-4">
+          {prevStep ? (
+            <button
+              type="button"
+              onClick={() => setStep(prevStep.id)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-xs font-medium text-[#163a70] hover:bg-[#f0f5fc]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back: {prevStep.shortLabel}
+            </button>
+          ) : (
+            <span />
+          )}
+          {nextStep ? (
+            <button
+              type="button"
+              onClick={() => setStep(nextStep.id)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52]"
+            >
+              Next: {nextStep.shortLabel}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#066862]">
+              <CheckCircle2 className="h-4 w-4" />
+              Ready for quotation draft
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,36 +1,45 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   ClipboardCopy,
   Download,
   ExternalLink,
   Filter,
+  FolderOpen,
   HelpCircle,
   Layers,
   Package,
+  Pencil,
   Plus,
-  Search,
-  ArrowRight,
   Save,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
+  X,
 } from 'lucide-react';
+import { apiRequestJson } from '../lib/firebase.ts';
+import { ACTIONS, TERMS } from '../lib/terminology.ts';
 import {
   compareProductsDeterministic,
+  computeSolutionConfigFingerprint,
   findAlternativeProducts,
   findRelatedProducts,
   findSupportingKnowledgeDocs,
   formatAdvisorySolutionMarkdown,
+  generateContextualClarifyingQuestions,
   getProductStockSummary,
   normalizeCatalogProduct,
   searchAndFilterProducts,
   validateSolutionCompatibility,
   type CompatibilityOverallStatus,
+  type DependencyClassification,
   type SolutionDraft,
   type SolutionItemInput,
 } from '../engines/productIntelligence.ts';
@@ -54,8 +63,20 @@ import {
   type ProductLifecycleStatus,
   type ProductType,
   type RolePermissions,
+  type RetentionPolicyConfig,
+  type SolutionComplianceAssessment,
   type SolutionQuotationHandoff,
 } from '../types/enterprise.ts';
+import { recordRecentlyViewed } from '../lib/recentlyViewed.ts';
+import { MultiProductCompliancePanel } from './MultiProductCompliancePanel.tsx';
+import { SavedSolutionsList, type SavedSolutionTargetStage } from './SavedSolutionsList.tsx';
+import {
+  BUSINESS_GROUP_PRESETS,
+  SolutionWorkspacePanel,
+  type SolutionWorkflowStep,
+} from './SolutionWorkspacePanel.tsx';
+import type { SolutionPrefillPayload } from './RequirementsSolutionsWorkspace.tsx';
+import type { KnowledgeDoc } from '../types/enterprise.ts';
 import {
   EmptyState,
   FilterSelect,
@@ -68,12 +89,20 @@ import {
 
 interface Props {
   mode: 'catalog' | 'solutions';
+  hideHeader?: boolean;
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
   authUid?: string;
   authContext?: AuthContext;
   branchFilter: string;
+  focusedProductId?: string;
+  onClearFocusedProduct?: () => void;
+  solutionPrefill?: SolutionPrefillPayload | null;
+  onClearSolutionPrefill?: () => void;
+  onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
+  onManageDocumentsForProduct?: (product: FilteredProduct) => void;
+  onStartSolutionWithProduct?: (product: FilteredProduct) => void;
   onSendSolutionToQuotation?: (handoff: SolutionQuotationHandoff) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
@@ -87,19 +116,51 @@ const DEFAULT_GROUPS = [
   'Software & Licensing',
 ];
 
-function createEmptyDraft(targetBranchId: string): SolutionDraft {
+function makeStableSolutionId(): string {
+  return `sol_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function createEmptyDraft(targetBranchId: string, ownerName?: string): SolutionDraft {
+  const now = new Date().toISOString();
   return {
-    id: `sol_${Date.now().toString(36)}`,
-    title: 'New Infrastructure & Workspace Solution',
+    id: makeStableSolutionId(),
+    title: '',
     customerName: '',
     customerContext: '',
     targetBranchId: targetBranchId === 'ALL' ? '' : targetBranchId,
-    groups: [...DEFAULT_GROUPS],
+    groups: [...BUSINESS_GROUP_PRESETS],
+    useProductGroups: false,
+    groupOrigins: {},
     items: [],
+    requirements: [],
     requirementsNotes: '',
-    updatedAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
+    ownerName: ownerName || undefined,
+    requireBackupPower: true,
+    requireRackEnclosure: false,
+    lifecycleState: 'active',
     advisoryOnly: true,
   };
+}
+
+function formatDependencyLabel(cls: DependencyClassification): { label: string; tone: string } {
+  switch (cls) {
+    case 'mandatory-component':
+      return { label: 'Mandatory component', tone: 'bg-red-100 text-red-800 border-red-200' };
+    case 'required-accessory':
+      return { label: 'Required accessory', tone: 'bg-amber-100 text-amber-900 border-amber-200' };
+    case 'recommended-accessory':
+      return { label: 'Recommended accessory', tone: 'bg-blue-100 text-blue-800 border-blue-200' };
+    case 'consumable':
+      return { label: 'Recurring consumable', tone: 'bg-purple-100 text-purple-800 border-purple-200' };
+    case 'optional-spare':
+      return { label: 'Optional spare', tone: 'bg-slate-100 text-slate-700 border-slate-200' };
+    case 'maintenance-component':
+      return { label: 'Maintenance kit', tone: 'bg-teal-100 text-teal-800 border-teal-200' };
+    default:
+      return { label: cls, tone: 'bg-slate-100 text-slate-700 border-slate-200' };
+  }
 }
 
 function getCompatibilityBadgeStyle(status: CompatibilityOverallStatus): {
@@ -157,12 +218,20 @@ function getLifecycleBadgeClass(status: ProductLifecycleStatus): string {
 
 export const ProductIntelligenceView: React.FC<Props> = ({
   mode,
+  hideHeader = false,
   data,
   role,
   permissions,
   authUid,
   authContext,
   branchFilter,
+  focusedProductId,
+  onClearFocusedProduct,
+  solutionPrefill,
+  onClearSolutionPrefill,
+  onOpenDocument,
+  onManageDocumentsForProduct,
+  onStartSolutionWithProduct,
   onSendSolutionToQuotation,
   onOpenAiWithPrompt,
 }) => {
@@ -176,20 +245,25 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
   // Catalog search & filter state
   const [query, setQuery] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<ProductCategory | 'ALL'>('ALL');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [lifecycleFilter, setLifecycleFilter] = useState<ProductLifecycleStatus | 'ALL'>('ALL');
   const [productTypeFilter, setProductTypeFilter] = useState<ProductType | 'ALL'>('ALL');
   const [inStockOnly, setInStockOnly] = useState(false);
 
-  // Product detail & comparison selection
+  // Dedicated Product Detail view & comparison tray state
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState<'overview' | 'specs' | 'documents' | 'related'>('overview');
   const [selectedProductId, setSelectedProductId] = useState<string>(
     data.products[0]?.id ?? '',
   );
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [showComparisonTable, setShowComparisonTable] = useState(false);
 
   // Solution Builder persisted draft state (AdvisoryDraftRepository — never written to Odoo)
-  const [draft, setDraft] = useState<SolutionDraft>(() => createEmptyDraft(branchFilter));
+  const currentUserLabel = authContext?.displayName || authContext?.email || 'Current user';
+  const [draft, setDraft] = useState<SolutionDraft>(() => createEmptyDraft(branchFilter, currentUserLabel));
   const [linkedCustomerId, setLinkedCustomerId] = useState<string>('');
   const [linkedIntakeId, setLinkedIntakeId] = useState<string>('');
   const [availableIntakes, setAvailableIntakes] = useState<CustomerIntakeRecord[]>([]);
@@ -207,6 +281,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     };
   }, [branchFilter]);
   const [savedSolutions, setSavedSolutions] = useState<AdvisoryDraftRecord[]>([]);
+  const [showSavedSolutions, setShowSavedSolutions] = useState(false);
+  const [solutionStage, setSolutionStage] = useState<SolutionWorkflowStep>('start');
+  const [inactivityThresholdDays, setInactivityThresholdDays] = useState<number>(90);
+  const [editingGroupName, setEditingGroupName] = useState<string | null>(null);
+  const [editingGroupDraft, setEditingGroupDraft] = useState<string>('');
   const [solutionDraftError, setSolutionDraftError] = useState<string>('');
   const [solutionDraftNotice, setSolutionDraftNotice] = useState<string>('');
   const [savingSolution, setSavingSolution] = useState(false);
@@ -220,6 +299,24 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   const [newGroupName, setNewGroupName] = useState('');
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void apiRequestJson<{ policy: RetentionPolicyConfig }>('/api/admin/retention-policy', {
+      method: 'GET',
+    })
+      .then((res) => {
+        if (active && res?.policy?.draftInactivityDays) {
+          setInactivityThresholdDays(res.policy.draftInactivityDays);
+        }
+      })
+      .catch(() => {
+        // Fallback default already set
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -250,6 +347,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       active = false;
     };
   }, [effectiveUid, authContext?.allowAllBranches, authContext?.allowedBranchIds, branchFilter]);
+
+  const [latestCompliance, setLatestCompliance] = useState<SolutionComplianceAssessment | null>(null);
 
   const brands = useMemo(() => {
     const unique = Array.from(new Set(data.products.map((p) => p.brand).filter(Boolean)));
@@ -288,6 +387,60 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       data.products[0];
     return found ? normalizeCatalogProduct(found) : null;
   }, [data.products, filteredProducts, selectedProductId]);
+
+  useEffect(() => {
+    if (focusedProductId && data.products.some((p) => p.id === focusedProductId)) {
+      setSelectedProductId(focusedProductId);
+      setDetailTab('overview');
+      setDetailOpen(true);
+      setActiveTab('catalog');
+      onClearFocusedProduct?.();
+    }
+  }, [focusedProductId, data.products, onClearFocusedProduct]);
+
+  useEffect(() => {
+    if (!solutionPrefill) return;
+    setActiveTab('solutions');
+    if (solutionPrefill.customerId) {
+      setLinkedCustomerId(solutionPrefill.customerId);
+    }
+    setDraft((prev) => {
+      const nextItems =
+        solutionPrefill.productId &&
+        !prev.items.some((item) => item.productId === solutionPrefill.productId)
+          ? [
+              ...prev.items,
+              {
+                productId: solutionPrefill.productId,
+                quantity: 1,
+                groupName: prev.groups[0] || DEFAULT_GROUPS[0],
+              },
+            ]
+          : prev.items;
+      return {
+        ...prev,
+        title: solutionPrefill.title || prev.title,
+        customerName: solutionPrefill.organization || prev.customerName,
+        requirementsNotes: solutionPrefill.notes
+          ? [prev.requirementsNotes, solutionPrefill.notes].filter(Boolean).join('\n\n')
+          : prev.requirementsNotes,
+        items: nextItems,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    onClearSolutionPrefill?.();
+  }, [solutionPrefill, onClearSolutionPrefill]);
+
+  useEffect(() => {
+    if (selectedNormalized?.product && effectiveUid) {
+      recordRecentlyViewed(effectiveUid, {
+        kind: 'product',
+        id: selectedNormalized.product.id,
+        title: selectedNormalized.product.name,
+        subtitle: selectedNormalized.product.sku,
+      });
+    }
+  }, [selectedNormalized?.product, effectiveUid]);
 
   const selectedStock = useMemo(
     () =>
@@ -342,6 +495,42 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         notes: draft.requirementsNotes,
       }),
     [draft, data.products, branchFilter, requireBackupPower, requireRackEnclosure],
+  );
+
+  const currentConfigFingerprint = useMemo(
+    () =>
+      computeSolutionConfigFingerprint({
+        items: draft.items,
+        customerName: draft.customerName,
+        requirementsNotes: draft.requirementsNotes,
+        requireBackupPower,
+        requireRackEnclosure,
+      }),
+    [draft.items, draft.customerName, draft.requirementsNotes, requireBackupPower, requireRackEnclosure],
+  );
+
+  const isSavedValidationOutdated = Boolean(
+    draft.lastValidationFingerprint && draft.lastValidationFingerprint !== currentConfigFingerprint,
+  );
+  const isComplianceOutdated = Boolean(
+    draft.lastComplianceSummary?.fingerprint &&
+      draft.lastComplianceSummary.fingerprint !== currentConfigFingerprint,
+  );
+  const isSolutionOutdated = isSavedValidationOutdated || isComplianceOutdated;
+
+  const clarifyingQuestions = useMemo(
+    () =>
+      generateContextualClarifyingQuestions(draft.items, data.products, solutionValidation, {
+        customerName: draft.customerName,
+        requireBackupPower,
+        requireRackEnclosure,
+      }),
+    [draft.items, data.products, solutionValidation, draft.customerName, requireBackupPower, requireRackEnclosure],
+  );
+
+  const branchNameById = useMemo(
+    () => new Map(data.branches.map((b) => [b.id, `${b.city} (${b.warehouseCode})`])),
+    [data.branches],
   );
 
   const advisoryMarkdown = useMemo(
@@ -399,23 +588,21 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     product: FilteredProduct,
     quantity = 1,
     groupName?: string,
+    extra?: Partial<Pick<SolutionItemInput, 'origin' | 'isOptional' | 'recommendationReason' | 'addressedRequirementCode'>>,
   ) {
     const inferredGroup =
       groupName ??
-      (product.category === 'Servers & Storage'
-        ? 'Compute & Storage'
+      (product.category === 'Power Protection & UPS' ||
+      product.category === 'Infrastructure Components'
+        ? 'Power Protection'
         : product.category === 'Networking Equipment'
-          ? 'Networking & Wi-Fi'
-          : product.category === 'Power Protection & UPS' ||
-              product.category === 'Infrastructure Components'
-            ? 'Power & Rack Infrastructure'
-            : product.category === 'Software & Licensing'
-              ? 'Software & Licensing'
-              : product.category === 'Computers & Laptops' ||
-                  product.category === 'Monitors & Displays' ||
-                  product.category === 'Accessories & Peripherals'
-                ? 'Workstations & Peripherals'
-                : 'Printing & Consumables');
+          ? 'Networking Components'
+          : product.category === 'Toner Cartridge' ||
+              product.category === 'Ink & Supplies' ||
+              product.category === 'Maintenance Kit' ||
+              product.category === 'Accessories & Peripherals'
+            ? 'Accessories and Consumables'
+            : 'Main Equipment');
 
     setDraft((prev) => {
       const existingIdx = prev.items.findIndex(
@@ -438,6 +625,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
             productId: product.id,
             quantity: Math.max(1, quantity),
             groupName: inferredGroup,
+            origin: extra?.origin ?? 'user',
+            isOptional: extra?.isOptional,
+            recommendationReason: extra?.recommendationReason,
+            addressedRequirementCode: extra?.addressedRequirementCode,
           },
         ];
       }
@@ -510,13 +701,47 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       })
       .filter(Boolean)
       .join(', ');
+    const customerPrompt = draft.customerName.trim()
+      ? `for customer "${draft.customerName.trim()}"`
+      : '(customer context has not been provided)';
 
     onOpenAiWithPrompt(
-      `Advisory request only: Call validate_solution_compatibility with items [${itemsList}], requireBackupPower=${requireBackupPower}, requireRackEnclosure=${requireRackEnclosure}. Explain the deterministic compatibility findings (${solutionValidation.overallStatus}), explain any missing components or power/rack risks without overriding the deterministic result, and suggest 4 clarifying questions for customer "${draft.customerName || 'the customer'}". Remember: this is not an official Odoo quotation.`,
+      `Advisory request only: Call validate_solution_compatibility with items [${itemsList}], requireBackupPower=${requireBackupPower}, requireRackEnclosure=${requireRackEnclosure}. Explain the deterministic compatibility findings (${solutionValidation.overallStatus}), use real product metadata and power basis without overriding the deterministic result, distinguish Verified Fact / Document Evidence / Deterministic Rule Result / AI Suggestion / Unknown, and suggest 4 clarifying questions ${customerPrompt}. Remember: this is not an official Odoo quotation.`,
     );
   }
 
-  async function handleSaveSolutionDraft() {
+  function handleRenameGroup(oldName: string, nextRawName: string) {
+    const nextName = nextRawName.trim();
+    setEditingGroupName(null);
+    setEditingGroupDraft('');
+    if (!nextName || nextName === oldName) return;
+    setDraft((prev) => ({
+      ...prev,
+      groups: Array.from(
+        new Set(prev.groups.map((g) => (g === oldName ? nextName : g))),
+      ),
+      items: prev.items.map((item) =>
+        (item.groupName || 'Core Infrastructure') === oldName
+          ? { ...item, groupName: nextName }
+          : item,
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+    if (quickAddGroup === oldName) setQuickAddGroup(nextName);
+  }
+
+  function handleMoveItemGroup(itemIndex: number, targetGroup: string) {
+    setDraft((prev) => ({
+      ...prev,
+      groups: prev.groups.includes(targetGroup) ? prev.groups : [...prev.groups, targetGroup],
+      items: prev.items.map((it, idx) =>
+        idx === itemIndex ? { ...it, groupName: targetGroup } : it,
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  async function handleSaveSolutionDraft(override?: Partial<SolutionDraft>) {
     setSolutionDraftError('');
     setSolutionDraftNotice('');
     if (!effectiveUid) {
@@ -524,24 +749,40 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       return;
     }
     const targetBranch =
+      override?.targetBranchId ||
       draft.targetBranchId ||
       (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : '') ||
       data.branches[0]?.id ||
       'branch_addis_hq';
+    const now = new Date().toISOString();
+    const payloadToSave: SolutionDraft = {
+      ...draft,
+      ...override,
+      targetBranchId: targetBranch,
+      createdAt: override?.createdAt || draft.createdAt || now,
+      updatedAt: now,
+      ownerName: override?.ownerName || draft.ownerName || currentUserLabel,
+      linkedCustomerId: linkedCustomerId || undefined,
+      linkedIntakeId: linkedIntakeId || undefined,
+      requireBackupPower,
+      requireRackEnclosure,
+      lifecycleState: override?.lifecycleState || draft.lifecycleState || 'active',
+      supportingDocIds: solutionSupportingDocs.map((s) => s.doc.id),
+      lastValidation: solutionValidation,
+      lastValidationFingerprint: currentConfigFingerprint,
+      lastComplianceSummary: override?.lastComplianceSummary ?? draft.lastComplianceSummary,
+      advisoryOnly: true,
+    };
     setSavingSolution(true);
     try {
       const saved = await saveAdvisoryDraft(effectiveUid, {
-        id: draft.id,
+        id: payloadToSave.id,
         branchId: targetBranch,
         draftType: 'solution',
-        title: draft.title || 'Untitled Solution Draft',
-        payloadJson: JSON.stringify({
-          ...draft,
-          targetBranchId: targetBranch,
-          updatedAt: new Date().toISOString(),
-          advisoryOnly: true,
-        }),
+        title: payloadToSave.title || 'Untitled Solution Draft',
+        payloadJson: JSON.stringify(payloadToSave),
       });
+      setDraft(payloadToSave);
       setSavedSolutions((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
       setSolutionDraftNotice(`Saved advisory solution draft "${saved.title}" (branch: ${saved.branchId}).`);
     } catch (err) {
@@ -553,7 +794,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     }
   }
 
-  function handleLoadSolutionDraft(record: AdvisoryDraftRecord) {
+  function handleLoadSolutionDraft(
+    record: AdvisoryDraftRecord,
+    targetStage: SavedSolutionTargetStage = 'start',
+  ) {
     setSolutionDraftError('');
     setSolutionDraftNotice('');
     try {
@@ -562,21 +806,148 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         setSolutionDraftError('Saved solution draft payload could not be parsed.');
         return;
       }
+      const mappedStage: SolutionWorkflowStep =
+        targetStage === 'context'
+          ? 'start'
+          : targetStage === 'compatibility'
+            ? 'compliance'
+            : targetStage;
       setDraft({
         id: record.id,
         title: parsed.title || record.title,
         customerName: parsed.customerName || '',
         customerContext: parsed.customerContext || '',
         targetBranchId: parsed.targetBranchId || record.branchId,
-        groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : [...DEFAULT_GROUPS],
+        groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : [...BUSINESS_GROUP_PRESETS],
+        useProductGroups: Boolean(parsed.useProductGroups),
+        groupOrigins: parsed.groupOrigins ?? {},
         items: parsed.items,
+        requirements: Array.isArray(parsed.requirements) ? parsed.requirements : [],
         requirementsNotes: parsed.requirementsNotes || '',
-        updatedAt: new Date().toISOString(),
+        createdAt:
+          parsed.createdAt ||
+          (typeof record.createdAt === 'string'
+            ? record.createdAt
+            : typeof record.updatedAt === 'string'
+              ? record.updatedAt
+              : record.createdAt instanceof Date
+                ? record.createdAt.toISOString()
+                : undefined),
+        updatedAt:
+          parsed.updatedAt ||
+          (typeof record.updatedAt === 'string'
+            ? record.updatedAt
+            : record.updatedAt instanceof Date
+              ? record.updatedAt.toISOString()
+              : typeof record.createdAt === 'string'
+                ? record.createdAt
+                : new Date().toISOString()),
+        ownerName: parsed.ownerName || currentUserLabel,
+        linkedCustomerId: parsed.linkedCustomerId,
+        linkedIntakeId: parsed.linkedIntakeId,
+        requireBackupPower: typeof parsed.requireBackupPower === 'boolean' ? parsed.requireBackupPower : true,
+        requireRackEnclosure: typeof parsed.requireRackEnclosure === 'boolean' ? parsed.requireRackEnclosure : false,
+        lifecycleState: parsed.lifecycleState === 'archived' ? 'archived' : 'active',
+        archivedAt: parsed.archivedAt,
+        supportingDocIds: parsed.supportingDocIds,
+        lastValidation: parsed.lastValidation,
+        lastValidationFingerprint: parsed.lastValidationFingerprint,
+        lastComplianceSummary: parsed.lastComplianceSummary,
         advisoryOnly: true,
       });
-      setSolutionDraftNotice(`Loaded saved solution draft "${record.title}".`);
+      setLinkedCustomerId(parsed.linkedCustomerId || '');
+      setLinkedIntakeId(parsed.linkedIntakeId || '');
+      setRequireBackupPower(typeof parsed.requireBackupPower === 'boolean' ? parsed.requireBackupPower : true);
+      setRequireRackEnclosure(typeof parsed.requireRackEnclosure === 'boolean' ? parsed.requireRackEnclosure : false);
+      setShowSavedSolutions(false);
+      setSolutionStage(mappedStage);
+      setSolutionDraftNotice(`Opened saved solution "${record.title}".`);
     } catch {
       setSolutionDraftError('Saved solution draft payload is invalid JSON.');
+    }
+  }
+
+  async function handleDuplicateSolutionDraft(record: AdvisoryDraftRecord) {
+    setSolutionDraftError('');
+    setSolutionDraftNotice('');
+    if (!effectiveUid) return;
+    try {
+      const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
+      const now = new Date().toISOString();
+      const newId = makeStableSolutionId();
+      const copyTitle = `${parsed.title || record.title} (Copy)`;
+      const copyPayload: SolutionDraft = {
+        id: newId,
+        title: copyTitle,
+        customerName: parsed.customerName || '',
+        customerContext: parsed.customerContext || '',
+        targetBranchId: parsed.targetBranchId || record.branchId,
+        groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? [...parsed.groups] : [...DEFAULT_GROUPS],
+        items: Array.isArray(parsed.items) ? parsed.items.map((i) => ({ ...i })) : [],
+        requirementsNotes: parsed.requirementsNotes || '',
+        createdAt: now,
+        updatedAt: now,
+        ownerName: currentUserLabel,
+        linkedCustomerId: parsed.linkedCustomerId,
+        linkedIntakeId: parsed.linkedIntakeId,
+        requireBackupPower: typeof parsed.requireBackupPower === 'boolean' ? parsed.requireBackupPower : true,
+        requireRackEnclosure: typeof parsed.requireRackEnclosure === 'boolean' ? parsed.requireRackEnclosure : false,
+        lifecycleState: 'active',
+        advisoryOnly: true,
+      };
+      const saved = await saveAdvisoryDraft(effectiveUid, {
+        id: newId,
+        branchId: copyPayload.targetBranchId || record.branchId,
+        draftType: 'solution',
+        title: copyTitle,
+        payloadJson: JSON.stringify(copyPayload),
+      });
+      setSavedSolutions((prev) => [saved, ...prev]);
+      setSolutionDraftNotice(`Duplicated "${record.title}" into independent draft "${copyTitle}". Original preserved.`);
+    } catch (err) {
+      setSolutionDraftError(
+        err instanceof Error ? `Failed to duplicate solution: ${err.message}` : 'Failed to duplicate solution.',
+      );
+    }
+  }
+
+  async function handleToggleArchiveSolution(record: AdvisoryDraftRecord, targetState: 'active' | 'archived') {
+    setSolutionDraftError('');
+    setSolutionDraftNotice('');
+    if (!effectiveUid) return;
+    try {
+      const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
+      const now = new Date().toISOString();
+      const nextPayload = {
+        ...parsed,
+        lifecycleState: targetState,
+        archivedAt: targetState === 'archived' ? now : undefined,
+        updatedAt: now,
+      };
+      const saved = await saveAdvisoryDraft(effectiveUid, {
+        id: record.id,
+        branchId: record.branchId,
+        draftType: 'solution',
+        title: record.title,
+        payloadJson: JSON.stringify(nextPayload),
+      });
+      setSavedSolutions((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+      if (draft.id === record.id) {
+        setDraft((prev) => ({
+          ...prev,
+          lifecycleState: targetState,
+          archivedAt: targetState === 'archived' ? now : undefined,
+        }));
+      }
+      setSolutionDraftNotice(
+        targetState === 'archived'
+          ? `Archived solution "${record.title}". You can restore it anytime from the Archived tab.`
+          : `Restored solution "${record.title}" to active drafts.`,
+      );
+    } catch (err) {
+      setSolutionDraftError(
+        err instanceof Error ? `Failed to update archive state: ${err.message}` : 'Failed to update archive state.',
+      );
     }
   }
 
@@ -585,9 +956,16 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     setSolutionDraftNotice('');
     if (!effectiveUid) return;
     try {
+      const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
+      if (parsed.lastComplianceSummary?.reviewStatus?.toLowerCase() === 'approved') {
+        setSolutionDraftError(
+          'Approved technical assessments are protected and cannot be deleted. Archive this solution instead.',
+        );
+        return;
+      }
       await deleteAdvisoryDraft(effectiveUid, record.id);
       setSavedSolutions((prev) => prev.filter((item) => item.id !== record.id));
-      setSolutionDraftNotice(`Deleted saved solution draft "${record.title}".`);
+      setSolutionDraftNotice(`Deleted eligible unapproved draft "${record.title}".`);
     } catch (err) {
       setSolutionDraftError(
         err instanceof Error ? `Failed to delete solution draft: ${err.message}` : 'Failed to delete solution draft.',
@@ -609,6 +987,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       setSolutionDraftError('No valid catalog SKUs found to hand off to Quotation Draft.');
       return;
     }
+    const complianceNote = latestCompliance
+      ? ` · Compliance Matrix: ${latestCompliance.overallStatus} (Review: ${latestCompliance.reviewStatus})`
+      : '';
     onSendSolutionToQuotation({
       sourceSolutionId: draft.id,
       solutionTitle: draft.title,
@@ -619,7 +1000,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         draft.targetBranchId ||
         (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : undefined),
       compatibilityStatus: solutionValidation.overallStatus,
-      compatibilitySummary: solutionValidation.summary,
+      compatibilitySummary: `${solutionValidation.summary}${complianceNote}`,
       requirementsNotes: draft.requirementsNotes || undefined,
       items: mappedItems,
     });
@@ -628,580 +1009,1024 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Header + Sub-Navigation */}
-      <PageHeader
-        title={activeTab === 'catalog' ? 'Product Intelligence' : 'Solution Builder'}
-        subtitle={
-          activeTab === 'catalog'
-            ? 'Search the authorized catalog, inspect specifications, compare products, and review lifecycle evidence.'
-            : 'Build a grouped technical proposal, validate deterministic compatibility, and export an advisory summary.'
-        }
-        badge={
-          <StatusBadge tone={catalogProvenance.isSynthetic ? 'warning' : 'info'}>
-            {catalogProvenance.isSynthetic ? 'Synthetic demo catalog' : 'Odoo 18 catalog'}
-          </StatusBadge>
-        }
-        actions={
-          <ViewTabs
-            label="Product workspaces"
-            activeId={activeTab}
-            onChange={setActiveTab}
-            items={[
-              { id: 'catalog', label: <> <Package className="h-4 w-4" /> Catalog ({data.products.length})</> },
-              { id: 'solutions', label: <> <Layers className="h-4 w-4" /> Solution ({draft.items.reduce((sum, item) => sum + item.quantity, 0)})</> },
-            ]}
-          />
-        }
-      />
+      {!hideHeader && (
+        <PageHeader
+          title={activeTab === 'catalog' ? 'Products & References' : 'Solution Builder'}
+          subtitle={
+            activeTab === 'catalog'
+              ? 'Search the authorized catalog, inspect specifications, compare products, and open linked documentation.'
+              : 'Build a grouped technical proposal, validate deterministic compatibility, and export an advisory summary.'
+          }
+          badge={
+            <StatusBadge tone={catalogProvenance.isSynthetic ? 'warning' : 'info'}>
+              {catalogProvenance.isSynthetic ? TERMS.demoDataNotice : 'Odoo 18 catalog'}
+            </StatusBadge>
+          }
+          actions={
+            <ViewTabs
+              label="Product workspaces"
+              activeId={activeTab}
+              onChange={setActiveTab}
+              items={[
+                { id: 'catalog', label: <> <Package className="h-4 w-4" /> Catalog ({data.products.length})</> },
+                { id: 'solutions', label: <> <Layers className="h-4 w-4" /> Solution ({draft.items.reduce((sum, item) => sum + item.quantity, 0)})</> },
+              ]}
+            />
+          }
+        />
+      )}
 
       {activeTab === 'catalog' ? (
-        <div className="space-y-6">
-          {/* Search & Multi-Facet Filter Bar */}
-          <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
-              <SearchField
-                label="Search products"
-                value={query}
-                onChange={setQuery}
-                placeholder="Search SKU, name, brand, standard, interface..."
-                className="lg:col-span-2"
-              />
-              <FilterSelect
-                label="Filter by category"
-                value={categoryFilter}
-                onChange={(value) => setCategoryFilter(value as ProductCategory | 'ALL')}
-                options={[
-                  { value: 'ALL', label: `All Categories (${PRODUCT_CATEGORIES.length})` },
-                  ...PRODUCT_CATEGORIES.map((category) => ({ value: category, label: category })),
-                ]}
-              />
-              <FilterSelect
-                label="Filter by brand"
-                value={brandFilter}
-                onChange={setBrandFilter}
-                options={[
-                  { value: 'ALL', label: `All Brands (${brands.length})` },
-                  ...brands.map((brand) => ({ value: brand, label: brand })),
-                ]}
-              />
-              <FilterSelect
-                label="Filter by lifecycle status"
-                value={lifecycleFilter}
-                onChange={(value) => setLifecycleFilter(value as ProductLifecycleStatus | 'ALL')}
-                options={[
-                  { value: 'ALL', label: 'All Lifecycle States' },
-                  ...(['Active', 'End of Sale', 'End of Support', 'Deprecated'] as const).map((status) => ({ value: status, label: status })),
-                ]}
-              />
-              <FilterSelect
-                label="Filter by product type"
-                value={productTypeFilter}
-                onChange={(value) => setProductTypeFilter(value as ProductType | 'ALL')}
-                options={[
-                  { value: 'ALL', label: 'All Product Types' },
-                  ...(['Hardware', 'Infrastructure', 'Accessory', 'Consumable', 'Software'] as const).map((type) => ({ value: type, label: type })),
-                ]}
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
-              <div className="flex items-center gap-4">
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={inStockOnly}
-                    onChange={(e) => setInStockOnly(e.target.checked)}
-                    className="rounded border-[#b0c6e3] text-emerald-600"
-                  />
-                  <span>In stock only ({branchFilter === 'ALL' ? 'all authorized branches' : branchFilter})</span>
-                </label>
-                <span className="inline-flex items-center gap-1">
-                  <Filter className="w-3.5 h-3.5" />
-                  Showing <strong>{filteredProducts.length}</strong> of {data.products.length} SKUs
-                </span>
-              </div>
-              {compareIds.length > 0 && (
+        <div className="space-y-4">
+          {detailOpen && selectedNormalized ? (
+            /* Dedicated Full-Width Product Detail View */
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => setCompareIds([])}
-                  className="text-red-600 hover:text-red-800 font-medium"
+                  onClick={() => setDetailOpen(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
                 >
-                  Clear comparison ({compareIds.length})
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to Product Catalogue
                 </button>
-              )}
-            </div>
-          </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(selectedNormalized.product.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      compareIds.includes(selectedNormalized.product.id)
+                        ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
+                        : 'border-[#b4cae6] bg-white text-[#1c3d69] hover:bg-[#edf4fc]'
+                    }`}
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    {compareIds.includes(selectedNormalized.product.id)
+                      ? 'In Comparison ✓'
+                      : ACTIONS.compareProduct}
+                  </button>
+                  <button
+                    type="button"
+                    title="Include this product in a proposed solution for a customer."
+                    onClick={() => {
+                      if (onStartSolutionWithProduct) {
+                        onStartSolutionWithProduct(selectedNormalized.product);
+                      } else {
+                        addProductToSolution(selectedNormalized.product, 1);
+                        setActiveTab('solutions');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {ACTIONS.addToSolution}
+                  </button>
+                </div>
+              </div>
 
-          {/* Catalog Grid + Detail Drawer Split */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* Catalog Cards */}
-            <div className="xl:col-span-7 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredProducts.length === 0 ? (
-                <EmptyState
-                  className="md:col-span-2"
-                  title="No products found"
-                  description="No catalog products match the current search and filters."
-                />
-              ) : (
-                  productPage.pageItems.map((item) => {
-                  const p = item.product;
-                  const stock = getProductStockSummary(p, data.inventory, branchFilter);
-                  const isSelected = selectedNormalized?.product.id === p.id;
-                  const isCompared = compareIds.includes(p.id);
-
-                  return (
-                    <article
-                      key={p.id}
-                      className={`flex flex-col justify-between gap-3 rounded-lg border bg-[#f4f8fd] p-4 transition-colors ${
-                        isSelected
-                          ? 'border-blue-600 bg-blue-50/20 ring-1 ring-blue-600/20'
-                          : 'border-[#bfd1ea] hover:border-[#b0c6e3]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={isSelected}
-                        aria-label={`View ${p.name} product details`}
-                        onClick={() => setSelectedProductId(p.id)}
-                        className="w-full space-y-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              {/* Product Detail Header */}
+              <div className="rounded-xl border border-[#b9cde8] bg-white p-5 space-y-4 shadow-xs">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[#eef4fc] px-2 py-0.5 font-mono text-xs font-semibold text-[#1748a8]">
+                        {selectedNormalized.product.sku}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getLifecycleBadgeClass(
+                          selectedNormalized.lifecycleStatus,
+                        )}`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="text-[11px] font-mono font-semibold text-slate-500">
-                              {p.sku}
-                            </span>
-                            <h3 className="text-sm font-bold text-[#0f2544] leading-snug">
-                              {p.name}
-                            </h3>
-                          </div>
-                          <span
-                            className={`shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full border ${getLifecycleBadgeClass(
-                              item.lifecycleStatus,
-                            )}`}
-                          >
-                            {item.lifecycleStatus}
-                          </span>
-                        </div>
+                        {selectedNormalized.lifecycleStatus}
+                      </span>
+                      <StatusBadge tone="neutral">{selectedNormalized.productType}</StatusBadge>
+                      <StatusBadge tone={selectedNormalized.provenance.isSynthetic ? 'warning' : 'info'}>
+                        {selectedNormalized.provenance.isSynthetic ? 'Demo Catalogue' : 'Live Odoo Catalogue'}
+                      </StatusBadge>
+                    </div>
+                    <h2 className="text-xl font-bold text-[#0e2647]">
+                      {selectedNormalized.product.name}
+                    </h2>
+                    <p className="text-xs text-[#3f5b80]">
+                      {selectedNormalized.product.brand}
+                      {selectedNormalized.product.manufacturer &&
+                      selectedNormalized.product.manufacturer !== selectedNormalized.product.brand
+                        ? ` (${selectedNormalized.product.manufacturer})`
+                        : ''}
+                      {' · '}
+                      {selectedNormalized.product.category}
+                      {(selectedNormalized.product.variant || selectedNormalized.product.model) &&
+                        ` · ${selectedNormalized.product.variant || selectedNormalized.product.model}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
+                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-[#b4cae6] bg-[#f4f8fd] px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {ACTIONS.explainProductSpecs}
+                  </button>
+                </div>
 
-                        <div className="flex flex-wrap gap-1.5 text-[11px]">
-                          <span className="px-2 py-0.5 rounded-md bg-[#dce8f8] text-slate-700 font-medium">
-                            {p.category}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md bg-[#dce8f8] text-slate-600">
-                            {p.brand}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-medium ${
-                              item.provenance.isSynthetic
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'bg-blue-50 text-[#2563eb]'
-                            }`}
-                          >
-                            {item.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18'}
-                          </span>
-                        </div>
+                {/* 4 Detail Tabs */}
+                <ViewTabs
+                  label="Product detail tabs"
+                  activeId={detailTab}
+                  onChange={setDetailTab}
+                  items={[
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'specs', label: 'Specifications' },
+                    { id: 'documents', label: 'Documents', badge: selectedSupportingDocs.length },
+                    {
+                      id: 'related',
+                      label: 'Related Products',
+                      badge: relatedProducts.length + alternativeProducts.length,
+                    },
+                  ]}
+                />
 
-                        <p className="text-xs text-slate-600 line-clamp-2">
-                          {p.specsSummary || 'No technical summary available.'}
-                        </p>
-
-                        {!item.hasStructuredSpecs && (
-                          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
-                            Structured specifications unavailable — verify manually
-                          </div>
-                        )}
-                      </button>
-
-                      <div className="pt-2 border-t border-[#cad9ee] space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-600">
-                            Stock:{' '}
-                            <strong
-                              className={
-                                stock.netAvailableQty > 0
-                                  ? 'text-emerald-700'
-                                  : 'text-slate-500'
-                              }
-                            >
-                              {stock.stockStatus === 'No Inventory Record'
-                                ? 'Unavailable'
-                                : `${stock.netAvailableQty} net`}
-                            </strong>
-                          </span>
-                          <span className="font-semibold text-[#0f2544]">
-                            {p.sellingPrice > 0
-                              ? `$${p.sellingPrice.toLocaleString()}${
-                                  item.provenance.isSynthetic ? ' (Demo)' : ''
-                                }`
-                              : 'Price Unavailable'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => toggleCompare(p.id)}
-                            className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
-                              isCompared
-                                ? 'bg-blue-50 border-[#94a3b8] text-[#2563eb]'
-                                : 'bg-[#f4f8fd] border-[#bfd1ea] text-slate-700 hover:bg-blue-50'
-                            }`}
-                          >
-                            {isCompared ? 'Compared ✓' : '+ Compare'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              addProductToSolution(p, 1);
-                              setActiveTab('solutions');
-                            }}
-                            className="flex-1 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1d4ed8]"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            Solution
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })
-              )}
-            </div>
-            <PaginationControls
-              page={productPage.page}
-              pageCount={productPage.pageCount}
-              pageSize={productPage.pageSize}
-              totalItems={productPage.totalItems}
-              onPageChange={productPage.setPage}
-              label="products"
-            />
-          </div>
-
-            {/* Product Detail Panel */}
-            <div className="xl:sticky xl:top-6 xl:col-span-5 space-y-5 amu-section-band rounded-xl p-5">
-              {!selectedNormalized ? (
-                <p className="text-sm text-slate-500">Select a product to inspect specifications.</p>
-              ) : (
-                <>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="text-xs font-mono font-semibold text-slate-500">
-                          {selectedNormalized.product.sku}
-                        </span>
-                        <span
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${getLifecycleBadgeClass(
-                            selectedNormalized.lifecycleStatus,
-                          )}`}
-                        >
-                          {selectedNormalized.lifecycleStatus}
-                        </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#dce8f8] text-slate-700 font-medium">
-                          {selectedNormalized.productType}
-                        </span>
-                      </div>
-                      <h2 className="text-lg font-bold text-[#0f2544]">
-                        {selectedNormalized.product.name}
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {selectedNormalized.product.brand}
-                        {selectedNormalized.product.manufacturer &&
-                        selectedNormalized.product.manufacturer !==
-                          selectedNormalized.product.brand
-                          ? ` (${selectedNormalized.product.manufacturer})`
-                          : ''}{' '}
-                        · {selectedNormalized.product.variant || selectedNormalized.product.model}
+                {/* Tab 1: Overview */}
+                {detailTab === 'overview' && (
+                  <div className="space-y-4 pt-1">
+                    <div className="rounded-lg border border-[#d6e3f3] bg-[#f7fafe] p-4">
+                      <h3 className="text-xs font-bold text-[#0e2647] mb-1">Summary</h3>
+                      <p className="text-xs leading-relaxed text-[#2c4a73]">
+                        {selectedNormalized.product.specsSummary || 'No product description available.'}
                       </p>
                     </div>
-                  </div>
 
-                  {/* Provenance & Commercial Reference */}
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
-                      <div className="text-slate-500 mb-0.5">Data Provenance</div>
-                      <div className="font-semibold text-[#0f2544]">
-                        {selectedNormalized.provenance.isSynthetic
-                          ? 'Synthetic Demo Data'
-                          : 'Odoo 18 Operational'}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {selectedNormalized.provenance.authoritativeForBusinessOps
-                          ? 'Authoritative record'
-                          : 'Not authoritative AMU record'}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
-                      <div className="text-slate-500 mb-0.5">Reference Pricing & Stock</div>
-                      <div className="font-semibold text-[#0f2544]">
-                        {selectedNormalized.product.sellingPrice > 0
-                          ? `$${selectedNormalized.product.sellingPrice.toLocaleString()}${
-                              selectedNormalized.provenance.isSynthetic ? ' (Demo)' : ''
-                            }`
-                          : 'Unavailable'}
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5">
-                        {selectedStock && selectedStock.stockStatus !== 'No Inventory Record'
-                          ? `${selectedStock.netAvailableQty} net (${selectedStock.onOrderQty} on order)`
-                          : 'Inventory unavailable in scope'}
-                      </div>
-                      {perms.viewCostsAndMargins &&
-                        selectedNormalized.product.costPrice !== undefined && (
-                          <div className="text-[11px] text-emerald-700 mt-0.5 font-medium">
-                            Ref Cost: ${selectedNormalized.product.costPrice.toLocaleString()} · Margin{' '}
-                            {selectedNormalized.product.grossMarginPct ?? 0}%
-                          </div>
-                        )}
-                    </div>
-                  </div>
-
-                  {/* Technical Specification Table */}
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                      Technical Specifications
-                    </h3>
-                    <div className="border border-[#bfd1ea] rounded-lg divide-y divide-[#cad9ee] text-xs">
-                      {[
-                        [
-                          'Form Factor',
-                          selectedNormalized.product.specifications?.formFactor || 'Unavailable',
-                        ],
-                        [
-                          'Rack Units',
-                          selectedNormalized.product.specifications?.rackUnits !== undefined
-                            ? `${selectedNormalized.product.specifications.rackUnits}U`
-                            : 'Unavailable',
-                        ],
-                        [
-                          'Interfaces',
-                          selectedNormalized.product.specifications?.interfaces?.join(', ') ||
-                            'Unavailable',
-                        ],
-                        [
-                          'Connectivity',
-                          selectedNormalized.product.specifications?.connectivity?.join(', ') ||
-                            'Unavailable',
-                        ],
-                        [
-                          'Ports',
-                          selectedNormalized.product.specifications?.ports
-                            ? Object.entries(selectedNormalized.product.specifications.ports)
-                                .map(([k, v]) => `${v}x ${k}`)
-                                .join(' · ')
-                            : 'Unavailable',
-                        ],
-                        [
-                          'Power Spec',
-                          selectedNormalized.product.specifications?.powerOutputWatts !==
-                          undefined
-                            ? `${selectedNormalized.product.specifications.powerOutputWatts}W output (${
-                                selectedNormalized.product.specifications.voltage ?? 'voltage unconfirmed'
-                              })`
-                            : selectedNormalized.product.specifications?.powerRequirementWatts !==
-                                undefined
-                              ? `${selectedNormalized.product.specifications.powerRequirementWatts}W requirement`
-                              : 'Unavailable',
-                        ],
-                        [
-                          'Capacity / Duty',
-                          selectedNormalized.product.specifications?.capacity ||
-                            (selectedNormalized.product.monthlyDutyCycle
-                              ? `${selectedNormalized.product.monthlyDutyCycle.toLocaleString()} pages/mo`
-                              : '') ||
-                            (selectedNormalized.product.yieldPages
-                              ? `${selectedNormalized.product.yieldPages.toLocaleString()} pages yield`
-                              : '') ||
-                            'Unavailable',
-                        ],
-                        [
-                          'Standards',
-                          selectedNormalized.product.specifications?.supportedStandards?.join(
-                            ', ',
-                          ) || 'Unavailable',
-                        ],
-                        [
-                          'Warranty',
-                          selectedNormalized.product.warrantyMonths > 0
-                            ? `${selectedNormalized.product.warrantyMonths} months`
-                            : 'Unavailable',
-                        ],
-                        [
-                          'Supplier Reference',
-                          selectedNormalized.product.supplierName || 'Unavailable',
-                        ],
-                      ].map(([label, val]) => (
-                        <div key={label} className="flex justify-between gap-4 px-3 py-2">
-                          <span className="text-slate-500 shrink-0">{label}</span>
-                          <span
-                            className={`text-right font-medium ${
-                              val === 'Unavailable'
-                                ? 'text-slate-400 italic'
-                                : 'text-[#0f2544]'
-                            }`}
-                          >
-                            {val}
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div className="rounded-lg border border-[#bfd1ea] bg-[#f4f8fd] p-4 space-y-2 text-xs">
+                        <div className="font-bold text-[#0e2647]">Price &amp; Availability</div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-slate-600">
+                            {selectedNormalized.provenance.isSynthetic
+                              ? 'Demo Reference Price'
+                              : 'Reference Price'}
                           </span>
+                          <span className="text-base font-bold text-[#0e2647]">
+                            {selectedNormalized.product.sellingPrice > 0
+                              ? `$${selectedNormalized.product.sellingPrice.toLocaleString()}`
+                              : 'Not available'}
+                          </span>
+                        </div>
+                        {selectedNormalized.provenance.isSynthetic && selectedNormalized.product.sellingPrice > 0 && (
+                          <p className="text-[11px] text-amber-800">
+                            Demo sample price — not a live Odoo quote or binding offer.
+                          </p>
+                        )}
+                        {perms.viewCostsAndMargins &&
+                          selectedNormalized.product.costPrice !== undefined && (
+                            <div className="flex items-center justify-between gap-2 border-t border-[#d6e3f3] pt-2 text-[11px] font-semibold text-emerald-700">
+                              <span>Cost (authorized)</span>
+                              <span>
+                                ${selectedNormalized.product.costPrice.toLocaleString()} · Margin{' '}
+                                {selectedNormalized.product.grossMarginPct ?? 0}%
+                              </span>
+                            </div>
+                          )}
+
+                        <div className="border-t border-[#d6e3f3] pt-2 space-y-1.5">
+                          <div className="font-semibold text-[#1c3d69]">Stock Breakdown</div>
+                          {selectedStock && selectedStock.stockStatus !== 'No Inventory Record' ? (
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                                <div className="text-[10px] text-slate-500">Available</div>
+                                <div className={`text-sm font-bold tabular-nums ${selectedStock.netAvailableQty > 0 ? 'text-emerald-700' : 'text-slate-600'}`}>
+                                  {selectedStock.netAvailableQty}
+                                </div>
+                              </div>
+                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                                <div className="text-[10px] text-slate-500">Committed</div>
+                                <div className="text-sm font-bold tabular-nums text-[#0e2647]">
+                                  {selectedStock.committedQty}
+                                </div>
+                              </div>
+                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                                <div className="text-[10px] text-slate-500">On-Order</div>
+                                <div className="text-sm font-bold tabular-nums text-[#1748a8]">
+                                  {selectedStock.onOrderQty}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-500">
+                              No stock record available for the selected branch.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-[#bfd1ea] bg-[#f4f8fd] p-4 space-y-2 text-xs">
+                        <div className="font-bold text-[#0e2647]">Data Source</div>
+                        <dl className="space-y-1.5">
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-slate-500">Source</dt>
+                            <dd className="font-semibold text-[#0e2647]">
+                              {selectedNormalized.provenance.isSynthetic
+                                ? 'Demo Catalogue (Sample Data)'
+                                : 'Live Odoo Catalogue'}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-slate-500">Status</dt>
+                            <dd className="font-medium text-[#0e2647]">
+                              {selectedNormalized.provenance.authoritativeForBusinessOps
+                                ? 'Authoritative business record'
+                                : 'Sample reference only'}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-slate-500">Product Code</dt>
+                            <dd className="font-mono font-semibold text-[#0e2647]">
+                              {selectedNormalized.product.sku}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-slate-500">Category</dt>
+                            <dd className="font-medium text-[#0e2647]">
+                              {selectedNormalized.product.category}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <dt className="text-slate-500">Supplier</dt>
+                            <dd className="font-medium text-[#0e2647]">
+                              {selectedNormalized.product.supplierName || 'Not available'}
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tab 2: Specifications */}
+                {detailTab === 'specs' && (
+                  <div className="space-y-3 pt-1">
+                    {!selectedNormalized.hasStructuredSpecs && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                        Some structured specifications are missing for this product. Please check linked datasheets or verify with a technical reviewer.
+                      </div>
+                    )}
+                    {(() => {
+                      const sp = selectedNormalized.product.specifications;
+                      const groups: Array<{ title: string; rows: Array<[string, string | undefined]> }> = [
+                        {
+                          title: 'General Information',
+                          rows: [
+                            ['Form Factor', sp?.formFactor || undefined],
+                            ['Rack Size', sp?.rackUnits !== undefined ? `${sp.rackUnits}U` : undefined],
+                            ['Product Type', selectedNormalized.productType || undefined],
+                            ['Model / Variant', selectedNormalized.product.variant || selectedNormalized.product.model || undefined],
+                            ['Supplier', selectedNormalized.product.supplierName || undefined],
+                          ],
+                        },
+                        {
+                          title: 'Performance & Capacity',
+                          rows: [
+                            [
+                              'Capacity & Workload',
+                              sp?.capacity ||
+                                (selectedNormalized.product.monthlyDutyCycle
+                                  ? `${selectedNormalized.product.monthlyDutyCycle.toLocaleString()} pages/mo`
+                                  : undefined) ||
+                                (selectedNormalized.product.yieldPages
+                                  ? `${selectedNormalized.product.yieldPages.toLocaleString()} pages yield`
+                                  : undefined),
+                            ],
+                          ],
+                        },
+                        {
+                          title: 'Connectivity & Interfaces',
+                          rows: [
+                            ['Interfaces', sp?.interfaces?.length ? sp.interfaces.join(', ') : undefined],
+                            ['Connectivity', sp?.connectivity?.length ? sp.connectivity.join(', ') : undefined],
+                            [
+                              'Ports',
+                              sp?.ports && Object.keys(sp.ports).length > 0
+                                ? Object.entries(sp.ports)
+                                    .map(([k, v]) => `${v}× ${k}`)
+                                    .join(' · ')
+                                : undefined,
+                            ],
+                          ],
+                        },
+                        {
+                          title: 'Power Requirements',
+                          rows: [
+                            [
+                              'Power',
+                              sp?.powerOutputWatts !== undefined
+                                ? `${sp.powerOutputWatts}W output (${sp.voltage ?? 'voltage not specified'})`
+                                : sp?.powerRequirementWatts !== undefined
+                                  ? `${sp.powerRequirementWatts}W requirement`
+                                  : undefined,
+                            ],
+                          ],
+                        },
+                        {
+                          title: 'Standards & Compatibility',
+                          rows: [
+                            [
+                              'Supported Standards',
+                              sp?.supportedStandards?.length ? sp.supportedStandards.join(', ') : undefined,
+                            ],
+                            [
+                              'Software Dependencies',
+                              sp?.softwareDependencies?.length ? sp.softwareDependencies.join(', ') : undefined,
+                            ],
+                          ],
+                        },
+                        {
+                          title: 'Warranty',
+                          rows: [
+                            [
+                              'Standard Warranty',
+                              selectedNormalized.product.warrantyMonths > 0
+                                ? `${selectedNormalized.product.warrantyMonths} months`
+                                : undefined,
+                            ],
+                          ],
+                        },
+                      ];
+                      return (
+                        <div className="grid gap-3 md:grid-cols-2">
+                          {groups.map((group) => {
+                            const hasAnyValue = group.rows.some(([, val]) => Boolean(val));
+                            return (
+                              <div
+                                key={group.title}
+                                className="overflow-hidden rounded-lg border border-[#bfd1ea] bg-white"
+                              >
+                                <div className="border-b border-[#d6e3f3] bg-[#edf4fc] px-3.5 py-2 text-xs font-bold text-[#0e2647]">
+                                  {group.title}
+                                </div>
+                                {hasAnyValue ? (
+                                  <dl className="divide-y divide-[#e8eff9] text-xs">
+                                    {group.rows.map(([label, val]) => (
+                                      <div key={label} className="flex justify-between gap-4 px-3.5 py-2">
+                                        <dt className="shrink-0 text-slate-500">{label}</dt>
+                                        <dd
+                                          className={`text-right font-medium ${
+                                            val ? 'text-[#0e2647]' : 'italic text-slate-400'
+                                          }`}
+                                        >
+                                          {val ?? 'Not available'}
+                                        </dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                ) : (
+                                  <p className="px-3.5 py-2.5 text-xs italic text-slate-400">
+                                    Not available for this product.
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Tab 3: Documents */}
+                {detailTab === 'documents' && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-[#3f5b80]">
+                        Datasheets, brochures, manuals, installation guides, warranty documents, and certificates linked to this product.
+                      </p>
+                      {onManageDocumentsForProduct && (
+                        <button
+                          type="button"
+                          onClick={() => onManageDocumentsForProduct(selectedNormalized.product)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e]"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          {ACTIONS.uploadOrLinkDocument}
+                        </button>
+                      )}
+                    </div>
+
+                    {selectedSupportingDocs.length === 0 ? (
+                      <EmptyState
+                        title="No documents linked yet"
+                        description="No datasheets, brochures, manuals, warranty documents, or certificates are linked to this product code yet."
+                      />
+                    ) : (
+                      <div className="space-y-3">
+                        {[
+                          { label: 'Datasheets', cats: ['Product Datasheet'] },
+                          { label: 'Brochures & Catalogues', cats: ['Product Catalogue'] },
+                          { label: 'Manuals & Installation Guides', cats: ['Product Manual', 'Installation Guide'] },
+                          { label: 'Troubleshooting', cats: ['Troubleshooting Guide'] },
+                          { label: 'Warranty Documents', cats: ['Warranty Policy'] },
+                          { label: 'Certificates & Other References', cats: ['Technical Certificate'] },
+                        ].map((group) => {
+                          const groupDocs = selectedSupportingDocs.filter((entry) =>
+                            group.cats.includes(entry.doc.category),
+                          );
+                          if (groupDocs.length === 0) return null;
+                          return (
+                            <div key={group.label} className="space-y-1.5">
+                              <div className="text-xs font-bold text-[#1c3d69]">
+                                {group.label} ({groupDocs.length})
+                              </div>
+                              {groupDocs.map(({ doc, matchReason, needsReviewNotice }) => (
+                                <div
+                                  key={doc.id}
+                                  className="space-y-2 rounded-lg border border-[#cad9ee] bg-[#f7fafe] p-3 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-[#0e2647]">{doc.title}</div>
+                                      <div className="mt-0.5 text-[11px] text-slate-600">
+                                        {doc.category}
+                                        {doc.version ? ` · Version ${doc.version}` : ''}
+                                        {doc.pageCount ? ` · ${doc.pageCount} pages` : ''}
+                                        {' · '}
+                                        {selectedNormalized.product.sku}
+                                        {matchReason ? ` · ${matchReason}` : ''}
+                                      </div>
+                                    </div>
+                                    {onOpenDocument && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenDocument(doc)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                                      >
+                                        <BookOpen className="h-3.5 w-3.5" />
+                                        {ACTIONS.openDocument}
+                                      </button>
+                                    )}
+                                  </div>
+                                  {needsReviewNotice && (
+                                    <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
+                                  )}
+                                  {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
+                                    <div className="grid gap-1 border-t border-[#d6e4f7] pt-2 sm:grid-cols-2">
+                                      {doc.extractedSpecs.slice(0, 6).map((spec, sIdx) => (
+                                        <div
+                                          key={sIdx}
+                                          className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#1e3a5f]"
+                                        >
+                                          <span className="min-w-0 truncate">
+                                            <span className="font-semibold">{spec.key}:</span> {spec.value}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenDocument?.(doc, spec.pageNumber)}
+                                            className="shrink-0 font-semibold tabular-nums text-[#1d4ed8] hover:underline"
+                                          >
+                                            p.{spec.pageNumber}
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })}
+                        <p className="text-[11px] text-slate-500">
+                          Linked documents are managed in AMU and provide supporting technical references without altering product catalogue records.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Tab 4: Related Products */}
+                {detailTab === 'related' && (() => {
+                  const reqAccessorySkus = new Set(
+                    selectedNormalized.product.specifications?.requiredAccessories ?? [],
+                  );
+                  const requiredAccessories = relatedProducts.filter((r) => reqAccessorySkus.has(r.sku));
+                  const consumables = relatedProducts.filter(
+                    (r) =>
+                      !reqAccessorySkus.has(r.sku) &&
+                      normalizeCatalogProduct(r).productType === 'Consumable',
+                  );
+                  const compatibleItems = relatedProducts.filter(
+                    (r) =>
+                      !reqAccessorySkus.has(r.sku) &&
+                      normalizeCatalogProduct(r).productType !== 'Consumable',
+                  );
+                  const groups: Array<{
+                    title: string;
+                    items: FilteredProduct[];
+                    reasonFor: (item: FilteredProduct) => string;
+                    note?: string;
+                    emptyText: string;
+                  }> = [
+                    {
+                      title: 'Compatible Products',
+                      items: compatibleItems,
+                      reasonFor: () => 'Listed as compatible in catalogue links',
+                      emptyText: 'No confirmed compatible products recorded yet. Compatibility should be verified manually.',
+                    },
+                    {
+                      title: 'Required Accessories',
+                      items: requiredAccessories,
+                      reasonFor: () => 'Marked as a required accessory for this product',
+                      emptyText: 'No required accessories listed.',
+                    },
+                    {
+                      title: 'Consumables',
+                      items: consumables,
+                      reasonFor: () => 'Compatible consumable supply',
+                      emptyText: 'No consumables linked to this product.',
+                    },
+                    {
+                      title: 'Alternatives',
+                      items: alternativeProducts,
+                      reasonFor: (alt) => `Same category (${alt.category}) — verify exact specs before substituting`,
+                      note: 'Alternatives are grouped by category and lifecycle. Confirm compatibility before quoting as a replacement.',
+                      emptyText: 'No alternatives found in the current catalogue.',
+                    },
+                  ];
+                  return (
+                    <div className="space-y-4 pt-1">
+                      {groups.map((group) => (
+                        <div key={group.title} className="space-y-2">
+                          <div>
+                            <h3 className="text-xs font-bold text-[#0e2647]">
+                              {group.title} ({group.items.length})
+                            </h3>
+                            {group.note && (
+                              <p className="text-[11px] text-slate-500">{group.note}</p>
+                            )}
+                          </div>
+                          {group.items.length === 0 ? (
+                            <p className="rounded-lg border border-dashed border-[#cad9ee] bg-[#f7fafe] px-3 py-2.5 text-xs italic text-slate-500">
+                              {group.emptyText}
+                            </p>
+                          ) : (
+                            <div className="grid gap-2 md:grid-cols-2">
+                              {group.items.map((rel) => {
+                                const isCompared = compareIds.includes(rel.id);
+                                return (
+                                  <div
+                                    key={rel.id}
+                                    className="flex flex-col justify-between gap-2 rounded-lg border border-[#bfd1ea] bg-[#f7fafe] p-3 text-xs"
+                                  >
+                                    <div>
+                                      <div className="font-mono text-[11px] font-semibold text-[#1748a8]">
+                                        {rel.sku}
+                                      </div>
+                                      <div className="font-semibold text-[#0e2647]">{rel.name}</div>
+                                      <div className="mt-0.5 text-[11px] text-slate-500">
+                                        {group.reasonFor(rel)}
+                                      </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e1ebf7] pt-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedProductId(rel.id);
+                                          setDetailTab('overview');
+                                        }}
+                                        className="rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1c3d69] hover:bg-[#edf4fc]"
+                                      >
+                                        {ACTIONS.viewProduct}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Include this product in a proposed solution for a customer."
+                                        onClick={() => {
+                                          if (onStartSolutionWithProduct) {
+                                            onStartSolutionWithProduct(rel);
+                                          } else {
+                                            addProductToSolution(rel, 1);
+                                            setActiveTab('solutions');
+                                          }
+                                        }}
+                                        className="rounded-md bg-[#0ca678] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#098c65]"
+                                      >
+                                        {ACTIONS.addToSolution}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleCompare(rel.id)}
+                                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                                          isCompared
+                                            ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
+                                            : 'border-[#b4cae6] bg-white text-[#1c3d69] hover:bg-[#edf4fc]'
+                                        }`}
+                                      >
+                                        {isCompared ? 'Compared ✓' : 'Compare'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
-                  </div>
-
-                  {/* Related Products */}
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                      Related Products & Dependencies ({relatedProducts.length})
-                    </h3>
-                    {relatedProducts.length === 0 ? (
-                      <p className="text-xs text-slate-500 italic">
-                        No linked accessories, consumables, or host systems recorded.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {relatedProducts.map((rel) => (
-                          <div
-                            key={rel.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-xs"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedProductId(rel.id)}
-                              className="text-left hover:underline"
-                            >
-                              <span className="font-mono text-slate-500 mr-1.5">{rel.sku}</span>
-                              <span className="font-medium text-[#0f2544]">{rel.name}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => addProductToSolution(rel, 1)}
-                              className="text-emerald-700 hover:text-emerald-900 font-semibold shrink-0"
-                            >
-                              + Solution
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Alternative Suggestions */}
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                      Alternative Products ({alternativeProducts.length})
-                    </h3>
-                    {alternativeProducts.length === 0 ? (
-                      <p className="text-xs text-slate-500 italic">
-                        No direct category alternatives found in the current catalog.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {alternativeProducts.map((alt) => (
-                          <div
-                            key={alt.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-xs"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedProductId(alt.id)}
-                              className="text-left hover:underline"
-                            >
-                              <span className="font-mono text-slate-500 mr-1.5">{alt.sku}</span>
-                              <span className="font-medium text-[#0f2544]">{alt.name}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => toggleCompare(alt.id)}
-                              className="text-[#2563eb] hover:text-[#1d4ed8] font-semibold shrink-0"
-                            >
-                              Compare
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Supporting Manufacturer Documentation (Advisory RAG Reference Only) */}
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
-                      Supporting Knowledge Documentation ({selectedSupportingDocs.length})
-                    </h3>
-                    {selectedSupportingDocs.length === 0 ? (
-                      <p className="text-xs text-slate-500 italic">
-                        No uploaded datasheets or policies matched this SKU/model yet.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {selectedSupportingDocs.map(({ doc, matchReason, needsReviewNotice }) => (
-                          <div
-                            key={doc.id}
-                            className="px-3 py-2 rounded-lg bg-blue-50/80 border border-[#bfd1ea] text-xs space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-[#0f2544]">{doc.title}</span>
-                              <span className="text-[11px] text-[#2563eb] font-medium">
-                                {doc.category}
-                                {doc.pageCount ? ` · ${doc.pageCount}p` : ''}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-600">
-                              {matchReason}
-                              {doc.version ? ` · v${doc.version}` : ''}
-                              {doc.sourceUrl
-                                ? doc.sourceUrlType === 'direct-pdf'
-                                  ? ' · Direct PDF URL recorded'
-                                  : ' · Manufacturer page URL recorded'
-                                : ''}
-                            </div>
-                            {needsReviewNotice && (
-                              <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
-                            )}
-                          </div>
-                        ))}
-                        <p className="text-[11px] text-slate-500">
-                          Documentation is advisory reference only and does not override canonical Odoo catalog specifications.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-[#cad9ee]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        addProductToSolution(selectedNormalized.product, 1);
-                        setActiveTab('solutions');
-                      }}
-                      className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add to Solution Draft
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
-                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
-                    >
-                      <Sparkles className="w-4 h-4 text-[#2563eb]" />
-                      AI Explain Specs (Advisory)
-                    </button>
-                  </div>
-                </>
-              )}
+                  );
+                })()}
+              </div>
             </div>
-          </div>
+          ) : (
+            /* Simplified Main Product Catalogue View */
+            <>
+              {/* Search Bar + Collapsible Filters */}
+              {(() => {
+                const activeChips: Array<{ key: string; label: string; clear: () => void }> = [];
+                if (categoryFilter !== 'ALL') {
+                  activeChips.push({
+                    key: 'category',
+                    label: `Category: ${categoryFilter}`,
+                    clear: () => setCategoryFilter('ALL'),
+                  });
+                }
+                if (brandFilter !== 'ALL') {
+                  activeChips.push({
+                    key: 'brand',
+                    label: `Brand: ${brandFilter}`,
+                    clear: () => setBrandFilter('ALL'),
+                  });
+                }
+                if (lifecycleFilter !== 'ALL') {
+                  activeChips.push({
+                    key: 'status',
+                    label: `Product Status: ${lifecycleFilter}`,
+                    clear: () => setLifecycleFilter('ALL'),
+                  });
+                }
+                if (productTypeFilter !== 'ALL') {
+                  activeChips.push({
+                    key: 'type',
+                    label: `Product Type: ${productTypeFilter}`,
+                    clear: () => setProductTypeFilter('ALL'),
+                  });
+                }
+                if (inStockOnly) {
+                  activeChips.push({
+                    key: 'stock',
+                    label: 'In stock only',
+                    clear: () => setInStockOnly(false),
+                  });
+                }
+                const clearAllFilters = () => {
+                  setQuery('');
+                  setCategoryFilter('ALL');
+                  setBrandFilter('ALL');
+                  setLifecycleFilter('ALL');
+                  setProductTypeFilter('ALL');
+                  setInStockOnly(false);
+                };
 
-          {/* Side-by-Side Comparison Matrix */}
+                return (
+                  <div className="rounded-xl border border-[#bfd1ea] bg-white p-3.5 space-y-3 shadow-xs">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <SearchField
+                        label="Search products"
+                        value={query}
+                        onChange={setQuery}
+                        placeholder="Search by product name, product code or brand..."
+                        className="flex-1"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowFilters((v) => !v)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            showFilters || activeChips.length > 0
+                              ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
+                              : 'border-[#b4cae6] bg-[#f7fafe] text-[#1c3d69] hover:bg-[#edf4fc]'
+                          }`}
+                        >
+                          <Filter className="h-3.5 w-3.5" />
+                          Filters{activeChips.length > 0 ? ` (${activeChips.length})` : ''}
+                        </button>
+                      </div>
+                    </div>
+
+                    {showFilters && (
+                      <div className="grid grid-cols-1 gap-3 border-t border-[#e1ebf7] pt-3 sm:grid-cols-2 lg:grid-cols-5">
+                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                          Category
+                          <FilterSelect
+                            label="Category"
+                            value={categoryFilter}
+                            onChange={(value) => setCategoryFilter(value as ProductCategory | 'ALL')}
+                            options={[
+                              { value: 'ALL', label: 'All Categories' },
+                              ...PRODUCT_CATEGORIES.map((category) => ({ value: category, label: category })),
+                            ]}
+                          />
+                        </label>
+                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                          Brand
+                          <FilterSelect
+                            label="Brand"
+                            value={brandFilter}
+                            onChange={setBrandFilter}
+                            options={[
+                              { value: 'ALL', label: 'All Brands' },
+                              ...brands.map((brand) => ({ value: brand, label: brand })),
+                            ]}
+                          />
+                        </label>
+                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                          Product Status
+                          <FilterSelect
+                            label="Product Status"
+                            value={lifecycleFilter}
+                            onChange={(value) => setLifecycleFilter(value as ProductLifecycleStatus | 'ALL')}
+                            options={[
+                              { value: 'ALL', label: 'All Statuses' },
+                              ...(['Active', 'End of Sale', 'End of Support', 'Deprecated'] as const).map((status) => ({ value: status, label: status })),
+                            ]}
+                          />
+                        </label>
+                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                          Product Type
+                          <FilterSelect
+                            label="Product Type"
+                            value={productTypeFilter}
+                            onChange={(value) => setProductTypeFilter(value as ProductType | 'ALL')}
+                            options={[
+                              { value: 'ALL', label: 'All Product Types' },
+                              ...(['Hardware', 'Infrastructure', 'Accessory', 'Consumable', 'Software'] as const).map((type) => ({ value: type, label: type })),
+                            ]}
+                          />
+                        </label>
+                        <div className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                          <span>Stock Availability</span>
+                          <label className="flex h-[34px] cursor-pointer items-center gap-2 rounded-lg border border-[#b4cae6] bg-[#f7fafe] px-2.5 text-xs font-medium text-[#0f2544]">
+                            <input
+                              type="checkbox"
+                              checked={inStockOnly}
+                              onChange={(e) => setInStockOnly(e.target.checked)}
+                              className="rounded border-[#b0c6e3] text-emerald-600"
+                            />
+                            In stock only
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-[#1c3d69] tabular-nums">
+                          {filteredProducts.length} of {data.products.length} products
+                        </span>
+                        {activeChips.map((chip) => (
+                          <button
+                            key={chip.key}
+                            type="button"
+                            onClick={chip.clear}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#a9c8e8] bg-[#eef5fd] px-2.5 py-0.5 text-[11px] font-semibold text-[#1748a8] hover:bg-[#dcebfb]"
+                          >
+                            {chip.label}
+                            <X className="h-3 w-3" />
+                          </button>
+                        ))}
+                        {(activeChips.length > 0 || query.trim()) && (
+                          <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            className="ml-1 text-[11px] font-semibold text-[#1748a8] hover:underline"
+                          >
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                      {catalogProvenance.isSynthetic && (
+                        <span className="text-[11px] font-medium text-amber-800">
+                          Demo Catalogue — sample prices and stock shown
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Clean Compact Product Table */}
+              <div className="overflow-hidden rounded-xl border border-[#bfd1ea] bg-white shadow-xs">
+                {filteredProducts.length === 0 ? (
+                  <div className="p-6">
+                    <EmptyState
+                      title="No products found"
+                      description="No products match your search or selected filters."
+                      action={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery('');
+                            setCategoryFilter('ALL');
+                            setBrandFilter('ALL');
+                            setLifecycleFilter('ALL');
+                            setProductTypeFilter('ALL');
+                            setInStockOnly(false);
+                          }}
+                          className="rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#edf4fc]"
+                        >
+                          Clear Filters
+                        </button>
+                      }
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[780px] text-left text-xs">
+                        <thead className="border-b border-[#bfd1ea] bg-[#edf4fc] text-[#1c3d69]">
+                          <tr>
+                            <th className="px-4 py-3 font-bold">Product</th>
+                            <th className="px-3 py-3 font-bold whitespace-nowrap">Product Code</th>
+                            <th className="px-3 py-3 font-bold">Category</th>
+                            <th className="px-3 py-3 font-bold">Brand</th>
+                            <th className="px-3 py-3 font-bold">Availability</th>
+                            <th className="px-4 py-3 text-right font-bold">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#e8eff9]">
+                          {productPage.pageItems.map((item) => {
+                            const p = item.product;
+                            const stock = getProductStockSummary(p, data.inventory, branchFilter);
+                            const isCompared = compareIds.includes(p.id);
+                            return (
+                              <tr
+                                key={p.id}
+                                className="transition-colors hover:bg-[#f4f8fd]"
+                              >
+                                <td className="px-4 py-3">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedProductId(p.id);
+                                        setDetailTab('overview');
+                                        setDetailOpen(true);
+                                      }}
+                                      className="text-left text-sm font-semibold text-[#0e2647] hover:text-[#1d4ed8] hover:underline"
+                                    >
+                                      {p.name}
+                                    </button>
+                                    {item.lifecycleStatus !== 'Active' && (
+                                      <span
+                                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getLifecycleBadgeClass(
+                                          item.lifecycleStatus,
+                                        )}`}
+                                      >
+                                        {item.lifecycleStatus}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-slate-500">
+                                    {p.specsSummary || 'No summary available.'}
+                                  </p>
+                                </td>
+                                <td className="px-3 py-3 font-mono text-[11px] font-semibold text-[#1748a8] whitespace-nowrap">
+                                  {p.sku}
+                                </td>
+                                <td className="px-3 py-3 text-slate-700">{p.category}</td>
+                                <td className="px-3 py-3 text-slate-700">{p.brand}</td>
+                                <td className="px-3 py-3">
+                                  {stock.stockStatus === 'No Inventory Record' ? (
+                                    <span className="text-slate-400">Not available</span>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <div
+                                        className={`font-semibold tabular-nums ${
+                                          stock.netAvailableQty > 0
+                                            ? 'text-emerald-700'
+                                            : 'text-amber-700'
+                                        }`}
+                                      >
+                                        {stock.netAvailableQty > 0
+                                          ? `${stock.netAvailableQty} available`
+                                          : 'Out of stock'}
+                                      </div>
+                                      {(stock.committedQty > 0 || stock.onOrderQty > 0) && (
+                                        <div className="text-[10px] text-slate-500 tabular-nums">
+                                          {stock.committedQty > 0 ? `${stock.committedQty} committed` : ''}
+                                          {stock.committedQty > 0 && stock.onOrderQty > 0 ? ' · ' : ''}
+                                          {stock.onOrderQty > 0 ? `${stock.onOrderQty} on order` : ''}
+                                        </div>
+                                      )}
+                                      {p.sellingPrice > 0 && (
+                                        <div className="text-[10px] font-medium text-[#0f2544] tabular-nums">
+                                          ${p.sellingPrice.toLocaleString()}
+                                          {item.provenance.isSynthetic ? ' ref.' : ''}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      title={isCompared ? 'Remove from comparison' : 'Add to comparison'}
+                                      onClick={() => toggleCompare(p.id)}
+                                      className={`rounded-md border p-1.5 transition-colors ${
+                                        isCompared
+                                          ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
+                                          : 'border-[#c3d5ec] bg-white text-slate-500 hover:bg-[#edf4fc] hover:text-[#1748a8]'
+                                      }`}
+                                    >
+                                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedProductId(p.id);
+                                        setDetailTab('overview');
+                                        setDetailOpen(true);
+                                      }}
+                                      className="rounded-md bg-[#2563eb] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1d4ed8]"
+                                    >
+                                      {ACTIONS.viewProduct}
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <PaginationControls
+                      page={productPage.page}
+                      pageCount={productPage.pageCount}
+                      pageSize={productPage.pageSize}
+                      totalItems={productPage.totalItems}
+                      onPageChange={productPage.setPage}
+                      label="products"
+                    />
+                  </>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Compact Comparison Tray (only shown when 1+ products added) */}
           {comparedProducts.length > 0 && (
-            <div className="amu-section-band rounded-xl p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-[#0f2544] flex items-center gap-2">
-                    <ArrowLeftRight className="w-4 h-4 text-[#2563eb]" />
-                    Deterministic Product Comparison ({comparedProducts.length}/4)
-                  </h2>
-                  <p className="text-xs text-slate-500">
+            <div className="rounded-xl border border-[#8eb2e0] bg-[#eef5fd] p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0e2647]">
+                    <ArrowLeftRight className="h-4 w-4 text-[#1d4ed8]" />
+                    Compare Products ({comparedProducts.length}/4)
+                  </span>
+                  {comparedProducts.map((cp) => (
+                    <span
+                      key={cp.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#b4cae6] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#0e2647]"
+                    >
+                      <span className="font-mono text-[#1748a8]">{cp.sku}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${cp.name} from comparison`}
+                        onClick={() => toggleCompare(cp.id)}
+                        className="rounded-full p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowComparisonTable((v) => !v)}
+                    className="rounded-lg bg-[#2563eb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8]"
+                  >
+                    {showComparisonTable ? 'Hide Differences' : 'View Differences'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExplainComparisonWithAi}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#a9c8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {ACTIONS.compareProducts}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareIds([]);
+                      setShowComparisonTable(false);
+                    }}
+                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Clear Comparison
+                  </button>
+                </div>
+              </div>
+
+              {showComparisonTable && (
+                <div className="space-y-2 rounded-lg border border-[#bfd1ea] bg-white p-3">
+                  <p className="text-[11px] text-slate-600">
                     Shared interfaces:{' '}
                     {comparisonResult.sharedInterfaces.length > 0
                       ? comparisonResult.sharedInterfaces.join(', ')
@@ -1211,736 +2036,153 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       ? comparisonResult.sharedStandards.join(', ')
                       : 'None confirmed'}
                   </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExplainComparisonWithAi}
-                  className="py-2 px-3 rounded-lg border border-[#bfd1ea] bg-blue-50 text-[#2563eb] text-xs font-semibold hover:bg-slate-200/70 inline-flex items-center gap-1.5 self-start"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  Summarize Differences (Advisory AI)
-                </button>
-              </div>
-
-              {comparisonResult.unavailableNotice && (
-                <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  {comparisonResult.unavailableNotice}
+                  {comparisonResult.unavailableNotice && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      {comparisonResult.unavailableNotice}
+                    </div>
+                  )}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#bfd1ea] text-slate-500">
+                          <th className="py-2 pr-4 font-semibold">Specification</th>
+                          {comparisonResult.products.map((item) => (
+                            <th key={item.product.id} className="px-3 py-2 font-bold text-[#0e2647]">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div>{item.product.name}</div>
+                                  <div className="font-mono text-[11px] font-normal text-slate-500">
+                                    {item.product.sku}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCompare(item.product.id)}
+                                  className="text-[10px] font-semibold text-red-600 hover:underline"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e8eff9]">
+                        {comparisonResult.rows.map((row) => (
+                          <tr key={row.attribute} className={row.differs ? 'bg-amber-50/50' : ''}>
+                            <td className="py-2 pr-4 font-medium text-slate-600">
+                              {row.attribute}
+                            </td>
+                            {row.values.map((val) => (
+                              <td
+                                key={`${row.attribute}_${val.sku}`}
+                                className={`px-3 py-2 ${
+                                  val.available
+                                    ? 'text-[#0e2647]'
+                                    : 'italic text-slate-400'
+                                }`}
+                              >
+                                {val.available ? val.value : 'Not available'}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#bfd1ea] text-slate-500">
-                      <th className="py-2 pr-4 font-semibold">Attribute</th>
-                      {comparisonResult.products.map((item) => (
-                        <th key={item.product.id} className="py-2 px-3 font-bold text-[#0f2544]">
-                          <div>{item.product.name}</div>
-                          <div className="font-mono text-[11px] font-normal text-slate-500">
-                            {item.product.sku}
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#cad9ee]">
-                    {comparisonResult.rows.map((row) => (
-                      <tr key={row.attribute} className={row.differs ? 'bg-amber-50/50' : ''}>
-                        <td className="py-2 pr-4 font-medium text-slate-600">
-                          {row.attribute}
-                        </td>
-                        {row.values.map((val) => (
-                          <td
-                            key={`${row.attribute}_${val.sku}`}
-                            className={`py-2 px-3 ${
-                              val.available
-                                ? 'text-[#0f2544]'
-                                : 'text-slate-400 italic'
-                            }`}
-                          >
-                            {val.value}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
             </div>
           )}
         </div>
       ) : (
-        /* Solution Builder Workspace */
-        <div className="space-y-6">
-          {/* Strict Advisory Governance Banner */}
-          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-900">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <strong>Advisory Solution Design Workspace Only:</strong> Saved drafts are stored per user via the AMU advisory draft repository. They do{' '}
-                <strong>not</strong> create official Odoo 18 quotations, reserve stock, or trigger purchases.
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={savingSolution}
-                onClick={() => void handleSaveSolutionDraft()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {savingSolution ? 'Saving…' : 'Save Draft'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft(createEmptyDraft(branchFilter));
-                  setSolutionDraftNotice('');
-                }}
-                className="px-3 py-1.5 rounded-lg bg-[#f4f8fd] border border-amber-300 font-semibold text-amber-900 hover:bg-amber-100"
-              >
-                New Draft
-              </button>
-            </div>
-          </div>
-
-          {solutionDraftError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-              {solutionDraftError}
-            </div>
-          )}
-          {solutionDraftNotice && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
-              {solutionDraftNotice}
-            </div>
-          )}
-
-          {savedSolutions.length > 0 && (
-            <div className="amu-section-band rounded-xl p-4 space-y-2">
-              <div className="text-xs font-semibold text-[#0f2544]">
-                Saved Solution Drafts ({savedSolutions.length})
-              </div>
-              <div className="divide-y divide-[#cad9ee] text-xs">
-                {savedSolutions.map((record) => (
-                  <div key={record.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="font-semibold text-[#0f2544]">{record.title}</span>
-                      <span className="ml-2 text-slate-500">Branch: {record.branchId}</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleLoadSolutionDraft(record)}
-                        className="px-2.5 py-1 rounded border border-[#bfd1ea] bg-blue-50 text-[#2563eb] font-medium hover:bg-slate-200/70"
-                      >
-                        Load
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSolutionDraft(record)}
-                        className="px-2 py-1 rounded text-slate-500 hover:text-red-700"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Draft Context, Groups & Items */}
-            <div className="xl:col-span-7 space-y-5">
-              {/* Customer Context & Requirements */}
-              <div className="amu-section-band rounded-xl p-5 space-y-4">
-                <h2 className="text-sm font-bold text-[#0f2544]">
-                  1. Solution Context & Requirements
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Solution Title
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.title}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          title: e.target.value,
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      }
-                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Customer / Account Context
-                    </label>
-                    <select
-                      value={linkedIntakeId ? `intake:${linkedIntakeId}` : linkedCustomerId ? `customer:${linkedCustomerId}` : ''}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (!raw) {
-                          setLinkedCustomerId('');
-                          setLinkedIntakeId('');
-                          return;
-                        }
-                        if (raw.startsWith('intake:')) {
-                          const iid = raw.slice('intake:'.length);
-                          setLinkedCustomerId('');
-                          setLinkedIntakeId(iid);
-                          const match = availableIntakes.find((i) => i.id === iid);
-                          if (match) {
-                            setDraft((prev) => ({
-                              ...prev,
-                              customerName: match.companyName,
-                              targetBranchId: prev.targetBranchId || match.branchId,
-                              requirementsNotes: prev.requirementsNotes || match.requirementsSummary || '',
-                              updatedAt: new Date().toISOString(),
-                            }));
-                          }
-                        } else if (raw.startsWith('customer:')) {
-                          const cid = raw.slice('customer:'.length);
-                          setLinkedIntakeId('');
-                          setLinkedCustomerId(cid);
-                          const match = data.customers.find((c) => c.id === cid);
-                          if (match) {
-                            setDraft((prev) => ({
-                              ...prev,
-                              customerName: match.name,
-                              targetBranchId: prev.targetBranchId || match.branchId,
-                              updatedAt: new Date().toISOString(),
-                            }));
-                          }
-                        }
-                      }}
-                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm bg-[#f4f8fd] mb-2"
-                    >
-                      <option value="">Link existing customer or AMU intake (optional)...</option>
-                      {data.customers.length > 0 && (
-                        <optgroup label="Existing Customers">
-                          {data.customers.map((c) => (
-                            <option key={c.id} value={`customer:${c.id}`}>
-                              {c.name} ({c.branchId})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {availableIntakes.length > 0 && (
-                        <optgroup label="AMU Customer Intakes (Pre-Odoo)">
-                          {availableIntakes.map((i) => (
-                            <option key={i.id} value={`intake:${i.id}`}>
-                              {i.companyName} ({i.branchId})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                    <input
-                      type="text"
-                      value={draft.customerName}
-                      placeholder="Or enter prospect / intake name..."
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          customerName: e.target.value,
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      }
-                      className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Customer Environment & Technical Notes
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={draft.requirementsNotes}
-                    placeholder="Capture user count, rack space, UPS runtime targets, PoE cabling, or licensing constraints..."
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        requirementsNotes: e.target.value,
-                        updatedAt: new Date().toISOString(),
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-[#b0c6e3] rounded-lg text-sm"
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-4 text-xs text-slate-700 pt-1">
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={requireBackupPower}
-                      onChange={(e) => setRequireBackupPower(e.target.checked)}
-                      className="rounded border-[#b0c6e3] text-emerald-600"
-                    />
-                    Require UPS / power protection check for servers
-                  </label>
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={requireRackEnclosure}
-                      onChange={(e) => setRequireRackEnclosure(e.target.checked)}
-                      className="rounded border-[#b0c6e3] text-emerald-600"
-                    />
-                    Require rack enclosure fit verification
-                  </label>
-                </div>
-              </div>
-
-              {/* Add Product to Solution Group */}
-              <div className="amu-section-band rounded-xl p-5 space-y-4">
-                <h2 className="text-sm font-bold text-[#0f2544]">
-                  2. Assemble Products & Solution Groups
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
-                  <select
-                    value={quickAddProductId}
-                    onChange={(e) => setQuickAddProductId(e.target.value)}
-                    aria-label="Select product to add"
-                    className="md:col-span-5 px-3 py-2 border border-[#b0c6e3] rounded-lg text-xs bg-[#f4f8fd]"
-                  >
-                    {data.products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.sku}] {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={quickAddGroup}
-                    onChange={(e) => setQuickAddGroup(e.target.value)}
-                    aria-label="Select solution group"
-                    className="md:col-span-4 px-3 py-2 border border-[#b0c6e3] rounded-lg text-xs bg-[#f4f8fd]"
-                  >
-                    {draft.groups.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    value={quickAddQty}
-                    onChange={(e) =>
-                      setQuickAddQty(Math.max(1, Number(e.target.value) || 1))
-                    }
-                    aria-label="Quantity"
-                    className="md:col-span-1 px-2 py-2 border border-[#b0c6e3] rounded-lg text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const p = productById.get(quickAddProductId);
-                      if (p) addProductToSolution(p, quickAddQty, quickAddGroup);
-                    }}
-                    className="md:col-span-2 py-2 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center justify-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add
-                  </button>
-                </div>
-
-                {/* Add custom group */}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newGroupName}
-                    onChange={(e) => setNewGroupName(e.target.value)}
-                    placeholder="Optional new solution group name (e.g. Branch DR Rack)"
-                    className="flex-1 px-3 py-1.5 border border-[#b0c6e3] rounded-lg text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const trimmed = newGroupName.trim();
-                      if (!trimmed) return;
-                      setDraft((prev) => ({
-                        ...prev,
-                        groups: prev.groups.includes(trimmed)
-                          ? prev.groups
-                          : [...prev.groups, trimmed],
-                      }));
-                      setQuickAddGroup(trimmed);
-                      setNewGroupName('');
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-[#b0c6e3] text-xs font-medium text-slate-700 hover:bg-blue-50"
-                  >
-                    Add Group
-                  </button>
-                </div>
-
-                {/* Current Solution Items */}
-                {draft.items.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-[#b0c6e3] rounded-lg">
-                    Your solution draft is empty. Add products above or from the Product Catalog tab.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {Array.from(
-                      new Set(draft.items.map((i) => i.groupName || 'Core Infrastructure')),
-                    ).map((group) => (
-                      <div
-                        key={group}
-                        className="border border-[#bfd1ea] rounded-lg overflow-hidden"
-                      >
-                        <div className="bg-[#e6eef8] px-3 py-2 text-xs font-bold text-slate-700 border-b border-[#bfd1ea]">
-                          {group}
-                        </div>
-                        <div className="divide-y divide-[#cad9ee]">
-                          {draft.items.map((entry, idx) => {
-                            if ((entry.groupName || 'Core Infrastructure') !== group) {
-                              return null;
-                            }
-                            const p = productById.get(entry.productId);
-                            if (!p) return null;
-                            return (
-                              <div
-                                key={`${entry.productId}_${idx}`}
-                                className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
-                              >
-                                <div>
-                                  <div className="font-semibold text-[#0f2544]">
-                                    {p.name}{' '}
-                                    <span className="font-mono text-slate-500">
-                                      ({p.sku})
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {p.category} · Ref ${p.sellingPrice.toLocaleString()} each
-                                    {p.provenance?.isSynthetic ? ' (Demo)' : ''}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={500}
-                                    value={entry.quantity}
-                                    onChange={(e) => {
-                                      const qty = Math.max(
-                                        1,
-                                        Number(e.target.value) || 1,
-                                      );
-                                      setDraft((prev) => ({
-                                        ...prev,
-                                        items: prev.items.map((it, i) =>
-                                          i === idx ? { ...it, quantity: qty } : it,
-                                        ),
-                                        updatedAt: new Date().toISOString(),
-                                      }));
-                                    }}
-                                    className="w-16 px-2 py-1 border border-[#b0c6e3] rounded-md text-xs"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDraft((prev) => ({
-                                        ...prev,
-                                        items: prev.items.filter((_, i) => i !== idx),
-                                        updatedAt: new Date().toISOString(),
-                                      }))
-                                    }
-                                    aria-label={`Remove ${p.sku}`}
-                                    className="p-1.5 text-red-600 hover:bg-red-50 rounded-md"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right Column: Deterministic Compatibility Engine & Advisory Export */}
-            <div className="xl:col-span-5 space-y-5">
-              <div className="amu-section-band rounded-xl p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#0f2544] flex items-center gap-2">
-                    <Wrench className="w-4 h-4 text-slate-700" />
-                    Deterministic Compatibility Validation
-                  </h2>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    Rule Engine v1
-                  </span>
-                </div>
-
-                {/* Overall Status Pill */}
-                {(() => {
-                  const style = getCompatibilityBadgeStyle(
-                    solutionValidation.overallStatus,
-                  );
-                  return (
-                    <div
-                      className={`p-3.5 rounded-lg border ${style.bg} ${style.border} ${style.text} space-y-1`}
-                    >
-                      <div className="flex items-center gap-2 font-bold text-sm">
-                        {style.icon}
-                        <span>{solutionValidation.overallStatus}</span>
-                      </div>
-                      <p className="text-xs leading-relaxed">
-                        {solutionValidation.summary}
-                      </p>
-                    </div>
-                  );
-                })()}
-
-                {/* Power & Rack Metrics */}
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
-                    <div className="text-slate-500">Electrical Power Budget</div>
-                    <div className="font-bold text-[#0f2544] mt-0.5">
-                      {solutionValidation.powerSummary.totalLoadWatts}W Load
-                      {solutionValidation.powerSummary.upsCapacityWatts > 0
-                        ? ` / ${solutionValidation.powerSummary.upsCapacityWatts}W UPS`
-                        : ' (No UPS)'}
-                    </div>
-                    {solutionValidation.powerSummary.itemsMissingPowerSpec.length > 0 && (
-                      <div className="text-[11px] text-amber-700 mt-0.5">
-                        Missing wattage:{' '}
-                        {solutionValidation.powerSummary.itemsMissingPowerSpec.join(', ')}
-                      </div>
-                    )}
-                  </div>
-                  <div className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea]">
-                    <div className="text-slate-500">Rack Mount Space</div>
-                    <div className="font-bold text-[#0f2544] mt-0.5">
-                      {solutionValidation.rackSummary.requiredRackUnits}U Required
-                      {solutionValidation.rackSummary.availableCabinetUnits > 0
-                        ? ` / ${solutionValidation.rackSummary.availableCabinetUnits}U Cabinet`
-                        : ''}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {solutionValidation.rackSummary.rackmountSkus.length} rackmount SKU(s)
-                    </div>
-                  </div>
-                </div>
-
-                {/* Rule Checks List */}
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Rule Checks ({solutionValidation.checks.length})
-                  </h3>
-                  {solutionValidation.checks.map((chk) => {
-                    const style = getCompatibilityBadgeStyle(chk.status);
-                    return (
-                      <div
-                        key={chk.id}
-                        className="p-3 rounded-lg border border-[#bfd1ea] text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#0f2544]">
-                            {chk.dimension}: {chk.title}
-                          </span>
-                          <span
-                            className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${style.bg} ${style.text} ${style.border}`}
-                          >
-                            {chk.status}
-                          </span>
-                        </div>
-                        <p className="text-slate-600">{chk.detail}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Missing Components */}
-                {solutionValidation.missingComponents.length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Missing / Dependent Components (
-                      {solutionValidation.missingComponents.length})
-                    </h3>
-                    {solutionValidation.missingComponents.map((miss, i) => {
-                      const matchedProduct = miss.sku
-                        ? data.products.find((p) => p.sku === miss.sku)
-                        : undefined;
-                      return (
-                        <div
-                          key={`${miss.requiredBySku}_${i}`}
-                          className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <div className="font-semibold text-[#0f2544]">
-                              {miss.sku ? `${miss.sku} — ` : ''}
-                              {miss.name}
-                            </div>
-                            <div className="text-[11px] text-slate-600">{miss.reason}</div>
-                          </div>
-                          {matchedProduct && (
-                            <button
-                              type="button"
-                              onClick={() => addProductToSolution(matchedProduct, 1)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 shrink-0"
-                            >
-                              + Add
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Suggested Alternatives */}
-                {solutionValidation.suggestedAlternatives.length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Suggested Alternatives
-                    </h3>
-                    {solutionValidation.suggestedAlternatives.map((group) => (
-                      <div
-                        key={group.forSku}
-                        className="p-3 rounded-lg bg-blue-50 border border-[#bfd1ea] space-y-2 text-xs"
-                      >
-                        <div className="font-semibold text-[#1d4ed8]">
-                          Replace {group.forSku}: {group.reason}
-                        </div>
-                        <div className="space-y-1">
-                          {group.alternatives.map((alt) => (
-                            <div
-                              key={alt.id}
-                              className="flex items-center justify-between gap-2 bg-[#f4f8fd] px-2.5 py-1.5 rounded-lg border border-[#bfd1ea]"
-                            >
-                              <span>
-                                <span className="font-mono text-slate-500 mr-1">
-                                  {alt.sku}
-                                </span>
-                                <span className="font-medium text-[#0f2544]">
-                                  {alt.name}
-                                </span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => swapSolutionProduct(group.forSku, alt)}
-                                className="text-[#2563eb] hover:text-[#1d4ed8] font-semibold shrink-0"
-                              >
-                                Swap
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Supporting Documentation Referenced (Informational Only) */}
-                {solutionSupportingDocs.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-[#cad9ee]">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
-                      Supporting Technical Documentation ({solutionSupportingDocs.length})
-                    </h3>
-                    <div className="space-y-1.5">
-                      {solutionSupportingDocs.map(({ doc, matchReason }) => (
-                        <div
-                          key={doc.id}
-                          className="p-2.5 rounded-lg bg-blue-50/80 border border-[#bfd1ea] text-xs"
-                        >
-                          <div className="font-semibold text-[#0f2544]">{doc.title}</div>
-                          <div className="text-[11px] text-slate-600">
-                            {doc.category} · {matchReason}
-                            {doc.pageCount ? ` · ${doc.pageCount} page(s)` : ''}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Documentation references provide technical context only; deterministic compatibility rules remain authoritative.
-                    </p>
-                  </div>
-                )}
-
-                {/* Export & Advisory AI Actions */}
-                <div className="pt-3 border-t border-[#cad9ee] space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={handleDownloadAdvisoryMarkdown}
-                      className="flex-1 py-2 px-3 rounded-lg bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#1d4ed8] inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Export Advisory Summary (.md)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyMarkdown}
-                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
-                    >
-                      <ClipboardCopy className="w-3.5 h-3.5" />
-                      Copy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowMarkdownPreview((v) => !v)}
-                      className="py-2 px-3 rounded-lg border border-[#b0c6e3] text-slate-700 text-xs font-semibold hover:bg-blue-50 inline-flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      {showMarkdownPreview ? 'Hide Preview' : 'Preview'}
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={draft.items.length === 0}
-                    onClick={handleExplainValidationWithAi}
-                    className="w-full py-2 px-3 rounded-lg border border-[#bfd1ea] bg-blue-50 text-[#2563eb] text-xs font-semibold hover:bg-slate-200/70 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    AI Copilot: Explain Findings & Customer Discovery Questions (Advisory)
-                  </button>
-
-                  {onSendSolutionToQuotation && perms.createQuotations && (
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        disabled={draft.items.length === 0}
-                        onClick={handleHandoffToQuotation}
-                        className="w-full py-2 px-3 rounded-lg bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#1d4ed8] disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                      >
-                        Send to Quotation Draft
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                      {solutionValidation.overallStatus === 'Incompatible' && draft.items.length > 0 && (
-                        <p className="text-[11px] text-red-700">
-                          Warning: This solution currently has incompatibility flags. Findings will carry over to the quotation notes.
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {copyFeedback && (
-                    <div className="text-[11px] text-emerald-700 font-medium">
-                      {copyFeedback}
-                    </div>
-                  )}
-
-                  {showMarkdownPreview && (
-                    <pre className="p-3 rounded-lg bg-[#e6eef8] border border-[#bfd1ea] text-slate-800 text-[11px] overflow-x-auto whitespace-pre-wrap max-h-72">
-                      {advisoryMarkdown}
-                    </pre>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SolutionWorkspacePanel
+          draft={draft}
+          setDraft={setDraft}
+          step={solutionStage}
+          setStep={setSolutionStage}
+          customers={data.customers}
+          availableIntakes={availableIntakes}
+          branches={data.branches}
+          branchNameById={branchNameById}
+          branchFilter={branchFilter}
+          products={data.products}
+          inventory={data.inventory}
+          knowledgeDocs={data.knowledgeDocs}
+          isSynthetic={catalogProvenance.isSynthetic}
+          linkedCustomerId={linkedCustomerId}
+          setLinkedCustomerId={setLinkedCustomerId}
+          linkedIntakeId={linkedIntakeId}
+          setLinkedIntakeId={setLinkedIntakeId}
+          requireBackupPower={requireBackupPower}
+          setRequireBackupPower={setRequireBackupPower}
+          requireRackEnclosure={requireRackEnclosure}
+          setRequireRackEnclosure={setRequireRackEnclosure}
+          solutionValidation={solutionValidation}
+          clarifyingQuestions={clarifyingQuestions}
+          solutionSupportingDocs={solutionSupportingDocs}
+          latestCompliance={latestCompliance}
+          onComplianceUpdated={(next) => {
+            setLatestCompliance(next);
+            if (next) {
+              setDraft((prev) => ({
+                ...prev,
+                lastComplianceSummary: {
+                  assessmentId: next.id,
+                  overallStatus: next.overallStatus,
+                  reviewStatus: next.reviewStatus,
+                  evaluatedAt: next.evaluatedAt,
+                  fingerprint: currentConfigFingerprint,
+                },
+                updatedAt: new Date().toISOString(),
+              }));
+            }
+          }}
+          isSolutionOutdated={isSolutionOutdated}
+          isComplianceOutdated={isComplianceOutdated}
+          savedSolutions={savedSolutions}
+          showSavedSolutions={showSavedSolutions}
+          setShowSavedSolutions={setShowSavedSolutions}
+          inactivityThresholdDays={inactivityThresholdDays}
+          currentUserLabel={currentUserLabel}
+          savingSolution={savingSolution}
+          solutionDraftError={solutionDraftError}
+          solutionDraftNotice={solutionDraftNotice}
+          perms={perms}
+          advisoryMarkdown={advisoryMarkdown}
+          copyFeedback={copyFeedback}
+          showMarkdownPreview={showMarkdownPreview}
+          setShowMarkdownPreview={setShowMarkdownPreview}
+          onSaveDraft={() => void handleSaveSolutionDraft()}
+          onNewDraft={() => {
+            setDraft(createEmptyDraft(branchFilter, currentUserLabel));
+            setLinkedCustomerId('');
+            setLinkedIntakeId('');
+            setRequireBackupPower(true);
+            setRequireRackEnclosure(false);
+            setLatestCompliance(null);
+            setSolutionStage('start');
+            setSolutionDraftNotice('Started a new solution draft.');
+          }}
+          onLoadDraft={(record, stage) => handleLoadSolutionDraft(record, stage)}
+          onDuplicateDraft={(record) => void handleDuplicateSolutionDraft(record)}
+          onArchiveDraft={(record) => void handleToggleArchiveSolution(record, 'archived')}
+          onRestoreDraft={(record) => void handleToggleArchiveSolution(record, 'active')}
+          onDeleteDraft={(record) => void handleDeleteSolutionDraft(record)}
+          onAddProduct={(product, quantity, groupName, extra) =>
+            addProductToSolution(product, quantity, groupName, extra)
+          }
+          onSwapProduct={(oldSku, replacement) => swapSolutionProduct(oldSku, replacement)}
+          onRenameGroup={(oldName, nextName) => handleRenameGroup(oldName, nextName)}
+          onMoveItemGroup={(itemIndex, targetGroup) => handleMoveItemGroup(itemIndex, targetGroup)}
+          onDownloadMarkdown={handleDownloadAdvisoryMarkdown}
+          onCopyMarkdown={() => void handleCopyMarkdown()}
+          onExplainValidationWithAi={handleExplainValidationWithAi}
+          onOpenDocument={onOpenDocument}
+          onPrepareQuotation={
+            onSendSolutionToQuotation ? () => handleHandoffToQuotation() : undefined
+          }
+        />
       )}
     </div>
   );

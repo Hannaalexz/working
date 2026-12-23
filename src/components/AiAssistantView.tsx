@@ -44,12 +44,19 @@ import {
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
 
+import {
+  ResourceIntelligenceWorkspace,
+  type KnowledgeApiPayload,
+  type ResourceWorkspaceTab,
+} from './ResourceIntelligenceWorkspace.tsx';
+
 interface Props {
   data: WorkspaceDataset;
   role: EnterpriseRole;
   permissions?: RolePermissions;
   branchFilter?: string;
   initialTab?: 'assistant' | 'knowledge';
+  initialResourceTab?: ResourceWorkspaceTab;
   initialPrompt?: string;
   workflowContext?: AiWorkflowLaunchContext | null;
   onClearWorkflowContext?: () => void;
@@ -57,6 +64,7 @@ interface Props {
   onRefreshData: () => Promise<void>;
   onBack?: () => void;
   backLabel?: string;
+  onOpenProductsReferences?: () => void;
 }
 
 const SCENARIO_PROMPTS = [
@@ -78,46 +86,7 @@ const SCENARIO_PROMPTS = [
   },
 ];
 
-interface KnowledgeSearchCitation {
-  chunkId: string;
-  documentId: string;
-  documentTitle: string;
-  category: KnowledgeCategory;
-  pageNumber: number;
-  section?: string;
-  provenance: string;
-  productSku?: string;
-  manufacturer?: string;
-  model?: string;
-  version?: string;
-  sourceFilename?: string;
-  sourceUrl?: string;
-  sourceUrlType?: KnowledgeDoc['sourceUrlType'];
-  retrievedAt?: string;
-  score: number;
-  retrievalMethod: 'hybrid' | 'lexical' | 'vector';
-  excerpt: string;
-}
-
-interface KnowledgeApiPayload {
-  documents: KnowledgeDoc[];
-  retrieval: {
-    retrievalMode: 'hybrid' | 'lexical-only';
-    embeddingConfigured: boolean;
-    insufficientEvidence: boolean;
-    insufficientEvidenceReason?: string;
-    notices: string[];
-    citations: KnowledgeSearchCitation[];
-  } | null;
-  indexStatus: {
-    embeddingConfigured: boolean;
-    embeddingModel: string | null;
-    embeddingDimensions: number | null;
-    embeddingIndexVersion?: number;
-    vectorCount: number;
-  };
-  canManageKnowledge: boolean;
-}
+// KnowledgeApiPayload and KnowledgeSearchCitation imported from ResourceIntelligenceWorkspace.tsx
 
 const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
   'Product Datasheet',
@@ -246,6 +215,7 @@ export const AiAssistantView: React.FC<Props> = ({
   permissions,
   branchFilter,
   initialTab = 'assistant',
+  initialResourceTab = 'product-docs',
   initialPrompt,
   workflowContext,
   onClearWorkflowContext,
@@ -253,6 +223,7 @@ export const AiAssistantView: React.FC<Props> = ({
   onRefreshData,
   onBack,
   backLabel,
+  onOpenProductsReferences,
 }) => {
   const perms = permissions ?? ROLE_PERMISSIONS[role];
   const [activeTab, setActiveTab] = useState<'assistant' | 'knowledge'>(initialTab);
@@ -285,7 +256,6 @@ export const AiAssistantView: React.FC<Props> = ({
   const [kbLoading, setKbLoading] = useState(false);
   const [kbError, setKbError] = useState('');
   const [kbNotice, setKbNotice] = useState('');
-  const [inspectedCitation, setInspectedCitation] = useState<KnowledgeSearchCitation | null>(null);
   const [reprocessingDocId, setReprocessingDocId] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
 
@@ -375,15 +345,31 @@ export const AiAssistantView: React.FC<Props> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, sending]);
 
-  async function fetchKnowledgeBase(overrideQuery?: string) {
+  async function fetchKnowledgeBase(
+    override?: {
+      q?: string;
+      category?: string;
+      sku?: string;
+      productName?: string;
+      resourceGroup?: string;
+      linkedRef?: string;
+    },
+  ) {
     setKbLoading(true);
     setKbError('');
     try {
       const qs = new URLSearchParams();
-      const qVal = (overrideQuery !== undefined ? overrideQuery : kbQuery).trim();
+      const qVal = (override?.q !== undefined ? override.q : kbQuery).trim();
+      const catVal = override?.category !== undefined ? override.category : kbCategory;
+      const skuVal = (override?.sku !== undefined ? override.sku : kbSkuFilter).trim();
       if (qVal) qs.set('q', qVal);
-      if (kbCategory && kbCategory !== 'ALL') qs.set('category', kbCategory);
-      if (kbSkuFilter.trim()) qs.set('sku', kbSkuFilter.trim());
+      if (catVal && catVal !== 'ALL') qs.set('category', catVal);
+      if (skuVal) qs.set('sku', skuVal);
+      if (override?.productName?.trim()) qs.set('productName', override.productName.trim());
+      if (override?.resourceGroup && override.resourceGroup !== 'ALL') {
+        qs.set('resourceGroup', override.resourceGroup);
+      }
+      if (override?.linkedRef?.trim()) qs.set('linkedOpportunityRef', override.linkedRef.trim());
       if (branchFilter && branchFilter !== 'ALL') qs.set('branchFilter', branchFilter);
       const url = `/api/knowledge/documents${qs.toString() ? `?${qs.toString()}` : ''}`;
       const payload = await apiRequestJson<KnowledgeApiPayload>(url);
@@ -726,7 +712,7 @@ export const AiAssistantView: React.FC<Props> = ({
           <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h1 className="text-lg font-bold tracking-tight text-[#0f2544]">
-              {activeTab === 'assistant' ? 'Ask AMU' : 'Knowledge Library'}
+              {activeTab === 'assistant' ? 'Ask AMU' : 'Resources & Product Intelligence'}
             </h1>
             {aiStatus && activeTab === 'assistant' && (
               <span className="text-xs font-medium text-[#1d4ed8]">
@@ -748,15 +734,27 @@ export const AiAssistantView: React.FC<Props> = ({
           </div>
           </div>
         </div>
-        <ViewTabs
-          label="Ask AMU views"
-          activeId={activeTab}
-          onChange={setActiveTab}
-          items={[
-            { id: 'assistant', label: 'Chat' },
-            { id: 'knowledge', label: `Knowledge (${authorizedDocuments.length})` },
-          ]}
-        />
+        <div className="flex items-center gap-2">
+          {onOpenProductsReferences && (
+            <button
+              type="button"
+              onClick={onOpenProductsReferences}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#edf3fb] whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#1d4ed8]" />
+              Browse Products &amp; References
+            </button>
+          )}
+          <ViewTabs
+            label="Ask AMU views"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            items={[
+              { id: 'assistant', label: 'Chat' },
+              { id: 'knowledge', label: `References (${authorizedDocuments.length})` },
+            ]}
+          />
+        </div>
       </div>
 
       {error && (
@@ -1085,428 +1083,68 @@ export const AiAssistantView: React.FC<Props> = ({
           </section>
         </div>
       ) : (
-        <div className="space-y-4">
-          {kbError && (
-            <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{kbError}</span>
-            </div>
-          )}
-          {kbNotice && (
-            <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800">
-              {kbNotice}
-            </div>
-          )}
-
-          {/* Streamlined search bar + collapsible add action */}
-          <div className="amu-section-band overflow-hidden rounded-xl">
-            <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3">
-              <h2 className="text-xs font-bold uppercase tracking-wide text-[#173f7d]">Search Knowledge Base</h2>
-            </div>
-            <div className="space-y-3 p-4">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void fetchKnowledgeBase();
-              }}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <SearchField
-                label="Search authorized knowledge"
-                value={kbQuery}
-                onChange={setKbQuery}
-                placeholder="Search datasheets, warranties, install guides, error codes…"
-                className="min-w-[220px] flex-1"
-              />
-              <FilterSelect
-                label="Filter knowledge category"
-                value={kbCategory}
-                onChange={setKbCategory}
-                className="w-44"
-                options={[
-                  { value: 'ALL', label: 'All categories' },
-                  ...KNOWLEDGE_CATEGORIES.map((category) => ({ value: category, label: category })),
-                ]}
-              />
-              <SearchField
-                label="Filter by product SKU"
-                value={kbSkuFilter}
-                onChange={setKbSkuFilter}
-                placeholder="SKU"
-                className="w-32"
-              />
-              <button
-                type="submit"
-                disabled={kbLoading}
-                className="rounded-lg bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1d4ed8] disabled:opacity-50 whitespace-nowrap"
-              >
-                {kbLoading ? 'Searching…' : 'Search'}
-              </button>
-              {canManageKb && (
-                <button
-                  type="button"
-                  onClick={() => setShowUploadForm((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65] whitespace-nowrap"
-                >
-                  {showUploadForm ? <X className="h-3.5 w-3.5" /> : <FileUp className="h-3.5 w-3.5" />}
-                  {showUploadForm ? 'Close' : 'Add document'}
-                </button>
-              )}
-            </form>
-
-            {canManageKb && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#cad9ee] pt-2.5 text-xs text-slate-500">
-                <span>
-                  {kbData?.indexStatus.embeddingConfigured
-                    ? `Hybrid search active (${kbData.indexStatus.embeddingModel} · ${kbData.indexStatus.embeddingDimensions}d · ${kbData.indexStatus.vectorCount} vectors)`
-                    : 'Lexical search active · configure GEMINI_API_KEY to enable vector embeddings'}
-                </span>
-                <button
-                  type="button"
-                  disabled={reindexing}
-                  onClick={() => void handleReindexKnowledgeBase()}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#2563eb] hover:underline disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
-                  {reindexing ? 'Rebuilding…' : 'Rebuild index'}
-                </button>
-              </div>
-            )}
-
-            {/* Search results */}
-            {kbData?.retrieval && (
-              <div className="space-y-3 border-t border-[#cad9ee] pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>
-                    {kbData.retrieval.citations.length} result
-                    {kbData.retrieval.citations.length === 1 ? '' : 's'} ·{' '}
-                    {kbData.retrieval.retrievalMode === 'hybrid'
-                      ? 'Hybrid retrieval'
-                      : 'Lexical retrieval'}
-                  </span>
-                  {kbData.retrieval.citations.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInput(
-                          `Using search_knowledge_base for "${kbQuery}"${kbSkuFilter ? ` (SKU ${kbSkuFilter})` : ''}, explain the documented answer and include exact document title and page citations.`,
-                        );
-                        setActiveTab('assistant');
-                      }}
-                      className="font-medium text-[#2563eb] hover:underline"
-                    >
-                      Ask AMU with these results →
-                    </button>
-                  )}
-                </div>
-
-                {kbData.retrieval.insufficientEvidence ? (
-                  <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
-                    No matching documented evidence found for &ldquo;{kbQuery}&rdquo;. Try broader keywords or upload the relevant datasheet.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#cad9ee]">
-                    {kbData.retrieval.citations.map((cit) => {
-                      const isInspected = inspectedCitation?.chunkId === cit.chunkId;
-                      return (
-                        <div key={cit.chunkId} className="py-3 space-y-1.5 text-xs">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-semibold text-[#0f2544]">
-                                {cit.documentTitle}
-                              </span>
-                              <span className="text-slate-500">
-                                {' '}
-                                · Page {cit.pageNumber}
-                                {cit.section ? ` · ${cit.section}` : ''} · {cit.category} ·{' '}
-                                <span className="tabular-nums">{cit.score}</span>
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setInspectedCitation(isInspected ? null : cit)}
-                              className="shrink-0 font-medium text-[#2563eb] hover:underline"
-                            >
-                              {isInspected ? 'Hide details' : 'Details'}
-                            </button>
-                          </div>
-                          <p className="leading-relaxed text-slate-700">{cit.excerpt}</p>
-                          {isInspected && (
-                            <div className="mt-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3 text-[11px] text-slate-600 space-y-1">
-                              <div>
-                                Chunk <span className="font-mono text-[#0f2544]">{cit.chunkId}</span> · Method:{' '}
-                                <span className="text-[#0f2544]">{cit.retrievalMethod}</span> · SKU:{' '}
-                                <span className="text-[#0f2544]">
-                                  {cit.productSku || cit.model || 'Unspecified'}
-                                </span>
-                              </div>
-                              {cit.sourceUrl && (
-                                <div className="break-all">
-                                  Source URL: <span className="text-[#0f2544]">{cit.sourceUrl}</span>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-            </div>
-          </div>
-
-          {/* Collapsible document upload panel */}
-          {canManageKb && showUploadForm && (
-            <form
-              onSubmit={handleIngestKnowledgeDoc}
-              className="amu-section-band overflow-hidden rounded-xl text-xs"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0a4d3c]">Add knowledge document</h2>
-                <span className="text-[11px] font-medium text-[#1c6351]">PDF, Markdown, TXT, or HTML</span>
-              </div>
-              <div className="space-y-3 p-5">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <input
-                  type="text"
-                  required
-                  value={uploadTitle}
-                  onChange={(e) => setUploadTitle(e.target.value)}
-                  placeholder="Document title *"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs sm:col-span-2"
-                />
-                <select
-                  value={uploadCategory}
-                  onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
-                  className="rounded-md border border-[#b0c6e3] bg-[#f7fafe] px-3 py-2 text-xs"
-                >
-                  {KNOWLEDGE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={uploadManufacturer}
-                  onChange={(e) => setUploadManufacturer(e.target.value)}
-                  placeholder="Manufacturer (optional)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={uploadSku}
-                  onChange={(e) => setUploadSku(e.target.value)}
-                  placeholder="Product SKU (optional)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={uploadModel}
-                  onChange={(e) => setUploadModel(e.target.value)}
-                  placeholder="Model (optional)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={uploadVersion}
-                  onChange={(e) => setUploadVersion(e.target.value)}
-                  placeholder="Version (e.g. 1.0)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-                <input
-                  type="url"
-                  value={uploadSourceUrl}
-                  onChange={(e) => setUploadSourceUrl(e.target.value)}
-                  placeholder="Manufacturer URL (optional)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={uploadBranchScope}
-                  onChange={(e) => setUploadBranchScope(e.target.value)}
-                  placeholder="Branch IDs (comma-sep)"
-                  className="rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="file"
-                  accept=".pdf,.txt,.md,.markdown,.html,.htm"
-                  onChange={handleSelectKnowledgeFile}
-                  className="text-xs text-slate-600"
-                />
-                {uploadFilename && (
-                  <span className="text-xs text-emerald-700">Selected: {uploadFilename}</span>
-                )}
-              </div>
-              {!uploadFileBase64 && (
-                <textarea
-                  rows={3}
-                  value={uploadTextContent}
-                  onChange={(e) => setUploadTextContent(e.target.value)}
-                  placeholder="Or paste datasheet / manual text directly…"
-                  className="w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-xs"
-                />
-              )}
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowUploadForm(false)}
-                  className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    uploadingDoc ||
-                    !uploadTitle.trim() ||
-                    (!uploadFileBase64 && !uploadTextContent.trim())
-                  }
-                  className="rounded-md bg-[#2563eb] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
-                >
-                  {uploadingDoc ? 'Indexing…' : 'Index document'}
-                </button>
-              </div>
-              </div>
-            </form>
-          )}
-
-          {/* Clean full-width documents list */}
-          <div className="amu-section-band overflow-hidden rounded-xl">
-            <div className="flex items-center justify-between border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
-              <h2 className="text-sm font-bold text-[#085c56]">
-                Indexed documents
-              </h2>
-              <button
-                type="button"
-                onClick={() => void fetchKnowledgeBase()}
-                className="inline-flex items-center gap-1 rounded-md border border-[#8ed0c8] bg-[#eefaf8] px-2.5 py-1 text-xs font-semibold text-[#085c56] transition-colors hover:bg-[#f7fafe]"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
-              </button>
-            </div>
-
-            {authorizedDocuments.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-slate-500">
-                No knowledge documents available for your account.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#cad9ee]">
-                {documentPage.pageItems.map((doc) => (
-                  <div key={doc.id} className="px-5 py-3.5 space-y-1">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <BookOpen className="h-4 w-4 shrink-0 text-[#2563eb]" />
-                        <span className="truncate text-sm font-medium text-[#0f2544]">
-                          {doc.title}
-                        </span>
-                      </div>
-                      {canManageKb && (
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={reprocessingDocId === doc.id}
-                            onClick={() => void handleReprocessDoc(doc.id)}
-                            className="rounded-md px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-[#dce8f8] hover:text-[#0f2544] disabled:opacity-50"
-                          >
-                            {reprocessingDocId === doc.id ? 'Reprocessing…' : 'Reprocess'}
-                          </button>
-                          {!doc.isBuiltIn && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteDoc(doc.id)}
-                              className="rounded-md p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
-                              aria-label={`Delete ${doc.title}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-slate-500">
-                      <span>{doc.category}</span>
-                      {doc.productSku && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono text-slate-600">{doc.productSku}</span>
-                        </>
-                      )}
-                      {doc.model && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{doc.model}</span>
-                        </>
-                      )}
-                      {doc.version && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>v{doc.version}</span>
-                        </>
-                      )}
-                      {doc.pageCount !== undefined && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{doc.pageCount}p</span>
-                        </>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={
-                          doc.status === 'failed'
-                            ? 'text-red-600'
-                            : doc.status === 'outdated'
-                              ? 'text-amber-700'
-                              : doc.status === 'pending'
-                                ? 'text-[#2563eb]'
-                                : 'text-emerald-700'
-                        }
-                      >
-                        {doc.status ?? 'indexed'}
-                      </span>
-                    </div>
-
-                    {doc.errorMessage && (
-                      <p className="pl-6 text-xs text-red-600">{doc.errorMessage}</p>
-                    )}
-
-                    {doc.contentText && (
-                      <p className="line-clamp-2 pl-6 text-xs leading-relaxed text-slate-500">
-                        {doc.contentText}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {authorizedDocuments.length > 0 && (
-              <div className="border-t border-[#cad9ee] px-5 py-2.5">
-                <PaginationControls
-                  page={documentPage.page}
-                  pageCount={documentPage.pageCount}
-                  pageSize={documentPage.pageSize}
-                  totalItems={documentPage.totalItems}
-                  onPageChange={documentPage.setPage}
-                  label="documents"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 text-xs text-slate-400">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              Document visibility follows your role and branch scope. Passages are passive reference only.
-            </span>
-          </div>
-        </div>
+        <ResourceIntelligenceWorkspace
+          initialTab={initialResourceTab}
+          products={data.products}
+          customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
+          branchFilter={branchFilter}
+          canManageKb={Boolean(canManageKb)}
+          canViewCostsAndMargins={Boolean(perms.viewCostsAndMargins)}
+          kbData={kbData}
+          kbLoading={kbLoading}
+          kbError={kbError}
+          kbNotice={kbNotice}
+          fallbackDocs={data.knowledgeDocs}
+          reprocessingDocId={reprocessingDocId}
+          reindexing={reindexing}
+          uploadingDoc={uploadingDoc}
+          onSearch={async (params) => {
+            setKbQuery(params.q);
+            setKbCategory(params.category);
+            setKbSkuFilter(params.sku);
+            await fetchKnowledgeBase(params);
+          }}
+          onUploadDoc={async (body) => {
+            setUploadingDoc(true);
+            setKbError('');
+            setKbNotice('');
+            try {
+              const res = await apiRequestJson<{
+                document: KnowledgeDoc;
+                chunksCreated: number;
+                warnings: string[];
+              }>('/api/knowledge/documents', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              });
+              setKbNotice(
+                `Indexed "${res.document.title}" (${res.chunksCreated} chunk(s), status=${res.document.status}).${
+                  res.warnings.length > 0 ? ` ${res.warnings[0]}` : ''
+                }`,
+              );
+              await fetchKnowledgeBase();
+              await onRefreshData();
+              return true;
+            } catch (err) {
+              setKbError(err instanceof Error ? err.message : 'Document ingestion failed.');
+              await fetchKnowledgeBase();
+              return false;
+            } finally {
+              setUploadingDoc(false);
+            }
+          }}
+          onReprocessDoc={handleReprocessDoc}
+          onDeleteDoc={handleDeleteDoc}
+          onReindex={handleReindexKnowledgeBase}
+          onRefresh={() => fetchKnowledgeBase()}
+          onAskWithResults={(promptText) => {
+            setInput(promptText);
+            setActiveTab('assistant');
+          }}
+          onSetNotice={setKbNotice}
+          onSetError={setKbError}
+        />
       )}
     </div>
   );

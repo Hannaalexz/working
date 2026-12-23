@@ -808,6 +808,16 @@ export class DefaultDocumentNormalizer implements DocumentNormalizer {
       manufacturer: input.manufacturer?.trim() || undefined,
       productSku: input.productSku?.trim() || undefined,
       model: input.model?.trim() || undefined,
+      resourceGroup: input.resourceGroup,
+      linkedProductIds: input.linkedProductIds?.length
+        ? Array.from(new Set(input.linkedProductIds.map((v) => v.trim()).filter(Boolean)))
+        : undefined,
+      linkedSkus: input.linkedSkus?.length
+        ? Array.from(new Set(input.linkedSkus.map((v) => v.trim()).filter(Boolean)))
+        : undefined,
+      linkedCustomerId: input.linkedCustomerId?.trim() || undefined,
+      linkedIntakeId: input.linkedIntakeId?.trim() || undefined,
+      linkedOpportunityRef: input.linkedOpportunityRef?.trim() || undefined,
       version: input.version?.trim() || undefined,
       retrievedAt: input.retrievedAt?.trim() || undefined,
       provenance: input.provenance ?? 'amu-uploaded',

@@ -208,13 +208,13 @@ test('Phase 1: advisory draft and user preferences repositories are pluggable an
 });
 
 test('Phase 1: navigation supports Knowledge Library shortcut without changing primary/admin arrays', () => {
-  assert.equal(getNavigationTitle('knowledge'), 'Knowledge Library');
+  assert.equal(getNavigationTitle('knowledge'), 'Product Catalogue');
   assert.equal(
     canNavigateTo('knowledge', ROLE_PERMISSIONS[EnterpriseRole.AUDITOR], EnterpriseRole.AUDITOR),
     true,
   );
-  assert.equal(PRIMARY_NAVIGATION.some((item) => item.key === 'knowledge'), false);
-  assert.equal(ADMIN_NAVIGATION.some((item) => item.key === 'knowledge'), false);
+  assert.equal(PRIMARY_NAVIGATION.some((item) => (item.key as string) === 'knowledge'), false);
+  assert.equal(ADMIN_NAVIGATION.some((item) => (item.key as string) === 'knowledge'), false);
 });
 
 test('Phase 1: duplicate pricing handler/catalog tab removed and views use server endpoints', () => {

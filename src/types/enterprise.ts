@@ -362,6 +362,13 @@ export type ProductLifecycleStatus =
   | 'Deprecated'
   | 'Unknown';
 
+export type PowerSpecBasis =
+  | 'verified-datasheet'
+  | 'rated-maximum'
+  | 'typical-operating'
+  | 'estimated'
+  | 'unverified-demo';
+
 export interface ProductSpecifications {
   interfaces?: string[];
   connectivity?: string[];
@@ -370,13 +377,38 @@ export interface ProductSpecifications {
   capacity?: string;
   rackUnits?: number;
   powerRequirementWatts?: number;
+  maxPowerWatts?: number;
+  typicalOperatingWatts?: number;
+  standbyWatts?: number;
+  powerBasis?: PowerSpecBasis;
+  powerSourceNote?: string;
   powerOutputWatts?: number;
+  powerFactor?: number;
   voltage?: string;
+  dimensions?: string;
+  mountingType?: string;
+  shipsWithStarterConsumable?: boolean | 'unknown';
+  starterConsumableNote?: string;
   supportedStandards?: string[];
   requiredAccessories?: string[];
+  recommendedAccessories?: string[];
+  consumableSkus?: string[];
+  optionalSpares?: string[];
+  maintenanceComponents?: string[];
   softwareDependencies?: string[];
   compatibleWithSkus?: string[];
   customAttributes?: Record<string, string | number | boolean>;
+}
+
+export interface RetentionPolicyConfig {
+  draftInactivityDays: number;
+  archivedDraftRetentionDays: number;
+  defaultAction: 'archive' | 'manual-review';
+  preserveApprovedAssessments: true;
+  preserveAuditHistory: true;
+  preserveOdooLinkedRecords: true;
+  updatedAt?: string;
+  updatedByUid?: string;
 }
 
 export interface ProductRecordProvenance {
@@ -671,7 +703,17 @@ export type KnowledgeCategory =
   | 'Product Datasheet'
   | 'Installation Guide'
   | 'Troubleshooting Guide'
-  | 'Product Catalogue';
+  | 'Product Catalogue'
+  | 'Technical Certificate'
+  | 'Customer RFP'
+  | 'Customer RFQ'
+  | 'Customer Requirements'
+  | 'Clarification Document';
+
+export type KnowledgeResourceGroup =
+  | 'product-docs'
+  | 'commercial-resources'
+  | 'customer-requirements';
 
 export type KnowledgeDocStatus = 'indexed' | 'pending' | 'failed' | 'outdated';
 
@@ -685,14 +727,322 @@ export type KnowledgeSourceUrlType =
   | 'manufacturer-page'
   | 'internal-upload';
 
+export interface ExtractedSpecEvidence {
+  key: string;
+  value: string;
+  pageNumber?: number;
+  evidenceSnippet?: string;
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+}
+
+export type RequirementReviewStatus =
+  | 'pending-review'
+  | 'approved'
+  | 'edited'
+  | 'rejected';
+
+export interface ExtractedRequirementItem {
+  id: string;
+  requirementCode: string;
+  title: string;
+  specification: string;
+  category:
+    | 'hardware'
+    | 'display'
+    | 'connectivity'
+    | 'power'
+    | 'accessories'
+    | 'software'
+    | 'warranty'
+    | 'quantity'
+    | 'general';
+  mandatory: boolean;
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  sourcePage?: number;
+  sourceExcerpt?: string;
+  reviewStatus: RequirementReviewStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+}
+
+export type ComplianceStatus =
+  | 'Compliant'
+  | 'Partially compliant'
+  | 'Non-compliant'
+  | 'Requires clarification';
+
+export type ComplianceReviewStatus =
+  | 'pending-review'
+  | 'approved'
+  | 'changes-requested'
+  | 'rejected';
+
+export interface IndividualProductComplianceEntry {
+  productId: string;
+  sku: string;
+  productName: string;
+  status: ComplianceStatus;
+  explanation: string;
+  evidenceDocId?: string;
+  evidenceDocTitle?: string;
+  evidencePage?: number;
+  evidenceExcerpt?: string;
+}
+
+export interface ComplianceMatrixRow {
+  id: string;
+  requirementId: string;
+  requirementCode: string;
+  requirementTitle: string;
+  requirementText: string;
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  sourcePage?: number;
+  mandatory: boolean;
+  overallStatus: ComplianceStatus;
+  level: 'individual' | 'cross-product' | 'solution-level';
+  matchedProductIds: string[];
+  matchedSkus: string[];
+  individualEvaluations: IndividualProductComplianceEntry[];
+  explanation: string;
+  evidenceDocId?: string;
+  evidenceDocTitle?: string;
+  evidencePage?: number;
+  evidenceExcerpt?: string;
+  gapOrLimitation?: string;
+  recommendedAction?: string;
+}
+
+export interface SolutionComplianceAssessment {
+  id: string;
+  solutionId: string;
+  solutionTitle: string;
+  customerName?: string;
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  linkedOpportunityRef?: string;
+  branchId?: string;
+  productIds: string[];
+  productSkus: string[];
+  overallStatus: ComplianceStatus;
+  summary: string;
+  matrixRows: ComplianceMatrixRow[];
+  compatibilitySummary: string;
+  missingComponents: string[];
+  recommendedActions: string[];
+  reviewStatus: ComplianceReviewStatus;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewerNotes?: string;
+  reviewedAt?: string;
+  evaluatedAt: string;
+  updatedAt: string;
+}
+
+export type ExternalOpportunitySourceType =
+  | 'public-portal'
+  | 'government-tender'
+  | 'institutional-procurement'
+  | 'corporate-announcement'
+  | 'public-feed';
+
+export type ExternalOpportunityType =
+  | 'Public Tender'
+  | 'RFP'
+  | 'RFQ'
+  | 'Expression of Interest'
+  | 'Framework Agreement'
+  | 'Corporate Procurement'
+  | 'Grant / Institutional';
+
+export type SavedOpportunityStatus =
+  | 'New'
+  | 'Under Evaluation'
+  | 'Potential Fit'
+  | 'Not Suitable'
+  | 'Preparing Response'
+  | 'Won'
+  | 'Lost'
+  | 'Expired';
+
+export const SAVED_OPPORTUNITY_STATUSES: SavedOpportunityStatus[] = [
+  'New',
+  'Under Evaluation',
+  'Potential Fit',
+  'Not Suitable',
+  'Preparing Response',
+  'Won',
+  'Lost',
+  'Expired',
+];
+
+export type OpportunityPriority = 'High' | 'Medium' | 'Low';
+
+export interface OpportunitySourceDefinition {
+  id: string;
+  name: string;
+  sourceType: ExternalOpportunitySourceType;
+  region: string;
+  baseUrl: string;
+  accessMethod: 'public-json-api' | 'public-feed' | 'public-web-page' | 'demo-fixture';
+  description: string;
+  supportsKeywordSearch: boolean;
+  enabledByDefault: boolean;
+}
+
+export interface OpportunityProductMatch {
+  productId: string;
+  sku: string;
+  productName: string;
+  category: string;
+  fitLevel: 'Strong' | 'Partial' | 'Review Needed';
+  matchBasis: string;
+  missingInfo?: string;
+  catalogSource: 'odoo-live' | 'synthetic-demo';
+}
+
+export interface OpportunityEvidenceSnippet {
+  label: string;
+  excerpt: string;
+  sourceUrl?: string;
+}
+
+export interface OpportunityAiAssessment {
+  summary: string;
+  extractedRequirements: string[];
+  requestedProductsAndServices: string[];
+  productMatches: OpportunityProductMatch[];
+  complementarySolutions: string[];
+  eligibilityRequirements: string[];
+  requiredDocuments: string[];
+  statedDeadline: string | null;
+  technicalFitSummary: string;
+  missingProductInfo: string[];
+  advisoryRelevance:
+    | 'High Relevance'
+    | 'Moderate Relevance'
+    | 'Low Relevance'
+    | 'Insufficient Evidence';
+  advisoryExplanation: string;
+  evidenceSnippets: OpportunityEvidenceSnippet[];
+  analysisMode: 'gemini-live' | 'deterministic-fallback';
+  analyzedAt: string;
+  disclaimer: string;
+}
+
+export interface DiscoveredOpportunityRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  sourceType: ExternalOpportunitySourceType;
+  discoveryMode: 'live-public-api' | 'live-public-feed' | 'live-public-page' | 'demo-fixture';
+  isDemoFixture: boolean;
+  sourceUrl: string;
+  originalLink: string;
+  referenceNumber?: string;
+  title: string;
+  procuringOrganization: string;
+  country?: string;
+  region?: string;
+  category: string;
+  opportunityType: ExternalOpportunityType;
+  publicationDate?: string;
+  deadline?: string;
+  description: string;
+  rawSourceText: string;
+  extractionWarnings?: string[];
+  discoveredAt: string;
+}
+
+export interface SavedOpportunityRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  sourceType: ExternalOpportunitySourceType;
+  discoveryMode: DiscoveredOpportunityRecord['discoveryMode'];
+  isDemoFixture: boolean;
+  sourceUrl: string;
+  originalLink: string;
+  referenceNumber?: string;
+  title: string;
+  procuringOrganization: string;
+  country?: string;
+  region?: string;
+  category: string;
+  opportunityType: ExternalOpportunityType;
+  publicationDate?: string;
+  deadline?: string;
+  description: string;
+  extractedRequirements: string[];
+  relevantProductMatches: OpportunityProductMatch[];
+  aiAssessment?: OpportunityAiAssessment;
+  assignedOwnerUid?: string;
+  assignedOwnerName?: string;
+  priority: OpportunityPriority;
+  internalStatus: SavedOpportunityStatus;
+  followUpDate?: string;
+  followUpNotes?: string;
+  branchId: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+  isInternalTrackingOnly: true;
+}
+
+export interface TenderOpportunityRecord {
+  id: string;
+  source: 'alta-tender-api' | 'demo-fixture';
+  isExternalLive: boolean;
+  tenderRef: string;
+  title: string;
+  procuringOrganization: string;
+  deadline: string;
+  category: string;
+  branchId?: string;
+  requiredItemsSummary: string;
+  requiredDocuments: string[];
+  suppliedEligibilityFacts: string[];
+  eligibilityStatusSupplied: 'Eligible' | 'Conditional' | 'Unknown' | 'Ineligible';
+  advisoryReadinessSummary: string;
+  advisoryComplianceReadiness: ComplianceStatus;
+  linkedIntakeId?: string;
+  linkedRequirementDocIds?: string[];
+  ownerName?: string;
+  internalStatus: 'Reviewing' | 'Preparing Proposal' | 'Submitted Externally' | 'No-Bid';
+  externalUrl?: string;
+  lastSyncedAt?: string;
+}
+
+export interface WorkspaceNotification {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  category: 'stock' | 'customer' | 'warranty' | 'quotation' | 'requirement' | 'tender' | 'opportunity';
+  title: string;
+  summary: string;
+  destination: string;
+  entityId?: string;
+  branchId?: string;
+  createdAt: string;
+}
+
 export interface KnowledgeDoc {
   id: string;
   title: string;
   category: KnowledgeCategory;
+  resourceGroup?: KnowledgeResourceGroup;
   contentText: string;
   uploadedByUid: string;
   manufacturer?: string;
   productSku?: string;
+  linkedProductIds?: string[];
+  linkedSkus?: string[];
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  linkedOpportunityRef?: string;
   model?: string;
   sourceFilename?: string;
   sourceUrl?: string;
@@ -706,6 +1056,8 @@ export interface KnowledgeDoc {
   errorMessage?: string;
   pageCount?: number;
   chunkCount?: number;
+  extractedSpecs?: ExtractedSpecEvidence[];
+  extractedRequirements?: ExtractedRequirementItem[];
   embeddingModel?: string;
   embeddingDimensions?: number;
   embeddingIndexVersion?: number;

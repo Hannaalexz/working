@@ -1,11 +1,16 @@
 import type {
+  ComplianceMatrixRow,
+  ComplianceStatus,
+  ExtractedRequirementItem,
   FilteredProduct,
+  IndividualProductComplianceEntry,
   InventoryItem,
   KnowledgeDoc,
   ProductCategory,
   ProductLifecycleStatus,
   ProductRecordProvenance,
   ProductType,
+  SolutionComplianceAssessment,
 } from '../types/enterprise.ts';
 
 export type CompatibilityOverallStatus =
@@ -34,13 +39,29 @@ export interface CompatibilityCheckResult {
   missingDataFields?: string[];
 }
 
+export type DependencyClassification =
+  | 'mandatory-component'
+  | 'required-accessory'
+  | 'recommended-accessory'
+  | 'consumable'
+  | 'optional-spare'
+  | 'maintenance-component';
+
 export interface MissingSolutionComponent {
   sku?: string;
   name: string;
   reason: string;
   requiredBySku: string;
+  parentSku?: string;
+  parentName?: string;
   recommendedCategory: ProductCategory;
   severity: 'Required' | 'Advisory';
+  classification: DependencyClassification;
+  requiredForInitialOperation: boolean | 'unknown';
+  isRecurringConsumable: boolean;
+  quantitySufficiency: 'sufficient' | 'insufficient' | 'not-applicable' | 'unverified';
+  quantityNote?: string;
+  suggestedQuantity?: number;
 }
 
 export interface ProductStockSummary {
@@ -96,6 +117,24 @@ export interface SolutionItemInput {
   quantity: number;
   groupName?: string;
   notes?: string;
+  isOptional?: boolean;
+  origin?: 'user' | 'ai-suggestion';
+  recommendationReason?: string;
+  addressedRequirementCode?: string;
+}
+
+export interface SolutionRequirementEntry {
+  id: string;
+  requirementCode: string;
+  title: string;
+  specification: string;
+  category: ExtractedRequirementItem['category'];
+  mandatory: boolean;
+  source: 'user-input' | 'extracted-document' | 'ai-suggestion';
+  reviewStatus: 'needs-review' | 'confirmed' | 'rejected';
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  sourcePage?: number;
 }
 
 export interface SolutionRequirements {
@@ -114,10 +153,42 @@ export interface SolutionDraft {
   customerContext: string;
   targetBranchId: string;
   groups: string[];
+  useProductGroups?: boolean;
+  groupOrigins?: Record<string, 'user-defined' | 'ai-suggested'>;
   items: SolutionItemInput[];
+  requirements?: SolutionRequirementEntry[];
   requirementsNotes: string;
   updatedAt: string;
+  createdAt?: string;
+  ownerName?: string;
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  requireBackupPower?: boolean;
+  requireRackEnclosure?: boolean;
+  lifecycleState?: 'active' | 'archived';
+  archivedAt?: string;
+  supportingDocIds?: string[];
+  lastValidation?: SolutionValidationResult;
+  lastValidationFingerprint?: string;
+  lastComplianceSummary?: {
+    assessmentId?: string;
+    overallStatus: string;
+    reviewStatus: string;
+    evaluatedAt: string;
+    fingerprint: string;
+  };
   advisoryOnly: true;
+}
+
+export interface PowerBreakdownItem {
+  sku: string;
+  name: string;
+  category: ProductCategory;
+  quantity: number;
+  perUnitWatts: number | null;
+  powerType: 'rated-maximum' | 'typical-operating' | 'estimated' | 'unverified-demo' | 'unavailable';
+  lineWatts: number | null;
+  sourceNote: string;
 }
 
 export interface SolutionValidationResult {
@@ -131,15 +202,28 @@ export interface SolutionValidationResult {
     alternatives: FilteredProduct[];
   }>;
   powerSummary: {
-    totalLoadWatts: number;
+    totalLoadWatts: number | null;
+    ratedMaxTotalWatts: number | null;
+    typicalOperatingTotalWatts: number | null;
+    calculationStatus: 'complete-verified' | 'qualified-estimate' | 'incomplete' | 'not-applicable';
+    calculationBasis: string;
+    perProductBreakdown: PowerBreakdownItem[];
+    assumptions: string[];
     upsCapacityWatts: number;
+    upsPowerFactor: number | null;
     upsHeadroomWatts: number | null;
     itemsMissingPowerSpec: string[];
+    containsHighInrushLaserPrinters: boolean;
+    containsServerOrStorage: boolean;
+    backupPowerAssessment: string;
   };
   rackSummary: {
+    applicable: boolean;
     requiredRackUnits: number;
     availableCabinetUnits: number;
     rackmountSkus: string[];
+    unverifiedPhysicalFitSkus: string[];
+    statusNote: string;
   };
   provenanceNotice: string;
   evaluatedAt: string;
@@ -546,6 +630,10 @@ export function findRelatedProducts(
     ...(target.compatibleSkus ?? []),
     ...(target.specifications?.compatibleWithSkus ?? []),
     ...(target.specifications?.requiredAccessories ?? []),
+    ...(target.specifications?.recommendedAccessories ?? []),
+    ...(target.specifications?.consumableSkus ?? []),
+    ...(target.specifications?.optionalSpares ?? []),
+    ...(target.specifications?.maintenanceComponents ?? []),
     ...(target.specifications?.softwareDependencies ?? []),
   ]);
 
@@ -614,15 +702,28 @@ export function validateSolutionCompatibility(
       missingComponents: [],
       suggestedAlternatives: [],
       powerSummary: {
-        totalLoadWatts: 0,
+        totalLoadWatts: null,
+        ratedMaxTotalWatts: null,
+        typicalOperatingTotalWatts: null,
+        calculationStatus: 'not-applicable',
+        calculationBasis: 'No products selected.',
+        perProductBreakdown: [],
+        assumptions: [],
         upsCapacityWatts: 0,
+        upsPowerFactor: null,
         upsHeadroomWatts: null,
         itemsMissingPowerSpec: [],
+        containsHighInrushLaserPrinters: false,
+        containsServerOrStorage: false,
+        backupPowerAssessment: 'Add products to assess electrical load and backup power needs.',
       },
       rackSummary: {
+        applicable: false,
         requiredRackUnits: 0,
         availableCabinetUnits: 0,
         rackmountSkus: [],
+        unverifiedPhysicalFitSkus: [],
+        statusNote: 'Not applicable — no products selected.',
       },
       provenanceNotice,
       evaluatedAt,
@@ -739,54 +840,145 @@ export function validateSolutionCompatibility(
     }
   }
 
-  // 4. Required accessories & software dependencies
-  for (const item of resolvedItems) {
-    const reqAccessories = item.product.specifications?.requiredAccessories ?? [];
-    for (const accSku of reqAccessories) {
-      if (!selectedSkuSet.has(accSku)) {
-        const accProduct = bySku.get(accSku);
-        missingComponents.push({
-          sku: accSku,
-          name: accProduct ? accProduct.name : accSku,
-          reason: `Listed in requiredAccessories for ${item.product.sku}.`,
-          requiredBySku: item.product.sku,
-          recommendedCategory: accProduct?.category ?? 'Accessories & Peripherals',
-          severity: 'Advisory',
-        });
+  // 4. Dependencies & missing components (classified distinctly!)
+  const pushDependency = (
+    parent: (typeof resolvedItems)[number],
+    depSku: string,
+    classification: DependencyClassification,
+    fallbackReason: string,
+  ) => {
+    if (selectedSkuSet.has(depSku)) return;
+    if (
+      missingComponents.some(
+        (m) => m.sku === depSku && m.requiredBySku === parent.product.sku && m.classification === classification,
+      )
+    ) {
+      return;
+    }
+    const depProduct = bySku.get(depSku);
+    const depType = depProduct ? normalizeCatalogProduct(depProduct).productType : 'Unknown';
+    // Reclassify consumables even if a legacy/Odoo record listed them under requiredAccessories
+    const effectiveClass: DependencyClassification =
+      classification === 'required-accessory' && depType === 'Consumable'
+        ? 'consumable'
+        : classification;
+
+    const isConsumable = effectiveClass === 'consumable';
+    const isMaintenance = effectiveClass === 'maintenance-component';
+    const isMandatory = effectiveClass === 'mandatory-component' || effectiveClass === 'required-accessory';
+
+    let requiredForInitialOperation: boolean | 'unknown' = isMandatory;
+    let quantityNote: string | undefined;
+    if (isConsumable) {
+      const starterFlag = parent.product.specifications?.shipsWithStarterConsumable;
+      if (starterFlag === false) {
+        requiredForInitialOperation = true;
+        quantityNote = `Catalog indicates ${parent.product.sku} does not ship with starter consumable; verify required initial quantity (do not assume 1:1 without confirming customer usage).`;
+      } else if (starterFlag === true) {
+        requiredForInitialOperation = false;
+        quantityNote = `Starter consumable ships in-box; treat ${depSku} as a spare or recurring supply based on monthly print volume.`;
+      } else {
+        requiredForInitialOperation = 'unknown';
+        quantityNote =
+          parent.product.specifications?.starterConsumableNote ||
+          `Verify whether a starter cartridge ships in the box with ${parent.product.sku} before adding ${parent.quantity} unit(s).`;
       }
     }
 
-    const softDeps = item.product.specifications?.softwareDependencies ?? [];
-    for (const depSku of softDeps) {
-      if (!selectedSkuSet.has(depSku)) {
-        const depProduct = bySku.get(depSku);
-        missingComponents.push({
-          sku: depSku,
-          name: depProduct ? depProduct.name : depSku,
-          reason: `Listed in softwareDependencies for ${item.product.sku}.`,
-          requiredBySku: item.product.sku,
-          recommendedCategory: depProduct?.category ?? 'Software & Licensing',
-          severity: 'Required',
-        });
-      }
+    missingComponents.push({
+      sku: depSku,
+      name: depProduct ? depProduct.name : depSku,
+      reason: isConsumable
+        ? `Compatible recurring consumable for ${parent.product.sku} (${depProduct?.yieldPages ? `${depProduct.yieldPages.toLocaleString()}-page rated yield` : 'yield not specified'}). Not automatically mandatory for initial operation unless box contents exclude starter toner.`
+        : fallbackReason,
+      requiredBySku: parent.product.sku,
+      parentSku: parent.product.sku,
+      parentName: parent.product.name,
+      recommendedCategory:
+        depProduct?.category ??
+        (effectiveClass === 'mandatory-component' ? 'Software & Licensing' : isConsumable ? 'Toner Cartridge' : 'Accessories & Peripherals'),
+      severity: effectiveClass === 'mandatory-component' ? 'Required' : 'Advisory',
+      classification: effectiveClass,
+      requiredForInitialOperation,
+      isRecurringConsumable: isConsumable || isMaintenance,
+      quantitySufficiency: isConsumable || isMaintenance ? 'unverified' : 'not-applicable',
+      quantityNote,
+    });
+  };
+
+  for (const item of resolvedItems) {
+    for (const accSku of item.product.specifications?.requiredAccessories ?? []) {
+      pushDependency(
+        item,
+        accSku,
+        'required-accessory',
+        `Listed in required accessories for ${item.product.sku}.`,
+      );
+    }
+    for (const recSku of item.product.specifications?.recommendedAccessories ?? []) {
+      pushDependency(
+        item,
+        recSku,
+        'recommended-accessory',
+        `Recommended accessory for ${item.product.sku}. Confirm with customer whether required.`,
+      );
+    }
+    for (const consSku of item.product.specifications?.consumableSkus ?? []) {
+      pushDependency(
+        item,
+        consSku,
+        'consumable',
+        `Compatible consumable for ${item.product.sku}.`,
+      );
+    }
+    for (const spareSku of item.product.specifications?.optionalSpares ?? []) {
+      pushDependency(
+        item,
+        spareSku,
+        'optional-spare',
+        `Optional spare component for ${item.product.sku}.`,
+      );
+    }
+    for (const maintSku of item.product.specifications?.maintenanceComponents ?? []) {
+      pushDependency(
+        item,
+        maintSku,
+        'maintenance-component',
+        `Maintenance component for ${item.product.sku} based on duty cycle / service interval.`,
+      );
+    }
+    for (const depSku of item.product.specifications?.softwareDependencies ?? []) {
+      pushDependency(
+        item,
+        depSku,
+        'mandatory-component',
+        `Listed in software dependencies for ${item.product.sku}. Required for operation unless already licensed.`,
+      );
     }
   }
 
   if (missingComponents.length > 0) {
-    const hasRequired = missingComponents.some((m) => m.severity === 'Required');
+    const hasMandatory = missingComponents.some(
+      (m) => m.classification === 'mandatory-component' || m.classification === 'required-accessory',
+    );
+    const hasConsumableOnly = missingComponents.every((m) => m.classification === 'consumable');
     checks.push({
       id: 'chk_missing_deps',
-      dimension: hasRequired ? 'Software & Licensing' : 'Required Accessories & Consumables',
+      dimension: hasMandatory && missingComponents.some((m) => m.classification === 'mandatory-component')
+        ? 'Software & Licensing'
+        : 'Required Accessories & Consumables',
       status: 'Requires Manual Verification',
-      title: `${missingComponents.length} dependent component(s) absent from solution`,
+      title: hasConsumableOnly
+        ? `${missingComponents.length} compatible consumable(s) not included — verify starter/spare needs`
+        : `${missingComponents.length} related/dependent component(s) absent from solution`,
       detail: missingComponents
-        .map((m) => `${m.sku ?? m.name} required/recommended by ${m.requiredBySku}`)
+        .map((m) => `${m.sku ?? m.name} (${m.classification.replace(/-/g, ' ')}) for ${m.requiredBySku}`)
         .join('; '),
       affectedSkus: Array.from(new Set(missingComponents.map((m) => m.requiredBySku))),
     });
   }
 
-  // 5. Power & UPS capacity checks
+  // 5. Power & UPS capacity checks (traceable, honest, category-aware)
   const upsItems = resolvedItems.filter(
     (i) => i.product.category === 'Power Protection & UPS',
   );
@@ -794,30 +986,156 @@ export function validateSolutionCompatibility(
     (i) => i.product.category !== 'Power Protection & UPS',
   );
 
-  let totalLoadWatts = 0;
+  const containsServerOrStorage = nonUpsConsumers.some(
+    (i) => i.product.category === 'Servers & Storage',
+  );
+  const containsHighInrushLaserPrinters = nonUpsConsumers.some(
+    (i) =>
+      (i.product.category === 'Multifunction Printer' || i.product.category === 'Office Printer') &&
+      !/inkjet|workforce|eco-tank/i.test(`${i.product.name} ${i.product.subcategory ?? ''} ${i.product.specsSummary}`),
+  );
+  const isPrintersOnlySolution =
+    nonUpsConsumers.length > 0 &&
+    nonUpsConsumers.every(
+      (i) =>
+        i.product.category === 'Multifunction Printer' ||
+        i.product.category === 'Office Printer' ||
+        i.norm.productType === 'Consumable' ||
+        i.product.category === 'Maintenance Kit',
+    );
+
+  const perProductBreakdown: PowerBreakdownItem[] = [];
+  let knownLineWattsTotal = 0;
+  let ratedMaxSum = 0;
+  let hasRatedMax = false;
+  let typicalSum = 0;
+  let hasTypical = false;
+  let hasUnverifiedDemoPower = false;
+  let anyPowerValuePresent = false;
   const itemsMissingPowerSpec: string[] = [];
+
   for (const item of nonUpsConsumers) {
-    const watts = item.product.specifications?.powerRequirementWatts;
-    if (watts !== undefined) {
-      totalLoadWatts += watts * item.quantity;
-    } else if (
+    const sp = item.product.specifications;
+    const isElectricalDevice =
       item.norm.productType === 'Hardware' ||
-      item.norm.productType === 'Infrastructure'
-    ) {
-      if (item.product.category !== 'Infrastructure Components') {
-        itemsMissingPowerSpec.push(item.product.sku);
+      (item.norm.productType === 'Infrastructure' && item.product.category !== 'Infrastructure Components');
+
+    let perUnitWatts: number | null = null;
+    let powerType: PowerBreakdownItem['powerType'] = 'unavailable';
+    let sourceNote = 'No electrical wattage specification recorded.';
+
+    if (sp?.typicalOperatingWatts !== undefined) {
+      perUnitWatts = sp.typicalOperatingWatts;
+      powerType = 'typical-operating';
+      sourceNote = sp.powerSourceNote || 'Typical operating wattage from catalog metadata.';
+      typicalSum += sp.typicalOperatingWatts * item.quantity;
+      hasTypical = true;
+      if (sp.maxPowerWatts !== undefined) {
+        ratedMaxSum += sp.maxPowerWatts * item.quantity;
+        hasRatedMax = true;
       }
+      anyPowerValuePresent = true;
+    } else if (sp?.maxPowerWatts !== undefined) {
+      perUnitWatts = sp.maxPowerWatts;
+      powerType = sp.powerBasis === 'unverified-demo' || item.norm.provenance.isSynthetic
+        ? 'unverified-demo'
+        : 'rated-maximum';
+      sourceNote = sp.powerSourceNote || 'Maximum rated wattage (peak draw, not continuous average).';
+      ratedMaxSum += sp.maxPowerWatts * item.quantity;
+      hasRatedMax = true;
+      if (powerType === 'unverified-demo') hasUnverifiedDemoPower = true;
+      anyPowerValuePresent = true;
+    } else if (sp?.powerRequirementWatts !== undefined) {
+      perUnitWatts = sp.powerRequirementWatts;
+      powerType =
+        sp.powerBasis === 'unverified-demo'
+          ? 'unverified-demo'
+          : sp.powerBasis === 'typical-operating'
+            ? 'typical-operating'
+            : sp.powerBasis === 'estimated'
+              ? 'estimated'
+              : 'rated-maximum';
+      sourceNote =
+        sp.powerSourceNote ||
+        (item.norm.provenance.isSynthetic
+          ? 'Synthetic demo catalog powerRequirementWatts (verify against official manufacturer datasheet).'
+          : 'Catalog powerRequirementWatts specification.');
+      if (powerType === 'unverified-demo') {
+        hasUnverifiedDemoPower = true;
+        ratedMaxSum += sp.powerRequirementWatts * item.quantity;
+        hasRatedMax = true;
+      } else {
+        ratedMaxSum += sp.powerRequirementWatts * item.quantity;
+        hasRatedMax = true;
+      }
+      anyPowerValuePresent = true;
+    } else if (isElectricalDevice) {
+      itemsMissingPowerSpec.push(item.product.sku);
+    }
+
+    const lineWatts = perUnitWatts !== null ? perUnitWatts * item.quantity : null;
+    if (lineWatts !== null) knownLineWattsTotal += lineWatts;
+
+    if (isElectricalDevice || perUnitWatts !== null) {
+      perProductBreakdown.push({
+        sku: item.product.sku,
+        name: item.product.name,
+        category: item.product.category,
+        quantity: item.quantity,
+        perUnitWatts,
+        powerType,
+        lineWatts,
+        sourceNote,
+      });
     }
   }
 
   let upsCapacityWatts = 0;
+  let upsPowerFactor: number | null = null;
   for (const ups of upsItems) {
     upsCapacityWatts += (ups.product.specifications?.powerOutputWatts ?? 0) * ups.quantity;
+    if (ups.product.specifications?.powerFactor !== undefined) {
+      upsPowerFactor = ups.product.specifications.powerFactor;
+    }
+  }
+
+  const calculationStatus: SolutionValidationResult['powerSummary']['calculationStatus'] =
+    perProductBreakdown.length === 0
+      ? 'not-applicable'
+      : itemsMissingPowerSpec.length > 0 || !anyPowerValuePresent
+        ? 'incomplete'
+        : hasUnverifiedDemoPower
+          ? 'qualified-estimate'
+          : 'complete-verified';
+
+  // Never report a numeric total as verified when no power specs exist or devices are missing specs
+  const totalLoadWatts: number | null = anyPowerValuePresent ? knownLineWattsTotal : null;
+
+  const powerAssumptions: string[] = [];
+  if (hasUnverifiedDemoPower) {
+    powerAssumptions.push(
+      'One or more devices rely on unverified demo catalog peak wattage — confirm actual active/standby/peak ratings from manufacturer datasheets before sizing electrical protection.',
+    );
+  }
+  if (itemsMissingPowerSpec.length > 0) {
+    powerAssumptions.push(
+      `Missing power specifications were NOT treated as zero for: ${itemsMissingPowerSpec.join(', ')}.`,
+    );
+  }
+  if (containsHighInrushLaserPrinters) {
+    powerAssumptions.push(
+      'Laser printers/MFPs have intermittent fuser peak/inrush draw much higher than standby or average print draw; standard office/server UPS sizing should NOT simply sum peak wattage without verifying branch layout and manufacturer UPS guidance.',
+    );
+  }
+  if (upsItems.length > 0 && upsPowerFactor === null) {
+    powerAssumptions.push('UPS power factor metadata is not recorded; confirm VA-to-Watts rating from datasheet.');
   }
 
   const rackServersOrSwitches = nonUpsConsumers.filter((i) =>
     (i.product.specifications?.formFactor ?? '').toLowerCase().includes('rackmount'),
   );
+
+  let backupPowerAssessment = '';
 
   if (upsItems.length > 0) {
     const rackUpsCount = upsItems.filter((u) =>
@@ -839,6 +1157,7 @@ export function validateSolutionCompatibility(
     }
 
     if (upsCapacityWatts <= 0) {
+      backupPowerAssessment = 'Selected UPS lacks verified output wattage; sizing cannot be completed.';
       checks.push({
         id: 'chk_ups_spec_missing',
         dimension: 'Power & UPS Capacity',
@@ -848,8 +1167,9 @@ export function validateSolutionCompatibility(
         affectedSkus: upsItems.map((u) => u.product.sku),
         missingDataFields: ['powerOutputWatts'],
       });
-    } else if (totalLoadWatts > upsCapacityWatts) {
+    } else if (totalLoadWatts !== null && totalLoadWatts > upsCapacityWatts) {
       const deficit = totalLoadWatts - upsCapacityWatts;
+      backupPowerAssessment = `Configured load (${totalLoadWatts.toLocaleString()}W) exceeds UPS continuous output (${upsCapacityWatts.toLocaleString()}W) by ${deficit.toLocaleString()}W.`;
       checks.push({
         id: 'chk_ups_overload',
         dimension: 'Power & UPS Capacity',
@@ -883,49 +1203,107 @@ export function validateSolutionCompatibility(
         }
       }
     } else if (itemsMissingPowerSpec.length > 0) {
+      backupPowerAssessment = `UPS output (${upsCapacityWatts}W) covers known load (${totalLoadWatts ?? 0}W), but wattage is missing for ${itemsMissingPowerSpec.join(', ')}.`;
       checks.push({
         id: 'chk_ups_partial_load',
         dimension: 'Power & UPS Capacity',
         status: 'Incomplete Information',
         title: 'UPS capacity check incomplete due to missing device wattage',
-        detail: `Rated UPS capacity (${upsCapacityWatts}W) covers known load (${totalLoadWatts}W), but wattage is unavailable for: ${itemsMissingPowerSpec.join(', ')}.`,
+        detail: `Rated UPS capacity (${upsCapacityWatts}W) covers known load (${totalLoadWatts ?? 0}W), but wattage is unavailable for: ${itemsMissingPowerSpec.join(', ')}.`,
         affectedSkus: itemsMissingPowerSpec,
         missingDataFields: ['powerRequirementWatts'],
       });
     } else {
+      const headroom = upsCapacityWatts - (totalLoadWatts ?? 0);
+      backupPowerAssessment = `UPS output (${upsCapacityWatts}W) covers calculated load (${totalLoadWatts ?? 0}W) with ${headroom}W headroom${hasUnverifiedDemoPower ? ' (based on demo metadata — verify datasheet)' : ''}.`;
       checks.push({
         id: 'chk_ups_ok',
         dimension: 'Power & UPS Capacity',
         status: 'Compatible',
         title: 'UPS output covers total rated load',
-        detail: `UPS continuous output (${upsCapacityWatts}W) covers total rated load (${totalLoadWatts}W) with ${upsCapacityWatts - totalLoadWatts}W headroom.`,
+        detail: `UPS continuous output (${upsCapacityWatts}W) covers total rated load (${totalLoadWatts ?? 0}W) with ${headroom}W headroom.`,
         affectedSkus: upsItems.map((u) => u.product.sku),
       });
     }
-  } else if (
-    requirements.requireBackupPower ||
-    resolvedItems.some((i) => i.product.category === 'Servers & Storage')
-  ) {
-    const recUps = catalog.find((p) => p.sku === 'PWR-UPS-2200R');
-    missingComponents.push({
-      sku: recUps?.sku,
-      name: recUps?.name ?? 'Online Rack UPS (>= rated load)',
-      reason: 'Server/storage infrastructure or customer power-protection requirement lacks a UPS unit.',
-      requiredBySku: resolvedItems.find((i) => i.product.category === 'Servers & Storage')?.product.sku ?? 'Solution',
-      recommendedCategory: 'Power Protection & UPS',
-      severity: 'Advisory',
-    });
-    checks.push({
-      id: 'chk_ups_absent',
-      dimension: 'Power & UPS Capacity',
-      status: 'Requires Manual Verification',
-      title: 'No UPS / power protection included for critical hardware',
-      detail: `Estimated electrical draw is ${totalLoadWatts}W across selected items, with no UPS included in the draft.`,
-      affectedSkus: resolvedItems.map((i) => i.product.sku),
-    });
+  } else if (requirements.requireBackupPower || containsServerOrStorage) {
+    if (containsServerOrStorage) {
+      const recUps = catalog.find(
+        (p) =>
+          p.sku === 'PWR-UPS-2200R' &&
+          (totalLoadWatts === null || (p.specifications?.powerOutputWatts ?? 0) >= totalLoadWatts),
+      );
+      if (recUps) {
+        missingComponents.push({
+          sku: recUps.sku,
+          name: recUps.name,
+          reason: `Server/storage infrastructure requires backup power protection; ${recUps.sku} (${recUps.specifications?.powerOutputWatts ?? 'unverified'}W rackmount) is rated for rack environments.`,
+          requiredBySku: resolvedItems.find((i) => i.product.category === 'Servers & Storage')?.product.sku ?? 'Solution',
+          parentSku: resolvedItems.find((i) => i.product.category === 'Servers & Storage')?.product.sku,
+          recommendedCategory: 'Power Protection & UPS',
+          severity: 'Advisory',
+          classification: 'recommended-accessory',
+          requiredForInitialOperation: false,
+          isRecurringConsumable: false,
+          quantitySufficiency: 'unverified',
+          quantityNote: 'Verify runtime target, voltage, and growth headroom before finalizing UPS quantity.',
+        });
+      }
+      backupPowerAssessment = totalLoadWatts !== null
+        ? `Backup power needed for server/storage hardware (known load: ${totalLoadWatts}W). No UPS selected yet.`
+        : 'Backup power needed for server/storage hardware, but wattage data is incomplete.';
+      checks.push({
+        id: 'chk_ups_absent',
+        dimension: 'Power & UPS Capacity',
+        status: 'Requires Manual Verification',
+        title: 'No UPS / power protection included for server/storage hardware',
+        detail:
+          totalLoadWatts !== null
+            ? `Known hardware load is ${totalLoadWatts}W across selected items, with no UPS included in the solution.`
+            : 'No UPS is included and power load cannot be calculated reliably due to missing specifications.',
+        affectedSkus: resolvedItems.map((i) => i.product.sku),
+      });
+    } else if (isPrintersOnlySolution && containsHighInrushLaserPrinters) {
+      const primaryPrinter = nonUpsConsumers[0];
+      backupPowerAssessment =
+        'No UPS included. Because this solution contains laser printers/MFPs only (no server/storage hardware), a rackmount server UPS is NOT automatically recommended. Laser fuser peak draw, per-location deployment, voltage, and runtime requirements must be verified before selecting surge protection or UPS units.';
+      checks.push({
+        id: 'chk_ups_absent',
+        dimension: 'Power & UPS Capacity',
+        status: 'Requires Manual Verification',
+        title: 'Backup power requested for laser printer/MFP deployment — verify site protection needs',
+        detail: `Backup power is marked required for ${nonUpsConsumers.map((i) => `${i.quantity}× ${i.product.sku}`).join(', ')}. ${
+          hasUnverifiedDemoPower
+            ? 'Current wattage values are unverified demo peak estimates — do not size a single central server UPS from summed peak numbers.'
+            : 'Verify continuous vs peak fuser draw, branch/room distribution, and required runtime before selecting power protection.'
+        } No rackmount server UPS has been automatically recommended.`,
+        affectedSkus: primaryPrinter ? nonUpsConsumers.map((i) => i.product.sku) : [],
+        missingDataFields: hasUnverifiedDemoPower
+          ? ['typicalOperatingWatts', 'verified datasheet peak/inrush draw', 'runtime target']
+          : ['runtime target', 'deployment distribution'],
+      });
+    } else {
+      backupPowerAssessment =
+        totalLoadWatts !== null
+          ? `Backup power was requested, with no UPS currently selected (known catalog load: ${totalLoadWatts}W — verify datasheet ratings and runtime targets).`
+          : 'Backup power was requested, with no UPS currently selected and incomplete device wattage metadata.';
+      checks.push({
+        id: 'chk_ups_absent',
+        dimension: 'Power & UPS Capacity',
+        status: 'Requires Manual Verification',
+        title: 'Backup power requested — no UPS included yet',
+        detail:
+          'Confirm which selected devices require battery runtime vs surge protection, installation locations, voltage, and datasheet wattage before selecting a UPS.',
+        affectedSkus: nonUpsConsumers.map((i) => i.product.sku),
+      });
+    }
+  } else {
+    backupPowerAssessment =
+      totalLoadWatts !== null
+        ? `Backup power was not requested. Known catalog load: ${totalLoadWatts}W${hasUnverifiedDemoPower ? ' (unverified demo estimate)' : ''}.`
+        : 'Backup power was not requested and device wattage metadata is incomplete.';
   }
 
-  // 6. Rack space & cabinet check
+  // 6. Rack space & cabinet check (ONLY applicable when verified rackmount items exist!)
   const cabinetItems = resolvedItems.filter(
     (i) =>
       i.product.category === 'Infrastructure Components' &&
@@ -936,6 +1314,16 @@ export function validateSolutionCompatibility(
       !cabinetItems.some((cab) => cab.product.id === i.product.id) &&
       (i.product.specifications?.rackUnits ?? 0) > 0,
   );
+  const unverifiedPhysicalFitSkus = nonUpsConsumers
+    .filter(
+      (i) =>
+        (i.product.category === 'Servers & Storage' || i.product.category === 'Networking Equipment') &&
+        !(i.product.specifications?.rackUnits ?? 0) &&
+        !(i.product.specifications?.formFactor ?? '').toLowerCase().includes('ceiling') &&
+        !(i.product.specifications?.formFactor ?? '').toLowerCase().includes('desktop'),
+    )
+    .map((i) => i.product.sku);
+
   const requiredRackUnits = rackEquipment.reduce(
     (sum, item) => sum + (item.product.specifications?.rackUnits ?? 0) * item.quantity,
     0,
@@ -944,9 +1332,12 @@ export function validateSolutionCompatibility(
     (sum, cab) => sum + (cab.product.specifications?.rackUnits ?? 0) * cab.quantity,
     0,
   );
+  const rackApplicable = rackEquipment.length > 0 || cabinetItems.length > 0;
+  let rackStatusNote = 'Not applicable — no selected products require rack mounting.';
 
   if (rackEquipment.length > 0 && cabinetItems.length > 0) {
     if (requiredRackUnits > availableCabinetUnits) {
+      rackStatusNote = `Rack overflow: ${requiredRackUnits}U required exceeds ${availableCabinetUnits}U cabinet capacity.`;
       checks.push({
         id: 'chk_rack_overflow',
         dimension: 'Form Factor & Rack Space',
@@ -959,6 +1350,7 @@ export function validateSolutionCompatibility(
         ],
       });
     } else {
+      rackStatusNote = `${requiredRackUnits}U of ${availableCabinetUnits}U allocated (${availableCabinetUnits - requiredRackUnits}U spare).`;
       checks.push({
         id: 'chk_rack_ok',
         dimension: 'Form Factor & Rack Space',
@@ -972,6 +1364,7 @@ export function validateSolutionCompatibility(
       });
     }
   } else if (rackEquipment.length > 0 && requirements.requireRackEnclosure) {
+    rackStatusNote = `${requiredRackUnits}U of rackmount equipment selected with no rack cabinet included.`;
     checks.push({
       id: 'chk_rack_missing',
       dimension: 'Form Factor & Rack Space',
@@ -980,6 +1373,10 @@ export function validateSolutionCompatibility(
       detail: 'Verify whether customer already has an EIA-310-E 19-inch rack enclosure.',
       affectedSkus: rackEquipment.map((i) => i.product.sku),
     });
+  } else if (rackEquipment.length > 0) {
+    rackStatusNote = `${requiredRackUnits}U of rackmount equipment selected (no cabinet included; rack enclosure not marked required).`;
+  } else if (cabinetItems.length > 0) {
+    rackStatusNote = `${availableCabinetUnits}U cabinet selected with no rackmount devices assigned yet.`;
   }
 
   // 7. Network & PoE check
@@ -1069,6 +1466,17 @@ export function validateSolutionCompatibility(
     'Requires Manual Verification': `No hard conflict detected, but ${checks.filter((c) => c.status === 'Requires Manual Verification').length} engineering/dependency check(s) require manual confirmation.`,
   };
 
+  const calculationBasis =
+    calculationStatus === 'not-applicable'
+      ? 'No electrical devices selected.'
+      : calculationStatus === 'incomplete'
+        ? `Incomplete — ${itemsMissingPowerSpec.length} device(s) lack power specifications (missing values not counted as 0W).`
+        : hasUnverifiedDemoPower
+          ? 'Qualified estimate from synthetic demo peak/rated wattage metadata — not verified against manufacturer datasheet.'
+          : hasTypical
+            ? 'Calculated from typical operating wattage specifications.'
+            : 'Calculated from catalog maximum rated wattage specifications.';
+
   return {
     overallStatus,
     summary: summaryByStatus[overallStatus],
@@ -1077,18 +1485,183 @@ export function validateSolutionCompatibility(
     suggestedAlternatives,
     powerSummary: {
       totalLoadWatts,
+      ratedMaxTotalWatts: hasRatedMax ? ratedMaxSum : null,
+      typicalOperatingTotalWatts: hasTypical ? typicalSum : null,
+      calculationStatus,
+      calculationBasis,
+      perProductBreakdown,
+      assumptions: powerAssumptions,
       upsCapacityWatts,
-      upsHeadroomWatts: upsItems.length > 0 ? upsCapacityWatts - totalLoadWatts : null,
+      upsPowerFactor,
+      upsHeadroomWatts:
+        upsItems.length > 0 && totalLoadWatts !== null && itemsMissingPowerSpec.length === 0
+          ? upsCapacityWatts - totalLoadWatts
+          : null,
       itemsMissingPowerSpec,
+      containsHighInrushLaserPrinters,
+      containsServerOrStorage,
+      backupPowerAssessment,
     },
     rackSummary: {
+      applicable: rackApplicable,
       requiredRackUnits,
       availableCabinetUnits,
       rackmountSkus: rackEquipment.map((i) => i.product.sku),
+      unverifiedPhysicalFitSkus,
+      statusNote: rackStatusNote,
     },
     provenanceNotice,
     evaluatedAt,
   };
+}
+
+/**
+ * Computes a stable fingerprint of a solution's items, customer context,
+ * requirements notes, and engineering flags so any material edit marks
+ * previously saved compatibility/compliance checks as outdated.
+ */
+export function computeSolutionConfigFingerprint(input: {
+  items: SolutionItemInput[];
+  customerName?: string;
+  requirementsNotes?: string;
+  requireBackupPower?: boolean;
+  requireRackEnclosure?: boolean;
+}): string {
+  const sortedItems = [...input.items]
+    .map((i) => `${i.productId}:${i.quantity}`)
+    .sort()
+    .join('|');
+  const raw = [
+    sortedItems,
+    (input.customerName || '').trim().toLowerCase(),
+    (input.requirementsNotes || '').trim(),
+    input.requireBackupPower ? 'bp1' : 'bp0',
+    input.requireRackEnclosure ? 'rk1' : 'rk0',
+  ].join('::');
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `cfg_${(hash >>> 0).toString(16)}`;
+}
+
+/**
+ * Generates exactly 4 context-aware clarifying questions grounded in the
+ * actual selected product categories, quantities, and unresolved findings.
+ */
+export function generateContextualClarifyingQuestions(
+  items: SolutionItemInput[],
+  catalog: FilteredProduct[],
+  validation: SolutionValidationResult,
+  options: {
+    customerName?: string;
+    requireBackupPower?: boolean;
+    requireRackEnclosure?: boolean;
+  } = {},
+): string[] {
+  const byId = new Map(catalog.map((p) => [p.id, p]));
+  const resolved = items
+    .map((entry) => ({ ...entry, product: byId.get(entry.productId) }))
+    .filter((entry): entry is SolutionItemInput & { product: FilteredProduct } => Boolean(entry.product));
+
+  const customerRaw = (options.customerName || '').trim();
+  const hasCustomer = customerRaw.length > 0 && customerRaw.toLowerCase() !== 'the customer';
+  const customerPhrase = hasCustomer ? `for **${customerRaw}**` : '(customer context has not been provided)';
+
+  const totalUnits = resolved.reduce((s, r) => s + r.quantity, 0);
+  const printers = resolved.filter(
+    (r) => r.product.category === 'Multifunction Printer' || r.product.category === 'Office Printer',
+  );
+  const totalPrinters = printers.reduce((s, r) => s + r.quantity, 0);
+  const servers = resolved.filter((r) => r.product.category === 'Servers & Storage');
+  const network = resolved.filter((r) => r.product.category === 'Networking Equipment');
+  const hasConsumablesFlagged = validation.missingComponents.some((m) => m.classification === 'consumable');
+  const hasConsumablesSelected = resolved.some((r) => normalizeCatalogProduct(r.product).productType === 'Consumable');
+
+  const questions: string[] = [];
+
+  if (printers.length > 0 && servers.length === 0) {
+    questions.push(
+      `Are the **${totalPrinters} printer(s)** ${customerPhrase} intended for a single site or multiple branches/floors?`,
+    );
+    questions.push(
+      `What are the expected monthly print volumes per device and the color vs. monochrome requirements ${customerPhrase}?`,
+    );
+    if (hasConsumablesFlagged || hasConsumablesSelected) {
+      questions.push(
+        `Is toner/consumable supply expected for initial deployment, and what spare or replenishment quantity should be included (do not assume 1:1 without confirming starter cartridges)?`,
+      );
+    } else {
+      questions.push(
+        `Which network connections (Ethernet, Wi-Fi), security standards, and warranty/maintenance terms are required for the printers?`,
+      );
+    }
+    if (options.requireBackupPower) {
+      questions.push(
+        `What backup power protection (surge vs. battery runtime) and expected operating duration are needed at each printer installation location?`,
+      );
+    } else {
+      questions.push(
+        `Are there any site power stability or warranty/service-level expectations at each installation location before quoting?`,
+      );
+    }
+    return questions.slice(0, 4);
+  }
+
+  if (servers.length > 0) {
+    questions.push(
+      `Where will the server/storage hardware ${customerPhrase} be installed, and is there an existing 19-inch rack with sufficient U space, cooling, and airflow?`,
+    );
+    questions.push(
+      options.requireBackupPower || validation.powerSummary.upsCapacityWatts === 0
+        ? `What target UPS runtime (minutes), site input voltage, and redundancy level are required for the server load ${customerPhrase}?`
+        : `Do the power circuits and existing UPS units at the site have verified capacity and headroom for the planned server load?`,
+    );
+    questions.push(
+      `What operating system, virtualization, backup, or support licenses are already owned vs. needed with this deployment?`,
+    );
+    questions.push(
+      `What network uplink speed, port count, and PoE requirements must connect to this server/storage solution ${customerPhrase}?`,
+    );
+    return questions.slice(0, 4);
+  }
+
+  if (network.length > 0) {
+    questions.push(
+      `How many floors, users, or wireless access points must the networking equipment ${customerPhrase} cover?`,
+    );
+    questions.push(
+      `Which connected devices require PoE/PoE+ power, and what total power budget and uplink speeds are needed?`,
+    );
+    questions.push(
+      options.requireRackEnclosure || validation.rackSummary.applicable
+        ? `Is rack enclosure space already available at each wiring closet, and what mounting depth or cable management is needed?`
+        : `How will the networking devices be mounted (wall, ceiling, desktop, or existing cabinet) at each location?`,
+    );
+    questions.push(
+      options.requireBackupPower
+        ? `What backup power protection and target runtime are needed for the core switch and network gear at each closet?`
+        : `What warranty coverage, support SLA, and deployment timeline apply ${customerPhrase}?`,
+    );
+    return questions.slice(0, 4);
+  }
+
+  questions.push(
+    `Are the **${totalUnits} selected unit(s)** ${customerPhrase} for a single location or distributed across multiple sites?`,
+  );
+  questions.push(
+    `Which existing systems, interfaces, or accessories must these products connect to ${customerPhrase}?`,
+  );
+  questions.push(
+    options.requireBackupPower
+      ? `Which specific devices need backup power runtime vs. surge protection, and for how many minutes per site?`
+      : `Are there any power, mounting, or environmental constraints at the installation site(s)?`,
+  );
+  questions.push(
+    `Which missing specifications or datasheet items should be confirmed with the technical reviewer before preparing a quotation?`,
+  );
+  return questions.slice(0, 4);
 }
 
 export function formatAdvisorySolutionMarkdown(
@@ -1177,9 +1750,15 @@ export function findSupportingKnowledgeDocs(
       const pSku = p.sku.toLowerCase();
       const pModel = p.model.toLowerCase();
       const pBrand = p.brand.toLowerCase();
+      const linkedIds = (doc.linkedProductIds ?? []).map((id) => id.trim());
+      const linkedSkus = (doc.linkedSkus ?? []).map((s) => s.trim().toLowerCase());
       let reason: string | null = null;
 
-      if (docSku && docSku === pSku) {
+      if (linkedIds.includes(p.id)) {
+        reason = `Linked to product ID ${p.id}`;
+      } else if (linkedSkus.includes(pSku)) {
+        reason = `Linked to SKU ${p.sku}`;
+      } else if (docSku && docSku === pSku) {
         reason = `Matched SKU ${p.sku}`;
       } else if (docModel && (pModel.includes(docModel) || docModel.includes(pModel))) {
         reason = `Matched model ${p.model}`;
@@ -1206,3 +1785,603 @@ export function findSupportingKnowledgeDocs(
 
   return results;
 }
+
+export interface MultiProductComplianceInput {
+  solutionId?: string;
+  solutionTitle?: string;
+  customerName?: string;
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  linkedOpportunityRef?: string;
+  items: SolutionItemInput[];
+  catalog: FilteredProduct[];
+  requirements: Array<
+    Pick<
+      ExtractedRequirementItem,
+      'id' | 'requirementCode' | 'title' | 'specification' | 'category' | 'mandatory' | 'sourceDocumentId' | 'sourceDocumentTitle' | 'sourcePage'
+    >
+  >;
+  knowledgeDocs: KnowledgeDoc[];
+  solutionRequirements?: SolutionRequirements;
+  branchId?: string;
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'must', 'shall', 'should',
+  'have', 'include', 'including', 'minimum', 'least', 'support', 'required', 'require',
+  'compatible', 'system', 'solution', 'each', 'all', 'per', 'unit', 'units', 'provide',
+]);
+
+function extractKeywords(text: string): string[] {
+  return Array.from(
+    new Set(
+      text
+        .toLowerCase()
+        .replace(/[^a-z0-9+/".-]+/g, ' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 3 && !STOP_WORDS.has(t)),
+    ),
+  );
+}
+
+function buildProductEvidenceText(
+  product: FilteredProduct,
+  supportingDocs: SupportingKnowledgeReference[],
+): string {
+  const parts = [
+    product.name,
+    product.sku,
+    product.brand,
+    product.manufacturer ?? '',
+    product.model,
+    product.category,
+    product.specsSummary,
+    product.warrantyMonths > 0 ? `${product.warrantyMonths} month warranty` : '',
+    ...(product.specifications?.interfaces ?? []),
+    ...(product.specifications?.connectivity ?? []),
+    ...(product.specifications?.supportedStandards ?? []),
+    product.specifications?.formFactor ?? '',
+    product.specifications?.capacity ?? '',
+    product.specifications?.powerRequirementWatts !== undefined
+      ? `${product.specifications.powerRequirementWatts}W`
+      : '',
+    product.specifications?.powerOutputWatts !== undefined
+      ? `${product.specifications.powerOutputWatts}W`
+      : '',
+  ];
+  for (const ref of supportingDocs) {
+    parts.push(ref.doc.title);
+    if (ref.doc.extractedSpecs?.length) {
+      parts.push(...ref.doc.extractedSpecs.map((s) => `${s.key} ${s.value}`));
+    }
+    parts.push(ref.doc.contentText.slice(0, 1800));
+  }
+  return parts.join(' ').toLowerCase();
+}
+
+function findBestDocEvidence(
+  keywords: string[],
+  supportingDocs: SupportingKnowledgeReference[],
+): { docId?: string; docTitle?: string; pageRef?: number; excerpt?: string } {
+  for (const ref of supportingDocs) {
+    if (ref.doc.extractedSpecs?.length) {
+      for (const spec of ref.doc.extractedSpecs) {
+        const hay = `${spec.key} ${spec.value} ${spec.evidenceSnippet}`.toLowerCase();
+        if (keywords.some((kw) => hay.includes(kw))) {
+          return {
+            docId: ref.doc.id,
+            docTitle: ref.doc.title,
+            pageRef: spec.pageNumber,
+            excerpt: spec.evidenceSnippet,
+          };
+        }
+      }
+    }
+    const lowerContent = ref.doc.contentText.toLowerCase();
+    const matchKw = keywords.find((kw) => lowerContent.includes(kw));
+    if (matchKw) {
+      const idx = lowerContent.indexOf(matchKw);
+      const excerpt = ref.doc.contentText
+        .slice(Math.max(0, idx - 30), Math.min(ref.doc.contentText.length, idx + 110))
+        .replace(/\s+/g, ' ')
+        .trim();
+      return {
+        docId: ref.doc.id,
+        docTitle: ref.doc.title,
+        pageRef: 1,
+        excerpt,
+      };
+    }
+  }
+  return {};
+}
+
+function evaluateCrossProductRequirement(
+  req: MultiProductComplianceInput['requirements'][number],
+  resolvedProducts: Array<{ product: FilteredProduct; quantity: number }>,
+  compatValidation: SolutionValidationResult,
+  supportingByProductId: Map<string, SupportingKnowledgeReference[]>,
+): {
+  status: ComplianceStatus;
+  explanation: string;
+  matchedProductIds: string[];
+  matchedSkus: string[];
+  gapOrLimitation?: string;
+  recommendedAction?: string;
+  evidenceDocId?: string;
+  evidenceDocTitle?: string;
+  evidencePage?: number;
+  evidenceExcerpt?: string;
+} {
+  const lowerSpec = `${req.title} ${req.specification}`.toLowerCase();
+  const totalQty = resolvedProducts.reduce((sum, p) => sum + p.quantity, 0);
+  const allNames = resolvedProducts.map((p) => `${p.product.name} ${p.product.category}`.toLowerCase()).join(' ');
+  const allInterfaces = new Set(
+    resolvedProducts.flatMap((p) => [
+      ...(p.product.specifications?.interfaces ?? []),
+      ...(p.product.specifications?.connectivity ?? []),
+    ]).map((i) => i.toLowerCase()),
+  );
+
+  // Warranty coverage check
+  if (req.category === 'warranty' || /\bwarranty\b/.test(lowerSpec)) {
+    const monthsMatch = lowerSpec.match(/(\d+)\s*(?:year|yr|month|mo)/);
+    let requiredMonths = 0;
+    if (monthsMatch) {
+      const num = Number(monthsMatch[1]);
+      requiredMonths = /year|yr/.test(monthsMatch[0]) ? num * 12 : num;
+    }
+    const productsWithWarranty = resolvedProducts.filter((p) => p.product.warrantyMonths > 0);
+    if (productsWithWarranty.length === 0) {
+      return {
+        status: 'Requires clarification',
+        explanation: 'No warranty duration is recorded on the selected products or linked documents.',
+        matchedProductIds: [],
+        matchedSkus: [],
+        gapOrLimitation: 'Missing verified warranty duration evidence.',
+        recommendedAction: 'Attach manufacturer warranty policy document or confirm warranty term in Odoo.',
+      };
+    }
+    const minWarranty = Math.min(...productsWithWarranty.map((p) => p.product.warrantyMonths));
+    const missingSome = productsWithWarranty.length < resolvedProducts.length;
+    if (requiredMonths > 0 && minWarranty < requiredMonths) {
+      return {
+        status: 'Partially compliant',
+        explanation: `Selected products include ${minWarranty}–${Math.max(...productsWithWarranty.map((p) => p.product.warrantyMonths))} month warranty, below the requested ${requiredMonths} months.`,
+        matchedProductIds: productsWithWarranty.map((p) => p.product.id),
+        matchedSkus: productsWithWarranty.map((p) => p.product.sku),
+        gapOrLimitation: `Minimum warranty (${minWarranty} mo) is shorter than requested ${requiredMonths} mo.`,
+        recommendedAction: 'Add an extended warranty/support SKU or request exception confirmation.',
+      };
+    }
+    if (missingSome) {
+      return {
+        status: 'Partially compliant',
+        explanation: 'Warranty terms are verified on some products, but missing on others in the bundle.',
+        matchedProductIds: productsWithWarranty.map((p) => p.product.id),
+        matchedSkus: productsWithWarranty.map((p) => p.product.sku),
+        gapOrLimitation: 'Not all bundle items carry recorded warranty coverage.',
+        recommendedAction: 'Verify warranty duration for the remaining items before quoting.',
+      };
+    }
+    const firstWithDocs = productsWithWarranty.find((p) => (supportingByProductId.get(p.product.id) ?? []).length > 0);
+    const ev = firstWithDocs
+      ? findBestDocEvidence(['warranty', 'support'], supportingByProductId.get(firstWithDocs.product.id) ?? [])
+      : {};
+    return {
+      status: 'Compliant',
+      explanation: `All ${productsWithWarranty.length} selected product(s) carry recorded warranty coverage (min ${minWarranty} months).`,
+      matchedProductIds: productsWithWarranty.map((p) => p.product.id),
+      matchedSkus: productsWithWarranty.map((p) => p.product.sku),
+      evidenceDocId: ev.docId,
+      evidenceDocTitle: ev.docTitle,
+      evidencePage: ev.pageRef,
+      evidenceExcerpt: ev.excerpt,
+    };
+  }
+
+  // Dual display + dock check
+  if (/(?:dual|two|2)\s*(?:monitor|display|screen)/i.test(lowerSpec)) {
+    const displays = resolvedProducts.filter((p) => /monitor|display/.test(`${p.product.name} ${p.product.category}`.toLowerCase()));
+    const displayCount = displays.reduce((s, d) => s + d.quantity, 0);
+    const hasDock = /dock/.test(allNames);
+    if (displayCount >= 2 && hasDock) {
+      const dockInterfaceOk =
+        Array.from(allInterfaces).some((i) => /hdmi|displayport|usb-?c|thunderbolt/.test(i));
+      if (!dockInterfaceOk) {
+        return {
+          status: 'Requires clarification',
+          explanation: 'Bundle includes 2+ displays and a dock, but verified video output port specs (HDMI/DisplayPort/USB-C) are missing.',
+          matchedProductIds: displays.map((d) => d.product.id),
+          matchedSkus: displays.map((d) => d.product.sku),
+          gapOrLimitation: 'Missing dock/display interface evidence to prove dual-display compatibility.',
+          recommendedAction: 'Upload manufacturer datasheet verifying dual video output ports and resolution.',
+        };
+      }
+      return {
+        status: 'Compliant',
+        explanation: `${displayCount} display(s) and docking hardware with video interface metadata are included.`,
+        matchedProductIds: displays.map((d) => d.product.id),
+        matchedSkus: displays.map((d) => d.product.sku),
+      };
+    }
+    return {
+      status: displayCount > 0 ? 'Partially compliant' : 'Non-compliant',
+      explanation: `Found ${displayCount} display(s) and ${hasDock ? '1 dock' : 'no dock'} in the current solution.`,
+      matchedProductIds: displays.map((d) => d.product.id),
+      matchedSkus: displays.map((d) => d.product.sku),
+      gapOrLimitation: displayCount < 2 ? 'Dual display quantity not met.' : 'Docking station missing for single-cable dual display.',
+      recommendedAction: 'Add required displays and compatible USB-C/Thunderbolt dock to the solution.',
+    };
+  }
+
+  // Power / UPS cross-product check
+  if (req.category === 'power' || /\b(?:ups|backup power|watt|charging|power protection)\b/.test(lowerSpec)) {
+    const upsCheck = compatValidation.checks.find((c) => c.dimension === 'Power & UPS Capacity');
+    if (upsCheck) {
+      if (upsCheck.status === 'Compatible') {
+        return {
+          status: 'Compliant',
+          explanation: upsCheck.detail,
+          matchedProductIds: resolvedProducts.filter((p) => upsCheck.affectedSkus.includes(p.product.sku)).map((p) => p.product.id),
+          matchedSkus: upsCheck.affectedSkus,
+        };
+      }
+      if (upsCheck.status === 'Incompatible') {
+        return {
+          status: 'Non-compliant',
+          explanation: upsCheck.detail,
+          matchedProductIds: [],
+          matchedSkus: upsCheck.affectedSkus,
+          gapOrLimitation: upsCheck.title,
+          recommendedAction: 'Upgrade UPS wattage capacity or reduce total hardware power draw.',
+        };
+      }
+      return {
+        status: 'Requires clarification',
+        explanation: upsCheck.detail,
+        matchedProductIds: [],
+        matchedSkus: upsCheck.affectedSkus,
+        gapOrLimitation: upsCheck.title,
+        recommendedAction: 'Confirm power wattage specs on all devices and add UPS if backup power is mandatory.',
+      };
+    }
+  }
+
+  // Quantity check
+  if (req.category === 'quantity') {
+    const qtyMatch = lowerSpec.match(/\b(\d+)\s*(?:units?|pcs|pieces|sets?|laptops?|monitors?|printers?)\b/);
+    if (qtyMatch) {
+      const targetQty = Number(qtyMatch[1]);
+      if (totalQty >= targetQty) {
+        return {
+          status: 'Compliant',
+          explanation: `Total solution quantity (${totalQty}) meets requested count (${targetQty}).`,
+          matchedProductIds: resolvedProducts.map((p) => p.product.id),
+          matchedSkus: resolvedProducts.map((p) => p.product.sku),
+        };
+      }
+      return {
+        status: totalQty > 0 ? 'Partially compliant' : 'Non-compliant',
+        explanation: `Current solution quantity (${totalQty}) is below requested count (${targetQty}).`,
+        matchedProductIds: resolvedProducts.map((p) => p.product.id),
+        matchedSkus: resolvedProducts.map((p) => p.product.sku),
+        gapOrLimitation: `Short by ${targetQty - totalQty} unit(s).`,
+        recommendedAction: 'Adjust line item quantities to meet customer requirement.',
+      };
+    }
+  }
+
+  // OS / Driver check — never mark compliant without explicit evidence
+  if (req.category === 'software' && /\b(windows|linux|macos|driver|os)\b/.test(lowerSpec)) {
+    const keywords = extractKeywords(req.specification).filter((k) =>
+      /windows|linux|macos|driver|11|10|ubuntu/.test(k),
+    );
+    const matching = resolvedProducts.filter((p) => {
+      const text = buildProductEvidenceText(p.product, supportingByProductId.get(p.product.id) ?? []);
+      return keywords.some((kw) => text.includes(kw));
+    });
+    if (matching.length === 0) {
+      return {
+        status: 'Requires clarification',
+        explanation: 'No verified OS or driver compatibility evidence was found in catalog specs or linked datasheets.',
+        matchedProductIds: [],
+        matchedSkus: [],
+        gapOrLimitation: 'Unsupported/missing OS & driver evidence — cannot claim Compliant.',
+        recommendedAction: 'Attach manufacturer datasheet or driver support matrix confirming OS compatibility.',
+      };
+    }
+    const ev = findBestDocEvidence(keywords, supportingByProductId.get(matching[0].product.id) ?? []);
+    if (!ev.docId) {
+      return {
+        status: 'Requires clarification',
+        explanation: 'OS term matched summary text only; no linked datasheet/page citation verifies full driver compatibility.',
+        matchedProductIds: matching.map((m) => m.product.id),
+        matchedSkus: matching.map((m) => m.product.sku),
+        gapOrLimitation: 'Missing document evidence citation for OS/driver compatibility.',
+        recommendedAction: 'Link manufacturer datasheet or confirm driver support manually.',
+      };
+    }
+    return {
+      status: 'Compliant',
+      explanation: `Verified OS/driver reference found in ${ev.docTitle} (p.${ev.pageRef ?? 1}).`,
+      matchedProductIds: matching.map((m) => m.product.id),
+      matchedSkus: matching.map((m) => m.product.sku),
+      evidenceDocId: ev.docId,
+      evidenceDocTitle: ev.docTitle,
+      evidencePage: ev.pageRef,
+      evidenceExcerpt: ev.excerpt,
+    };
+  }
+
+  // General keyword + document evidence check across all selected products (many-to-many)
+  const keywords = extractKeywords(`${req.title} ${req.specification}`);
+  const individualMatches: IndividualProductComplianceEntry[] = [];
+  let bestDocEv: { docId?: string; docTitle?: string; pageRef?: number; excerpt?: string } = {};
+
+  for (const entry of resolvedProducts) {
+    const refs = supportingByProductId.get(entry.product.id) ?? [];
+    const hay = buildProductEvidenceText(entry.product, refs);
+    const hits = keywords.filter((kw) => hay.includes(kw));
+    if (hits.length === 0) continue;
+    const ratio = hits.length / Math.max(1, keywords.length);
+    const ev = findBestDocEvidence(hits, refs);
+    if (!bestDocEv.docId && ev.docId) bestDocEv = ev;
+
+    // Strict rule: never falsely mark Compliant without strong match AND doc/structured evidence
+    const hasStructuredOrDocEvidence = Boolean(ev.docId) || Boolean(entry.product.specifications);
+    const pStatus: ComplianceStatus =
+      ratio >= 0.65 && hasStructuredOrDocEvidence
+        ? 'Compliant'
+        : ratio >= 0.35
+          ? 'Partially compliant'
+          : 'Requires clarification';
+
+    individualMatches.push({
+      productId: entry.product.id,
+      sku: entry.product.sku,
+      productName: entry.product.name,
+      status: pStatus,
+      explanation:
+        pStatus === 'Compliant'
+          ? `Matched ${hits.length}/${keywords.length} requirement terms with verified evidence.`
+          : `Matched ${hits.length}/${keywords.length} terms (${hits.slice(0, 4).join(', ')}).`,
+      evidenceDocId: ev.docId,
+      evidenceDocTitle: ev.docTitle,
+      evidencePage: ev.pageRef,
+      evidenceExcerpt: ev.excerpt,
+    });
+  }
+
+  if (individualMatches.length === 0) {
+    return {
+      status: 'Requires clarification',
+      explanation: 'No selected product or linked datasheet provides verified evidence for this requirement.',
+      matchedProductIds: [],
+      matchedSkus: [],
+      gapOrLimitation: 'Missing technical evidence — never assumed Compliant.',
+      recommendedAction: 'Add a matching product/accessory, link manufacturer datasheet, or confirm manually with vendor.',
+    };
+  }
+
+  const anyCompliant = individualMatches.some((m) => m.status === 'Compliant');
+  const combinedStatus: ComplianceStatus = anyCompliant
+    ? 'Compliant'
+    : individualMatches.some((m) => m.status === 'Partially compliant')
+      ? 'Partially compliant'
+      : 'Requires clarification';
+
+  return {
+    status: combinedStatus,
+    explanation: anyCompliant
+      ? `Satisfied across ${individualMatches.map((m) => m.sku).join(', ')} with supporting specification/document evidence.`
+      : `Partial evidence found on ${individualMatches.map((m) => m.sku).join(', ')}; full compliance requires verification.`,
+    matchedProductIds: individualMatches.map((m) => m.productId),
+    matchedSkus: individualMatches.map((m) => m.sku),
+    gapOrLimitation:
+      combinedStatus === 'Compliant'
+        ? undefined
+        : 'Partial keyword/spec coverage or missing datasheet page citation.',
+    recommendedAction:
+      combinedStatus === 'Compliant'
+        ? 'Confirm requirement sign-off during human technical review.'
+        : 'Attach manufacturer datasheet or verify missing specification manually.',
+    evidenceDocId: bestDocEv.docId,
+    evidenceDocTitle: bestDocEv.docTitle,
+    evidencePage: bestDocEv.pageRef,
+    evidenceExcerpt: bestDocEv.excerpt,
+  };
+}
+
+/**
+ * Evaluates all 3 levels of AMU compliance for a multi-product solution:
+ *   A. Individual product compliance
+ *   B. Cross-product compatibility (delegates to validateSolutionCompatibility)
+ *   C. Complete solution-level compliance matrix (many-to-many product <-> requirement)
+ * Never fabricates specs or marks missing evidence as `Compliant`.
+ * Always initializes `reviewStatus: 'pending-review'` for human technical verification.
+ */
+export function evaluateMultiProductCompliance(
+  input: MultiProductComplianceInput,
+): SolutionComplianceAssessment {
+  const evaluatedAt = new Date().toISOString();
+  const byId = new Map(input.catalog.map((p) => [p.id, p]));
+  const resolvedProducts = input.items
+    .filter((i) => i.quantity > 0)
+    .map((i) => {
+      const product = byId.get(i.productId);
+      return product ? { product, quantity: i.quantity } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const compatibilityValidation = validateSolutionCompatibility(
+    input.items,
+    input.catalog,
+    { ...(input.solutionRequirements ?? {}), targetBranchId: input.branchId },
+  );
+
+  const supportingByProductId = new Map<string, SupportingKnowledgeReference[]>();
+  for (const entry of resolvedProducts) {
+    supportingByProductId.set(
+      entry.product.id,
+      findSupportingKnowledgeDocs([entry.product], input.knowledgeDocs),
+    );
+  }
+
+  const matrixRows: ComplianceMatrixRow[] = [];
+
+  for (const req of input.requirements) {
+    const individualEvaluations: IndividualProductComplianceEntry[] = [];
+    const reqKeywords = extractKeywords(`${req.title} ${req.specification}`);
+
+    for (const entry of resolvedProducts) {
+      const refs = supportingByProductId.get(entry.product.id) ?? [];
+      const hay = buildProductEvidenceText(entry.product, refs);
+      const hits = reqKeywords.filter((kw) => hay.includes(kw));
+      const ev = findBestDocEvidence(hits.length > 0 ? hits : reqKeywords, refs);
+      if (hits.length === 0) continue;
+      const ratio = hits.length / Math.max(1, reqKeywords.length);
+      const hasEvidence = Boolean(ev.docId) || Boolean(entry.product.specifications);
+      individualEvaluations.push({
+        productId: entry.product.id,
+        sku: entry.product.sku,
+        productName: entry.product.name,
+        status:
+          ratio >= 0.65 && hasEvidence
+            ? 'Compliant'
+            : ratio >= 0.35
+              ? 'Partially compliant'
+              : 'Requires clarification',
+        explanation: `Matched ${hits.length}/${reqKeywords.length} requirement terms (${hits.slice(0, 4).join(', ')}).`,
+        evidenceDocId: ev.docId,
+        evidenceDocTitle: ev.docTitle,
+        evidencePage: ev.pageRef,
+        evidenceExcerpt: ev.excerpt,
+      });
+    }
+
+    const cross = evaluateCrossProductRequirement(
+      req,
+      resolvedProducts,
+      compatibilityValidation,
+      supportingByProductId,
+    );
+
+    matrixRows.push({
+      id: `row_${req.id}`,
+      requirementId: req.id,
+      requirementCode: req.requirementCode,
+      requirementTitle: req.title,
+      requirementText: req.specification,
+      sourceDocumentId: req.sourceDocumentId,
+      sourceDocumentTitle: req.sourceDocumentTitle,
+      sourcePage: req.sourcePage,
+      mandatory: req.mandatory,
+      overallStatus: cross.status,
+      level: cross.matchedProductIds.length > 1 || req.category === 'power' || req.category === 'display' || req.category === 'warranty'
+        ? 'cross-product'
+        : individualEvaluations.length > 0
+          ? 'individual'
+          : 'solution-level',
+      matchedProductIds: cross.matchedProductIds,
+      matchedSkus: cross.matchedSkus,
+      individualEvaluations,
+      explanation: cross.explanation,
+      evidenceDocId: cross.evidenceDocId,
+      evidenceDocTitle: cross.evidenceDocTitle,
+      evidencePage: cross.evidencePage,
+      evidenceExcerpt: cross.evidenceExcerpt,
+      gapOrLimitation: cross.gapOrLimitation,
+      recommendedAction: cross.recommendedAction,
+    });
+  }
+
+  // Always include deterministic cross-product compatibility checks in the matrix as Level B rows
+  for (const chk of compatibilityValidation.checks) {
+    if (chk.dimension === 'Catalog Completeness' && chk.status === 'Compatible') continue;
+    const mappedStatus: ComplianceStatus =
+      chk.status === 'Compatible'
+        ? 'Compliant'
+        : chk.status === 'Incompatible'
+          ? 'Non-compliant'
+          : 'Requires clarification';
+    matrixRows.push({
+      id: `compat_${chk.id}`,
+      requirementId: chk.id,
+      requirementCode: 'COMPAT',
+      requirementTitle: `${chk.dimension}: ${chk.title}`,
+      requirementText: chk.detail,
+      mandatory: chk.status === 'Incompatible',
+      overallStatus: mappedStatus,
+      level: 'cross-product',
+      matchedProductIds: resolvedProducts
+        .filter((p) => chk.affectedSkus.includes(p.product.sku))
+        .map((p) => p.product.id),
+      matchedSkus: chk.affectedSkus,
+      individualEvaluations: [],
+      explanation: chk.detail,
+      gapOrLimitation: mappedStatus === 'Compliant' ? undefined : chk.title,
+      recommendedAction:
+        mappedStatus === 'Compliant'
+          ? 'No action required.'
+          : chk.missingDataFields?.length
+            ? `Supply missing technical fields (${chk.missingDataFields.join(', ')}) or upload datasheet.`
+            : 'Resolve cross-product compatibility finding before final quotation approval.',
+    });
+  }
+
+  let overallStatus: ComplianceStatus = 'Compliant';
+  if (matrixRows.length === 0) {
+    overallStatus = 'Requires clarification';
+  } else if (matrixRows.some((r) => r.overallStatus === 'Non-compliant' && r.mandatory)) {
+    overallStatus = 'Non-compliant';
+  } else if (matrixRows.some((r) => r.overallStatus === 'Non-compliant')) {
+    overallStatus = 'Partially compliant';
+  } else if (matrixRows.some((r) => r.overallStatus === 'Requires clarification')) {
+    overallStatus = 'Requires clarification';
+  } else if (matrixRows.some((r) => r.overallStatus === 'Partially compliant')) {
+    overallStatus = 'Partially compliant';
+  }
+
+  const compliantCount = matrixRows.filter((r) => r.overallStatus === 'Compliant').length;
+  const nonCompliantCount = matrixRows.filter((r) => r.overallStatus === 'Non-compliant').length;
+  const clarificationCount = matrixRows.filter((r) => r.overallStatus === 'Requires clarification').length;
+  const partialCount = matrixRows.filter((r) => r.overallStatus === 'Partially compliant').length;
+
+  const summary =
+    `Solution compliance: ${overallStatus} — ${compliantCount} Compliant, ${partialCount} Partially compliant, ` +
+    `${clarificationCount} Requires clarification, ${nonCompliantCount} Non-compliant. ` +
+    `Human technical review is required before final approval.`;
+
+  return {
+    id: `cmp_${Date.now().toString(36)}`,
+    solutionId: input.solutionId || 'draft_current',
+    solutionTitle: input.solutionTitle || 'Untitled Solution',
+    customerName: input.customerName,
+    linkedCustomerId: input.linkedCustomerId,
+    linkedIntakeId: input.linkedIntakeId,
+    linkedOpportunityRef: input.linkedOpportunityRef,
+    branchId: input.branchId,
+    productIds: resolvedProducts.map((p) => p.product.id),
+    productSkus: resolvedProducts.map((p) => p.product.sku),
+    overallStatus,
+    summary,
+    matrixRows,
+    compatibilitySummary: compatibilityValidation.summary,
+    missingComponents: compatibilityValidation.missingComponents.map(
+      (m) => `${m.sku ?? m.name} (${m.severity}): ${m.reason}`,
+    ),
+    recommendedActions: Array.from(
+      new Set(
+        matrixRows
+          .filter((r) => r.overallStatus !== 'Compliant' && r.recommendedAction)
+          .map((r) => r.recommendedAction!),
+      ),
+    ).slice(0, 8),
+    reviewStatus: 'pending-review',
+    evaluatedAt,
+    updatedAt: evaluatedAt,
+  };
+}
+

@@ -7,6 +7,7 @@ import {
   Sparkles,
   FileText,
 } from 'lucide-react';
+import { ACTIONS } from '../lib/terminology.ts';
 import type {
   AiWorkflowLaunchContext,
   CustomerInteractionRecord,
@@ -157,7 +158,7 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
-              {showAddForm ? 'Cancel' : 'Log Note / Req.'}
+              {showAddForm ? 'Cancel' : ACTIONS.addCustomerNoteOrReq}
             </button>
           )}
           {onAnalyzeWithAi && (

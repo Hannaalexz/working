@@ -2,9 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AuthContext,
+  ExtractedRequirementItem,
   KnowledgeDoc,
   KnowledgeDocStatus,
+  KnowledgeResourceGroup,
 } from '../types/enterprise.ts';
+import {
+  deriveResourceGroup,
+  extractRequirementsFromPages,
+  extractStructuredSpecsFromPages,
+} from './documentIntelligence.ts';
 import type {
   DocumentChunker,
   DocumentNormalizer,
@@ -451,6 +458,12 @@ export class KnowledgeService implements KnowledgeRetriever {
           manufacturer: input.manufacturer,
           productSku: input.productSku,
           model: input.model,
+          resourceGroup: deriveResourceGroup(input.category, input.resourceGroup),
+          linkedProductIds: input.linkedProductIds,
+          linkedSkus: input.linkedSkus,
+          linkedCustomerId: input.linkedCustomerId,
+          linkedIntakeId: input.linkedIntakeId,
+          linkedOpportunityRef: input.linkedOpportunityRef,
           version: input.version,
           provenance: input.provenance ?? 'amu-uploaded',
           status: 'failed',
@@ -506,16 +519,62 @@ export class KnowledgeService implements KnowledgeRetriever {
       await this.repository.deleteSourceBytes(normalized.id);
     }
 
+    const resourceGroup = deriveResourceGroup(normalized.category, normalized.resourceGroup);
+    const mergedLinkedSkus = Array.from(
+      new Set([
+        ...(normalized.linkedSkus ?? existingSameId?.linkedSkus ?? []),
+        ...(normalized.productSku ? [normalized.productSku] : []),
+      ]),
+    );
+    const mergedLinkedProductIds = Array.from(
+      new Set(normalized.linkedProductIds ?? existingSameId?.linkedProductIds ?? []),
+    );
+    const extractedSpecs =
+      resourceGroup === 'product-docs'
+        ? extractStructuredSpecsFromPages(normalized.pages, normalized.id, normalized.title)
+        : existingSameId?.extractedSpecs;
+
+    let extractedRequirements = existingSameId?.extractedRequirements;
+    if (resourceGroup === 'customer-requirements') {
+      const freshReqs = extractRequirementsFromPages(
+        normalized.pages,
+        normalized.id,
+        normalized.title,
+      );
+      const existingBySpec = new Map(
+        (existingSameId?.extractedRequirements ?? []).map((r) => [
+          r.specification.trim().toLowerCase(),
+          r,
+        ]),
+      );
+      extractedRequirements = freshReqs.map((item) => {
+        const prior = existingBySpec.get(item.specification.trim().toLowerCase());
+        return prior && prior.reviewStatus !== 'pending-review' ? prior : item;
+      });
+    }
+
     // Record pending stage explicitly before chunking/embedding
     const pendingDoc: KnowledgeDoc = {
       id: normalized.id,
       title: normalized.title,
       category: normalized.category,
+      resourceGroup,
       contentText: normalized.normalizedText.slice(0, 24_000),
       uploadedByUid: normalized.uploadedByUid,
       manufacturer: normalized.manufacturer,
       productSku: normalized.productSku,
       model: normalized.model,
+      linkedProductIds: mergedLinkedProductIds.length > 0 ? mergedLinkedProductIds : undefined,
+      linkedSkus: mergedLinkedSkus.length > 0 ? mergedLinkedSkus : undefined,
+      linkedCustomerId: normalized.linkedCustomerId ?? existingSameId?.linkedCustomerId,
+      linkedIntakeId: normalized.linkedIntakeId ?? existingSameId?.linkedIntakeId,
+      linkedOpportunityRef:
+        normalized.linkedOpportunityRef ?? existingSameId?.linkedOpportunityRef,
+      extractedSpecs: extractedSpecs && extractedSpecs.length > 0 ? extractedSpecs : undefined,
+      extractedRequirements:
+        extractedRequirements && extractedRequirements.length > 0
+          ? extractedRequirements
+          : undefined,
       sourceFilename: normalized.sourceFilename,
       sourceUrl: normalized.sourceUrl,
       sourceUrlType: normalized.sourceUrlType,
@@ -648,6 +707,12 @@ export class KnowledgeService implements KnowledgeRetriever {
         manufacturer: updatedInput?.manufacturer ?? existing.manufacturer,
         productSku: updatedInput?.productSku ?? existing.productSku,
         model: updatedInput?.model ?? existing.model,
+        resourceGroup: updatedInput?.resourceGroup ?? existing.resourceGroup,
+        linkedProductIds: updatedInput?.linkedProductIds ?? existing.linkedProductIds,
+        linkedSkus: updatedInput?.linkedSkus ?? existing.linkedSkus,
+        linkedCustomerId: updatedInput?.linkedCustomerId ?? existing.linkedCustomerId,
+        linkedIntakeId: updatedInput?.linkedIntakeId ?? existing.linkedIntakeId,
+        linkedOpportunityRef: updatedInput?.linkedOpportunityRef ?? existing.linkedOpportunityRef,
         version: updatedInput?.version ?? existing.version,
         retrievedAt: updatedInput?.retrievedAt ?? existing.retrievedAt,
         provenance: existing.provenance,
@@ -851,6 +916,107 @@ export class KnowledgeService implements KnowledgeRetriever {
     const refreshed = await this.repository.listDocuments();
     void docs;
     return refreshed.filter((d) => isDocumentAuthorized(d, authContext, branchFilter));
+  }
+
+  async updateDocumentMetadata(
+    documentId: string,
+    updates: {
+      title?: string;
+      resourceGroup?: KnowledgeResourceGroup;
+      productSku?: string;
+      manufacturer?: string;
+      model?: string;
+      linkedProductIds?: string[];
+      linkedSkus?: string[];
+      linkedCustomerId?: string;
+      linkedIntakeId?: string;
+      linkedOpportunityRef?: string;
+      extractedRequirements?: ExtractedRequirementItem[];
+    },
+  ): Promise<KnowledgeDoc> {
+    return this.enqueueMutation(async () => {
+      const existing = await this.repository.getDocumentById(documentId);
+      if (!existing) {
+        throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
+      }
+      const next: KnowledgeDoc = {
+        ...existing,
+        title: updates.title?.trim() || existing.title,
+        resourceGroup: updates.resourceGroup ?? existing.resourceGroup ?? deriveResourceGroup(existing.category),
+        productSku: updates.productSku !== undefined ? updates.productSku.trim() || undefined : existing.productSku,
+        manufacturer:
+          updates.manufacturer !== undefined ? updates.manufacturer.trim() || undefined : existing.manufacturer,
+        model: updates.model !== undefined ? updates.model.trim() || undefined : existing.model,
+        linkedProductIds:
+          updates.linkedProductIds !== undefined
+            ? Array.from(new Set(updates.linkedProductIds.map((v) => v.trim()).filter(Boolean)))
+            : existing.linkedProductIds,
+        linkedSkus:
+          updates.linkedSkus !== undefined
+            ? Array.from(new Set(updates.linkedSkus.map((v) => v.trim()).filter(Boolean)))
+            : existing.linkedSkus,
+        linkedCustomerId:
+          updates.linkedCustomerId !== undefined
+            ? updates.linkedCustomerId.trim() || undefined
+            : existing.linkedCustomerId,
+        linkedIntakeId:
+          updates.linkedIntakeId !== undefined
+            ? updates.linkedIntakeId.trim() || undefined
+            : existing.linkedIntakeId,
+        linkedOpportunityRef:
+          updates.linkedOpportunityRef !== undefined
+            ? updates.linkedOpportunityRef.trim() || undefined
+            : existing.linkedOpportunityRef,
+        extractedRequirements:
+          updates.extractedRequirements !== undefined
+            ? updates.extractedRequirements
+            : existing.extractedRequirements,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.repository.saveDocument(next);
+      return next;
+    });
+  }
+
+  async getIndexDiagnostics(): Promise<{
+    indexingEnabled: boolean;
+    embeddingConfigured: boolean;
+    vectorsGenerated: boolean;
+    vectorCount: number;
+    activeRetrievalMode: 'hybrid' | 'lexical-fallback';
+    modeExplanation: string;
+    embeddingModel?: string;
+    embeddingDimensions?: number;
+    embeddingIndexVersion?: number;
+  }> {
+    const embeddingConfigured = Boolean(this.embeddingProvider?.isAvailable());
+    const [vectorCount, indexConfig] = await Promise.all([
+      this.vectorIndex.count(),
+      this.vectorIndex.getConfig(),
+    ]);
+    const vectorsGenerated = vectorCount > 0;
+    const activeRetrievalMode = embeddingConfigured && vectorsGenerated ? 'hybrid' : 'lexical-fallback';
+    const modeExplanation = !embeddingConfigured
+      ? 'Embeddings are not configured in this environment. Search is running honestly in lexical keyword fallback mode (0 vectors generated).'
+      : !vectorsGenerated
+        ? 'Embedding provider is configured, but 0 vectors have been generated yet. Search uses lexical fallback until indexing runs.'
+        : `Hybrid lexical + vector search is active with ${vectorCount} stored vector(s).`;
+
+    return {
+      indexingEnabled: true,
+      embeddingConfigured,
+      vectorsGenerated,
+      vectorCount,
+      activeRetrievalMode,
+      modeExplanation,
+      embeddingModel: embeddingConfigured ? this.embeddingProvider?.config.modelId : indexConfig?.modelId,
+      embeddingDimensions: embeddingConfigured
+        ? this.embeddingProvider?.config.dimensions
+        : indexConfig?.dimensions,
+      embeddingIndexVersion: embeddingConfigured
+        ? this.embeddingProvider?.config.indexVersion
+        : indexConfig?.indexVersion,
+    };
   }
 
   async retrieve(query: RetrievalQuery): Promise<RetrievedContext> {

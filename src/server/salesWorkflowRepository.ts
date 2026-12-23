@@ -7,8 +7,25 @@ import type {
   CustomerDuplicateMatch,
   CustomerIntakeRecord,
   CustomerInteractionRecord,
+  RetentionPolicyConfig,
   RolePermissions,
+  SavedOpportunityRecord,
+  SolutionComplianceAssessment,
 } from '../types/enterprise.js';
+
+export const DEFAULT_RETENTION_POLICY: RetentionPolicyConfig = {
+  draftInactivityDays: 90,
+  archivedDraftRetentionDays: 365,
+  defaultAction: 'archive',
+  preserveApprovedAssessments: true,
+  preserveAuditHistory: true,
+  preserveOdooLinkedRecords: true,
+};
+
+export interface RetentionPolicyRepository {
+  getRetentionPolicy(): Promise<RetentionPolicyConfig>;
+  saveRetentionPolicy(policy: RetentionPolicyConfig): Promise<RetentionPolicyConfig>;
+}
 
 export interface CustomerIntakeRepository {
   listIntakes(): Promise<CustomerIntakeRecord[]>;
@@ -34,12 +51,37 @@ export interface QuotationDraftRepository {
   deleteDraft(id: string): Promise<boolean>;
 }
 
+export interface ComplianceAssessmentRepository {
+  listAssessments(filter?: {
+    solutionId?: string;
+    linkedCustomerId?: string;
+    productId?: string;
+  }): Promise<SolutionComplianceAssessment[]>;
+  getAssessmentById(id: string): Promise<SolutionComplianceAssessment | null>;
+  saveAssessment(assessment: SolutionComplianceAssessment): Promise<SolutionComplianceAssessment>;
+  deleteAssessment(id: string): Promise<boolean>;
+}
+
+export interface SavedOpportunityRepository {
+  listOpportunities(filter?: {
+    internalStatus?: SavedOpportunityRecord['internalStatus'];
+    branchId?: string;
+    ownerUid?: string;
+  }): Promise<SavedOpportunityRecord[]>;
+  getOpportunityById(id: string): Promise<SavedOpportunityRecord | null>;
+  saveOpportunity(record: SavedOpportunityRecord): Promise<SavedOpportunityRecord>;
+  deleteOpportunity(id: string): Promise<boolean>;
+}
+
 export interface SalesWorkflowPersistenceBundle {
   readonly backend: 'file-store' | 'memory';
   readonly durable: boolean;
   readonly intakes: CustomerIntakeRepository;
   readonly interactions: CustomerInteractionRepository;
   readonly drafts: QuotationDraftRepository;
+  readonly complianceAssessments: ComplianceAssessmentRepository;
+  readonly savedOpportunities: SavedOpportunityRepository;
+  readonly retentionPolicy: RetentionPolicyRepository;
 }
 
 interface PersistedSalesWorkflowState {
@@ -48,6 +90,9 @@ interface PersistedSalesWorkflowState {
   intakes: Record<string, CustomerIntakeRecord>;
   interactions: Record<string, CustomerInteractionRecord>;
   drafts: Record<string, AmuQuotationDraft>;
+  complianceAssessments: Record<string, SolutionComplianceAssessment>;
+  savedOpportunities: Record<string, SavedOpportunityRecord>;
+  retentionPolicy?: RetentionPolicyConfig;
 }
 
 function validateSafeStoreDirectory(rawDir: string): string {
@@ -77,6 +122,9 @@ function emptyState(): PersistedSalesWorkflowState {
     intakes: {},
     interactions: {},
     drafts: {},
+    complianceAssessments: {},
+    savedOpportunities: {},
+    retentionPolicy: { ...DEFAULT_RETENTION_POLICY },
   };
 }
 
@@ -131,6 +179,24 @@ export class FileBackedSalesWorkflowPersistence implements SalesWorkflowPersiste
         interactions:
           parsed.interactions && typeof parsed.interactions === 'object' ? parsed.interactions : {},
         drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
+        complianceAssessments:
+          parsed.complianceAssessments && typeof parsed.complianceAssessments === 'object'
+            ? parsed.complianceAssessments
+            : {},
+        savedOpportunities:
+          parsed.savedOpportunities && typeof parsed.savedOpportunities === 'object'
+            ? parsed.savedOpportunities
+            : {},
+        retentionPolicy:
+          parsed.retentionPolicy && typeof parsed.retentionPolicy === 'object'
+            ? {
+                ...DEFAULT_RETENTION_POLICY,
+                ...parsed.retentionPolicy,
+                preserveApprovedAssessments: true,
+                preserveAuditHistory: true,
+                preserveOdooLinkedRecords: true,
+              }
+            : { ...DEFAULT_RETENTION_POLICY },
       };
     } catch {
       return emptyState();
@@ -259,6 +325,137 @@ export class FileBackedSalesWorkflowPersistence implements SalesWorkflowPersiste
         delete state.drafts[id];
         this.writeState(state);
         return true;
+      });
+    },
+  };
+
+  readonly complianceAssessments: ComplianceAssessmentRepository = {
+    listAssessments: async (filter) => {
+      const state = this.readState();
+      return Object.values(state.complianceAssessments)
+        .filter((a) => {
+          if (filter?.solutionId && a.solutionId !== filter.solutionId) return false;
+          if (filter?.linkedCustomerId && a.linkedCustomerId !== filter.linkedCustomerId) {
+            return false;
+          }
+          if (filter?.productId && !a.productIds.includes(filter.productId)) return false;
+          return true;
+        })
+        .map((a) => ({ ...a, matrixRows: a.matrixRows.map((r) => ({ ...r })) }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    getAssessmentById: async (id) => {
+      const state = this.readState();
+      const found = state.complianceAssessments[id];
+      return found ? { ...found, matrixRows: found.matrixRows.map((r) => ({ ...r })) } : null;
+    },
+    saveAssessment: async (assessment) => {
+      return this.withWriteLock(() => {
+        const state = this.readState();
+        state.complianceAssessments[assessment.id] = {
+          ...assessment,
+          matrixRows: assessment.matrixRows.map((r) => ({ ...r })),
+        };
+        this.writeState(state);
+        return { ...assessment, matrixRows: assessment.matrixRows.map((r) => ({ ...r })) };
+      });
+    },
+    deleteAssessment: async (id) => {
+      return this.withWriteLock(() => {
+        const state = this.readState();
+        if (!state.complianceAssessments[id]) return false;
+        delete state.complianceAssessments[id];
+        this.writeState(state);
+        return true;
+      });
+    },
+  };
+
+  readonly savedOpportunities: SavedOpportunityRepository = {
+    listOpportunities: async (filter) => {
+      const state = this.readState();
+      return Object.values(state.savedOpportunities)
+        .filter((o) => {
+          if (filter?.internalStatus && o.internalStatus !== filter.internalStatus) return false;
+          if (filter?.branchId && o.branchId !== filter.branchId) return false;
+          if (filter?.ownerUid && o.assignedOwnerUid !== filter.ownerUid) return false;
+          return true;
+        })
+        .map((o) => ({
+          ...o,
+          extractedRequirements: [...o.extractedRequirements],
+          relevantProductMatches: o.relevantProductMatches.map((m) => ({ ...m })),
+        }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    getOpportunityById: async (id) => {
+      const state = this.readState();
+      const found = state.savedOpportunities[id];
+      return found
+        ? {
+            ...found,
+            extractedRequirements: [...found.extractedRequirements],
+            relevantProductMatches: found.relevantProductMatches.map((m) => ({ ...m })),
+          }
+        : null;
+    },
+    saveOpportunity: async (record) => {
+      return this.withWriteLock(() => {
+        const state = this.readState();
+        state.savedOpportunities[record.id] = {
+          ...record,
+          extractedRequirements: [...record.extractedRequirements],
+          relevantProductMatches: record.relevantProductMatches.map((m) => ({ ...m })),
+        };
+        this.writeState(state);
+        return {
+          ...record,
+          extractedRequirements: [...record.extractedRequirements],
+          relevantProductMatches: record.relevantProductMatches.map((m) => ({ ...m })),
+        };
+      });
+    },
+    deleteOpportunity: async (id) => {
+      return this.withWriteLock(() => {
+        const state = this.readState();
+        if (!state.savedOpportunities[id]) return false;
+        delete state.savedOpportunities[id];
+        this.writeState(state);
+        return true;
+      });
+    },
+  };
+
+  readonly retentionPolicy: RetentionPolicyRepository = {
+    getRetentionPolicy: async () => {
+      const state = this.readState();
+      return {
+        ...DEFAULT_RETENTION_POLICY,
+        ...(state.retentionPolicy ?? {}),
+        preserveApprovedAssessments: true,
+        preserveAuditHistory: true,
+        preserveOdooLinkedRecords: true,
+      };
+    },
+    saveRetentionPolicy: async (policy) => {
+      return this.withWriteLock(() => {
+        const state = this.readState();
+        const sanitized: RetentionPolicyConfig = {
+          draftInactivityDays: Math.min(730, Math.max(7, Math.round(policy.draftInactivityDays))),
+          archivedDraftRetentionDays: Math.min(
+            3650,
+            Math.max(30, Math.round(policy.archivedDraftRetentionDays)),
+          ),
+          defaultAction: policy.defaultAction === 'manual-review' ? 'manual-review' : 'archive',
+          preserveApprovedAssessments: true,
+          preserveAuditHistory: true,
+          preserveOdooLinkedRecords: true,
+          updatedAt: policy.updatedAt || new Date().toISOString(),
+          updatedByUid: policy.updatedByUid,
+        };
+        state.retentionPolicy = sanitized;
+        this.writeState(state);
+        return { ...sanitized };
       });
     },
   };

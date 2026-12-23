@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { ACTIONS } from '../lib/terminology.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
   loadUserPreferences,
@@ -29,6 +30,7 @@ import {
   type AuditEventOutcome,
   type AuditLog,
   type AuthContext,
+  type RetentionPolicyConfig,
   type RolePermissions,
   type UserWorkspacePreferences,
 } from '../types/enterprise.ts';
@@ -203,10 +205,15 @@ export function PlatformAdministrationView({
   branchFilter,
   onPreferencesUpdated,
 }: Props) {
-  if (mode === 'users') {
-    return <UserManagementView data={data} authContext={authContext} />;
+  if (mode === 'users' || mode === 'roles') {
+    return (
+      <UsersAccessWorkspace
+        initialTab={mode === 'roles' ? 'roles' : 'users'}
+        data={data}
+        authContext={authContext}
+      />
+    );
   }
-  if (mode === 'roles') return <RolesPermissionsView authContext={authContext} />;
   if (mode === 'audit') {
     return (
       <AuditLogsView
@@ -222,6 +229,67 @@ export function PlatformAdministrationView({
       authContext={authContext}
       onPreferencesUpdated={onPreferencesUpdated}
     />
+  );
+}
+
+function UsersAccessWorkspace({
+  initialTab,
+  data,
+  authContext,
+}: {
+  initialTab: 'users' | 'roles';
+  data: WorkspaceDataset;
+  authContext: AuthContext;
+}) {
+  const canManageUsers = authContext.role === EnterpriseRole.SYSTEM_ADMIN;
+  const canManageRoles = Boolean(authContext.permissions.manageUsersAndIntegrations);
+  const [tab, setTab] = useState<'users' | 'roles'>(
+    initialTab === 'roles' && canManageRoles
+      ? 'roles'
+      : canManageUsers
+        ? 'users'
+        : 'roles',
+  );
+
+  useEffect(() => {
+    if (initialTab === 'roles' && canManageRoles) {
+      setTab('roles');
+    } else if (canManageUsers) {
+      setTab('users');
+    } else if (canManageRoles) {
+      setTab('roles');
+    }
+  }, [initialTab, canManageUsers, canManageRoles]);
+
+  const tabItems = [
+    ...(canManageUsers ? [{ id: 'users' as const, label: 'Users' }] : []),
+    ...(canManageRoles ? [{ id: 'roles' as const, label: 'Roles & Permissions' }] : []),
+  ];
+
+  return (
+    <div className="space-y-4">
+      {tabItems.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c8d8ee] bg-white px-4 py-2.5">
+          <div>
+            <div className="text-sm font-bold text-[#0f2544]">Users &amp; Access</div>
+            <p className="text-xs text-slate-500">
+              Manage employee accounts, branch access, groups, roles, and permission policies.
+            </p>
+          </div>
+          <ViewTabs
+            label="Users & Access sections"
+            activeId={tab}
+            onChange={setTab}
+            items={tabItems}
+          />
+        </div>
+      )}
+      {tab === 'users' && canManageUsers ? (
+        <UserManagementView data={data} authContext={authContext} />
+      ) : (
+        <RolesPermissionsView authContext={authContext} />
+      )}
+    </div>
   );
 }
 
@@ -521,7 +589,7 @@ function UserManagementView({
               className="inline-flex items-center gap-2 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8]"
             >
               <UserPlus className="h-4 w-4" />
-              {showInviteForm ? 'Close Provisioning' : 'Provision AMU User'}
+              {showInviteForm ? 'Close Form' : ACTIONS.addUser}
             </button>
             <button
               type="button"
@@ -589,7 +657,7 @@ function UserManagementView({
               </select>
             </label>
             <div className="space-y-2 md:col-span-3">
-              <div className="text-xs font-medium text-slate-700">Assign AMU Groups</div>
+              <div className="text-xs font-medium text-slate-700">Assign {ACTIONS.accessGroups}</div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {groups.map((g) => (
                   <label
@@ -690,7 +758,7 @@ function UserManagementView({
               <thead className="bg-[#dce8f8] text-xs uppercase tracking-wide text-slate-700">
                 <tr>
                   <th className="px-4 py-3 font-semibold">User</th>
-                  <th className="px-4 py-3 font-semibold">AMU Groups &amp; Role</th>
+                  <th className="px-4 py-3 font-semibold">{ACTIONS.accessGroups} &amp; Role</th>
                   <th className="px-4 py-3 font-semibold">Effective Agents</th>
                   <th className="px-4 py-3 font-semibold">Branch access</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
@@ -801,7 +869,7 @@ function UserManagementView({
           >
             <div className="space-y-2 md:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700">Assigned AMU Groups</span>
+                <span className="text-xs font-medium text-slate-700">Assigned {ACTIONS.accessGroups}</span>
                 <span className="text-[11px] text-slate-500">
                   Effective agents:{' '}
                   {draftGroupIds.length > 0
@@ -1165,7 +1233,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
       {/* Section 1: Summary KPIs */}
       <section aria-label="Group summary" className="grid gap-4 sm:grid-cols-3">
         <KpiCard
-          label="Total AMU Groups"
+          label={`Total ${ACTIONS.accessGroups}`}
           value={groups.length}
           subtext="Server-enforced access policies"
           variant="blue-teal"
@@ -1194,8 +1262,8 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
           activeId={activeTab}
           onChange={setActiveTab}
           items={[
-            { id: 'groups', label: `AMU Groups (${groups.length})` },
-            { id: 'matrix', label: 'Base Role Matrix' },
+            { id: 'groups', label: `${ACTIONS.accessGroups} (${groups.length})` },
+            { id: 'matrix', label: ACTIONS.defaultRolePermissions },
           ]}
         />
         {activeTab === 'matrix' && (
@@ -1471,7 +1539,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
       {activeTab === 'matrix' && (
         <div className="space-y-4">
           <SystemNotice tone="info" title="Read-only reference defaults">
-            Built-in base roles shown below are system defaults. To customize access for users, create or edit an access policy in the <strong>AMU Groups</strong> tab.
+            Built-in base roles shown below are system defaults. To customize access for users, create or edit an access policy in the <strong>{ACTIONS.accessGroups}</strong> tab.
           </SystemNotice>
           <section className="amu-section-band overflow-hidden rounded-xl">
             <div className="overflow-x-auto">
@@ -1852,6 +1920,71 @@ function PlatformSettingsView({
   const [prefsError, setPrefsError] = useState('');
   const [prefsFeedback, setPrefsFeedback] = useState('');
 
+  const canManageRetention = Boolean(authContext.permissions?.manageUsersAndIntegrations);
+  const [retentionPolicy, setRetentionPolicy] = useState<RetentionPolicyConfig>({
+    draftInactivityDays: 90,
+    archivedDraftRetentionDays: 365,
+    defaultAction: 'archive',
+    preserveApprovedAssessments: true,
+    preserveAuditHistory: true,
+    preserveOdooLinkedRecords: true,
+  });
+  const [retentionLoading, setRetentionLoading] = useState(false);
+  const [retentionSaving, setRetentionSaving] = useState(false);
+  const [retentionError, setRetentionError] = useState('');
+  const [retentionFeedback, setRetentionFeedback] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setRetentionLoading(true);
+    void apiRequestJson<{ policy: RetentionPolicyConfig }>('/api/admin/retention-policy', {
+      method: 'GET',
+    })
+      .then((res) => {
+        if (!active || !res?.policy) return;
+        setRetentionPolicy(res.policy);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setRetentionError(
+          err instanceof Error ? `Unable to load retention policy: ${err.message}` : 'Unable to load retention policy.',
+        );
+      })
+      .finally(() => {
+        if (active) setRetentionLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSaveRetentionPolicy(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canManageRetention) return;
+    setRetentionSaving(true);
+    setRetentionError('');
+    setRetentionFeedback('');
+    try {
+      const res = await apiRequestJson<{ policy: RetentionPolicyConfig }>('/api/admin/retention-policy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          draftInactivityDays: retentionPolicy.draftInactivityDays,
+          archivedDraftRetentionDays: retentionPolicy.archivedDraftRetentionDays,
+          defaultAction: retentionPolicy.defaultAction,
+        }),
+      });
+      setRetentionPolicy(res.policy);
+      setRetentionFeedback('Saved draft retention and archiving policy.');
+    } catch (err) {
+      setRetentionError(
+        err instanceof Error ? `Failed to save retention policy: ${err.message}` : 'Failed to save retention policy.',
+      );
+    } finally {
+      setRetentionSaving(false);
+    }
+  }
+
   const authorizedBranches = useMemo(() => {
     if (authContext.allowAllBranches) return data.branches;
     const allowed = new Set(authContext.allowedBranchIds);
@@ -1948,7 +2081,7 @@ function PlatformSettingsView({
             className="inline-flex items-center gap-2 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Check API health
+            {ACTIONS.checkSystemStatus}
           </button>
         }
       />
@@ -2016,8 +2149,96 @@ function PlatformSettingsView({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-4 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              {prefsSaving ? 'Saving…' : 'Save Preferences'}
+              {prefsSaving ? 'Saving…' : ACTIONS.saveMyPreferences}
             </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="amu-section-band rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[#0f2544]">Draft Retention &amp; Archiving Policy</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Centralized inactivity policy for eligible AMU working drafts. Defaults to archiving rather than deleting. Approved technical assessments, audit history, and Odoo-linked records are always preserved.
+            </p>
+          </div>
+          {retentionLoading ? (
+            <span className="text-xs text-slate-500">Loading…</span>
+          ) : (
+            <StatusBadge tone={canManageRetention ? 'info' : 'neutral'}>
+              {canManageRetention ? 'Admin editable' : 'Read-only'}
+            </StatusBadge>
+          )}
+        </div>
+        {retentionError && <SystemNotice tone="error">{retentionError}</SystemNotice>}
+        {retentionFeedback && <SystemNotice tone="success">{retentionFeedback}</SystemNotice>}
+        <form onSubmit={(e) => void handleSaveRetentionPolicy(e)} className="grid gap-4 sm:grid-cols-3">
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Inactivity threshold (days)
+            <input
+              type="number"
+              min={7}
+              max={730}
+              disabled={!canManageRetention || retentionSaving}
+              value={retentionPolicy.draftInactivityDays}
+              onChange={(e) =>
+                setRetentionPolicy((prev) => ({
+                  ...prev,
+                  draftInactivityDays: Math.max(7, Math.min(730, Number(e.target.value) || 90)),
+                }))
+              }
+              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Archived draft retention (days)
+            <input
+              type="number"
+              min={30}
+              max={3650}
+              disabled={!canManageRetention || retentionSaving}
+              value={retentionPolicy.archivedDraftRetentionDays}
+              onChange={(e) =>
+                setRetentionPolicy((prev) => ({
+                  ...prev,
+                  archivedDraftRetentionDays: Math.max(30, Math.min(3650, Number(e.target.value) || 365)),
+                }))
+              }
+              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-700">
+            Default inactivity action
+            <select
+              disabled={!canManageRetention || retentionSaving}
+              value={retentionPolicy.defaultAction}
+              onChange={(e) =>
+                setRetentionPolicy((prev) => ({
+                  ...prev,
+                  defaultAction: e.target.value === 'manual-review' ? 'manual-review' : 'archive',
+                }))
+              }
+              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+            >
+              <option value="archive">Archive automatically (recommended)</option>
+              <option value="manual-review">Flag for manual review</option>
+            </select>
+          </label>
+          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+            <span>
+              Protected records: Approved technical assessments · Audit logs · Odoo-linked records (never auto-deleted).
+            </span>
+            {canManageRetention && (
+              <button
+                type="submit"
+                disabled={retentionSaving}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-4 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {retentionSaving ? 'Saving…' : 'Save Retention Policy'}
+              </button>
+            )}
           </div>
         </form>
       </section>
@@ -2049,14 +2270,14 @@ function PlatformSettingsView({
             label="Configured model"
             value={health?.aiModel || 'Not reported'}
           />
-          <SettingRow label="Knowledge records in current scope" value={String(data.knowledgeDocs.length)} />
-          <SettingRow label="Index management" value="Use Knowledge Library → Rebuild Vector Index (admin only)." />
+          <SettingRow label="Reference documents in selected branch" value={String(data.knowledgeDocs.length)} />
+          <SettingRow label="Document search index" value="Use Products & References → Update Document Search (admin only)." />
         </SettingsSection>
         <SettingsSection title="Security">
           <SettingRow label="Identity" value={authContext.email} />
           <SettingRow label="Verified email" value={authContext.emailVerified ? 'Verified' : 'Not verified'} />
           <SettingRow
-            label="AMU Groups"
+            label={ACTIONS.accessGroups}
             value={authContext.groupNames && authContext.groupNames.length > 0 ? authContext.groupNames.join(', ') : authContext.role}
           />
           <SettingRow

@@ -9,7 +9,21 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, BarChart3, BookOpen, Boxes, RefreshCw, Sparkles, Users, Wrench } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  FileSpreadsheet,
+  FileText,
+  Layers,
+  Lightbulb,
+  Package,
+  RefreshCw,
+  Sparkles,
+  Users,
+  Wrench,
+} from 'lucide-react';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -41,6 +55,7 @@ interface Props {
   permissions?: RolePermissions;
   allowedAgents?: AgentKey[];
   branchFilter: string;
+  variant?: 'home' | 'analytics';
   onNavigate: (tab: string) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
@@ -51,6 +66,7 @@ export const OverviewView: React.FC<Props> = ({
   permissions,
   allowedAgents,
   branchFilter,
+  variant = 'home',
   onNavigate,
   onOpenAiWithPrompt,
 }) => {
@@ -333,14 +349,15 @@ export const OverviewView: React.FC<Props> = ({
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Business Overview"
-        subtitle="A consolidated snapshot of sales, inventory, customers, and assets."
-        badge={
-          <StatusBadge tone={summary.provenance.isSynthetic ? 'warning' : 'success'}>
-            {summary.provenance.isSynthetic ? 'Demo Data' : 'Live · Odoo 18'}
-          </StatusBadge>
-        }
+      {variant !== 'analytics' && (
+        <PageHeader
+          title="Business Overview"
+          subtitle="A consolidated snapshot of sales, inventory, customers, and assets."
+          badge={
+            <StatusBadge tone={summary.provenance.isSynthetic ? 'warning' : 'success'}>
+              {summary.provenance.isSynthetic ? 'Demo Data' : 'Live · Odoo 18'}
+            </StatusBadge>
+          }
         actions={
           <>
             <button
@@ -374,6 +391,7 @@ export const OverviewView: React.FC<Props> = ({
           </>
         }
       />
+      )}
 
       {summary.provenance.missingDataWarnings.length > 0 && (
         <SystemNotice tone="info">
@@ -391,6 +409,114 @@ export const OverviewView: React.FC<Props> = ({
         <span>Sales window: {summary.sales.periodRange.start ?? '—'} → {summary.sales.periodRange.end ?? '—'}</span>
         <span>As of {summary.provenance.referenceDate} · {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All branches' : branchFilter}</span>
       </div>
+
+      {/* Compact Sales Workspace Quick Access */}
+      {(() => {
+        const allShortcuts: Array<{
+          key: string;
+          label: string;
+          subtitle: string;
+          navCheck: NavigationKey;
+          icon: React.ReactNode;
+          tone: string;
+        }> = [
+          {
+            key: 'customers',
+            label: 'Customers',
+            subtitle: 'Profiles & history',
+            navCheck: 'customer-360',
+            icon: <Users className="h-4 w-4 text-[#1748a8]" />,
+            tone: 'bg-[#e6f0fc] border-[#c2d8f4]',
+          },
+          {
+            key: 'products',
+            label: 'Products',
+            subtitle: 'Catalog & specs',
+            navCheck: 'product-catalog',
+            icon: <Package className="h-4 w-4 text-[#066862]" />,
+            tone: 'bg-[#e4f7f2] border-[#b2e2d7]',
+          },
+          {
+            key: 'knowledge-product-docs',
+            label: 'Datasheets & Docs',
+            subtitle: 'Manuals & certificates',
+            navCheck: 'knowledge',
+            icon: <BookOpen className="h-4 w-4 text-[#1d4ed8]" />,
+            tone: 'bg-[#e8f0fc] border-[#c4d6f4]',
+          },
+          {
+            key: 'opportunities',
+            label: 'Opportunities & Tenders',
+            subtitle: 'Public tenders & tracking',
+            navCheck: 'sales-opportunities',
+            icon: <Lightbulb className="h-4 w-4 text-[#925800]" />,
+            tone: 'bg-[#fef6e6] border-[#edd5a1]',
+          },
+          {
+            key: 'knowledge-requirements',
+            label: 'RFPs & Requirements',
+            subtitle: 'Upload & review',
+            navCheck: 'knowledge',
+            icon: <FileText className="h-4 w-4 text-[#0e5a8a]" />,
+            tone: 'bg-[#e6f4fb] border-[#b8dcee]',
+          },
+          {
+            key: 'solutions',
+            label: 'Solutions & Compliance',
+            subtitle: 'Build & verify matrix',
+            navCheck: 'solution-builder',
+            icon: <Layers className="h-4 w-4 text-[#066862]" />,
+            tone: 'bg-[#e4f7f3] border-[#addfd4]',
+          },
+          {
+            key: 'quotations',
+            label: 'Quotations',
+            subtitle: 'AMU drafts & Odoo',
+            navCheck: 'sales-quotations',
+            icon: <FileSpreadsheet className="h-4 w-4 text-[#1748a8]" />,
+            tone: 'bg-[#e7effb] border-[#c0d4f2]',
+          },
+          {
+            key: 'inventory',
+            label: 'Inventory',
+            subtitle: 'Stock health & alerts',
+            navCheck: 'inventory-health',
+            icon: <Boxes className="h-4 w-4 text-[#925800]" />,
+            tone: 'bg-[#fdf5e6] border-[#ebd29d]',
+          },
+        ];
+        const shortcuts = allShortcuts.filter((item) =>
+          canNavigateTo(item.navCheck, perms, role, allowedAgents),
+        );
+
+        if (shortcuts.length === 0) return null;
+        return (
+          <section className="amu-section-band rounded-xl p-4" aria-label="Sales Workspace shortcuts">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-[#2c4a73]">
+                Sales Workspace · Quick Access
+              </h2>
+              <span className="text-[11px] text-slate-500">Jump straight to everyday tools</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
+              {shortcuts.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onNavigate(item.key)}
+                  className={`group flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-xs ${item.tone}`}
+                >
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/80 shadow-2xs">
+                    {item.icon}
+                  </span>
+                  <span className="text-xs font-bold leading-tight text-[#0e2647]">{item.label}</span>
+                  <span className="text-[10px] leading-tight text-[#436085]">{item.subtitle}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {showDefinitions && (
         <section className="amu-section-band overflow-hidden rounded-xl">

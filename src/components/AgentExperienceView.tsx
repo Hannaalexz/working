@@ -56,7 +56,7 @@ const AGENTS: Record<AgentKey, AgentDefinition> = {
     purpose: 'Find evidence-backed customer opportunities, understand sales trends, and prepare advisory quotations.',
     tasks: [
       { title: 'Review sales performance', description: 'See observed revenue, order trends, and the period covered.', destination: 'sales-performance' },
-      { title: 'Find customer opportunities', description: 'Review purchase-history and replenishment signals with supporting evidence.', destination: 'sales-opportunities' },
+      { title: 'Opportunities & Tenders', description: 'Discover public tenders, evaluate fit with AI, and track saved opportunities alongside account signals.', destination: 'sales-opportunities' },
       { title: 'Prepare a quotation draft', description: 'Build an advisory draft and run the existing pricing-policy validation.', destination: 'sales-quotations' },
     ],
     questions: [

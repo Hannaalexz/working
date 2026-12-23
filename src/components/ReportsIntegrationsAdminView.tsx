@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, Download, Lock, RefreshCw } from 'lucide-react';
 import type { InstalledBaseIntelligence } from '../engines/pricingAndAssets.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { ACTIONS, TERMS } from '../lib/terminology.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import {
   EnterpriseRole,
@@ -29,7 +30,7 @@ function odooReadiness(
   error: string,
 ): { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' } {
   if (status === 'connected') return { label: 'Connected and verified', tone: 'success' };
-  if (status === 'standby-synthetic') return { label: 'Synthetic demo mode · not live connected', tone: 'warning' };
+  if (status === 'standby-synthetic') return { label: TERMS.demoDataNotice, tone: 'warning' };
   if (status === 'configured-unprobed') return { label: 'Configured but unverified', tone: 'warning' };
   if (status === 'not-configured') return { label: 'Not configured', tone: 'neutral' };
   if (status === 'auth-failed' || status === 'access-denied') {
@@ -246,7 +247,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           {
             Domain: 'Inventory',
             Metric: 'Stock Health',
-            Value: `${scopedSummary.inventory.totalNetAvailable} net avail (${scopedSummary.inventory.totalStockOnHand} on-hand)`,
+            Value: `${scopedSummary.inventory.totalNetAvailable} available (${scopedSummary.inventory.totalStockOnHand} on-hand)`,
             Detail: `${scopedSummary.inventory.potentialStockoutCount} stockout risk · ${scopedSummary.inventory.reorderRiskCount} recorded reorder alerts · ${scopedSummary.inventory.insufficientDataCount} positions with insufficient demand/policy data · Valuation ${scopedSummary.inventory.stockValuation !== null ? `$${scopedSummary.inventory.stockValuation.toLocaleString()}` : 'unavailable or restricted'}`,
           },
           {
@@ -470,7 +471,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
       }
       const slug = `amu_${reportId}_${new Date().toISOString().slice(0, 10)}`;
       const branchLabel = allBranches ? 'All Authorized Branches' : branchFilter;
-      const subtitle = `${data.provenance?.isSynthetic ? 'Synthetic Demo Data · ' : ''}Scope: ${branchLabel} · Exported by ${role}`;
+      const subtitle = `${data.provenance?.isSynthetic ? `${TERMS.demoDataNotice} · ` : ''}${TERMS.selectedBranch}: ${branchLabel} · Exported by ${role}`;
       if (format === 'csv') exportRowsToCsv(slug, rows);
       else if (format === 'xlsx') exportRowsToExcel(slug, title, rows);
       else exportTableToPdf(slug, title, subtitle, rows);
@@ -499,7 +500,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           mode === 'integrations'
             ? <StatusBadge tone="neutral">Read-only</StatusBadge>
             : <StatusBadge tone={data.provenance?.isSynthetic ? 'warning' : 'info'}>
-                {data.provenance?.isSynthetic ? 'Synthetic demo data' : 'Authorized workspace data'}
+                {data.provenance?.isSynthetic ? TERMS.demoDataNotice : 'Authorized workspace data'}
               </StatusBadge>
         }
       />
@@ -595,7 +596,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-md disabled:opacity-50 self-start"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
-                  Run Connection Check
+                  {ACTIONS.testConnections}
                 </button>
               </div>
 
@@ -836,7 +837,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
               detail={
                 serverHealth
                   ? `Data mode: ${serverHealth.dataSourceMode ?? 'unknown'} · Environment: ${serverHealth.nodeEnv ?? 'unknown'}${serverHealth.authReadinessError ? ` · Error: ${serverHealth.authReadinessError}` : ''}.`
-                  : 'Run Connection Check to retrieve live /api/health values.'
+                  : `Click ${ACTIONS.testConnections} to retrieve live system status values.`
               }
             />
             <IntegrationStatusCard
@@ -859,15 +860,15 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                 serverHealth
                   ? serverHealth.aiConfigured
                     ? `Server reports GEMINI_API_KEY configured with model ${serverHealth.aiModel ?? 'default'}.`
-                    : 'GEMINI_API_KEY is not set on the server. Ask AMU and Copilot endpoints operate in deterministic server mode without fabricating live LLM responses.'
-                  : 'Run Connection Check to inspect AI provider configuration.'
+                    : 'GEMINI_API_KEY is not set on the server. AI Unavailable – Basic Analysis Active (responses use verified rules and records without fabricating AI text).'
+                  : `Click ${ACTIONS.testConnections} to inspect AI provider configuration.`
               }
             />
             <IntegrationStatusCard
-              title="Knowledge Base / RAG"
+              title={TERMS.referenceDocumentSearch}
               status={`${data.knowledgeDocs.length} authorized document records`}
               tone={data.knowledgeDocs.length > 0 ? 'info' : 'neutral'}
-              detail="Count reflects authorized documents returned to the current workspace. Use Knowledge Library to run retrieval checks or rebuild the vector index (admins only)."
+              detail="Count reflects authorized documents returned to your selected branch. Use Products & References to test document search or update the search index (admins only)."
             />
           </div>
         </div>

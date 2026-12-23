@@ -386,34 +386,51 @@ export function ViewTabs<T extends string>({
 }: {
   label: string;
   activeId: T;
-  items: Array<{ id: T; label: ReactNode }>;
+  items: Array<{ id: T; label: ReactNode; badge?: ReactNode; description?: string }>;
   onChange: (id: T) => void;
   className?: string;
 }) {
+  const activeItem = items.find((item) => item.id === activeId);
   return (
-    <nav
-      aria-label={label}
-      className={`flex min-w-0 gap-1.5 overflow-x-auto rounded-xl border border-[#b6cae6] bg-[#d6e3f4] p-1.5 ${className}`}
-    >
-      {items.map((item) => {
-        const active = item.id === activeId;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(item.id)}
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] ${
-              active
-                ? 'bg-[#2563eb] text-white shadow-sm'
-                : 'text-[#1c3d69] hover:bg-[#ebf2fc] hover:text-[#0d2444]'
-            }`}
-          >
-            {item.label}
-          </button>
-        );
-      })}
-    </nav>
+    <div className={`space-y-2 ${className}`}>
+      <nav
+        aria-label={label}
+        className="flex flex-wrap min-w-0 gap-2 rounded-xl border border-[#b9cde8] bg-[#e6eef8] p-2"
+      >
+        {items.map((item) => {
+          const active = item.id === activeId;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(item.id)}
+              className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] ${
+                active
+                  ? 'border-[#1d4ed8] bg-[#2563eb] text-white shadow-sm'
+                  : 'border-[#c3d5ec] bg-white text-[#1c3d69] hover:border-[#8eb2e0] hover:bg-[#f0f6fe] hover:text-[#0d2444]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">{item.label}</span>
+              {item.badge !== undefined && (
+                <span
+                  className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
+                    active
+                      ? 'bg-white/25 text-white'
+                      : 'bg-[#e3edfc] text-[#1748a8]'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+      {activeItem?.description && (
+        <p className="px-1 text-xs text-[#3f5b80]">{activeItem.description}</p>
+      )}
+    </div>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { ACTION_HINTS, ACTIONS, WORKFLOW_STEPS } from '../lib/terminology.ts';
 import type {
   AiWorkflowLaunchContext,
   CustomerDuplicateMatch,
@@ -380,7 +381,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
             >
               <Search className="h-3.5 w-3.5" />
-              {checkingDupes ? 'Checking...' : 'Check Duplicates'}
+              {checkingDupes ? 'Checking...' : ACTIONS.checkForExistingCustomer}
             </button>
             <div className="flex items-center gap-2">
               <button
@@ -393,12 +394,16 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               <button
                 type="submit"
                 disabled={saving}
+                title={ACTION_HINTS.saveCustomerLead}
                 className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
               >
-                {saving ? 'Saving...' : 'Save AMU Intake'}
+                {saving ? 'Saving...' : ACTIONS.saveCustomerLead}
               </button>
             </div>
           </div>
+          <p className="text-[11px] text-slate-500">
+            {ACTION_HINTS.saveCustomerLead} Steps: {WORKFLOW_STEPS.newCustomer.join(' → ')}.
+          </p>
         </form>
       )}
 
@@ -481,7 +486,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                         className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        Mark Qualified
+                        {ACTIONS.markAsQualifiedLead}
                       </button>
                     )}
                     {onPrepareQuotationForIntake && (
@@ -491,20 +496,21 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                         className="inline-flex items-center gap-1.5 rounded-md border border-[#2563eb] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-[#2563eb] hover:bg-blue-50"
                       >
                         <FileText className="h-3.5 w-3.5" />
-                        Prepare Advisory Quote
+                        {ACTIONS.prepareQuotationDraft}
                       </button>
                     )}
                     {selectedIntake.status !== 'odoo-linked' &&
                       selectedIntake.status !== 'handoff-queued' && (
                         <button
                           type="button"
+                          title={ACTION_HINTS.createCustomerInOdoo}
                           onClick={() => {
                             setHandoffTarget(selectedIntake);
                             setHandoffAck(false);
                           }}
                           className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8]"
                         >
-                          Request Odoo 18 Customer
+                          {ACTIONS.createCustomerInOdoo}
                           <ArrowRight className="h-3.5 w-3.5" />
                         </button>
                       )}
@@ -591,7 +597,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 onClick={() => void handleConfirmHandoff()}
                 className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
               >
-                {submittingHandoff ? 'Confirming...' : 'Confirm & Queue Handoff'}
+                {submittingHandoff ? 'Sending...' : ACTIONS.confirmAndSendToOdoo}
               </button>
             </div>
           </div>

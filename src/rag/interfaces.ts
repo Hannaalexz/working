@@ -12,6 +12,7 @@ export interface DocumentSourceInput {
   id?: string;
   title: string;
   category: KnowledgeCategory;
+  resourceGroup?: import('../types/enterprise.ts').KnowledgeResourceGroup;
   sourceFilename: string;
   sourceUrl?: string;
   sourceUrlType?: KnowledgeSourceUrlType;
@@ -20,6 +21,11 @@ export interface DocumentSourceInput {
   textContent?: string;
   manufacturer?: string;
   productSku?: string;
+  linkedProductIds?: string[];
+  linkedSkus?: string[];
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  linkedOpportunityRef?: string;
   model?: string;
   version?: string;
   retrievedAt?: string;
@@ -60,6 +66,7 @@ export interface NormalizedDocument {
   id: string;
   title: string;
   category: KnowledgeCategory;
+  resourceGroup?: import('../types/enterprise.ts').KnowledgeResourceGroup;
   sourceFilename: string;
   sourceUrl?: string;
   sourceUrlType?: KnowledgeSourceUrlType;
@@ -71,6 +78,11 @@ export interface NormalizedDocument {
   sourceFileHash?: string;
   manufacturer?: string;
   productSku?: string;
+  linkedProductIds?: string[];
+  linkedSkus?: string[];
+  linkedCustomerId?: string;
+  linkedIntakeId?: string;
+  linkedOpportunityRef?: string;
   model?: string;
   version?: string;
   retrievedAt?: string;
