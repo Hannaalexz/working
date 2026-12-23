@@ -115,12 +115,15 @@ const DEPRECATED_MODEL_IDS = new Set([
   'gemini-2.0-flash',
   'gemini-2.0-pro',
   'gemini-2.0-flash-thinking',
+  'gemini-helium',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
 ]);
 
 export function resolvePrimaryModelId(): string {
   const raw = (process.env.AI_PRIMARY_MODEL || '').trim();
   if (!raw || DEPRECATED_MODEL_IDS.has(raw)) {
-    return 'gemini-helium';
+    return 'gemini-3.5-flash-lite';
   }
   return raw;
 }
