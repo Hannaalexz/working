@@ -19,11 +19,12 @@ function visibleAdminKeys(role: EnterpriseRole): Set<string> {
   return new Set(getVisibleAdminNavigation(ROLE_PERMISSIONS[role], role).map((item) => item.key));
 }
 
-test('primary navigation contains the exact 10 simplified business menus and submenus', () => {
+test('primary navigation contains the exact 11 simplified business menus with only Customers, Requirements & Solutions, and Administration expandable', () => {
   assert.deepEqual(
     PRIMARY_NAVIGATION.map((item) => item.key),
     [
       'home',
+      'home-activities',
       'customers',
       'products',
       'opportunities',
@@ -39,13 +40,14 @@ test('primary navigation contains the exact 10 simplified business menus and sub
     PRIMARY_NAVIGATION.map((item) => item.title),
     [
       'Home',
+      'My Activities',
       'Customers',
-      'Products & References',
+      'Product Catalogue',
       'Opportunities',
       'Requirements & Solutions',
       'Quotations',
       'Inventory & Availability',
-      'Business Insights',
+      'Insights & Reports',
       'Ask AMU',
       'Administration',
     ],
@@ -60,38 +62,21 @@ test('primary navigation contains the exact 10 simplified business menus and sub
   );
 
   const byKey = new Map(PRIMARY_NAVIGATION.map((item) => [item.key, item]));
-  assert.deepEqual(
-    byKey.get('home')?.children?.map((c) => c.title),
-    ['Dashboard', 'My Activities'],
-  );
+  assert.equal(byKey.get('home')?.children, undefined);
+  assert.equal(byKey.get('home-activities')?.children, undefined);
   assert.deepEqual(
     byKey.get('customers')?.children?.map((c) => c.title),
     ['Customer Directory', 'New Customer Intake & Leads', 'Retention & Replenishment'],
   );
-  assert.deepEqual(
-    byKey.get('products')?.children?.map((c) => c.title),
-    ['Product Catalogue'],
-  );
-  assert.deepEqual(
-    byKey.get('opportunities')?.children?.map((c) => c.title),
-    ['Opportunity Workspace'],
-  );
+  assert.equal(byKey.get('products')?.children, undefined);
+  assert.equal(byKey.get('opportunities')?.children, undefined);
   assert.deepEqual(
     byKey.get('requirements-solutions')?.children?.map((c) => c.title),
     ['RFPs & Customer Requirements', 'Solution Design & Compliance'],
   );
-  assert.deepEqual(
-    byKey.get('quotations')?.children?.map((c) => c.title),
-    ['Quotation Workspace'],
-  );
-  assert.deepEqual(
-    byKey.get('inventory')?.children?.map((c) => c.title),
-    ['Inventory Workspace'],
-  );
-  assert.deepEqual(
-    byKey.get('insights')?.children?.map((c) => c.title),
-    ['Insights & Reports'],
-  );
+  assert.equal(byKey.get('quotations')?.children, undefined);
+  assert.equal(byKey.get('inventory')?.children, undefined);
+  assert.equal(byKey.get('insights')?.children, undefined);
   assert.equal(byKey.get('assistant')?.children, undefined);
 });
 
@@ -152,23 +137,31 @@ test('submenu, contextual, and legacy destinations enforce parent-agent and feat
   assert.equal(canNavigateTo('assistant', warehousePermissions, EnterpriseRole.WAREHOUSE_OFFICER), true);
 
   // Legacy and retired route resolution into consolidated workspaces
+  assert.equal(resolveCanonicalNavigationKey('home-dashboard'), 'home');
+  assert.equal(resolveCanonicalNavigationKey('home-activities'), 'home-activities');
   assert.equal(resolveCanonicalNavigationKey('home-notifications'), 'home-notifications');
   assert.equal(resolveCanonicalNavigationKey('service-warranty'), 'service-warranty');
   assert.equal(resolveCanonicalNavigationKey('customer-360'), 'customers-directory');
   assert.equal(resolveCanonicalNavigationKey('customers-profile'), 'customers-directory');
   assert.equal(resolveCanonicalNavigationKey('customer-retention'), 'customers-retention');
   assert.equal(resolveCanonicalNavigationKey('customers-replenishment'), 'customers-retention');
-  assert.equal(resolveCanonicalNavigationKey('product-catalog'), 'products-catalogue');
-  assert.equal(resolveCanonicalNavigationKey('products-documents'), 'products-catalogue');
-  assert.equal(resolveCanonicalNavigationKey('products-compatibility'), 'products-catalogue');
-  assert.equal(resolveCanonicalNavigationKey('knowledge'), 'products-catalogue');
-  assert.equal(resolveCanonicalNavigationKey('opportunities-saved'), 'opportunities-workspace');
+  assert.equal(resolveCanonicalNavigationKey('product-catalog'), 'products');
+  assert.equal(resolveCanonicalNavigationKey('products-catalogue'), 'products');
+  assert.equal(resolveCanonicalNavigationKey('products-documents'), 'products');
+  assert.equal(resolveCanonicalNavigationKey('products-compatibility'), 'products');
+  assert.equal(resolveCanonicalNavigationKey('knowledge'), 'products');
+  assert.equal(resolveCanonicalNavigationKey('opportunities-workspace'), 'opportunities');
+  assert.equal(resolveCanonicalNavigationKey('opportunities-saved'), 'opportunities');
   assert.equal(resolveCanonicalNavigationKey('requirements-extracted'), 'requirements-rfps');
   assert.equal(resolveCanonicalNavigationKey('requirements-compliance'), 'requirements-solution-design');
-  assert.equal(resolveCanonicalNavigationKey('quotations-prepare'), 'quotations-workspace');
-  assert.equal(resolveCanonicalNavigationKey('demand-forecast'), 'inventory-workspace');
-  assert.equal(resolveCanonicalNavigationKey('insights-sales'), 'insights-reports');
+  assert.equal(resolveCanonicalNavigationKey('quotations-workspace'), 'quotations');
+  assert.equal(resolveCanonicalNavigationKey('quotations-prepare'), 'quotations');
+  assert.equal(resolveCanonicalNavigationKey('inventory-workspace'), 'inventory');
+  assert.equal(resolveCanonicalNavigationKey('demand-forecast'), 'inventory');
+  assert.equal(resolveCanonicalNavigationKey('insights-reports'), 'insights');
+  assert.equal(resolveCanonicalNavigationKey('insights-sales'), 'insights');
   assert.equal(resolveCanonicalNavigationKey('admin-roles'), 'admin-users');
+  assert.equal(getPrimaryNavigationKey('home-activities'), 'home-activities');
   assert.equal(getPrimaryNavigationKey('requirements-compliance'), 'requirements-solutions');
   assert.equal(getPrimaryNavigationKey('quotations-followups'), 'quotations');
   assert.equal(getPrimaryNavigationKey('insights-executive'), 'insights');
@@ -180,7 +173,7 @@ test('AMU group allowedAgents overrides role defaults and isolates AMU Administr
   const adminVisible = new Set(
     getVisibleNavigation(adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []).map((item) => item.key),
   );
-  assert.deepEqual(adminVisible, new Set(['home', 'assistant', 'administration']));
+  assert.deepEqual(adminVisible, new Set(['home', 'home-activities', 'assistant', 'administration']));
   assert.equal(canNavigateTo('sales', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
   assert.equal(canNavigateTo('customers', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
   assert.equal(canNavigateTo('customers-directory', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);

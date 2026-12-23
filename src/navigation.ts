@@ -8,7 +8,6 @@ import {
   FileText,
   Home,
   Layers,
-  LayoutDashboard,
   Lightbulb,
   Package,
   Settings,
@@ -22,11 +21,13 @@ import { EnterpriseRole, type AgentKey, type RolePermissions } from './types/ent
 export type { AgentKey };
 
 /**
- * The 10 simplified business-centered main navigation destinations.
+ * The 11 simplified business-centered main navigation destinations.
+ * Only Customers, Requirements & Solutions, and Administration remain expandable.
  * Notifications live in the global header bell; Roles & Permissions live inside Users & Access.
  */
 export type PrimaryNavigationKey =
   | 'home'
+  | 'home-activities'
   | 'customers'
   | 'products'
   | 'opportunities'
@@ -37,26 +38,14 @@ export type PrimaryNavigationKey =
   | 'assistant'
   | 'administration';
 
-export type HomeSubKey = 'home-dashboard' | 'home-activities';
-
 export type CustomersSubKey =
   | 'customers-directory'
   | 'customers-intake'
   | 'customers-retention';
 
-export type ProductsSubKey = 'products-catalogue';
-
-export type OpportunitiesSubKey = 'opportunities-workspace';
-
 export type RequirementsSubKey =
   | 'requirements-rfps'
   | 'requirements-solution-design';
-
-export type QuotationsSubKey = 'quotations-workspace';
-
-export type InventorySubKey = 'inventory-workspace';
-
-export type InsightsSubKey = 'insights-reports';
 
 export type AdminNavigationKey =
   | 'admin-users'
@@ -65,14 +54,8 @@ export type AdminNavigationKey =
   | 'admin-settings';
 
 export type SubNavigationKey =
-  | HomeSubKey
   | CustomersSubKey
-  | ProductsSubKey
-  | OpportunitiesSubKey
   | RequirementsSubKey
-  | QuotationsSubKey
-  | InventorySubKey
-  | InsightsSubKey
   | AdminNavigationKey;
 
 /**
@@ -83,7 +66,13 @@ export type NavigationKey =
   | PrimaryNavigationKey
   | SubNavigationKey
   // Contextual / retired submenu keys kept valid for deep links & backward compatibility
+  | 'home-dashboard'
   | 'home-notifications'
+  | 'products-catalogue'
+  | 'opportunities-workspace'
+  | 'quotations-workspace'
+  | 'inventory-workspace'
+  | 'insights-reports'
   | 'customers-profile'
   | 'customers-replenishment'
   | 'products-specs'
@@ -194,10 +183,11 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
     key: 'home',
     title: 'Home',
     icon: Home,
-    children: [
-      { key: 'home-dashboard', title: 'Dashboard', icon: LayoutDashboard },
-      { key: 'home-activities', title: 'My Activities', icon: CheckSquare },
-    ],
+  },
+  {
+    key: 'home-activities',
+    title: 'My Activities',
+    icon: CheckSquare,
   },
   {
     key: 'customers',
@@ -221,12 +211,9 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
   },
   {
     key: 'products',
-    title: 'Products & References',
+    title: 'Product Catalogue',
     icon: Package,
     agent: 'product',
-    children: [
-      { key: 'products-catalogue', title: 'Product Catalogue', icon: Package },
-    ],
   },
   {
     key: 'opportunities',
@@ -234,9 +221,6 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
     icon: Lightbulb,
     agent: 'sales',
     permission: 'viewCustomerPii',
-    children: [
-      { key: 'opportunities-workspace', title: 'Opportunity Workspace', icon: Lightbulb },
-    ],
   },
   {
     key: 'requirements-solutions',
@@ -262,9 +246,6 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
     icon: FileSpreadsheet,
     agent: 'sales',
     anyPermissions: ['createQuotations', 'approveQuotations'],
-    children: [
-      { key: 'quotations-workspace', title: 'Quotation Workspace', icon: FileSpreadsheet },
-    ],
   },
   {
     key: 'inventory',
@@ -277,18 +258,12 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
       'createQuotations',
       'approveQuotations',
     ],
-    children: [
-      { key: 'inventory-workspace', title: 'Inventory Workspace', icon: Boxes },
-    ],
   },
   {
     key: 'insights',
-    title: 'Business Insights',
+    title: 'Insights & Reports',
     icon: BarChart3,
     agent: 'executive',
-    children: [
-      { key: 'insights-reports', title: 'Insights & Reports', icon: BarChart3 },
-    ],
   },
   {
     key: 'assistant',
@@ -341,6 +316,7 @@ for (const primary of PRIMARY_NAVIGATION) {
 
 const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
   // Home
+  'home-dashboard': 'home',
   'home-notifications': 'home-notifications',
   // Customers
   customer: 'customers-directory',
@@ -350,19 +326,21 @@ const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
   'customer-retention': 'customers-retention',
   'customers-replenishment': 'customers-retention',
   'customer-replenishment': 'customers-retention',
-  // Products & References
-  product: 'products-catalogue',
-  'product-catalog': 'products-catalogue',
-  'products-specs': 'products-catalogue',
-  'products-documents': 'products-catalogue',
-  'products-compatibility': 'products-catalogue',
-  knowledge: 'products-catalogue',
+  // Product Catalogue
+  product: 'products',
+  'product-catalog': 'products',
+  'products-catalogue': 'products',
+  'products-specs': 'products',
+  'products-documents': 'products',
+  'products-compatibility': 'products',
+  knowledge: 'products',
   // Opportunities
-  'sales-opportunities': 'opportunities-workspace',
-  'opportunities-discover': 'opportunities-workspace',
-  'opportunities-pipeline': 'opportunities-workspace',
-  'opportunities-saved': 'opportunities-workspace',
-  'opportunities-followups': 'opportunities-workspace',
+  'sales-opportunities': 'opportunities',
+  'opportunities-workspace': 'opportunities',
+  'opportunities-discover': 'opportunities',
+  'opportunities-pipeline': 'opportunities',
+  'opportunities-saved': 'opportunities',
+  'opportunities-followups': 'opportunities',
   // Requirements & Solutions
   'requirements-extracted': 'requirements-rfps',
   'requirements-matching': 'requirements-solution-design',
@@ -370,29 +348,32 @@ const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
   'requirements-compliance': 'requirements-solution-design',
   'solution-builder': 'requirements-solution-design',
   // Quotations
-  'sales-quotations': 'quotations-workspace',
-  'quotations-prepare': 'quotations-workspace',
-  'quotations-drafts': 'quotations-workspace',
-  'quotations-official': 'quotations-workspace',
-  'quotations-followups': 'quotations-workspace',
-  // Inventory
-  'inventory-availability': 'inventory-workspace',
-  'inventory-warehouse': 'inventory-workspace',
-  'inventory-risks': 'inventory-workspace',
-  'inventory-forecast': 'inventory-workspace',
-  'demand-forecast': 'inventory-workspace',
-  'inventory-health': 'inventory-workspace',
-  // Business Insights
-  sales: 'insights-reports',
-  'sales-performance': 'insights-reports',
-  'insights-sales': 'insights-reports',
-  'insights-customers': 'insights-reports',
-  'insights-products': 'insights-reports',
-  'insights-inventory': 'insights-reports',
-  'insights-executive': 'insights-reports',
-  executive: 'insights-reports',
-  'executive-overview': 'insights-reports',
-  'executive-reports': 'insights-reports',
+  'sales-quotations': 'quotations',
+  'quotations-workspace': 'quotations',
+  'quotations-prepare': 'quotations',
+  'quotations-drafts': 'quotations',
+  'quotations-official': 'quotations',
+  'quotations-followups': 'quotations',
+  // Inventory & Availability
+  'inventory-workspace': 'inventory',
+  'inventory-availability': 'inventory',
+  'inventory-warehouse': 'inventory',
+  'inventory-risks': 'inventory',
+  'inventory-forecast': 'inventory',
+  'demand-forecast': 'inventory',
+  'inventory-health': 'inventory',
+  // Insights & Reports
+  sales: 'insights',
+  'sales-performance': 'insights',
+  'insights-reports': 'insights',
+  'insights-sales': 'insights',
+  'insights-customers': 'insights',
+  'insights-products': 'insights',
+  'insights-inventory': 'insights',
+  'insights-executive': 'insights',
+  executive: 'insights',
+  'executive-overview': 'insights',
+  'executive-reports': 'insights',
   // Administration
   'admin-roles': 'admin-users',
   // Contextual Service & Warranty
@@ -576,12 +557,14 @@ export function canNavigateTo(
     case 'insights-sales':
       return canAccessAgent('sales', permissions, allowedAgents) || canAccessAgent('executive', permissions, allowedAgents);
     case 'sales-opportunities':
+    case 'opportunities-workspace':
     case 'opportunities-discover':
     case 'opportunities-pipeline':
     case 'opportunities-saved':
     case 'opportunities-followups':
       return canAccessAgent('sales', permissions, allowedAgents) && Boolean(permissions.viewCustomerPii);
     case 'sales-quotations':
+    case 'quotations-workspace':
     case 'quotations-prepare':
     case 'quotations-drafts':
     case 'quotations-official':
@@ -591,6 +574,7 @@ export function canNavigateTo(
         Boolean(permissions.createQuotations || permissions.approveQuotations)
       );
     case 'product-catalog':
+    case 'products-catalogue':
     case 'products-specs':
     case 'products-documents':
     case 'products-compatibility':
@@ -612,12 +596,14 @@ export function canNavigateTo(
       return canAccessAgent('customer', permissions, allowedAgents) && Boolean(permissions.viewCustomerPii);
     case 'demand-forecast':
     case 'inventory-health':
+    case 'inventory-workspace':
     case 'inventory-availability':
     case 'inventory-warehouse':
     case 'inventory-risks':
     case 'inventory-forecast':
       return canAccessAgent('inventory', permissions, allowedAgents);
     case 'executive-overview':
+    case 'insights-reports':
     case 'insights-customers':
     case 'insights-products':
     case 'insights-inventory':

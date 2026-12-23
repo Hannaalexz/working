@@ -1133,14 +1133,8 @@ function AmuWorkspace() {
                     const ChildIcon = child.icon;
                     const childActive =
                       safeNav === child.key ||
-                      (safeNav === 'home' && child.key === 'home-dashboard') ||
                       (safeNav === 'customers' && child.key === 'customers-directory') ||
-                      (safeNav === 'products' && child.key === 'products-catalogue') ||
-                      (safeNav === 'opportunities' && child.key === 'opportunities-workspace') ||
-                      (safeNav === 'requirements-solutions' && child.key === 'requirements-rfps') ||
-                      (safeNav === 'quotations' && child.key === 'quotations-workspace') ||
-                      (safeNav === 'inventory' && child.key === 'inventory-workspace') ||
-                      (safeNav === 'insights' && child.key === 'insights-reports');
+                      (safeNav === 'requirements-solutions' && child.key === 'requirements-rfps');
                     return (
                       <button
                         key={child.key}
