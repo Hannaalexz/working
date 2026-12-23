@@ -50,6 +50,10 @@ import {
   createConfiguredDomainDataSource,
 } from './src/server/odooDataSource.ts';
 import {
+  handoffDraftToOdooQuotation,
+  isOdooQuotationHandoffEnabled,
+} from './src/server/odooQuotationHandoff.ts';
+import {
   AuthActionError,
   AuthPersistenceUnavailableError,
   bootstrapSystemAdminWithSecret,
@@ -2706,7 +2710,14 @@ export function registerSecuredApiRoutes(
   ];
 
   function buildServerQuotationDraftLines(
-    rawLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }>,
+    rawLines: Array<{
+      productId?: string;
+      sku?: string;
+      quantity: number;
+      discountPct?: number;
+      description?: string;
+      compatibilityNote?: string;
+    }>,
     scopedProducts: DomainDataset['products'],
     scopedInventory: DomainDataset['inventory'],
     branchId: string,
@@ -2739,9 +2750,16 @@ export function registerSecuredApiRoutes(
               ? 'Partial Stock'
               : 'Out of Stock';
 
+      const lineDiscountPct =
+        raw.discountPct !== undefined && Number.isFinite(raw.discountPct)
+          ? Math.max(0, Math.min(50, raw.discountPct))
+          : 0;
       const hasValidPrice = typeof product.sellingPrice === 'number' && Number.isFinite(product.sellingPrice) && product.sellingPrice > 0;
       const unitPrice = hasValidPrice ? product.sellingPrice : null;
-      const lineTotal = unitPrice !== null ? Number((unitPrice * raw.quantity).toFixed(2)) : null;
+      const lineTotal =
+        unitPrice !== null
+          ? Number((unitPrice * raw.quantity * (1 - lineDiscountPct / 100)).toFixed(2))
+          : null;
       const priceProvenance: AmuQuotationDraftLine['priceProvenance'] = hasValidPrice
         ? isSynthetic
           ? 'synthetic-demo'
@@ -2766,8 +2784,14 @@ export function registerSecuredApiRoutes(
         productId: product.id,
         sku: product.sku,
         productName: product.name,
+        description: raw.description?.trim().slice(0, 500) || undefined,
         quantity: raw.quantity,
+        uomId: product.uomId,
+        uomName: product.uomName || 'Unit',
         unitPrice,
+        discountPct: lineDiscountPct > 0 ? lineDiscountPct : undefined,
+        taxIds: product.taxIds && product.taxIds.length > 0 ? product.taxIds : undefined,
+        taxLabel: product.taxIds && product.taxIds.length > 0 ? `${product.taxIds.length} Odoo tax rule(s)` : undefined,
         lineTotal,
         priceProvenance,
         stockStatus,
@@ -3368,7 +3392,14 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'lines must contain 1 to 40 product line items.' });
           return;
         }
-        const parsedLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }> = [];
+        const parsedLines: Array<{
+          productId?: string;
+          sku?: string;
+          quantity: number;
+          discountPct?: number;
+          description?: string;
+          compatibilityNote?: string;
+        }> = [];
         for (const item of rawLinesInput) {
           if (!isPlainObject(item)) {
             res.status(400).json({ error: 'Each line must be an object.' });
@@ -3385,10 +3416,17 @@ export function registerSecuredApiRoutes(
             res.status(400).json({ error: 'Each line requires productId or sku.' });
             return;
           }
+          const lineDisc = item.discountPct === undefined ? undefined : Number(item.discountPct);
+          if (lineDisc !== undefined && (!Number.isFinite(lineDisc) || lineDisc < 0 || lineDisc > 50)) {
+            res.status(400).json({ error: 'Line discountPct must be between 0 and 50.' });
+            return;
+          }
           parsedLines.push({
             productId: pid,
             sku,
             quantity: qty,
+            discountPct: lineDisc,
+            description: typeof item.description === 'string' ? item.description.trim().slice(0, 500) : undefined,
             compatibilityNote: typeof item.compatibilityNote === 'string' ? item.compatibilityNote.trim().slice(0, 300) : undefined,
           });
         }
@@ -3411,6 +3449,7 @@ export function registerSecuredApiRoutes(
         let customerName = '';
         let customerSource: AmuQuotationDraft['customerSource'] = scoped.provenance.isSynthetic ? 'synthetic-customer' : 'odoo-customer';
         let officialOdooCustomerId: string | null = null;
+        let linkedCustomer: DomainDataset['customers'][number] | undefined;
         let requirementsSnapshot = typeof req.body.requirementsSnapshot === 'string' ? req.body.requirementsSnapshot.trim().slice(0, 2500) : '';
 
         if (customerId) {
@@ -3419,6 +3458,7 @@ export function registerSecuredApiRoutes(
             res.status(400).json({ error: 'Selected customerId is not found in the authorized branch scope.' });
             return;
           }
+          linkedCustomer = customer;
           customerName = customer.name;
           officialOdooCustomerId = scoped.provenance.isSynthetic ? null : customer.id;
         } else if (intakeId) {
@@ -3477,9 +3517,12 @@ export function registerSecuredApiRoutes(
         }
 
         const now = new Date().toISOString();
+        const defaultValidity = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
         const draftNumber = await generateNextDraftNumber();
+        const draftId = createWorkflowId('draft');
+        const requestedStatus = req.body.status === 'Pending Review' ? 'Pending Review' : 'AMU Advisory Draft';
         const draft: AmuQuotationDraft = {
-          id: createWorkflowId('draft'),
+          id: draftId,
           draftNumber,
           title:
             typeof req.body.title === 'string' && req.body.title.trim()
@@ -3490,16 +3533,56 @@ export function registerSecuredApiRoutes(
           customerId,
           intakeId,
           customerName,
-          status: req.body.status === 'Pending Review' ? 'Pending Review' : 'AMU Advisory Draft',
+          status: requestedStatus,
+          officialOdooQuoteId: null,
           officialOdooQuoteRef: null,
+          officialOdooState: null,
+          officialOdooSyncedAt: null,
           officialOdooCustomerId,
+          invoiceAddressId:
+            typeof req.body.invoiceAddressId === 'string' && req.body.invoiceAddressId.trim()
+              ? req.body.invoiceAddressId.trim()
+              : linkedCustomer?.invoiceAddressId || officialOdooCustomerId || null,
+          invoiceAddressName: linkedCustomer?.invoiceAddressName || customerName || null,
+          deliveryAddressId:
+            typeof req.body.deliveryAddressId === 'string' && req.body.deliveryAddressId.trim()
+              ? req.body.deliveryAddressId.trim()
+              : linkedCustomer?.deliveryAddressId || officialOdooCustomerId || null,
+          deliveryAddressName: linkedCustomer?.deliveryAddressName || customerName || null,
+          quotationDate: now.slice(0, 10),
+          validityDate:
+            typeof req.body.validityDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.validityDate.trim())
+              ? req.body.validityDate.trim()
+              : defaultValidity,
+          pricelistId:
+            typeof req.body.pricelistId === 'string' && req.body.pricelistId.trim()
+              ? req.body.pricelistId.trim()
+              : linkedCustomer?.pricelistId || null,
+          pricelistName:
+            typeof req.body.pricelistName === 'string' && req.body.pricelistName.trim()
+              ? req.body.pricelistName.trim().slice(0, 120)
+              : linkedCustomer?.pricelistName || null,
+          paymentTermId:
+            typeof req.body.paymentTermId === 'string' && req.body.paymentTermId.trim()
+              ? req.body.paymentTermId.trim()
+              : linkedCustomer?.paymentTermId || null,
+          salespersonId: linkedCustomer?.salespersonId || null,
+          salespersonName: linkedCustomer?.salespersonName || null,
+          clientOrderRef:
+            typeof req.body.clientOrderRef === 'string' && req.body.clientOrderRef.trim()
+              ? req.body.clientOrderRef.trim().slice(0, 100)
+              : draftNumber,
+          sourceType: 'direct',
+          pickingPolicy: req.body.pickingPolicy === 'one' ? 'one' : 'direct',
+          paymentMethodType: req.body.paymentMethodType === 'credit' ? 'credit' : 'cash',
+          idempotencyKey: `amu_draft_${draftId}`,
           currency: scoped.provenance.isSynthetic ? 'USD (Demo)' : 'ETB',
           provenanceLabel: scoped.provenance.label,
           isSynthetic: scoped.provenance.isSynthetic,
           paymentTerms:
             typeof req.body.paymentTerms === 'string' && req.body.paymentTerms.trim()
               ? req.body.paymentTerms.trim().slice(0, 120)
-              : 'Review required',
+              : linkedCustomer?.paymentTermName || 'Review required',
           discountPct,
           deliveryFee,
           subtotal: totals.subtotal,
@@ -3514,7 +3597,11 @@ export function registerSecuredApiRoutes(
           compatibilitySummary,
           notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : undefined,
           lines: builtLines.lines,
+          approvedAt: requestedStatus === 'Pending Review' ? now : null,
+          approvedByUid: requestedStatus === 'Pending Review' ? req.authContext.uid : null,
+          approvalInvalidatedReason: null,
           handoffConfirmed: false,
+          handoffLastError: null,
           ownerUid: req.authContext.uid,
           createdByEmail: req.authContext.email,
           createdAt: now,
@@ -3648,8 +3735,26 @@ export function registerSecuredApiRoutes(
 
         const totals = recomputeDraftTotals(lines, discountPct, deliveryFee, subtotalRaw, totalCost, allCostsKnown);
 
-        const nextStatus: AmuQuotationDraft['status'] =
-          req.body.status === 'AMU Advisory Draft' || req.body.status === 'Pending Review'
+        const editedCommercialOrLines =
+          Array.isArray(req.body.lines) ||
+          req.body.discountPct !== undefined ||
+          req.body.deliveryFee !== undefined ||
+          req.body.paymentTerms !== undefined ||
+          req.body.validityDate !== undefined ||
+          req.body.pricelistId !== undefined ||
+          req.body.paymentTermId !== undefined;
+
+        const wasReviewedOrQueued =
+          existing.status === 'Pending Review' || existing.status === 'Handoff Queued (Odoo Pending)';
+
+        const shouldInvalidateApproval =
+          editedCommercialOrLines &&
+          wasReviewedOrQueued &&
+          req.body.status !== 'Pending Review';
+
+        const nextStatus: AmuQuotationDraft['status'] = shouldInvalidateApproval
+          ? 'AMU Advisory Draft'
+          : req.body.status === 'AMU Advisory Draft' || req.body.status === 'Pending Review'
             ? req.body.status
             : existing.status;
 
@@ -3657,6 +3762,18 @@ export function registerSecuredApiRoutes(
           ...existing,
           title: typeof req.body.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 180) : existing.title,
           paymentTerms: typeof req.body.paymentTerms === 'string' && req.body.paymentTerms.trim() ? req.body.paymentTerms.trim().slice(0, 120) : existing.paymentTerms,
+          validityDate:
+            typeof req.body.validityDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.validityDate.trim())
+              ? req.body.validityDate.trim()
+              : existing.validityDate,
+          pricelistId:
+            typeof req.body.pricelistId === 'string' && req.body.pricelistId.trim()
+              ? req.body.pricelistId.trim()
+              : existing.pricelistId,
+          paymentTermId:
+            typeof req.body.paymentTermId === 'string' && req.body.paymentTermId.trim()
+              ? req.body.paymentTermId.trim()
+              : existing.paymentTermId,
           requirementsSnapshot: typeof req.body.requirementsSnapshot === 'string' ? req.body.requirementsSnapshot.trim().slice(0, 2500) : existing.requirementsSnapshot,
           notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 2000) : existing.notes,
           discountPct,
@@ -3670,6 +3787,22 @@ export function registerSecuredApiRoutes(
           estimatedMarginPct: totals.estimatedMarginPct,
           estimatedGrossProfit: totals.estimatedGrossProfit,
           status: nextStatus,
+          approvedAt: shouldInvalidateApproval
+            ? null
+            : nextStatus === 'Pending Review'
+              ? existing.approvedAt || new Date().toISOString()
+              : existing.approvedAt,
+          approvedByUid: shouldInvalidateApproval
+            ? null
+            : nextStatus === 'Pending Review'
+              ? existing.approvedByUid || req.authContext.uid
+              : existing.approvedByUid,
+          approvalInvalidatedReason: shouldInvalidateApproval
+            ? 'Draft edited after review — re-review and re-confirm handoff before sending to Odoo 18.'
+            : nextStatus === 'Pending Review'
+              ? null
+              : existing.approvalInvalidatedReason,
+          handoffConfirmed: shouldInvalidateApproval ? false : existing.handoffConfirmed,
           updatedAt: new Date().toISOString(),
         };
         await store.drafts.saveDraft(updated);
@@ -3760,6 +3893,102 @@ export function registerSecuredApiRoutes(
           diagnostics.mode === 'odoo-readonly' &&
           diagnostics.configPresent &&
           diagnostics.connectionStatus === 'connected';
+
+        // If opt-in narrowly scoped draft-quotation handoff writer is enabled, push real draft to Odoo 18
+        if (isOdooQuotationHandoffEnabled() && existing.officialOdooCustomerId) {
+          if (existing.status === 'AMU Advisory Draft') {
+            res.status(409).json({
+              error: 'Submit and approve this quotation draft (Pending Review) before creating the official Odoo quotation.',
+              requiresApproval: true,
+            });
+            return;
+          }
+          if (existing.status === 'Official Odoo Quotation' && existing.officialOdooQuoteRef) {
+            res.json({
+              draft: redactDraftForPermissions(existing, req.authContext.permissions),
+              odooConnected: true,
+              officialOdooQuoteRef: existing.officialOdooQuoteRef,
+              deduplicated: true,
+              message: `Already synced to Odoo 18 as ${existing.officialOdooQuoteRef}.`,
+            });
+            return;
+          }
+          try {
+            const handoffResult = await handoffDraftToOdooQuotation(existing);
+            const message = handoffResult.deduplicated
+              ? `Matched existing Odoo 18 quotation ${handoffResult.odooQuoteRef} via idempotency key (no duplicate created).`
+              : `Created official Odoo 18 draft quotation ${handoffResult.odooQuoteRef} (${handoffResult.odooState}).`;
+            const synced: AmuQuotationDraft = {
+              ...existing,
+              status: 'Official Odoo Quotation',
+              officialOdooQuoteId: handoffResult.odooQuoteId,
+              officialOdooQuoteRef: handoffResult.odooQuoteRef,
+              officialOdooState: handoffResult.odooState,
+              officialOdooSyncedAt: handoffResult.syncedAt,
+              officialOdooUntaxedAmount: handoffResult.amountUntaxed,
+              officialOdooTaxAmount: handoffResult.amountTax,
+              officialOdooTotalAmount: handoffResult.amountTotal,
+              subtotal: handoffResult.amountUntaxed,
+              estimatedTaxAmount: handoffResult.amountTax,
+              estimatedTotal: handoffResult.amountTotal,
+              currency: handoffResult.currencyName || existing.currency,
+              validityDate: handoffResult.validityDate || existing.validityDate,
+              pricelistId: handoffResult.pricelistId ? String(handoffResult.pricelistId) : existing.pricelistId,
+              pricelistName: handoffResult.pricelistName || existing.pricelistName,
+              paymentTermId: handoffResult.paymentTermId ? String(handoffResult.paymentTermId) : existing.paymentTermId,
+              paymentTerms: handoffResult.paymentTermName || existing.paymentTerms,
+              invoiceAddressId: handoffResult.invoiceAddressId ? `odoo_cust_${handoffResult.invoiceAddressId}` : existing.invoiceAddressId,
+              invoiceAddressName: handoffResult.invoiceAddressName || existing.invoiceAddressName,
+              deliveryAddressId: handoffResult.deliveryAddressId ? `odoo_cust_${handoffResult.deliveryAddressId}` : existing.deliveryAddressId,
+              deliveryAddressName: handoffResult.deliveryAddressName || existing.deliveryAddressName,
+              handoffConfirmed: true,
+              handoffRequestedAt: now,
+              handoffRequestedByUid: req.authContext.uid,
+              handoffStatusMessage: message,
+              handoffLastError: null,
+              updatedAt: now,
+            };
+            await store.drafts.saveDraft(synced);
+            await recordSecurityAuditEvent({
+              actorUid: req.authContext.uid,
+              actorEmail: req.authContext.email,
+              actorRole: req.authContext.role,
+              category: 'ADMIN',
+              action: 'AMU_QUOTATION_ODOO_HANDOFF_SYNCED',
+              outcome: 'SUCCESS',
+              path: req.originalUrl || req.path,
+              resourceId: synced.id,
+              branchId: synced.branchId,
+              detail: `Synced ${synced.draftNumber} -> Odoo sale.order ${handoffResult.odooQuoteRef} (id=${handoffResult.odooQuoteId}, deduplicated=${handoffResult.deduplicated}).`,
+            });
+            res.json({
+              draft: redactDraftForPermissions(synced, req.authContext.permissions),
+              odooConnected: true,
+              officialOdooQuoteRef: handoffResult.odooQuoteRef,
+              officialOdooQuoteId: handoffResult.odooQuoteId,
+              deduplicated: handoffResult.deduplicated,
+              message,
+            });
+            return;
+          } catch (handoffErr) {
+            const errMsg = handoffErr instanceof Error ? handoffErr.message : 'Odoo quotation handoff failed.';
+            const failedDraft: AmuQuotationDraft = {
+              ...existing,
+              handoffLastError: errMsg,
+              handoffStatusMessage: `Odoo handoff failed — AMU draft preserved. Reason: ${errMsg}`,
+              updatedAt: now,
+            };
+            await store.drafts.saveDraft(failedDraft);
+            res.status(502).json({
+              error: errMsg,
+              draft: redactDraftForPermissions(failedDraft, req.authContext.permissions),
+              odooConnected,
+              officialOdooQuoteRef: null,
+            });
+            return;
+          }
+        }
+
         const message = odooConnected
           ? 'Quotation handoff confirmed and queued for Odoo 18. Official quotation creation requires Odoo write-connector enablement.'
           : 'Quotation handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';

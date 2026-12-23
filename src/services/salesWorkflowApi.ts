@@ -190,6 +190,8 @@ export async function confirmQuotationDraftHandoffApi(
   draft: AmuQuotationDraft;
   odooConnected: boolean;
   officialOdooQuoteRef: string | null;
+  officialOdooQuoteId?: number | null;
+  deduplicated?: boolean;
   message: string;
 }> {
   return apiRequestJson(`/api/quotation-drafts/${encodeURIComponent(draftId)}/confirm-odoo-handoff`, {

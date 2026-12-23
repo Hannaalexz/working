@@ -477,6 +477,13 @@ export function mapOdooVariantToProduct(
     monthlyDutyCycle: asNumber(dutySource, 0) || undefined,
     supplierName: supplier?.supplierName || 'Unassigned Vendor',
     specsSummary: rawSpecText ? rawSpecText.slice(0, 500) : 'Unavailable in Odoo catalog',
+    uomId: extractMany2OneId(variant.uom_id ?? template?.uom_id) || undefined,
+    uomName: extractMany2OneName(variant.uom_id ?? template?.uom_id, '') || undefined,
+    taxIds: Array.isArray(variant.taxes_id ?? template?.taxes_id)
+      ? ((variant.taxes_id ?? template?.taxes_id) as unknown[])
+          .map((t) => Number(t))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      : undefined,
     compatibleSkus: Array.isArray(compatSource)
       ? compatSource.map((s) => String(s)).slice(0, 15)
       : undefined,
@@ -772,6 +779,16 @@ export function mapOdooPartnerToCustomer(params: {
     lastPurchaseDate:
       asString(raw.x_last_purchase_date, orderStats?.lastOrderDate || '') || undefined,
     retentionTier,
+    pricelistId: extractMany2OneId(raw.property_product_pricelist) || undefined,
+    pricelistName: extractMany2OneName(raw.property_product_pricelist, '') || undefined,
+    paymentTermId: extractMany2OneId(raw.property_payment_term_id) || undefined,
+    paymentTermName: extractMany2OneName(raw.property_payment_term_id, '') || undefined,
+    invoiceAddressId: extractMany2OneId(raw.id) || undefined,
+    invoiceAddressName: asString(raw.name, '') || undefined,
+    deliveryAddressId: extractMany2OneId(raw.id) || undefined,
+    deliveryAddressName: asString(raw.name, '') || undefined,
+    salespersonId: extractMany2OneId(raw.user_id) || undefined,
+    salespersonName: extractMany2OneName(raw.user_id, '') || undefined,
   };
 }
 
@@ -813,12 +830,23 @@ export function mapOdooSaleOrderToQuotation(params: {
     grossTotal += grossLine;
     netTotal += lineTotal;
 
+    const taxIds = Array.isArray(line.tax_id)
+      ? line.tax_id.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
+      : undefined;
+
     items.push({
       productId: matchedProd?.id || `odoo_prod_${variantId}`,
       sku: matchedProd?.sku || `ODOO-SKU-${variantId}`,
       name: matchedProd?.name || extractMany2OneName(line.product_id, asString(line.name, 'Product')),
       quantity: Math.round(qty),
       unitPrice,
+      discountPct: discountPct > 0 ? discountPct : undefined,
+      uomId: extractMany2OneId(line.product_uom) || matchedProd?.uomId || undefined,
+      uomName: extractMany2OneName(line.product_uom, matchedProd?.uomName || '') || undefined,
+      taxIds: taxIds && taxIds.length > 0 ? taxIds : undefined,
+      taxAmount: line.price_tax !== undefined ? Math.max(0, asNumber(line.price_tax, 0)) : undefined,
+      priceTotal: line.price_total !== undefined ? Math.max(0, asNumber(line.price_total, 0)) : undefined,
+      isUnderpriced: typeof line.is_underpriced === 'boolean' ? line.is_underpriced : undefined,
       lineTotal: Math.round(lineTotal * 100) / 100,
     });
   }
@@ -829,6 +857,23 @@ export function mapOdooSaleOrderToQuotation(params: {
       : grossTotal > 0
         ? Math.max(0, Math.min(50, Math.round(((grossTotal - netTotal) / grossTotal) * 1000) / 10))
         : 0;
+
+  const sourceTypeRaw = asString(order.source_type, '');
+  const sourceType =
+    sourceTypeRaw === 'direct' || sourceTypeRaw === 'quotation' || sourceTypeRaw === 'contract'
+      ? sourceTypeRaw
+      : undefined;
+  const pickingPolicyRaw = asString(order.picking_policy, '');
+  const pickingPolicy =
+    pickingPolicyRaw === 'direct' || pickingPolicyRaw === 'one' ? pickingPolicyRaw : undefined;
+  const payMethodRaw = asString(order.payment_method_type, '');
+  const paymentMethodType =
+    payMethodRaw === 'cash' || payMethodRaw === 'credit' ? payMethodRaw : undefined;
+  const priceApprovalRaw = asString(order.price_approval_state, '');
+  const priceApprovalState =
+    priceApprovalRaw === 'not_required' || priceApprovalRaw === 'pending' || priceApprovalRaw === 'approved'
+      ? priceApprovalRaw
+      : undefined;
 
   return {
     id: `odoo_qt_${String(order.id ?? '0')}`,
@@ -844,6 +889,28 @@ export function mapOdooSaleOrderToQuotation(params: {
     taxAmount: Math.max(0, asNumber(order.amount_tax, 0)),
     totalAmount: Math.max(0, asNumber(order.amount_total, netTotal)),
     paymentTerms: extractMany2OneName(order.payment_term_id, '') || undefined,
+    paymentTermId: extractMany2OneId(order.payment_term_id) || undefined,
+    pricelistId: extractMany2OneId(order.pricelist_id) || undefined,
+    pricelistName: extractMany2OneName(order.pricelist_id, '') || undefined,
+    currency: extractMany2OneName(order.currency_id, '') || undefined,
+    quotationDate: asString(order.date_order, '').slice(0, 10) || undefined,
+    validityDate: asString(order.validity_date, '').slice(0, 10) || undefined,
+    invoiceAddressId: extractMany2OneId(order.partner_invoice_id) || undefined,
+    invoiceAddressName: extractMany2OneName(order.partner_invoice_id, '') || undefined,
+    deliveryAddressId: extractMany2OneId(order.partner_shipping_id) || undefined,
+    deliveryAddressName: extractMany2OneName(order.partner_shipping_id, '') || undefined,
+    salespersonId: extractMany2OneId(order.user_id) || undefined,
+    salespersonName: extractMany2OneName(order.user_id, '') || undefined,
+    salesTeamId: extractMany2OneId(order.team_id) || undefined,
+    salesTeamName: extractMany2OneName(order.team_id, '') || undefined,
+    companyId: extractMany2OneId(order.company_id) || undefined,
+    companyName: extractMany2OneName(order.company_id, '') || undefined,
+    clientOrderRef: asString(order.client_order_ref, '') || undefined,
+    sourceType,
+    pickingPolicy,
+    paymentMethodType,
+    priceApprovalState,
+    hasUnderpricedLines: typeof order.has_underpriced_lines === 'boolean' ? order.has_underpriced_lines : undefined,
     notes: asString(order.note, '') || undefined,
     createdByUid: extractMany2OneId(order.user_id) || 'odoo',
   };

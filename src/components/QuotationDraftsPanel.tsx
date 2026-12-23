@@ -817,25 +817,34 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                 <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-b border-[#e3ebf6] pb-3 text-[11px] sm:grid-cols-5">
                   <div>
                     <div className="font-semibold text-[#102a4e]">Invoice Address</div>
-                    <div className="text-slate-500">Confirm in Odoo</div>
+                    <div className={activeDraft.invoiceAddressName ? 'text-slate-700' : 'text-slate-500'}>
+                      {activeDraft.invoiceAddressName || 'Not set — confirm in Odoo'}
+                    </div>
                   </div>
                   <div>
                     <div className="font-semibold text-[#102a4e]">Delivery Address</div>
-                    <div className="text-slate-500">Confirm in Odoo</div>
+                    <div className={activeDraft.deliveryAddressName ? 'text-slate-700' : 'text-slate-500'}>
+                      {activeDraft.deliveryAddressName || 'Not set — confirm in Odoo'}
+                    </div>
                   </div>
                   <div>
                     <div className="font-semibold text-[#102a4e]">Quotation Date</div>
                     <div className="text-slate-600 tabular-nums">
-                      {activeDraft.createdAt ? new Date(activeDraft.createdAt).toLocaleDateString() : 'Draft'}
+                      {activeDraft.quotationDate ||
+                        (activeDraft.createdAt ? new Date(activeDraft.createdAt).toLocaleDateString() : 'Draft')}
                     </div>
                   </div>
                   <div>
                     <div className="font-semibold text-[#102a4e]">Expiration Date</div>
-                    <div className="text-slate-500">Pending Odoo mapping</div>
+                    <div className={activeDraft.validityDate ? 'text-slate-700 tabular-nums' : 'text-slate-500'}>
+                      {activeDraft.validityDate || 'Not set — confirm in Odoo'}
+                    </div>
                   </div>
                   <div>
                     <div className="font-semibold text-[#102a4e]">Pricelist</div>
-                    <div className="text-slate-500">Pending Odoo mapping</div>
+                    <div className={activeDraft.pricelistName ? 'text-slate-700' : 'text-slate-500'}>
+                      {activeDraft.pricelistName || 'Not set — confirm in Odoo'}
+                    </div>
                   </div>
                 </div>
 
@@ -984,7 +993,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             )}
                           </td>
                           <td className="py-2.5 pr-3 text-[11px] text-slate-600 whitespace-nowrap">
-                            Unit
+                            {line.uomName || 'Unit'}
                           </td>
                           <td className="py-2.5 pr-3 text-right tabular-nums">
                             {formatMoney(line.unitPrice, activeDraft.isSynthetic ? 'USD' : 'ETB')}
@@ -1008,7 +1017,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             />
                           </td>
                           <td className="py-2.5 pr-3 text-[11px] text-slate-500 whitespace-nowrap">
-                            Confirm in Odoo
+                            {line.taxLabel || (line.taxIds && line.taxIds.length > 0 ? `${line.taxIds.length} Odoo tax(es)` : 'Confirm in Odoo')}
                           </td>
                           <td className="py-2.5 pr-3 text-[11px] text-slate-600">
                             {line.stockStatus || 'Unknown'}
@@ -1137,6 +1146,14 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         </span>
                       </div>
                     )}
+                    {typeof activeDraft.estimatedTaxAmount === 'number' && (
+                      <div className="text-slate-600">
+                        Taxes (Odoo):{' '}
+                        <span className="font-medium text-[#0f2544]">
+                          {formatMoney(activeDraft.estimatedTaxAmount, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                        </span>
+                      </div>
+                    )}
                     {activeDraft.deliveryFee > 0 && (
                       <div className="text-slate-600">
                         Delivery:{' '}
@@ -1146,7 +1163,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       </div>
                     )}
                     <div className="text-sm font-bold text-[#102a4e]">
-                      Total (Estimated):{' '}
+                      {activeDraft.officialOdooQuoteRef ? 'Total (Odoo Authoritative): ' : 'Total (Estimated): '}
                       {formatMoney(activeDraft.estimatedTotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                     </div>
                   </div>
