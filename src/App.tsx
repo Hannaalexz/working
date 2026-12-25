@@ -28,6 +28,7 @@ import { DocumentPreviewModal } from './components/DocumentPreviewModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
 import { HomeWorkspaceView } from './components/HomeWorkspaceView.tsx';
+import { LoginView, SessionLoadingView } from './components/LoginView.tsx';
 import { NotificationCenter } from './components/NotificationCenter.tsx';
 import { OpportunitiesWorkspaceView } from './components/OpportunitiesWorkspaceView.tsx';
 import { PlatformAdministrationView } from './components/PlatformAdministrationView.tsx';
@@ -764,193 +765,35 @@ function AmuWorkspace() {
   }
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#f5f8fc] flex items-center justify-center p-6">
-        <div className="amu-card-sky rounded-xl px-6 py-4 text-sm font-semibold text-[#0f2544]">
-          Verifying AMU enterprise session...
-        </div>
-      </div>
-    );
+    return <SessionLoadingView />;
   }
 
   if (!firebaseUser) {
     return (
-      <div className="min-h-screen bg-[#f5f8fc] flex items-center justify-center p-6">
-        <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-5 bg-[#f1f5fb] border border-[#bfd1ea] rounded-2xl overflow-hidden shadow-xl shadow-[#16345f]/12">
-          <div className="lg:col-span-3 amu-sidebar text-white p-8 flex flex-col justify-between space-y-8">
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wider text-white/90 uppercase">
-                <BarChart3 className="w-5 h-5" />
-                <span>AMU Sales Intelligence Platform</span>
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight leading-snug text-white">
-                Evidence-led decisions for sales, customers, products, and inventory
-              </h1>
-              <p className="text-sm text-white/85 leading-relaxed">
-                Review observed demand and stock evidence, prepare advisory sales proposals, validate product compatibility, and follow up on documented customer and installed-base signals.
-              </p>
-              <p className="text-xs font-medium text-[#eef6ff] bg-white/15 border border-white/25 rounded-lg px-3 py-2">
-                Demonstration environment · Workspace data displays its active source and AI mode after sign-in.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/20 text-xs">
-              <div className="p-3 rounded-xl bg-white/12 border border-white/20">
-                <div className="font-semibold text-white">Demand &amp; Inventory</div>
-                <div className="mt-0.5 text-white/80">Observed trends, stock evidence, data gaps</div>
-              </div>
-              <div className="p-3 rounded-xl bg-white/12 border border-white/20">
-                <div className="font-semibold text-white">Products &amp; Solutions</div>
-                <div className="mt-0.5 text-white/80">Catalog evidence, deterministic compatibility</div>
-              </div>
-              <div className="p-3 rounded-xl bg-white/12 border border-white/20">
-                <div className="font-semibold text-white">Sales &amp; Customer Copilot</div>
-                <div className="mt-0.5 text-white/80">Evidence-grounded guidance, advisory drafts</div>
-              </div>
-              <div className="p-3 rounded-xl bg-white/12 border border-white/20">
-                <div className="font-semibold text-white">Installed-Base Intelligence</div>
-                <div className="mt-0.5 text-white/80">Recorded warranty, lifecycle, service evidence</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-2 p-8 flex flex-col justify-center space-y-5 bg-[#eef4fc]">
-            <div>
-              <h2 className="text-lg font-bold text-[#0f2544]">Sign in to AMU Platform</h2>
-              <p className="text-xs text-slate-600 mt-1">
-                Sign in with your AMU account. Users, groups, and agent permissions are managed independently inside AMU.
-              </p>
-            </div>
-
-            {authError && (
-              <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-                {authError}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSignIn}
-              className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-[#0ca678] hover:bg-[#098c65] rounded-lg shadow-xs transition-colors"
-            >
-              Sign in with Google
-            </button>
-
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-[#bfd1ea]" />
-              <span className="mx-3 text-[11px] uppercase tracking-wide text-slate-500">
-                or email &amp; password
-              </span>
-              <div className="flex-grow border-t border-[#bfd1ea]" />
-            </div>
-
-            <div className="inline-flex rounded-lg border border-[#c3dcf7] bg-[#eaf3fe] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('signin');
-                  setAuthError('');
-                }}
-                className={`flex-1 rounded px-3 py-1.5 font-medium transition-colors ${
-                  authMode === 'signin'
-                    ? 'bg-white text-[#0f2544] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0f2544]'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('register');
-                  setAuthError('');
-                }}
-                className={`flex-1 rounded px-3 py-1.5 font-medium transition-colors ${
-                  authMode === 'register'
-                    ? 'bg-white text-[#0f2544] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0f2544]'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            <form onSubmit={handleEmailAuthSubmit} className="space-y-3">
-              {authMode === 'register' && (
-                <div>
-                  <label htmlFor="amu-auth-name" className="block text-[11px] font-medium text-slate-700 mb-1">
-                    Full Name
-                  </label>
-                  <input
-                    id="amu-auth-name"
-                    type="text"
-                    autoComplete="name"
-                    value={nameInput}
-                    onChange={(event) => setNameInput(event.target.value)}
-                    placeholder="Abebe Bikila"
-                    className="w-full rounded-md border border-[#b9d6f5] px-3 py-2 text-xs text-[#0f2544] placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                  />
-                </div>
-              )}
-              <div>
-                <label htmlFor="amu-auth-email" className="block text-[11px] font-medium text-slate-700 mb-1">
-                  AMU Email
-                </label>
-                <input
-                  id="amu-auth-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={emailInput}
-                  onChange={(event) => setEmailInput(event.target.value)}
-                  placeholder="name@company.com"
-                  className="w-full rounded-md border border-[#b9d6f5] px-3 py-2 text-xs text-[#0f2544] placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label htmlFor="amu-auth-password" className="block text-[11px] font-medium text-slate-700 mb-1">
-                  Password
-                </label>
-                <input
-                  id="amu-auth-password"
-                  type="password"
-                  autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                  required
-                  value={passwordInput}
-                  onChange={(event) => setPasswordInput(event.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-md border border-[#b9d6f5] px-3 py-2 text-xs text-[#0f2544] placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={submittingEmailAuth}
-                className="w-full px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-[#b9d6f5] hover:bg-[#e6f1fc] disabled:opacity-60 rounded-md transition-colors"
-              >
-                {submittingEmailAuth
-                  ? 'Authenticating...'
-                  : authMode === 'register'
-                    ? 'Create AMU Account'
-                    : 'Sign In with Email'}
-              </button>
-            </form>
-
-            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-              <div className="font-medium text-slate-700">Independent AMU Access Governance</div>
-              <p>
-                AMU employee credentials are not tied to Odoo ERP accounts. Group entitlements, branch scopes, and financial visibility are verified server-side.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+      <LoginView
+        authMode={authMode}
+        onChangeAuthMode={(mode) => {
+          setAuthMode(mode);
+          setAuthError('');
+        }}
+        nameInput={nameInput}
+        onChangeName={setNameInput}
+        emailInput={emailInput}
+        onChangeEmail={setEmailInput}
+        passwordInput={passwordInput}
+        onChangePassword={setPasswordInput}
+        authError={authError}
+        submittingEmailAuth={submittingEmailAuth}
+        onGoogleSignIn={handleSignIn}
+        onEmailAuthSubmit={handleEmailAuthSubmit}
+      />
     );
   }
 
   if (!authContext) {
     return (
       <div className="min-h-screen bg-[#f5f8fc] flex items-center justify-center p-6">
-        <div className="max-w-md w-full amu-card-coral rounded-xl p-6 space-y-4 shadow-md">
+        <div className="max-w-md w-full rounded-xl border border-[#d6e2f2] bg-white p-6 space-y-4 shadow-sm">
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div className="space-y-1">
