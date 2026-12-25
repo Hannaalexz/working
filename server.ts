@@ -43,6 +43,7 @@ import { OdooConnectionError } from './src/server/odooClient.ts';
 import {
   extractSanitizationHintsFromEnv,
   OdooConfigError,
+  resolveDataSourceMode,
   sanitizeOdooErrorText,
 } from './src/server/odooConfig.ts';
 import {
@@ -126,6 +127,10 @@ import {
   isSafePublicUrl,
   sanitizeExternalLink,
 } from './src/server/opportunityDiscovery.ts';
+import {
+  SYNTHETIC_DEMO_KNOWLEDGE_DOCS,
+  seedSyntheticWorkflowStateIfEmpty,
+} from './src/server/syntheticDemoSeed.ts';
 
 const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Product Manual',
@@ -3989,9 +3994,18 @@ export function registerSecuredApiRoutes(
           }
         }
 
-        const message = odooConnected
-          ? 'Quotation handoff confirmed and queued for Odoo 18. Official quotation creation requires Odoo write-connector enablement.'
-          : 'Quotation handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';
+        const inSyntheticDemo = (() => {
+          try {
+            return resolveDataSourceMode() === 'synthetic-demo';
+          } catch {
+            return false;
+          }
+        })();
+        const message = inSyntheticDemo
+          ? 'Saved in AMU synthetic demonstration mode — Odoo handoff is disabled by configuration, and no official Odoo quotation or reference was created.'
+          : odooConnected
+            ? 'Quotation handoff confirmed and queued for Odoo 18. Official quotation creation requires Odoo write-connector enablement.'
+            : 'Quotation handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';
 
         const updated: AmuQuotationDraft = {
           ...existing,
@@ -4251,7 +4265,7 @@ export function registerSecuredApiRoutes(
         !Array.isArray(req.authContext.allowedAgents) ||
         req.authContext.allowedAgents.some((a) => ['customer', 'sales', 'product', 'executive'].includes(a));
       let workflowContext: Parameters<typeof runEnterpriseAssistantChat>[0]['workflowContext'];
-      if (canSeeWorkflow && (activeCustomerId || activeIntakeId || activeDraftId)) {
+      if (canSeeWorkflow) {
         const scopedForWf = filterDatasetByBranchScope(dataset, req.authContext, cleanBranchFilter);
         let activeCustomer: NonNullable<typeof workflowContext>['activeCustomer'];
         let recentInteractions: NonNullable<typeof workflowContext>['recentInteractions'];
@@ -4318,7 +4332,7 @@ export function registerSecuredApiRoutes(
                 sku: l.sku,
                 productName: l.productName,
                 quantity: l.quantity,
-                unitPrice: l.unitPrice,
+                unitPrice: req.authContext!.permissions.viewCostsAndMargins ? l.unitPrice : null,
                 priceProvenance: l.priceProvenance,
               })),
               requirementsSnapshot: draft.requirementsSnapshot,
@@ -4326,8 +4340,97 @@ export function registerSecuredApiRoutes(
           }
         }
 
-        if (activeCustomer || (recentInteractions && recentInteractions.length > 0) || activeDraft) {
-          workflowContext = { activeCustomer, recentInteractions, activeDraft };
+        const [allOpps, allDrafts, allAssessments, allIntakes] = await Promise.all([
+          workflowStore.savedOpportunities.listOpportunities(),
+          workflowStore.drafts.listDrafts(),
+          workflowStore.complianceAssessments.listAssessments(),
+          workflowStore.intakes.listIntakes(),
+        ]);
+
+        const branchMatches = (branchId?: string) => {
+          if (!branchId) return req.authContext!.allowAllBranches;
+          if (cleanBranchFilter && cleanBranchFilter.toLowerCase() !== 'all' && branchId !== cleanBranchFilter) {
+            return false;
+          }
+          return isBranchAuthorized(req.authContext!, branchId);
+        };
+
+        const savedOpportunities = allOpps
+          .filter((o) => branchMatches(o.branchId))
+          .slice(0, 10)
+          .map((o) => ({
+            id: o.id,
+            title: o.title,
+            procuringOrganization: o.procuringOrganization,
+            internalStatus: o.internalStatus,
+            priority: o.priority,
+            followUpDate: o.followUpDate,
+            deadline: o.deadline,
+            branchId: o.branchId,
+            isDemoFixture: o.isDemoFixture,
+          }));
+
+        const draftSummaries = allDrafts
+          .filter((d) => branchMatches(d.branchId))
+          .slice(0, 10)
+          .map((d) => ({
+            id: d.id,
+            draftNumber: d.draftNumber,
+            title: d.title,
+            customerName: d.customerName,
+            customerSource: d.customerSource,
+            status: d.status,
+            branchId: d.branchId,
+            isSynthetic: d.isSynthetic,
+            lineSummary: d.lines.map((l) => `${l.quantity}x ${l.sku} (${l.productName})`).join(', '),
+          }));
+
+        const complianceSummaries = allAssessments
+          .filter((a) => branchMatches(a.branchId))
+          .slice(0, 8)
+          .map((a) => {
+            const openRows = a.matrixRows.filter((r) => r.overallStatus !== 'Compliant');
+            return {
+              id: a.id,
+              solutionTitle: a.solutionTitle,
+              customerName: a.customerName,
+              overallStatus: a.overallStatus,
+              unsatisfiedCount: openRows.length,
+              unsatisfiedItems: openRows.map((r) => `${r.requirementCode}: ${r.requirementTitle} (${r.overallStatus})`),
+              missingComponents: a.missingComponents,
+              branchId: a.branchId,
+            };
+          });
+
+        const intakeSummaries = allIntakes
+          .filter((i) => branchMatches(i.branchId))
+          .slice(0, 8)
+          .map((i) => ({
+            id: i.id,
+            companyName: i.companyName,
+            status: i.status,
+            branchId: i.branchId,
+            requirementsSummary: i.requirementsSummary,
+          }));
+
+        if (
+          activeCustomer ||
+          (recentInteractions && recentInteractions.length > 0) ||
+          activeDraft ||
+          savedOpportunities.length > 0 ||
+          draftSummaries.length > 0 ||
+          complianceSummaries.length > 0 ||
+          intakeSummaries.length > 0
+        ) {
+          workflowContext = {
+            activeCustomer,
+            recentInteractions,
+            activeDraft,
+            savedOpportunities,
+            draftSummaries,
+            complianceSummaries,
+            intakeSummaries,
+          };
         }
       }
 
@@ -4672,6 +4775,24 @@ async function startServer() {
   registerAuthAndWorkspaceRoutes(app);
   registerSecuredApiRoutes(app, { aiLimiter });
   registerApiFallbackHandlers(app);
+
+  // Idempotently seed interconnected synthetic demo workflow records & sample RAG docs
+  // ONLY when running in synthetic-demo mode (never overwrites existing user data).
+  try {
+    const mode = resolveDataSourceMode();
+    if (mode === 'synthetic-demo' && (process.env.AMU_DISABLE_DEMO_SEED || '').trim() !== '1') {
+      const seedResult = await seedSyntheticWorkflowStateIfEmpty(getSalesWorkflowPersistence());
+      if (seedResult.seeded) {
+        console.log(
+          `[AMU Demo Seed] Seeded synthetic workflow records (${JSON.stringify(seedResult.counts)}).`,
+        );
+      }
+      const knowledgeSvc = await getServerKnowledgeService();
+      await knowledgeSvc.ensureSeededDocuments(SYNTHETIC_DEMO_KNOWLEDGE_DOCS);
+    }
+  } catch (seedErr) {
+    console.warn('[AMU Demo Seed] Skipped synthetic demo seeding:', seedErr instanceof Error ? seedErr.message : seedErr);
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     process.env.AMU_VITE_MIDDLEWARE = '1';

@@ -3,6 +3,7 @@ import https from 'node:https';
 import type { AmuQuotationDraft } from '../types/enterprise.ts';
 import {
   loadValidatedOdooConfig,
+  resolveDataSourceMode,
   sanitizeOdooErrorText,
   validateResolvedOdooDestination,
 } from './odooConfig.ts';
@@ -63,6 +64,15 @@ function m2oName(val: unknown): string | null {
 }
 
 export function isOdooQuotationHandoffEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  let mode: string;
+  try {
+    mode = resolveDataSourceMode(env);
+  } catch {
+    return false;
+  }
+  if (mode === 'synthetic-demo') {
+    return false;
+  }
   return (
     (env.ODOO_QUOTATION_HANDOFF_ENABLED || '').trim().toLowerCase() === 'true' &&
     Boolean((env.ODOO_HANDOFF_USERNAME || '').trim()) &&

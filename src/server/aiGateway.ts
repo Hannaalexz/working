@@ -95,6 +95,45 @@ export interface WorkflowAiContext {
     }>;
     requirementsSnapshot?: string;
   };
+  savedOpportunities?: Array<{
+    id: string;
+    title: string;
+    procuringOrganization: string;
+    internalStatus: string;
+    priority: string;
+    followUpDate?: string;
+    deadline?: string;
+    branchId: string;
+    isDemoFixture: boolean;
+  }>;
+  draftSummaries?: Array<{
+    id: string;
+    draftNumber: string;
+    title: string;
+    customerName: string;
+    customerSource: string;
+    status: string;
+    branchId: string;
+    isSynthetic: boolean;
+    lineSummary: string;
+  }>;
+  complianceSummaries?: Array<{
+    id: string;
+    solutionTitle: string;
+    customerName?: string;
+    overallStatus: string;
+    unsatisfiedCount: number;
+    unsatisfiedItems: string[];
+    missingComponents: string[];
+    branchId?: string;
+  }>;
+  intakeSummaries?: Array<{
+    id: string;
+    companyName: string;
+    status: string;
+    branchId: string;
+    requirementsSummary: string;
+  }>;
 }
 
 function getAiClient(): AiInteractionClient {
@@ -1589,6 +1628,11 @@ async function buildDeterministicSalesCopilotFallback(params: {
   const isKnowledge = /doc\b|docs\b|manual|datasheet|pdf|policy|policies|rule|rules|discount|approval|troubleshoot|guide|sop\b|limit|page|yield|watt|how\s+long|what(?:'s| is)\s+the\s+max|allowed/.test(rawLower);
   const isExecutive = /executive|summary|brief|overview|dashboard|how\s+(?:are|is)\s+we|big\s+picture|performance|kpi|incomplete|missing|risk|priority|priorities/.test(rawLower);
 
+  const isWorkflowRecords =
+    /opportunit|follow.?up|pipeline|tender|rfp|compliance|unsatisfied|non.?compliant|clarification|quotation\s+draft|draft\s+quot|saved\s+draft|intake|new\s+lead/.test(
+      rawLower,
+    );
+
   const hasAnyDomainIntent =
     isSales ||
     isInventory ||
@@ -1597,6 +1641,7 @@ async function buildDeterministicSalesCopilotFallback(params: {
     isAssets ||
     isKnowledge ||
     isExecutive ||
+    isWorkflowRecords ||
     followUp.isDraftAction ||
     Boolean(params.workflowContext && followUp.isFollowUp);
 
@@ -3243,6 +3288,60 @@ async function buildDeterministicSalesCopilotFallback(params: {
     }
   }
 
+  // 6b. Grounded AMU saved workflow records (opportunities, compliance assessments, quotation drafts, intakes)
+  const wfData = params.workflowContext;
+  if (wfData && (canAgent('sales') || canAgent('customer') || canAgent('product') || canAgent('executive'))) {
+    const wantsOpps = /opportunit|follow.?up|pipeline|tender|rfp/.test(rawLower);
+    const wantsCompliance = /compliance|unsatisfied|requirement|non.?compliant|clarification|gap|missing/.test(rawLower);
+    const wantsDrafts = /draft|quotation|quote/.test(rawLower);
+    const wantsIntakes = /intake|lead|prospect/.test(rawLower);
+
+    if (wantsOpps && wfData.savedOpportunities && wfData.savedOpportunities.length > 0) {
+      const oppLines = wfData.savedOpportunities.slice(0, 8).map((o) => {
+        const tag = o.isDemoFixture ? 'Synthetic Demo Fixture' : 'Saved AMU Record';
+        const due = o.followUpDate ? `follow-up ${o.followUpDate}` : 'no follow-up date';
+        const dl = o.deadline ? `deadline ${o.deadline}` : 'deadline unstated';
+        return `  - ${o.title} (${o.procuringOrganization}) [${o.internalStatus} · ${o.priority} · ${tag}] — ${due}, ${dl}`;
+      });
+      factSections.push(
+        `Saved Opportunities Needing Follow-Up (${wfData.savedOpportunities.length} — AMU internal tracking, not Odoo CRM):\n${oppLines.join('\n')}`,
+      );
+      actionItems.push('Open Opportunities → Pipeline / Follow-Ups to update status or start a solution.');
+    }
+
+    if (wantsCompliance && wfData.complianceSummaries && wfData.complianceSummaries.length > 0) {
+      const cmpLines = wfData.complianceSummaries.slice(0, 6).map((c) => {
+        const items = c.unsatisfiedItems.length > 0 ? c.unsatisfiedItems.slice(0, 4).join('; ') : 'None flagged';
+        const missing = c.missingComponents.length > 0 ? ` | Missing: ${c.missingComponents.slice(0, 3).join('; ')}` : '';
+        return `  - ${c.solutionTitle}${c.customerName ? ` (${c.customerName})` : ''} [${c.overallStatus}] — ${c.unsatisfiedCount} open item(s): ${items}${missing}`;
+      });
+      factSections.push(
+        `Saved Solution Compliance Assessments (${wfData.complianceSummaries.length} — AMU advisory reviews):\n${cmpLines.join('\n')}`,
+      );
+      actionItems.push('Review open items under Requirements & Solutions → Solution Design & Compliance before finalizing any quotation.');
+    }
+
+    if (wantsDrafts && wfData.draftSummaries && wfData.draftSummaries.length > 0) {
+      const drfLines = wfData.draftSummaries.slice(0, 8).map((d) => {
+        const label = d.isSynthetic ? 'Synthetic Demo Draft — not official Odoo' : 'AMU Advisory Draft';
+        return `  - ${d.draftNumber}: ${d.title} (${d.customerName}, ${d.customerSource}) [${d.status} · ${label}] — Items: ${d.lineSummary || 'no lines yet'}`;
+      });
+      factSections.push(
+        `Saved AMU Quotation Drafts (${wfData.draftSummaries.length} — prices/taxes are advisory until Odoo confirms):\n${drfLines.join('\n')}`,
+      );
+      actionItems.push('Open Quotations to review draft line items, approvals, and customer prerequisites.');
+    }
+
+    if (wantsIntakes && wfData.intakeSummaries && wfData.intakeSummaries.length > 0) {
+      const intakeLines = wfData.intakeSummaries.slice(0, 6).map(
+        (i) => `  - ${i.companyName} [${i.status}]: ${i.requirementsSummary.slice(0, 140)}`,
+      );
+      factSections.push(
+        `AMU New Customer Intakes (${wfData.intakeSummaries.length} — not official Odoo customers yet):\n${intakeLines.join('\n')}`,
+      );
+    }
+  }
+
   // 7. Data completeness warnings for executive summaries
   if (isExecutive && (filtered.provenance.mappingWarnings ?? []).length > 0) {
     for (const w of (filtered.provenance.mappingWarnings ?? []).slice(0, 4)) {
@@ -3425,6 +3524,38 @@ SECURITY & GOVERNANCE:
     wfBlockParts.push(
       `Active AMU Quotation Draft: ${wfCtx.activeDraft.draftNumber} [${wfCtx.activeDraft.status}] Customer=${sanitizeTextForPrompt(wfCtx.activeDraft.customerName, 120)} Lines: ${linesStr || 'none'}`,
     );
+  }
+  if (wfCtx?.savedOpportunities && wfCtx.savedOpportunities.length > 0) {
+    wfBlockParts.push('Saved AMU Opportunities (internal tracking, not official Odoo CRM):');
+    for (const o of wfCtx.savedOpportunities.slice(0, 8)) {
+      wfBlockParts.push(
+        `- ${sanitizeTextForPrompt(o.title, 120)} | Org=${sanitizeTextForPrompt(o.procuringOrganization, 80)} | Status=${o.internalStatus} | Priority=${o.priority} | FollowUp=${o.followUpDate || 'none'} | Deadline=${o.deadline || 'none'} | Source=${o.isDemoFixture ? 'synthetic-demo-fixture' : 'saved-amu'}`,
+      );
+    }
+  }
+  if (wfCtx?.complianceSummaries && wfCtx.complianceSummaries.length > 0) {
+    wfBlockParts.push('Saved Solution Compliance Assessments (AMU advisory reviews):');
+    for (const c of wfCtx.complianceSummaries.slice(0, 6)) {
+      wfBlockParts.push(
+        `- ${sanitizeTextForPrompt(c.solutionTitle, 120)} | Status=${c.overallStatus} | OpenItems=${c.unsatisfiedCount} (${c.unsatisfiedItems.slice(0, 4).map((x) => sanitizeTextForPrompt(x, 80)).join('; ') || 'none'}) | Missing=${c.missingComponents.slice(0, 3).map((x) => sanitizeTextForPrompt(x, 80)).join('; ') || 'none'}`,
+      );
+    }
+  }
+  if (wfCtx?.draftSummaries && wfCtx.draftSummaries.length > 0) {
+    wfBlockParts.push('Saved AMU Quotation Drafts (advisory only — not official Odoo quotations):');
+    for (const d of wfCtx.draftSummaries.slice(0, 8)) {
+      wfBlockParts.push(
+        `- ${d.draftNumber} [${d.status}] ${sanitizeTextForPrompt(d.title, 100)} | Customer=${sanitizeTextForPrompt(d.customerName, 80)} (${d.customerSource}) | Synthetic=${d.isSynthetic} | Lines=${sanitizeTextForPrompt(d.lineSummary, 220)}`,
+      );
+    }
+  }
+  if (wfCtx?.intakeSummaries && wfCtx.intakeSummaries.length > 0) {
+    wfBlockParts.push('Saved New Customer Intakes (pre-Odoo leads):');
+    for (const i of wfCtx.intakeSummaries.slice(0, 6)) {
+      wfBlockParts.push(
+        `- ${sanitizeTextForPrompt(i.companyName, 100)} [${i.status}] | Requirements=${sanitizeTextForPrompt(i.requirementsSummary, 160)}`,
+      );
+    }
   }
   const workflowContextBlock =
     wfBlockParts.length > 0
