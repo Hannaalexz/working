@@ -1,5 +1,16 @@
-import type { ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Search, SearchX } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Info,
+  Search,
+  SearchX,
+  Upload,
+  X,
+} from 'lucide-react';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'coral';
 
@@ -490,5 +501,136 @@ export function PaginationControls({
         </div>
       )}
     </nav>
+  );
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function FilePickerField({
+  accept,
+  selectedFilename,
+  selectedFileSize,
+  hint,
+  buttonLabel = 'Choose file',
+  disabled = false,
+  onFileSelect,
+  onClear,
+  className = '',
+}: {
+  accept?: string;
+  selectedFilename?: string;
+  selectedFileSize?: number;
+  hint?: string;
+  buttonLabel?: string;
+  disabled?: boolean;
+  onFileSelect: (file: File) => void;
+  onClear?: () => void;
+  className?: string;
+}) {
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const handleFile = (file: File | null | undefined) => {
+    if (!file || disabled) return;
+    onFileSelect(file);
+  };
+
+  const handleClear = () => {
+    if (inputRef.current) inputRef.current.value = '';
+    onClear?.();
+  };
+
+  return (
+    <div className={className}>
+      <input
+        ref={inputRef}
+        id={inputId}
+        type="file"
+        accept={accept}
+        disabled={disabled}
+        onChange={(e) => handleFile(e.target.files?.[0])}
+        className="sr-only"
+      />
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!disabled) setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          handleFile(e.dataTransfer.files?.[0]);
+        }}
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-3.5 py-2.5 transition-colors ${
+          dragging
+            ? 'border-[#2563eb] bg-[#e5f0ff]'
+            : selectedFilename
+              ? 'border-[#86d4b7] bg-[#f1fbf7]'
+              : 'border-[#a7c2e6] bg-[#f8fbff] hover:border-[#2563eb] hover:bg-[#eff5ff]'
+        } ${disabled ? 'opacity-60' : ''}`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+              selectedFilename ? 'bg-[#0ca678] text-white' : 'bg-[#dceaff] text-[#1d4ed8]'
+            }`}
+          >
+            {selectedFilename ? <FileText className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+          </span>
+          <div className="min-w-0">
+            {selectedFilename ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="max-w-[260px] truncate text-xs font-semibold text-[#0b5340]">
+                  {selectedFilename}
+                </span>
+                {selectedFileSize !== undefined && (
+                  <span className="text-[11px] font-medium text-[#2f7a62]">
+                    ({formatFileSize(selectedFileSize)})
+                  </span>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs font-medium text-[#1e3a63]">
+                Drop a file here or click to browse
+              </p>
+            )}
+            {hint && (
+              <p className="mt-0.5 text-[11px] text-[#526d91]">{hint}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {selectedFilename && onClear && (
+            <button
+              type="button"
+              onClick={handleClear}
+              aria-label="Remove selected file"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#b9d9cc] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#335a4c] transition-colors hover:bg-[#e8f6f0]"
+            >
+              <X className="h-3.5 w-3.5" />
+              Remove
+            </button>
+          )}
+          <label
+            htmlFor={inputId}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              disabled
+                ? 'cursor-not-allowed border-[#cbd7e6] bg-[#eef2f7] text-slate-400'
+                : 'border-[#1d4ed8] bg-[#1d4ed8] text-white shadow-xs hover:bg-[#173f9e]'
+            }`}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {selectedFilename ? 'Change file' : buttonLabel}
+          </label>
+        </div>
+      </div>
+    </div>
   );
 }

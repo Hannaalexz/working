@@ -59,7 +59,7 @@ import {
   complianceLabelTone,
   toPlainComplianceLabel,
 } from './ui/ProvenanceLabel.tsx';
-import { StatusBadge } from './ui/WorkspacePrimitives.tsx';
+import { FilePickerField, StatusBadge } from './ui/WorkspacePrimitives.tsx';
 
 export type SolutionWorkflowStep =
   | 'start'
@@ -290,6 +290,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   const [selectedRfpImportId, setSelectedRfpImportId] = useState('');
   const [rfpUploadTitle, setRfpUploadTitle] = useState('');
   const [rfpUploadText, setRfpUploadText] = useState('');
+  const [rfpUploadFilename, setRfpUploadFilename] = useState('');
+  const [rfpUploadFileSize, setRfpUploadFileSize] = useState<number | undefined>(undefined);
   const [rfpUploading, setRfpUploading] = useState(false);
   const [rfpUploadError, setRfpUploadError] = useState('');
   const [rfpUploadNotice, setRfpUploadNotice] = useState('');
@@ -610,6 +612,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       }
       setRfpUploadTitle('');
       setRfpUploadText('');
+      setRfpUploadFilename('');
+      setRfpUploadFileSize(undefined);
       setShowRfpUploadForm(false);
     } catch (err) {
       setRfpUploadError(
@@ -624,6 +628,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
   function handleLocalFilePick(file: File | null) {
     if (!file) return;
+    setRfpUploadFilename(file.name);
+    setRfpUploadFileSize(file.size);
     if (!rfpUploadTitle.trim()) {
       setRfpUploadTitle(file.name.replace(/\.[^.]+$/, ''));
     }
@@ -637,6 +643,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       setRfpUploadError('Could not read the selected file. Try a .txt, .md, or paste the requirements text.');
     };
     reader.readAsText(file);
+  }
+
+  function clearLocalFilePick() {
+    setRfpUploadFilename('');
+    setRfpUploadFileSize(undefined);
+    setRfpUploadText('');
   }
 
   const compatibilityPlain = toPlainComplianceLabel(solutionValidation.overallStatus);
@@ -1189,7 +1201,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   onSubmit={(e) => void handleUploadRfpFile(e)}
                   className="space-y-3 rounded-lg bg-[#f4f7fc] p-4"
                 >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-3">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-[#102a4e]">
                         Document title
@@ -1204,13 +1216,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-[#102a4e]">
-                        Load text file (.txt, .md, .csv)
+                        Load requirements file
                       </label>
-                      <input
-                        type="file"
+                      <FilePickerField
                         accept=".txt,.md,.csv"
-                        onChange={(e) => handleLocalFilePick(e.target.files?.[0] ?? null)}
-                        className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border file:border-[#b7c9e2] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[#163a70] hover:file:bg-[#edf3fb]"
+                        selectedFilename={rfpUploadFilename}
+                        selectedFileSize={rfpUploadFileSize}
+                        hint="Supported: TXT, MD, CSV. Or paste requirement clauses below."
+                        onFileSelect={(file) => handleLocalFilePick(file)}
+                        onClear={clearLocalFilePick}
                       />
                     </div>
                   </div>

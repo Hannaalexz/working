@@ -26,7 +26,13 @@ import type {
   KnowledgeDoc,
   KnowledgeResourceGroup,
 } from '../types/enterprise.ts';
-import { FilterSelect, PaginationControls, SearchField, StatusBadge } from './ui/WorkspacePrimitives.tsx';
+import {
+  FilePickerField,
+  FilterSelect,
+  PaginationControls,
+  SearchField,
+  StatusBadge,
+} from './ui/WorkspacePrimitives.tsx';
 
 export type ResourceWorkspaceTab =
   | 'product-docs'
@@ -194,6 +200,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   const [uploadVersion, setUploadVersion] = useState('1.0');
   const [uploadBranchScope, setUploadBranchScope] = useState('');
   const [uploadFilename, setUploadFilename] = useState('');
+  const [uploadFileSize, setUploadFileSize] = useState<number | undefined>(undefined);
   const [uploadSourceUrl, setUploadSourceUrl] = useState('');
   const [uploadMimeType, setUploadMimeType] = useState('text/plain');
   const [uploadFileBase64, setUploadFileBase64] = useState('');
@@ -256,10 +263,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
           ? PRODUCT_DOC_CATEGORIES
           : ALL_CATEGORIES;
 
-  function handleSelectFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function applySelectedFile(file: File) {
     setUploadFilename(file.name);
+    setUploadFileSize(file.size);
     setUploadMimeType(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'));
     if (!uploadTitle.trim()) {
       setUploadTitle(file.name.replace(/\.[^/.]+$/, ''));
@@ -272,6 +278,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  function clearSelectedFile() {
+    setUploadFilename('');
+    setUploadFileSize(undefined);
+    setUploadFileBase64('');
   }
 
   function toggleProductChip(list: string[], id: string, setter: (next: string[]) => void) {
@@ -327,6 +339,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     if (ok) {
       setUploadTitle('');
       setUploadFilename('');
+      setUploadFileSize(undefined);
       setUploadSourceUrl('');
       setUploadFileBase64('');
       setUploadTextContent('');
@@ -643,15 +656,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               )
             )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="file"
-                accept=".pdf,.txt,.md,.markdown,.html,.htm"
-                onChange={handleSelectFile}
-                className="text-xs text-slate-600"
-              />
-              {uploadFilename && <span className="text-xs text-emerald-700">Selected: {uploadFilename}</span>}
-            </div>
+            <FilePickerField
+              accept=".pdf,.txt,.md,.markdown,.html,.htm"
+              selectedFilename={uploadFilename}
+              selectedFileSize={uploadFileSize}
+              hint="Supported: PDF, TXT, MD, HTML (max 10 MB). Or paste text below."
+              onFileSelect={applySelectedFile}
+              onClear={clearSelectedFile}
+            />
             {!uploadFileBase64 && (
               <textarea
                 rows={4}
