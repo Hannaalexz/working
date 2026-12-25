@@ -14,6 +14,8 @@ import {
   type ServerUserAssignment,
 } from './authRepository.ts';
 import { FirestoreAdminAuthPersistence } from './firestoreAuthAdapter.ts';
+import { getSharedPostgresPool, isPostgresConfigured } from './db/postgresPool.ts';
+import { PostgresAuthPersistence } from './postgresAuthAdapter.ts';
 
 export {
   AuthBootstrapConflictError,
@@ -21,6 +23,7 @@ export {
   FileBackedAuthPersistence,
   FirestoreAdminAuthPersistence,
   InMemoryAuthPersistence,
+  PostgresAuthPersistence,
   UnconfiguredFailClosedAuthPersistence,
   type AuthDirectoryRepository,
   type AuthPersistenceBundle,
@@ -43,6 +46,21 @@ export function createDefaultAuthPersistenceBundle(
       (env.FIRESTORE_EMULATOR_HOST || '').trim(),
   );
   const explicitDir = (env.AMU_AUTH_STORE_DIR || '').trim();
+
+  if (configuredStore === 'postgres') {
+    if (!isPostgresConfigured(env)) {
+      return new UnconfiguredFailClosedAuthPersistence(
+        'AMU_AUTH_STORE=postgres requires DATABASE_URL to be configured.',
+      );
+    }
+    try {
+      return new PostgresAuthPersistence(getSharedPostgresPool(env));
+    } catch (err) {
+      return new UnconfiguredFailClosedAuthPersistence(
+        err instanceof Error ? err.message : 'Invalid PostgreSQL auth storage configuration.',
+      );
+    }
+  }
 
   if (configuredStore === 'firestore-admin') {
     if (!hasGcpCredentials) {
@@ -74,12 +92,22 @@ export function createDefaultAuthPersistenceBundle(
     return new InMemoryAuthPersistence();
   }
 
+  if (!configuredStore && isPostgresConfigured(env)) {
+    try {
+      return new PostgresAuthPersistence(getSharedPostgresPool(env));
+    } catch (err) {
+      return new UnconfiguredFailClosedAuthPersistence(
+        err instanceof Error ? err.message : 'Invalid PostgreSQL auth storage configuration.',
+      );
+    }
+  }
+
   if (isProd) {
     if (hasGcpCredentials) {
       return new FirestoreAdminAuthPersistence(adminApp, firestoreDatabaseId);
     }
     return new UnconfiguredFailClosedAuthPersistence(
-      'Production authorization requires persistent server storage (set AMU_AUTH_STORE=firestore-admin with GCP credentials, or AMU_AUTH_STORE=file with AMU_AUTH_STORE_DIR).',
+      'Production authorization requires persistent server storage (set DATABASE_URL with AMU_AUTH_STORE=postgres, AMU_AUTH_STORE=firestore-admin with GCP credentials, or AMU_AUTH_STORE=file with AMU_AUTH_STORE_DIR).',
     );
   }
 

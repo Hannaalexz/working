@@ -61,6 +61,7 @@ export class AuthBootstrapConflictError extends Error {
 }
 
 export type AuthStoreBackendKind =
+  | 'postgres'
   | 'firestore-admin'
   | 'file-store'
   | 'memory-test'

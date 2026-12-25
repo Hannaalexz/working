@@ -74,8 +74,9 @@ export interface SavedOpportunityRepository {
 }
 
 export interface SalesWorkflowPersistenceBundle {
-  readonly backend: 'file-store' | 'memory';
+  readonly backend: 'postgres' | 'file-store' | 'memory';
   readonly durable: boolean;
+  readonly nextDraftNumber?: () => Promise<string>;
   readonly intakes: CustomerIntakeRepository;
   readonly interactions: CustomerInteractionRepository;
   readonly drafts: QuotationDraftRepository;
@@ -461,21 +462,43 @@ export class FileBackedSalesWorkflowPersistence implements SalesWorkflowPersiste
   };
 }
 
+import { getSharedPostgresPool, isPostgresConfigured } from './db/postgresPool.ts';
+import { PostgresSalesWorkflowPersistence } from './postgresSalesWorkflowAdapter.ts';
+
 let singletonInstance: SalesWorkflowPersistenceBundle | null = null;
 let draftNumberFallbackCounter = 100;
 
 export function getSalesWorkflowPersistence(): SalesWorkflowPersistenceBundle {
   if (!singletonInstance) {
-    const storeDir =
-      process.env.AMU_AUTH_STORE_DIR?.trim() ||
-      path.resolve(process.cwd(), '.amu-server-data');
-    singletonInstance = new FileBackedSalesWorkflowPersistence(storeDir);
+    const authStore = (process.env.AMU_AUTH_STORE || '').trim().toLowerCase();
+    const workflowStore = (process.env.AMU_WORKFLOW_STORE || '').trim().toLowerCase();
+    const usePostgres =
+      workflowStore === 'postgres' ||
+      (workflowStore !== 'file' &&
+        workflowStore !== 'memory' &&
+        authStore !== 'file' &&
+        authStore !== 'memory-test' &&
+        isPostgresConfigured(process.env));
+
+    if (usePostgres && isPostgresConfigured(process.env)) {
+      singletonInstance = new PostgresSalesWorkflowPersistence(
+        getSharedPostgresPool(process.env),
+      );
+    } else {
+      const storeDir =
+        process.env.AMU_AUTH_STORE_DIR?.trim() ||
+        path.resolve(process.cwd(), '.amu-server-data');
+      singletonInstance = new FileBackedSalesWorkflowPersistence(storeDir);
+    }
   }
   return singletonInstance;
 }
 
 export async function generateNextDraftNumber(): Promise<string> {
   const store = getSalesWorkflowPersistence();
+  if (typeof store.nextDraftNumber === 'function') {
+    return store.nextDraftNumber();
+  }
   if (store instanceof FileBackedSalesWorkflowPersistence) {
     return store.nextDraftNumber();
   }

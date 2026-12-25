@@ -421,7 +421,7 @@ describe('Customer-to-Quotation AMU Workflow', () => {
       assert.match(res.reply, /Abyssinia Logistics PLC/);
       assert.match(res.reply, /AMU-DRF-105/);
       assert.match(res.reply, /Quotation Workspace/i);
-      assert.match(res.reply, /Advisory only/i);
+      assert.match(res.reply, /AMU Advisory Draft|Advisory draft|read-only guide/i);
 
       const qtyFollowUp = await runEnterpriseAssistantChat({
         prompt: 'Change the quantity to 3',
@@ -489,10 +489,13 @@ describe('Customer-to-Quotation AMU Workflow', () => {
     assert.equal(res.reply, 'Advisory review complete.');
     assert.match(capturedInput, /<untrusted_amu_workflow_context>/);
     assert.match(capturedInput, /Horizon Health Clinic/);
-    assert.match(capturedSystem, /Official Odoo \/ Workspace data/);
-    assert.match(capturedSystem, /AMU conversation & intake history/);
-    assert.match(capturedSystem, /Knowledge Library documents \(RAG\)/);
-    assert.match(capturedSystem, /AI recommendations \(Advisory Only\)/);
+    // System prompt enforces 4-source separation in plain business English
+    assert.match(capturedSystem, /"Demo data" vs "Live Odoo"/);
+    assert.match(capturedSystem, /"Saved AMU notes"/);
+    assert.match(capturedSystem, /"Company policy document"/);
+    assert.match(capturedSystem, /"Suggestion only"/);
+    assert.match(capturedSystem, /search_knowledge_base/);
+    assert.match(capturedSystem, /Advisory Only/);
   });
 
   it('enforces HTTP RBAC, branch isolation, honest Odoo handoffs, non-fabricated missing prices, and redaction', async () => {

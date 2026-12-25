@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: amu-sales-intelligence-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm run db:migrate && npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AMU_DATA_SOURCE_MODE
+        value: synthetic-demo
+      - key: AMU_DATA_BACKEND
+        value: postgres
+      - key: AMU_AUTH_STORE
+        value: postgres
+      - key: AMU_WORKFLOW_STORE
+        value: postgres
+      - key: AMU_KNOWLEDGE_STORE
+        value: postgres
+      - key: ODOO_QUOTATION_HANDOFF_ENABLED
+        value: "false"
+      - key: AMU_DISABLE_DEMO_SEED
+        value: "1"
+      - key: AI_PRIMARY_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_MIGRATION_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AMU_BOOTSTRAP_ADMIN_EMAILS
+        sync: false
+      - key: AMU_ADMIN_BOOTSTRAP_SECRET
+        sync: false

@@ -334,8 +334,97 @@ export const firestoreConversationHistoryRepository: ConversationHistoryReposito
   },
 };
 
+let serverPostgresAvailable: boolean | null = null;
+let serverPostgresCheckPromise: Promise<boolean> | null = null;
+
+async function isServerPostgresPersistenceActive(): Promise<boolean> {
+  if (serverPostgresAvailable !== null) return serverPostgresAvailable;
+  if (!serverPostgresCheckPromise) {
+    serverPostgresCheckPromise = fetch('/api/health', { method: 'GET' })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as { databaseConnected?: boolean } | null;
+        serverPostgresAvailable = Boolean(body?.databaseConnected);
+        return serverPostgresAvailable;
+      })
+      .catch(() => {
+        serverPostgresAvailable = false;
+        return false;
+      })
+      .finally(() => {
+        serverPostgresCheckPromise = null;
+      });
+  }
+  return serverPostgresCheckPromise;
+}
+
+export function resetServerPostgresDetectionForTests(override: boolean | null = null): void {
+  serverPostgresAvailable = override;
+  serverPostgresCheckPromise = null;
+}
+
+/**
+ * PostgreSQL API adapter for per-user AI conversation history.
+ * Reuses the existing ConversationHistoryRepository interface; delegates to
+ * authenticated Express endpoints backed by PostgreSQL when active.
+ */
+export const apiConversationHistoryRepository: ConversationHistoryRepository = {
+  async loadUserConversations(_uid: string): Promise<AiConversation[]> {
+    const res = await apiRequestJson<{ conversations?: AiConversation[] }>(
+      '/api/ai/conversations',
+      { method: 'GET' },
+    );
+    return sortConversationsChronologically(Array.isArray(res?.conversations) ? res.conversations : []);
+  },
+
+  async loadConversationMessages(convId: string, _uid: string): Promise<AiMessage[]> {
+    const res = await apiRequestJson<{ messages?: AiMessage[] }>(
+      `/api/ai/conversations/${encodeURIComponent(convId)}/messages`,
+      { method: 'GET' },
+    );
+    return sortMessagesChronologically(Array.isArray(res?.messages) ? res.messages : []);
+  },
+
+  async appendMessage(params): Promise<void> {
+    await apiRequestJson(
+      `/api/ai/conversations/${encodeURIComponent(params.convId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: params.title,
+          moduleContext: params.moduleContext,
+          role: params.message.role,
+          content: params.message.content,
+          toolCalls: params.message.toolCalls ?? [],
+          citations: params.message.citations ?? [],
+        }),
+      },
+    );
+  },
+};
+
+const hybridConversationHistoryRepository: ConversationHistoryRepository = {
+  async loadUserConversations(uid: string): Promise<AiConversation[]> {
+    if (await isServerPostgresPersistenceActive()) {
+      return apiConversationHistoryRepository.loadUserConversations(uid);
+    }
+    return firestoreConversationHistoryRepository.loadUserConversations(uid);
+  },
+  async loadConversationMessages(convId: string, uid: string): Promise<AiMessage[]> {
+    if (await isServerPostgresPersistenceActive()) {
+      return apiConversationHistoryRepository.loadConversationMessages(convId, uid);
+    }
+    return firestoreConversationHistoryRepository.loadConversationMessages(convId, uid);
+  },
+  async appendMessage(params): Promise<void> {
+    if (await isServerPostgresPersistenceActive()) {
+      return apiConversationHistoryRepository.appendMessage(params);
+    }
+    return firestoreConversationHistoryRepository.appendMessage(params);
+  },
+};
+
 let activeConversationRepository: ConversationHistoryRepository =
-  firestoreConversationHistoryRepository;
+  hybridConversationHistoryRepository;
 
 export function setConversationHistoryRepository(repo: ConversationHistoryRepository): void {
   activeConversationRepository = repo;
@@ -567,7 +656,53 @@ export const firestoreUserPreferencesRepository: UserPreferencesRepository = {
   },
 };
 
-let activeUserPreferencesRepository: UserPreferencesRepository = firestoreUserPreferencesRepository;
+/**
+ * PostgreSQL API adapter for user workspace preferences.
+ * Reuses the existing UserPreferencesRepository interface.
+ */
+export const apiUserPreferencesRepository: UserPreferencesRepository = {
+  async loadPreferences(_uid: string): Promise<UserWorkspacePreferences | null> {
+    const res = await apiRequestJson<{ preferences?: UserWorkspacePreferences | null }>(
+      '/api/preferences',
+      { method: 'GET' },
+    );
+    return res?.preferences ?? null;
+  },
+
+  async savePreferences(
+    _uid: string,
+    prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
+  ): Promise<UserWorkspacePreferences> {
+    const res = await apiRequestJson<{ preferences: UserWorkspacePreferences }>(
+      '/api/preferences',
+      {
+        method: 'PUT',
+        body: JSON.stringify(prefs),
+      },
+    );
+    return res.preferences;
+  },
+};
+
+const hybridUserPreferencesRepository: UserPreferencesRepository = {
+  async loadPreferences(uid: string): Promise<UserWorkspacePreferences | null> {
+    if (await isServerPostgresPersistenceActive()) {
+      return apiUserPreferencesRepository.loadPreferences(uid);
+    }
+    return firestoreUserPreferencesRepository.loadPreferences(uid);
+  },
+  async savePreferences(
+    uid: string,
+    prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
+  ): Promise<UserWorkspacePreferences> {
+    if (await isServerPostgresPersistenceActive()) {
+      return apiUserPreferencesRepository.savePreferences(uid, prefs);
+    }
+    return firestoreUserPreferencesRepository.savePreferences(uid, prefs);
+  },
+};
+
+let activeUserPreferencesRepository: UserPreferencesRepository = hybridUserPreferencesRepository;
 
 export function setUserPreferencesRepository(repo: UserPreferencesRepository): void {
   activeUserPreferencesRepository = repo;

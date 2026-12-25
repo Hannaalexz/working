@@ -84,7 +84,17 @@ import {
   KnowledgeConflictError,
   type KnowledgeService,
 } from './src/rag/knowledgeService.ts';
-import { getServerKnowledgeService } from './src/rag/runtimeKnowledgeStore.ts';
+import {
+  getKnowledgeBackendKind,
+  getServerKnowledgeService,
+} from './src/rag/runtimeKnowledgeStore.ts';
+import {
+  checkPostgresHealth,
+  getSharedPostgresPool,
+  isPostgresConfigured,
+} from './src/server/db/postgresPool.ts';
+import { PostgresSyntheticDomainDataSource } from './src/server/postgresDomainDataSource.ts';
+import { PostgresUserWorkspaceStore } from './src/server/postgresUserWorkspaceAdapter.ts';
 import {
   EnterpriseRole,
   type AmuQuotationDraft,
@@ -189,6 +199,17 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
 
+function shouldUsePostgresCatalog(env: NodeJS.ProcessEnv = process.env): boolean {
+  const mode = (env.AMU_DATA_SOURCE_MODE || 'synthetic-demo').trim().toLowerCase();
+  if (mode !== 'synthetic-demo' && mode !== '') return false;
+  if (!isPostgresConfigured(env)) return false;
+  const dataBackend = (env.AMU_DATA_BACKEND || '').trim().toLowerCase();
+  if (dataBackend === 'postgres') return true;
+  if (dataBackend === 'synthetic-memory' || dataBackend === 'memory') return false;
+  const authStore = (env.AMU_AUTH_STORE || '').trim().toLowerCase();
+  return authStore !== 'file' && authStore !== 'memory-test';
+}
+
 export function registerAuthAndWorkspaceRoutes(
   app: express.Express,
   deps: {
@@ -199,8 +220,13 @@ export function registerAuthAndWorkspaceRoutes(
   } = {},
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
-  const resolveDataSource = (): DomainDataSource =>
-    deps.dataSource ?? createConfiguredDomainDataSource(defaultDomainDataSource);
+  const resolveDataSource = (): DomainDataSource => {
+    if (deps.dataSource) return deps.dataSource;
+    const syntheticBase = shouldUsePostgresCatalog(process.env)
+      ? new PostgresSyntheticDomainDataSource(getSharedPostgresPool(process.env))
+      : defaultDomainDataSource;
+    return createConfiguredDomainDataSource(syntheticBase);
+  };
   const bootstrapLimiter =
     deps.bootstrapLimiter ??
     rateLimit({
@@ -850,8 +876,13 @@ export function registerSecuredApiRoutes(
   } = {},
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
-  const resolveDataSource = (): DomainDataSource =>
-    deps.dataSource ?? createConfiguredDomainDataSource(defaultDomainDataSource);
+  const resolveDataSource = (): DomainDataSource => {
+    if (deps.dataSource) return deps.dataSource;
+    const syntheticBase = shouldUsePostgresCatalog(process.env)
+      ? new PostgresSyntheticDomainDataSource(getSharedPostgresPool(process.env))
+      : defaultDomainDataSource;
+    return createConfiguredDomainDataSource(syntheticBase);
+  };
   const resolveKnowledgeService = (): Promise<KnowledgeService> =>
     deps.knowledgeService ? Promise.resolve(deps.knowledgeService) : getServerKnowledgeService();
   const aiLimiterMiddleware: express.RequestHandler =
@@ -4464,6 +4495,133 @@ export function registerSecuredApiRoutes(
     }
   });
 
+  app.get('/api/ai/conversations', authMiddleware, async (req: AuthRequest, res) => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      return;
+    }
+    if (!isPostgresConfigured(process.env)) {
+      res.status(503).json({ error: 'PostgreSQL conversation store is not configured.' });
+      return;
+    }
+    try {
+      const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
+      const conversations = await store.listConversations(req.authContext.uid);
+      res.json({ conversations });
+    } catch (err) {
+      console.error('Failed to list AI conversations:', err);
+      res.status(500).json({ error: 'Failed to load AI conversations.' });
+    }
+  });
+
+  app.get('/api/ai/conversations/:id/messages', authMiddleware, async (req: AuthRequest, res) => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      return;
+    }
+    if (!isPostgresConfigured(process.env)) {
+      res.status(503).json({ error: 'PostgreSQL conversation store is not configured.' });
+      return;
+    }
+    try {
+      const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
+      const messages = await store.listConversationMessages(req.authContext.uid, req.params.id);
+      res.json({ messages });
+    } catch (err) {
+      console.error('Failed to list AI messages:', err);
+      res.status(500).json({ error: 'Failed to load AI conversation messages.' });
+    }
+  });
+
+  app.post('/api/ai/conversations/:id/messages', authMiddleware, async (req: AuthRequest, res) => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      return;
+    }
+    if (!isPostgresConfigured(process.env)) {
+      res.status(503).json({ error: 'PostgreSQL conversation store is not configured.' });
+      return;
+    }
+    const body = req.body ?? {};
+    if (!isPlainObject(body) || (body.role !== 'user' && body.role !== 'assistant') || typeof body.content !== 'string') {
+      res.status(400).json({ error: 'Valid role ("user"|"assistant") and content string are required.' });
+      return;
+    }
+    try {
+      const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
+      const message = await store.appendMessage({
+        ownerUid: req.authContext.uid,
+        convId: req.params.id.slice(0, 128),
+        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'AMU Conversation',
+        moduleContext: typeof body.moduleContext === 'string' ? body.moduleContext : 'ask-amu',
+        messageId: createWorkflowId('msg'),
+        message: {
+          role: body.role,
+          content: body.content,
+          toolCalls: Array.isArray(body.toolCalls) ? body.toolCalls.filter((x): x is string => typeof x === 'string') : [],
+          citations: Array.isArray(body.citations) ? body.citations.filter((x): x is string => typeof x === 'string') : [],
+        },
+      });
+      res.status(201).json({ message });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save AI message.';
+      res.status(msg.startsWith('Forbidden:') ? 403 : 500).json({ error: msg });
+    }
+  });
+
+  app.get('/api/preferences', authMiddleware, async (req: AuthRequest, res) => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      return;
+    }
+    if (!isPostgresConfigured(process.env)) {
+      res.status(503).json({ error: 'PostgreSQL preferences store is not configured.' });
+      return;
+    }
+    try {
+      const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
+      const preferences = await store.getPreferences(req.authContext.uid);
+      res.json({ preferences });
+    } catch (err) {
+      console.error('Failed to load user preferences:', err);
+      res.status(500).json({ error: 'Failed to load user preferences.' });
+    }
+  });
+
+  app.put('/api/preferences', authMiddleware, async (req: AuthRequest, res) => {
+    if (!req.authContext) {
+      res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+      return;
+    }
+    if (!isPostgresConfigured(process.env)) {
+      res.status(503).json({ error: 'PostgreSQL preferences store is not configured.' });
+      return;
+    }
+    const body = req.body ?? {};
+    if (!isPlainObject(body)) {
+      res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+    if (body.preferredBranchId !== undefined && typeof body.preferredBranchId === 'string' && body.preferredBranchId.trim()) {
+      if (!isBranchAuthorized(req.authContext, body.preferredBranchId.trim())) {
+        res.status(403).json({ error: 'Forbidden: Preferred branch is outside your authorized scope.' });
+        return;
+      }
+    }
+    try {
+      const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
+      const preferences = await store.savePreferences(req.authContext.uid, {
+        preferredBranchId: typeof body.preferredBranchId === 'string' ? body.preferredBranchId : undefined,
+        theme: body.theme === 'light' || body.theme === 'system' ? body.theme : undefined,
+        defaultHorizonDays: typeof body.defaultHorizonDays === 'number' ? (body.defaultHorizonDays as 7 | 30 | 60 | 90 | 180) : undefined,
+      });
+      res.json({ preferences });
+    } catch (err) {
+      console.error('Failed to save user preferences:', err);
+      res.status(500).json({ error: 'Failed to save user preferences.' });
+    }
+  });
+
   app.post(
     '/api/ai/briefing',
     authMiddleware,
@@ -4749,23 +4907,45 @@ async function startServer() {
 
   app.use('/api', apiLimiter);
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
     const dataSourceMode = (process.env.AMU_DATA_SOURCE_MODE || 'synthetic-demo').trim().toLowerCase();
     const geminiConfigured = Boolean(
       process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
     );
     const authPersistenceStatus = getAuthPersistenceStatus();
-    res.json({
-      status: 'ok',
+    const workflowBackend = getSalesWorkflowPersistence().backend;
+    const knowledgeBackend = getKnowledgeBackendKind(process.env);
+    const dbHealth = await checkPostgresHealth(process.env);
+    const dbDegraded = dbHealth.configured && !dbHealth.connected;
+    const odooEnabled = dataSourceMode === 'odoo-readonly' || isOdooQuotationHandoffEnabled(process.env);
+    const dataBackend = shouldUsePostgresCatalog(process.env) ? 'postgres' : dataSourceMode === 'odoo-readonly' ? 'odoo-readonly' : 'synthetic-memory';
+    const conversationBackend = dbHealth.connected ? 'postgres' : 'firestore';
+
+    res.status(dbDegraded ? 503 : 200).json({
+      status: dbDegraded ? 'degraded' : 'ok',
       service: 'amu-sales-intelligence',
       port: PORT,
       dataSourceMode,
+      dataBackend,
+      odooEnabled,
+      odooHandoffEnabled: isOdooQuotationHandoffEnabled(process.env),
+      databaseConfigured: dbHealth.configured,
+      databaseConnected: dbHealth.connected,
+      databaseSslEnabled: dbHealth.sslEnabled,
+      migrationUrlConfigured: Boolean((process.env.DATABASE_MIGRATION_URL || '').trim()),
+      ...(dbHealth.database ? { databaseName: dbHealth.database } : {}),
+      ...(dbHealth.serverVersion ? { databaseServerVersion: dbHealth.serverVersion } : {}),
+      ...(dbHealth.latencyMs !== undefined ? { databaseLatencyMs: dbHealth.latencyMs } : {}),
+      ...(dbHealth.error ? { databaseError: dbHealth.error } : {}),
       aiConfigured: geminiConfigured,
       aiModel: geminiConfigured ? resolvePrimaryModelId() : 'not-configured',
       embeddingConfigured: geminiConfigured,
       ragMode: geminiConfigured ? 'hybrid-ready' : 'lexical-only',
       authBackend: authPersistenceStatus.backend,
       authDurable: authPersistenceStatus.durable,
+      workflowBackend,
+      knowledgeBackend,
+      conversationBackend,
       ...(authPersistenceStatus.readinessError ? { authReadinessError: authPersistenceStatus.readinessError } : {}),
       nodeEnv: process.env.NODE_ENV || 'development',
       serverTime: new Date().toISOString(),
@@ -4781,14 +4961,26 @@ async function startServer() {
   try {
     const mode = resolveDataSourceMode();
     if (mode === 'synthetic-demo' && (process.env.AMU_DISABLE_DEMO_SEED || '').trim() !== '1') {
-      const seedResult = await seedSyntheticWorkflowStateIfEmpty(getSalesWorkflowPersistence());
-      if (seedResult.seeded) {
-        console.log(
-          `[AMU Demo Seed] Seeded synthetic workflow records (${JSON.stringify(seedResult.counts)}).`,
+      const workflowStore = getSalesWorkflowPersistence();
+      if (workflowStore.backend === 'postgres') {
+        const branchCheck = await getSharedPostgresPool(process.env).query<{ cnt: string }>(
+          'SELECT COUNT(*)::text AS cnt FROM branches',
         );
+        if (Number(branchCheck.rows[0]?.cnt ?? 0) === 0) {
+          console.log(
+            '[AMU Demo Seed] PostgreSQL branches table is empty. Run `npm run db:seed` to import the full synthetic dataset.',
+          );
+        }
+      } else {
+        const seedResult = await seedSyntheticWorkflowStateIfEmpty(workflowStore);
+        if (seedResult.seeded) {
+          console.log(
+            `[AMU Demo Seed] Seeded synthetic workflow records (${JSON.stringify(seedResult.counts)}).`,
+          );
+        }
+        const knowledgeSvc = await getServerKnowledgeService();
+        await knowledgeSvc.ensureSeededDocuments(SYNTHETIC_DEMO_KNOWLEDGE_DOCS);
       }
-      const knowledgeSvc = await getServerKnowledgeService();
-      await knowledgeSvc.ensureSeededDocuments(SYNTHETIC_DEMO_KNOWLEDGE_DOCS);
     }
   } catch (seedErr) {
     console.warn('[AMU Demo Seed] Skipped synthetic demo seeding:', seedErr instanceof Error ? seedErr.message : seedErr);
