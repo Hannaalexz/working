@@ -747,6 +747,9 @@ export type KnowledgeCategory =
   | 'Troubleshooting Guide'
   | 'Product Catalogue'
   | 'Technical Certificate'
+  | 'Technical Standard'
+  | 'General Reference'
+  | 'Other'
   | 'Customer RFP'
   | 'Customer RFQ'
   | 'Customer Requirements'
@@ -758,6 +761,86 @@ export type KnowledgeResourceGroup =
   | 'customer-requirements';
 
 export type KnowledgeDocStatus = 'indexed' | 'pending' | 'failed' | 'outdated';
+
+export type KnowledgeDocumentScope =
+  | 'general-reference'
+  | 'product-category'
+  | 'multiple-products'
+  | 'specific-product'
+  | 'supplier-portfolio';
+
+export type DocumentExtractionStatus =
+  | 'pending'
+  | 'extracting'
+  | 'extracted'
+  | 'needs-ocr'
+  | 'failed';
+
+export type DocumentEmbeddingStatus =
+  | 'not-configured'
+  | 'pending'
+  | 'indexing'
+  | 'indexed'
+  | 'failed';
+
+export type DocumentIndexingStatus =
+  | 'pending'
+  | 'indexing'
+  | 'keyword-only'
+  | 'hybrid-indexed'
+  | 'outdated'
+  | 'failed';
+
+export type ProductAssociationVerificationStatus =
+  | 'verified'
+  | 'suggested'
+  | 'rejected';
+
+export interface DocumentProductAssociation {
+  productId: string;
+  sku?: string;
+  productName?: string;
+  associationType: 'primary' | 'applicable' | 'reference' | 'mentioned';
+  verificationStatus: ProductAssociationVerificationStatus;
+  verifiedByUid?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  confidenceNote?: string;
+}
+
+export interface DocumentVersionEntry {
+  version: string;
+  replacedAt: string;
+  replacedByUid?: string;
+  sourceFilename?: string;
+  contentHash?: string;
+  sourceFileHash?: string;
+  pageCount?: number;
+  note?: string;
+}
+
+export interface DocumentMetadataSuggestions {
+  suggestedTitle?: string;
+  suggestedCategory?: KnowledgeCategory;
+  suggestedManufacturer?: string;
+  suggestedBrand?: string;
+  suggestedModelNumbers: string[];
+  suggestedProductCodes: string[];
+  suggestedCategories: string[];
+  suggestedTechnologies: string[];
+  suggestedWarranty?: string;
+  suggestedLimitations: string[];
+  candidateProductMatches: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    reason: string;
+    status: 'suggested' | 'confirmed' | 'rejected';
+  }>;
+  source: 'ai' | 'deterministic';
+  generatedAt: string;
+  reviewStatus: 'needs-review' | 'reviewed';
+}
 
 export type KnowledgeDocProvenance =
   | 'platform-managed'
@@ -1076,12 +1159,17 @@ export interface KnowledgeDoc {
   title: string;
   category: KnowledgeCategory;
   resourceGroup?: KnowledgeResourceGroup;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
+  modelNumbers?: string[];
+  applicabilityNotes?: string;
   contentText: string;
   uploadedByUid: string;
   manufacturer?: string;
   productSku?: string;
   linkedProductIds?: string[];
   linkedSkus?: string[];
+  productAssociations?: DocumentProductAssociation[];
   linkedCustomerId?: string;
   linkedIntakeId?: string;
   linkedOpportunityRef?: string;
@@ -1092,17 +1180,27 @@ export interface KnowledgeDoc {
   mimeType?: string;
   provenance?: KnowledgeDocProvenance;
   version?: string;
+  versionHistory?: DocumentVersionEntry[];
   contentHash?: string;
   sourceFileHash?: string;
   status?: KnowledgeDocStatus;
+  extractionStatus?: DocumentExtractionStatus;
+  embeddingStatus?: DocumentEmbeddingStatus;
+  embeddingError?: string;
+  indexingStatus?: DocumentIndexingStatus;
   errorMessage?: string;
   pageCount?: number;
   chunkCount?: number;
   extractedSpecs?: ExtractedSpecEvidence[];
   extractedRequirements?: ExtractedRequirementItem[];
+  aiMetadataSuggestions?: DocumentMetadataSuggestions;
   embeddingModel?: string;
   embeddingDimensions?: number;
   embeddingIndexVersion?: number;
+  lastProcessedAt?: string;
+  isArchived?: boolean;
+  archivedAt?: string;
+  archivedByUid?: string;
   retrievedAt?: string;
   ingestedAt?: string;
   updatedAt?: string;

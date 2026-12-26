@@ -12,9 +12,11 @@ import type {
   RolePermissions,
 } from '../types/enterprise.ts';
 import { ProductIntelligenceView } from './ProductIntelligenceView.tsx';
+import { PRODUCT_DOC_CATEGORIES } from '../lib/documentMetadata.ts';
 import {
   ResourceIntelligenceWorkspace,
   type KnowledgeApiPayload,
+  type ResourceSearchParams,
   type ResourceWorkspaceTab,
 } from './ResourceIntelligenceWorkspace.tsx';
 import { KpiCard, PageHeader, StatusBadge, ViewTabs } from './ui/WorkspacePrimitives.tsx';
@@ -95,19 +97,12 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
   }, [initialResourceTab]);
 
   const fetchKnowledgeBase = useCallback(
-    async (params?: {
-      q?: string;
-      category?: string;
-      sku?: string;
-      productName?: string;
-      resourceGroup?: string;
-      linkedRef?: string;
-    }) => {
+    async (params?: Partial<ResourceSearchParams>) => {
       setKbLoading(true);
       setKbError('');
       try {
         const qs = new URLSearchParams();
-        if (branchFilter && branchFilter.toLowerCase() !== 'all') qs.set('branchId', branchFilter);
+        if (branchFilter && branchFilter.toLowerCase() !== 'all') qs.set('branchFilter', branchFilter);
         if (params?.q?.trim()) qs.set('q', params.q.trim());
         if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
         if (params?.sku?.trim()) qs.set('sku', params.sku.trim());
@@ -115,7 +110,18 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
         if (params?.resourceGroup && params.resourceGroup !== 'ALL') {
           qs.set('resourceGroup', params.resourceGroup);
         }
-        if (params?.linkedRef?.trim()) qs.set('linkedRef', params.linkedRef.trim());
+        if (params?.linkedRef?.trim()) qs.set('linkedOpportunityRef', params.linkedRef.trim());
+        if (params?.manufacturer?.trim()) qs.set('manufacturer', params.manufacturer.trim());
+        if (params?.documentScope && params.documentScope !== 'ALL') {
+          qs.set('documentScope', params.documentScope);
+        }
+        if (params?.embeddingStatus && params.embeddingStatus !== 'ALL') {
+          qs.set('embeddingStatus', params.embeddingStatus);
+        }
+        if (params?.associationStatus && params.associationStatus !== 'ALL') {
+          qs.set('associationStatus', params.associationStatus);
+        }
+        if (params?.includeArchived) qs.set('includeArchived', 'true');
 
         const payload = await apiRequestJson<KnowledgeApiPayload>(
           `/api/knowledge/documents${qs.toString() ? `?${qs.toString()}` : ''}`,
@@ -176,12 +182,12 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
     setKbError('');
     setKbNotice('');
     try {
-      const res = await apiRequestJson<{ documentsReindexed?: number; totalChunks?: number }>(
+      const res = await apiRequestJson<{ reindexedDocs?: number; totalVectors?: number; skippedFailed?: number }>(
         '/api/knowledge/reindex',
         { method: 'POST' },
       );
       setKbNotice(
-        `Index rebuilt (${res.documentsReindexed ?? 0} document(s), ${res.totalChunks ?? 0} chunk(s)).`,
+        `Vector index rebuilt (${res.reindexedDocs ?? 0} document(s), ${res.totalVectors ?? 0} vector(s)${res.skippedFailed ? `, ${res.skippedFailed} skipped` : ''}).`,
       );
       await fetchKnowledgeBase();
     } catch (err) {
@@ -209,14 +215,8 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
     () =>
       allDocs.filter(
         (d) =>
-          d.resourceGroup === 'product-docs' ||
-          [
-            'Manufacturer Datasheet',
-            'Technical Manual',
-            'Product Brochure',
-            'Warranty Policy',
-            'Certificate',
-          ].includes(d.category),
+          !d.isArchived &&
+          (d.resourceGroup === 'product-docs' || PRODUCT_DOC_CATEGORIES.includes(d.category)),
       ).length,
     [allDocs],
   );

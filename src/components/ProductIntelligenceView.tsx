@@ -1413,66 +1413,101 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     {selectedSupportingDocs.length === 0 ? (
                       <EmptyState
                         title="No documents linked yet"
-                        description="No datasheets, brochures, manuals, warranty documents, or certificates are linked to this product code yet."
+                        description="No datasheets, brochures, manuals, warranty documents, standards, or certificates are linked to this product code yet."
                       />
                     ) : (
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         {[
-                          { label: 'Datasheets', cats: ['Product Datasheet'] },
-                          { label: 'Brochures & Catalogues', cats: ['Product Catalogue'] },
-                          { label: 'Manuals & Installation Guides', cats: ['Product Manual', 'Installation Guide'] },
-                          { label: 'Troubleshooting', cats: ['Troubleshooting Guide'] },
-                          { label: 'Warranty Documents', cats: ['Warranty Policy'] },
-                          { label: 'Certificates & Other References', cats: ['Technical Certificate'] },
-                        ].map((group) => {
-                          const groupDocs = selectedSupportingDocs.filter((entry) =>
-                            group.cats.includes(entry.doc.category),
-                          );
-                          if (groupDocs.length === 0) return null;
+                          {
+                            sectionTitle: 'Product-Specific Documents (Verified Links)',
+                            sectionNote: 'Confirmed product datasheets, manuals, installation guides, and certificates linked to this SKU.',
+                            entries: selectedSupportingDocs.filter((e) => e.matchScope === 'verified-product'),
+                          },
+                          {
+                            sectionTitle: 'Category, Supplier & General References',
+                            sectionNote: 'Broader category guides, vendor policies, standards, or documents that mention this model without a verified link.',
+                            entries: selectedSupportingDocs.filter((e) => e.matchScope !== 'verified-product'),
+                          },
+                        ].map((sec) => {
+                          if (sec.entries.length === 0) return null;
                           return (
-                            <div key={group.label} className="space-y-1.5">
-                              <div className="text-xs font-bold text-[#1c3d69]">
-                                {group.label} ({groupDocs.length})
+                            <div key={sec.sectionTitle} className="space-y-2.5">
+                              <div className="border-b border-[#d6e4f7] pb-1">
+                                <div className="text-xs font-bold text-[#0e2647]">
+                                  {sec.sectionTitle} ({sec.entries.length})
+                                </div>
+                                <p className="text-[11px] text-slate-500">{sec.sectionNote}</p>
                               </div>
-                              {groupDocs.map(({ doc, matchReason, needsReviewNotice }) => (
-                                <div
-                                  key={doc.id}
-                                  className="space-y-2 rounded-lg border border-[#cad9ee] bg-[#f7fafe] p-3 text-xs"
-                                >
-                                  <div className="flex flex-wrap items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <div className="font-semibold text-[#0e2647]">{doc.title}</div>
-                                      <div className="mt-0.5 text-[11px] text-slate-600">
-                                        {doc.category}
-                                        {doc.version ? ` · Version ${doc.version}` : ''}
-                                        {doc.pageCount ? ` · ${doc.pageCount} pages` : ''}
-                                        {' · '}
-                                        {selectedNormalized.product.sku}
-                                        {matchReason ? ` · ${matchReason}` : ''}
-                                      </div>
+                              {[
+                                { label: 'Datasheets', cats: ['Product Datasheet'] },
+                                { label: 'Brochures & Catalogues', cats: ['Product Catalogue'] },
+                                { label: 'Manuals & Installation Guides', cats: ['Product Manual', 'Installation Guide'] },
+                                { label: 'Troubleshooting', cats: ['Troubleshooting Guide'] },
+                                { label: 'Warranty Documents', cats: ['Warranty Policy'] },
+                                {
+                                  label: 'Certificates, Standards & General References',
+                                  cats: ['Technical Certificate', 'Technical Standard', 'General Reference', 'Other'],
+                                },
+                              ].map((group) => {
+                                const groupDocs = sec.entries.filter((entry) =>
+                                  group.cats.includes(entry.doc.category),
+                                );
+                                if (groupDocs.length === 0) return null;
+                                return (
+                                  <div key={group.label} className="space-y-1.5">
+                                    <div className="text-[11px] font-bold text-[#1c3d69]">
+                                      {group.label} ({groupDocs.length})
                                     </div>
-                                    {onOpenDocument && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onOpenDocument(doc)}
-                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                                    {groupDocs.map(({ doc, matchReason, matchScope, needsReviewNotice }) => (
+                                      <div
+                                        key={doc.id}
+                                        className="space-y-2 rounded-lg border border-[#cad9ee] bg-[#f7fafe] p-3 text-xs"
                                       >
-                                        <BookOpen className="h-3.5 w-3.5" />
-                                        {ACTIONS.openDocument}
-                                      </button>
-                                    )}
-                                  </div>
-                                  {needsReviewNotice && (
-                                    <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
-                                  )}
-                                  {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
-                                    <div className="grid gap-1 border-t border-[#d6e4f7] pt-2 sm:grid-cols-2">
-                                      {doc.extractedSpecs.slice(0, 6).map((spec, sIdx) => (
-                                        <div
-                                          key={sIdx}
-                                          className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#1e3a5f]"
-                                        >
-                                          <span className="min-w-0 truncate">
+                                        <div className="flex flex-wrap items-start justify-between gap-2">
+                                          <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <span className="font-semibold text-[#0e2647]">{doc.title}</span>
+                                              <StatusBadge tone={matchScope === 'verified-product' ? 'success' : 'warning'}>
+                                                {matchScope === 'verified-product'
+                                                  ? 'Verified product'
+                                                  : matchScope === 'category-reference'
+                                                    ? 'Category ref'
+                                                    : matchScope === 'supplier-reference'
+                                                      ? 'Supplier ref'
+                                                      : 'General ref'}
+                                              </StatusBadge>
+                                            </div>
+                                            <div className="mt-0.5 text-[11px] text-slate-600">
+                                              {doc.category}
+                                              {doc.version ? ` · Version ${doc.version}` : ''}
+                                              {doc.pageCount ? ` · ${doc.pageCount} pages` : ''}
+                                              {' · '}
+                                              {selectedNormalized.product.sku}
+                                              {matchReason ? ` · ${matchReason}` : ''}
+                                            </div>
+                                          </div>
+                                          {onOpenDocument && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onOpenDocument(doc)}
+                                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                                            >
+                                              <BookOpen className="h-3.5 w-3.5" />
+                                              {ACTIONS.openDocument}
+                                            </button>
+                                          )}
+                                        </div>
+                                        {needsReviewNotice && (
+                                          <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
+                                        )}
+                                        {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
+                                          <div className="grid gap-1 border-t border-[#d6e4f7] pt-2 sm:grid-cols-2">
+                                            {doc.extractedSpecs.slice(0, 6).map((spec, sIdx) => (
+                                              <div
+                                                key={sIdx}
+                                                className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#1e3a5f]"
+                                              >
+                                                <span className="min-w-0 truncate">
                                             <span className="font-semibold">{spec.key}:</span> {spec.value}
                                           </span>
                                           <button
@@ -1490,6 +1525,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                               ))}
                             </div>
                           );
+                        })}
+                        </div>
+                        );
                         })}
                         <p className="text-[11px] text-slate-500">
                           Linked documents are managed in AMU and provide supporting technical references without altering product catalogue records.

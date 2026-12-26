@@ -1,38 +1,48 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   BookOpen,
   Briefcase,
   Check,
   ChevronDown,
   ChevronUp,
+  Edit3,
   FileText,
   FileUp,
+  History,
   Link2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { ACTION_HINTS, ACTIONS, TERMS } from '../lib/terminology.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
-import type {
-  ExtractedRequirementItem,
-  FilteredProduct,
-  KnowledgeCategory,
-  KnowledgeDoc,
-  KnowledgeResourceGroup,
-} from '../types/enterprise.ts';
 import {
-  FilePickerField,
-  FilterSelect,
-  PaginationControls,
-  SearchField,
-  StatusBadge,
-} from './ui/WorkspacePrimitives.tsx';
+  DOCUMENT_SCOPE_OPTIONS,
+  PRODUCT_DOC_CATEGORIES,
+  COMMERCIAL_RESOURCE_CATEGORIES,
+  CUSTOMER_REQUIREMENT_CATEGORIES,
+  derivePlainProcessingStatus,
+} from '../lib/documentMetadata.ts';
+import {
+  PRODUCT_CATEGORIES,
+  type DocumentProductAssociation,
+  type DocumentVersionEntry,
+  type ExtractedRequirementItem,
+  type FilteredProduct,
+  type KnowledgeCategory,
+  type KnowledgeDoc,
+  type KnowledgeDocumentScope,
+  type KnowledgeResourceGroup,
+} from '../types/enterprise.ts';
+import { FilterSelect, PaginationControls, SearchField, StatusBadge } from './ui/WorkspacePrimitives.tsx';
 
 export type ResourceWorkspaceTab =
   | 'product-docs'
@@ -45,6 +55,15 @@ export interface KnowledgeSearchCitation {
   documentId: string;
   documentTitle: string;
   category: KnowledgeCategory;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
+  linkedProductIds?: string[];
+  associationStatus?:
+    | 'verified-product'
+    | 'suggested-product'
+    | 'category-reference'
+    | 'general-reference'
+    | 'supplier-reference';
   pageNumber: number;
   section?: string;
   provenance: string;
@@ -81,46 +100,129 @@ export interface KnowledgeApiPayload {
     embeddingDimensions: number | null;
     embeddingIndexVersion?: number;
     vectorCount: number;
+    documentsStored?: number;
+    documentsExtracted?: number;
+    documentsArchived?: number;
+    chunksStored?: number;
+    failedOrPendingCount?: number;
+    embeddingErrorSummary?: string | null;
   };
   canManageKnowledge: boolean;
   canUploadCustomerRequirements?: boolean;
 }
 
-const PRODUCT_DOC_CATEGORIES: KnowledgeCategory[] = [
-  'Product Datasheet',
-  'Product Catalogue',
-  'Product Manual',
-  'Installation Guide',
-  'Troubleshooting Guide',
-  'Warranty Policy',
-  'Technical Certificate',
-];
-
-const COMMERCIAL_CATEGORIES: KnowledgeCategory[] = [
-  'Pricing Policy',
-  'Sales Playbook',
-  'Warranty Policy',
-  'Service SOP',
-];
-
-const CUSTOMER_REQ_CATEGORIES: KnowledgeCategory[] = [
-  'Customer RFP',
-  'Customer RFQ',
-  'Customer Requirements',
-  'Clarification Document',
-];
+interface DocumentDetailPayload {
+  document: KnowledgeDoc;
+  pages: Array<{ pageNumber: number; section?: string; text: string; chunkCount: number }>;
+  chunks: Array<{ id: string; chunkIndex: number; text: string; metadata: { pageNumber: number; section?: string } }>;
+  plainStatus: ReturnType<typeof derivePlainProcessingStatus>;
+  versionHistory: DocumentVersionEntry[];
+}
 
 const ALL_CATEGORIES: KnowledgeCategory[] = Array.from(
-  new Set([...PRODUCT_DOC_CATEGORIES, ...COMMERCIAL_CATEGORIES, ...CUSTOMER_REQ_CATEGORIES]),
+  new Set([
+    ...PRODUCT_DOC_CATEGORIES,
+    ...COMMERCIAL_RESOURCE_CATEGORIES,
+    ...CUSTOMER_REQUIREMENT_CATEGORIES,
+  ]),
 );
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.html', '.htm'];
 
 function getDocGroup(doc: KnowledgeDoc): KnowledgeResourceGroup {
   if (doc.resourceGroup) return doc.resourceGroup;
-  if (CUSTOMER_REQ_CATEGORIES.includes(doc.category)) return 'customer-requirements';
-  if (doc.category === 'Pricing Policy' || doc.category === 'Sales Playbook' || doc.category === 'Service SOP') {
+  if (CUSTOMER_REQUIREMENT_CATEGORIES.includes(doc.category)) return 'customer-requirements';
+  if (
+    doc.category === 'Pricing Policy' ||
+    doc.category === 'Sales Playbook' ||
+    doc.category === 'Service SOP'
+  ) {
     return 'commercial-resources';
   }
   return 'product-docs';
+}
+
+function getScopeLabel(scope?: KnowledgeDocumentScope): string {
+  return (
+    DOCUMENT_SCOPE_OPTIONS.find((o) => o.value === scope)?.label ?? 'General reference'
+  );
+}
+
+function formatDocumentVersion(version?: string): string | null {
+  const trimmed = version?.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'odoo-sync') return 'Built-in policy';
+  const normalized = trimmed.replace(/^v(?=\d)/i, '');
+  return /^[\d.]+/.test(normalized) ? `Version ${normalized}` : trimmed;
+}
+
+function formatStatusDisplayLabel(label: string): string {
+  switch (label) {
+    case 'Indexed':
+      return 'Ready to search';
+    case 'Ready for Search':
+      return 'Ready to search';
+    case 'Keyword Search Only':
+      return 'Searchable (keyword only)';
+    case 'Embedding Pending':
+      return 'Smart search pending';
+    case 'Indexing':
+      return 'Preparing search';
+    case 'Extracting':
+      return 'Reading file';
+    case 'Uploaded':
+      return 'Waiting to process';
+    case 'Failed — Retry Available':
+      return 'Needs retry';
+    default:
+      return label;
+  }
+}
+
+function getTabPurposeCopy(tab: ResourceWorkspaceTab): string {
+  switch (tab) {
+    case 'product-docs':
+      return 'Technical guides about the products you sell — datasheets, manuals, installation guides, warranties, and certificates. Being "Ready to search" does not automatically link a file to a product.';
+    case 'commercial-resources':
+      return 'Internal sales rules and guidance — pricing and discount policies, quotation terms, sales playbooks, and review checklists. These usually apply company-wide and do not need to be linked to a product.';
+    case 'customer-requirements':
+      return 'Files sent by customers explaining what they need — RFPs, RFQs, requirement lists, and clarifications. Used to extract requirements into Solution Design.';
+    case 'search':
+      return 'Search across all authorized product guides, sales policies, and customer requirement documents in one place.';
+  }
+}
+
+function getAssociationBadge(status?: KnowledgeSearchCitation['associationStatus']): {
+  label: string;
+  tone: 'success' | 'warning' | 'info' | 'neutral';
+} {
+  switch (status) {
+    case 'verified-product':
+      return { label: 'Verified product link', tone: 'success' };
+    case 'suggested-product':
+      return { label: 'Suggested link (needs review)', tone: 'warning' };
+    case 'category-reference':
+      return { label: 'Category reference', tone: 'info' };
+    case 'supplier-reference':
+      return { label: 'Supplier reference', tone: 'info' };
+    default:
+      return { label: 'General reference', tone: 'neutral' };
+  }
+}
+
+export interface ResourceSearchParams {
+  q: string;
+  category: string;
+  sku: string;
+  productName: string;
+  resourceGroup: string;
+  linkedRef: string;
+  manufacturer?: string;
+  documentScope?: string;
+  embeddingStatus?: string;
+  associationStatus?: string;
+  includeArchived?: boolean;
 }
 
 interface Props {
@@ -134,14 +236,7 @@ interface Props {
   kbLoading: boolean;
   kbError: string;
   kbNotice: string;
-  onSearch: (params: {
-    q: string;
-    category: string;
-    sku: string;
-    productName: string;
-    resourceGroup: string;
-    linkedRef: string;
-  }) => Promise<void>;
+  onSearch: (params: ResourceSearchParams) => Promise<void>;
   onUploadDoc: (body: Record<string, unknown>) => Promise<boolean>;
   onReprocessDoc: (docId: string) => Promise<void>;
   onDeleteDoc: (docId: string) => Promise<void>;
@@ -186,34 +281,64 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   // Unified search / filter controls
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('ALL');
+  const [filterScope, setFilterScope] = useState('ALL');
+  const [filterManufacturer, setFilterManufacturer] = useState('');
   const [filterSku, setFilterSku] = useState('');
   const [filterProductName, setFilterProductName] = useState('');
   const [filterLinkedRef, setFilterLinkedRef] = useState('');
+  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterAssociation, setFilterAssociation] = useState('ALL');
+  const [showArchived, setShowArchived] = useState(false);
   const [inspectedCitation, setInspectedCitation] = useState<KnowledgeSearchCitation | null>(null);
 
   // Upload form
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadCategory, setUploadCategory] = useState<KnowledgeCategory>('Product Datasheet');
+  const [uploadScope, setUploadScope] = useState<KnowledgeDocumentScope>('general-reference');
+  const [uploadApplicableCategories, setUploadApplicableCategories] = useState<string[]>([]);
   const [uploadManufacturer, setUploadManufacturer] = useState('');
   const [uploadSku, setUploadSku] = useState('');
   const [uploadModel, setUploadModel] = useState('');
+  const [uploadModelNumbers, setUploadModelNumbers] = useState('');
+  const [uploadApplicabilityNotes, setUploadApplicabilityNotes] = useState('');
   const [uploadVersion, setUploadVersion] = useState('1.0');
+  const [uploadReplaceDocId, setUploadReplaceDocId] = useState('');
+  const [uploadReplaceNote, setUploadReplaceNote] = useState('');
   const [uploadBranchScope, setUploadBranchScope] = useState('');
   const [uploadFilename, setUploadFilename] = useState('');
-  const [uploadFileSize, setUploadFileSize] = useState<number | undefined>(undefined);
+  const [uploadFileSize, setUploadFileSize] = useState<number>(0);
   const [uploadSourceUrl, setUploadSourceUrl] = useState('');
   const [uploadMimeType, setUploadMimeType] = useState('text/plain');
   const [uploadFileBase64, setUploadFileBase64] = useState('');
   const [uploadTextContent, setUploadTextContent] = useState('');
   const [uploadLinkedProductIds, setUploadLinkedProductIds] = useState<string[]>([]);
+  const [uploadProductSearch, setUploadProductSearch] = useState('');
   const [uploadCustomerId, setUploadCustomerId] = useState('');
   const [uploadOppRef, setUploadOppRef] = useState('');
+  const [uploadValidationErr, setUploadValidationErr] = useState('');
 
-  // Expandable doc details / linking / requirement review
+  // Expandable doc details / editing / requirement review
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
-  const [editingLinksDocId, setEditingLinksDocId] = useState<string | null>(null);
-  const [draftProductIds, setDraftProductIds] = useState<string[]>([]);
+  const [docDetailsById, setDocDetailsById] = useState<Record<string, DocumentDetailPayload>>({});
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
+  const [activePreviewPageByDoc, setActivePreviewPageByDoc] = useState<Record<string, number>>({});
+  const [editingMetaDocId, setEditingMetaDocId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    title: string;
+    category: KnowledgeCategory;
+    documentScope: KnowledgeDocumentScope;
+    manufacturer: string;
+    modelNumbers: string;
+    applicableCategories: string;
+    applicabilityNotes: string;
+    linkedProductIds: string[];
+    associations: DocumentProductAssociation[];
+  } | null>(null);
+  const [editProductSearch, setEditProductSearch] = useState('');
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
+  const [retryingEmbDocId, setRetryingEmbDocId] = useState<string | null>(null);
+  const [suggestingDocId, setSuggestingDocId] = useState<string | null>(null);
+  const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
   const [draftRequirementsByDoc, setDraftRequirementsByDoc] = useState<
     Record<string, ExtractedRequirementItem[]>
   >({});
@@ -240,6 +365,30 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
 
+  const filteredUploadProducts = useMemo(() => {
+    const q = uploadProductSearch.trim().toLowerCase();
+    const list = q
+      ? products.filter((p) =>
+          `${p.sku} ${p.name} ${p.brand} ${p.model || ''} ${p.category}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : products;
+    return list.slice(0, 60);
+  }, [products, uploadProductSearch]);
+
+  const filteredEditProducts = useMemo(() => {
+    const q = editProductSearch.trim().toLowerCase();
+    const list = q
+      ? products.filter((p) =>
+          `${p.sku} ${p.name} ${p.brand} ${p.model || ''} ${p.category}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : products;
+    return list.slice(0, 60);
+  }, [products, editProductSearch]);
+
   const counts = useMemo(() => {
     const productDocs = allDocs.filter((d) => getDocGroup(d) === 'product-docs').length;
     const commercial = allDocs.filter((d) => getDocGroup(d) === 'commercial-resources').length;
@@ -250,25 +399,59 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   const indexStatus = kbData?.indexStatus;
   const vectorsGenerated = Boolean(indexStatus?.vectorsGenerated ?? (indexStatus?.vectorCount ?? 0) > 0);
   const isHybridActive = Boolean(indexStatus?.embeddingConfigured && vectorsGenerated);
+  const docsStoredCount = indexStatus?.documentsStored ?? allDocs.filter((d) => !d.isArchived).length;
+  const docsExtractedCount =
+    indexStatus?.documentsExtracted ??
+    allDocs.filter((d) => !d.isArchived && (d.extractionStatus === 'extracted' || (d.chunkCount ?? 0) > 0)).length;
+  const chunksStoredCount =
+    indexStatus?.chunksStored ?? allDocs.reduce((acc, d) => acc + (d.chunkCount ?? 0), 0);
+  const failedOrPendingCount = indexStatus?.failedOrPendingCount ?? 0;
 
   const canUploadOnCurrentTab =
     canManageKb || (subTab === 'customer-requirements' && Boolean(kbData?.canUploadCustomerRequirements));
 
   const uploadCategoryOptions =
     subTab === 'customer-requirements'
-      ? CUSTOMER_REQ_CATEGORIES
+      ? CUSTOMER_REQUIREMENT_CATEGORIES
       : subTab === 'commercial-resources'
-        ? COMMERCIAL_CATEGORIES
+        ? COMMERCIAL_RESOURCE_CATEGORIES
         : subTab === 'product-docs'
           ? PRODUCT_DOC_CATEGORIES
           : ALL_CATEGORIES;
 
-  function applySelectedFile(file: File) {
+  function handleSelectFile(e: React.ChangeEvent<HTMLInputElement>) {
+    setUploadValidationErr('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const validExt = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    if (!validExt) {
+      setUploadValidationErr(
+        `Unsupported file format. Please select a PDF, TXT, Markdown, or HTML file.`,
+      );
+      e.target.value = '';
+      return;
+    }
+    if (file.size === 0) {
+      setUploadValidationErr('The selected file is empty.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setUploadValidationErr(
+        `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB, which exceeds the 10 MB upload limit.`,
+      );
+      e.target.value = '';
+      return;
+    }
+
     setUploadFilename(file.name);
     setUploadFileSize(file.size);
-    setUploadMimeType(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'));
+    setUploadMimeType(
+      file.type || (lowerName.endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
+    );
     if (!uploadTitle.trim()) {
-      setUploadTitle(file.name.replace(/\.[^/.]+$/, ''));
+      setUploadTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim());
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -277,38 +460,81 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         setUploadTextContent('');
       }
     };
+    reader.onerror = () => {
+      setUploadValidationErr('Unable to read the selected file in the browser.');
+    };
     reader.readAsDataURL(file);
   }
 
-  function clearSelectedFile() {
-    setUploadFilename('');
-    setUploadFileSize(undefined);
-    setUploadFileBase64('');
+  function toggleStringInList(list: string[], value: string, setter: (next: string[]) => void) {
+    setter(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
   }
 
-  function toggleProductChip(list: string[], id: string, setter: (next: string[]) => void) {
-    setter(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
+  async function triggerSearch(overrides?: Partial<ResourceSearchParams>) {
+    await onSearch({
+      q: overrides?.q ?? searchQuery,
+      category: overrides?.category ?? filterCategory,
+      sku: overrides?.sku ?? filterSku,
+      productName: overrides?.productName ?? filterProductName,
+      resourceGroup: overrides?.resourceGroup ?? (subTab === 'search' ? 'ALL' : subTab),
+      linkedRef: overrides?.linkedRef ?? filterLinkedRef,
+      manufacturer: overrides?.manufacturer ?? filterManufacturer,
+      documentScope: overrides?.documentScope ?? filterScope,
+      embeddingStatus: overrides?.embeddingStatus ?? filterStatus,
+      associationStatus: overrides?.associationStatus ?? filterAssociation,
+      includeArchived: overrides?.includeArchived ?? showArchived,
+    });
   }
 
   async function handleSubmitUpload(e: React.FormEvent) {
     e.preventDefault();
+    setUploadValidationErr('');
+    if (!uploadTitle.trim()) {
+      setUploadValidationErr('Document title is required.');
+      return;
+    }
+    if (!uploadFileBase64 && !uploadTextContent.trim()) {
+      setUploadValidationErr('Please upload a file or paste document text.');
+      return;
+    }
     const effectiveFilename =
-      uploadFilename.trim() || `${uploadTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'document'}.txt`;
+      uploadFilename.trim() ||
+      `${uploadTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'document'}.txt`;
     const linkedSkus = uploadLinkedProductIds
       .map((id) => productById.get(id)?.sku)
       .filter((s): s is string => Boolean(s));
+    const parsedModelNumbers = uploadModelNumbers
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const associations: DocumentProductAssociation[] = uploadLinkedProductIds.map((pid) => {
+      const p = productById.get(pid);
+      return {
+        productId: pid,
+        sku: p?.sku,
+        productName: p?.name,
+        associationType: uploadLinkedProductIds.length === 1 ? 'primary' : 'applicable',
+        verificationStatus: 'verified',
+      };
+    });
+
+    const effectiveScope: KnowledgeDocumentScope =
+      uploadScope === 'specific-product' && uploadLinkedProductIds.length > 1
+        ? 'multiple-products'
+        : uploadScope;
 
     const body: Record<string, unknown> = {
       title: uploadTitle.trim(),
       category: uploadCategory,
       resourceGroup:
         subTab === 'search'
-          ? CUSTOMER_REQ_CATEGORIES.includes(uploadCategory)
+          ? CUSTOMER_REQUIREMENT_CATEGORIES.includes(uploadCategory)
             ? 'customer-requirements'
-            : COMMERCIAL_CATEGORIES.includes(uploadCategory)
+            : COMMERCIAL_RESOURCE_CATEGORIES.includes(uploadCategory)
               ? 'commercial-resources'
               : 'product-docs'
           : subTab,
+      documentScope: effectiveScope,
       sourceFilename: effectiveFilename,
       mimeType: uploadFileBase64 ? uploadMimeType : 'text/plain',
     };
@@ -317,10 +543,20 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     if (uploadManufacturer.trim()) body.manufacturer = uploadManufacturer.trim();
     if (uploadSku.trim()) body.productSku = uploadSku.trim();
     if (uploadModel.trim()) body.model = uploadModel.trim();
+    if (parsedModelNumbers.length > 0) body.modelNumbers = parsedModelNumbers;
+    if (uploadApplicableCategories.length > 0) body.applicableCategories = uploadApplicableCategories;
+    if (uploadApplicabilityNotes.trim()) body.applicabilityNotes = uploadApplicabilityNotes.trim();
     if (uploadVersion.trim()) body.version = uploadVersion.trim();
+    if (uploadReplaceDocId) {
+      body.replaceDocumentId = uploadReplaceDocId;
+      if (uploadReplaceNote.trim()) body.replaceNote = uploadReplaceNote.trim();
+    }
     if (uploadLinkedProductIds.length > 0) {
       body.linkedProductIds = uploadLinkedProductIds;
-      body.linkedSkus = Array.from(new Set([...linkedSkus, ...(uploadSku.trim() ? [uploadSku.trim()] : [])]));
+      body.productAssociations = associations;
+      body.linkedSkus = Array.from(
+        new Set([...linkedSkus, ...(uploadSku.trim() ? [uploadSku.trim()] : [])]),
+      );
     }
     if (uploadCustomerId) body.linkedCustomerId = uploadCustomerId;
     if (uploadOppRef.trim()) body.linkedOpportunityRef = uploadOppRef.trim();
@@ -339,39 +575,303 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     if (ok) {
       setUploadTitle('');
       setUploadFilename('');
-      setUploadFileSize(undefined);
+      setUploadFileSize(0);
       setUploadSourceUrl('');
       setUploadFileBase64('');
       setUploadTextContent('');
       setUploadLinkedProductIds([]);
+      setUploadProductSearch('');
+      setUploadApplicableCategories([]);
+      setUploadModelNumbers('');
+      setUploadApplicabilityNotes('');
+      setUploadReplaceDocId('');
+      setUploadReplaceNote('');
       setUploadCustomerId('');
       setUploadOppRef('');
       setShowUploadForm(false);
     }
   }
 
-  async function saveProductLinks(doc: KnowledgeDoc) {
+  async function loadDocumentDetail(docId: string) {
+    setLoadingDetailId(docId);
+    try {
+      const detail = await apiRequestJson<DocumentDetailPayload>(
+        `/api/knowledge/documents/${encodeURIComponent(docId)}`,
+        { method: 'GET' },
+      );
+      setDocDetailsById((prev) => ({ ...prev, [docId]: detail }));
+      if (detail.pages.length > 0 && activePreviewPageByDoc[docId] === undefined) {
+        setActivePreviewPageByDoc((prev) => ({ ...prev, [docId]: detail.pages[0].pageNumber }));
+      }
+    } catch (err) {
+      onSetError(err instanceof Error ? err.message : 'Unable to load extracted document preview.');
+    } finally {
+      setLoadingDetailId(null);
+    }
+  }
+
+  function handleToggleExpand(docId: string) {
+    if (expandedDocId === docId) {
+      setExpandedDocId(null);
+      return;
+    }
+    setExpandedDocId(docId);
+    if (!docDetailsById[docId]) {
+      void loadDocumentDetail(docId);
+    }
+  }
+
+  function startEditingMetadata(doc: KnowledgeDoc) {
+    const initialAssociations: DocumentProductAssociation[] =
+      doc.productAssociations && doc.productAssociations.length > 0
+        ? doc.productAssociations
+        : (doc.linkedProductIds ?? []).map((pid) => {
+            const p = productById.get(pid);
+            return {
+              productId: pid,
+              sku: p?.sku,
+              productName: p?.name,
+              associationType: (doc.linkedProductIds?.length ?? 0) === 1 ? 'primary' : 'applicable',
+              verificationStatus: 'verified',
+            };
+          });
+    setEditingMetaDocId(doc.id);
+    setEditProductSearch('');
+    setEditDraft({
+      title: doc.title,
+      category: doc.category,
+      documentScope: doc.documentScope ?? 'general-reference',
+      manufacturer: doc.manufacturer ?? '',
+      modelNumbers: (doc.modelNumbers ?? []).join(', '),
+      applicableCategories: (doc.applicableCategories ?? []).join(', '),
+      applicabilityNotes: doc.applicabilityNotes ?? '',
+      linkedProductIds: initialAssociations
+        .filter((a) => a.verificationStatus === 'verified')
+        .map((a) => a.productId),
+      associations: initialAssociations,
+    });
+  }
+
+  async function saveMetadataEdits(doc: KnowledgeDoc) {
+    if (!editDraft) return;
     setSavingMetaId(doc.id);
     onSetError('');
     try {
-      const linkedSkus = draftProductIds
+      const mergedAssociations: DocumentProductAssociation[] = [...editDraft.associations];
+      for (const pid of editDraft.linkedProductIds) {
+        const idx = mergedAssociations.findIndex((a) => a.productId === pid);
+        const prod = productById.get(pid);
+        if (idx >= 0) {
+          mergedAssociations[idx] = {
+            ...mergedAssociations[idx],
+            sku: prod?.sku ?? mergedAssociations[idx].sku,
+            productName: prod?.name ?? mergedAssociations[idx].productName,
+            verificationStatus: 'verified',
+          };
+        } else {
+          mergedAssociations.push({
+            productId: pid,
+            sku: prod?.sku,
+            productName: prod?.name,
+            associationType: editDraft.linkedProductIds.length === 1 ? 'primary' : 'applicable',
+            verificationStatus: 'verified',
+          });
+        }
+      }
+      // Any previously verified association removed from linkedProductIds should be dropped
+      const finalAssociations = mergedAssociations.filter(
+        (a) => a.verificationStatus !== 'verified' || editDraft.linkedProductIds.includes(a.productId),
+      );
+      const linkedSkus = editDraft.linkedProductIds
         .map((id) => productById.get(id)?.sku)
         .filter((s): s is string => Boolean(s));
+
       await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(doc.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          linkedProductIds: draftProductIds,
+          title: editDraft.title.trim() || doc.title,
+          category: editDraft.category,
+          documentScope: editDraft.documentScope,
+          manufacturer: editDraft.manufacturer.trim(),
+          modelNumbers: editDraft.modelNumbers
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          applicableCategories: editDraft.applicableCategories
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          applicabilityNotes: editDraft.applicabilityNotes.trim(),
+          linkedProductIds: editDraft.linkedProductIds,
           linkedSkus,
+          productAssociations: finalAssociations,
         }),
       });
-      onSetNotice(`Updated product links for "${doc.title}" (${draftProductIds.length} linked product(s)).`);
-      setEditingLinksDocId(null);
+      onSetNotice(
+        `Saved metadata and verified links for "${editDraft.title.trim() || doc.title}" (${editDraft.linkedProductIds.length} verified product(s)).`,
+      );
+      setEditingMetaDocId(null);
+      setEditDraft(null);
       await onRefresh();
+      if (expandedDocId === doc.id) {
+        await loadDocumentDetail(doc.id);
+      }
     } catch (err) {
-      onSetError(err instanceof Error ? err.message : 'Failed to update product links.');
+      onSetError(err instanceof Error ? err.message : 'Failed to save document metadata.');
     } finally {
       setSavingMetaId(null);
+    }
+  }
+
+  async function handleRetryEmbedding(doc: KnowledgeDoc) {
+    setRetryingEmbDocId(doc.id);
+    onSetError('');
+    try {
+      const res = await apiRequestJson<{
+        vectorsCreated: number;
+        embeddingStatus: string;
+        embeddingError?: string;
+        warnings?: string[];
+      }>(`/api/knowledge/documents/${encodeURIComponent(doc.id)}/retry-embedding`, {
+        method: 'POST',
+      });
+      if (res.embeddingStatus === 'indexed') {
+        onSetNotice(`Generated ${res.vectorsCreated} vector(s) for "${doc.title}".`);
+      } else {
+        onSetError(
+          res.embeddingError ||
+            res.warnings?.[0] ||
+            `Embedding status: ${res.embeddingStatus}. Document remains searchable by keyword.`,
+        );
+      }
+      await onRefresh();
+      if (expandedDocId === doc.id) await loadDocumentDetail(doc.id);
+    } catch (err) {
+      onSetError(err instanceof Error ? err.message : 'Embedding retry failed.');
+    } finally {
+      setRetryingEmbDocId(null);
+    }
+  }
+
+  async function handleSuggestMetadata(doc: KnowledgeDoc) {
+    setSuggestingDocId(doc.id);
+    onSetError('');
+    try {
+      await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(doc.id)}/suggest-metadata`, {
+        method: 'POST',
+      });
+      onSetNotice(
+        `Generated metadata and candidate product suggestions for "${doc.title}". Review before confirming any link.`,
+      );
+      setExpandedDocId(doc.id);
+      await onRefresh();
+      await loadDocumentDetail(doc.id);
+    } catch (err) {
+      onSetError(err instanceof Error ? err.message : 'Failed to analyze document metadata.');
+    } finally {
+      setSuggestingDocId(null);
+    }
+  }
+
+  async function handleConfirmSuggestedProduct(
+    doc: KnowledgeDoc,
+    candidate: { productId: string; sku: string; name: string },
+    decision: 'verified' | 'rejected',
+  ) {
+    setSavingMetaId(doc.id);
+    onSetError('');
+    try {
+      const existingAssocs: DocumentProductAssociation[] = [...(doc.productAssociations ?? [])];
+      const existingIds = new Set(doc.linkedProductIds ?? []);
+      // Ensure existing verified links are preserved
+      for (const pid of existingIds) {
+        if (!existingAssocs.some((a) => a.productId === pid)) {
+          const p = productById.get(pid);
+          existingAssocs.push({
+            productId: pid,
+            sku: p?.sku,
+            productName: p?.name,
+            associationType: 'applicable',
+            verificationStatus: 'verified',
+          });
+        }
+      }
+      const idx = existingAssocs.findIndex((a) => a.productId === candidate.productId);
+      if (idx >= 0) {
+        existingAssocs[idx] = {
+          ...existingAssocs[idx],
+          sku: candidate.sku,
+          productName: candidate.name,
+          verificationStatus: decision,
+        };
+      } else {
+        existingAssocs.push({
+          productId: candidate.productId,
+          sku: candidate.sku,
+          productName: candidate.name,
+          associationType: 'applicable',
+          verificationStatus: decision,
+          confidenceNote: 'Reviewed from extracted model/SKU suggestion',
+        });
+      }
+      const verifiedIds = existingAssocs
+        .filter((a) => a.verificationStatus === 'verified')
+        .map((a) => a.productId);
+      const updatedSuggestions = doc.aiMetadataSuggestions
+        ? {
+            ...doc.aiMetadataSuggestions,
+            candidateProductMatches: doc.aiMetadataSuggestions.candidateProductMatches.map((m) =>
+              m.productId === candidate.productId
+                ? { ...m, status: decision === 'verified' ? ('confirmed' as const) : ('rejected' as const) }
+                : m,
+            ),
+          }
+        : undefined;
+
+      await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(doc.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          linkedProductIds: verifiedIds,
+          productAssociations: existingAssocs,
+          aiMetadataSuggestions: updatedSuggestions,
+        }),
+      });
+      onSetNotice(
+        decision === 'verified'
+          ? `Confirmed link between "${doc.title}" and ${candidate.name} (${candidate.sku}).`
+          : `Rejected suggested link for ${candidate.name} (${candidate.sku}).`,
+      );
+      await onRefresh();
+      await loadDocumentDetail(doc.id);
+    } catch (err) {
+      onSetError(err instanceof Error ? err.message : 'Failed to update product suggestion.');
+    } finally {
+      setSavingMetaId(null);
+    }
+  }
+
+  async function handleArchiveToggle(doc: KnowledgeDoc, archive: boolean) {
+    setArchivingDocId(doc.id);
+    onSetError('');
+    try {
+      await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(doc.id)}/archive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived: archive }),
+      });
+      onSetNotice(
+        archive
+          ? `Archived "${doc.title}". It is hidden from active search while retaining history.`
+          : `Restored "${doc.title}" back into the active library.`,
+      );
+      await onRefresh();
+      if (expandedDocId === doc.id) await loadDocumentDetail(doc.id);
+    } catch (err) {
+      onSetError(err instanceof Error ? err.message : 'Failed to update archive state.');
+    } finally {
+      setArchivingDocId(null);
     }
   }
 
@@ -440,8 +940,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {kbError && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{kbError}</span>
         </div>
       )}
@@ -451,7 +951,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Sub-navigation across the 4 Resources & Product Intelligence views */}
+      {/* Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#b7cef0] bg-[#edf3fb] p-2">
         <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Resources & Product Intelligence views">
           {[
@@ -485,45 +985,63 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
           {canUploadOnCurrentTab && (
             <button
               type="button"
-              onClick={() => setShowUploadForm((prev) => !prev)}
+              onClick={() => {
+                setUploadValidationErr('');
+                setShowUploadForm((prev) => !prev);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#098c65]"
             >
               {showUploadForm ? <X className="h-3.5 w-3.5" /> : <FileUp className="h-3.5 w-3.5" />}
-              {showUploadForm ? 'Close form' : subTab === 'customer-requirements' ? 'Upload RFP / Requirements' : 'Add document'}
+              {showUploadForm
+                ? 'Close form'
+                : subTab === 'customer-requirements'
+                  ? 'Upload RFP / Requirements'
+                  : 'Add document'}
             </button>
           )}
         </div>
       </div>
 
-      {/* Honest RAG / Vector Search Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c5d7ee] bg-white px-4 py-2.5 text-[11px] text-[#335074]">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone="info">Indexing: Enabled</StatusBadge>
-          <StatusBadge tone={indexStatus?.embeddingConfigured ? 'success' : 'warning'}>
-            Embeddings: {indexStatus?.embeddingConfigured ? 'Configured' : 'Not configured'}
-          </StatusBadge>
-          <StatusBadge tone={vectorsGenerated ? 'success' : 'warning'}>
-            Vectors generated: {indexStatus?.vectorCount ?? 0}
-          </StatusBadge>
-          <StatusBadge tone={isHybridActive ? 'success' : 'neutral'}>
-            Active search: {isHybridActive ? `${TERMS.referenceDocumentSearch} (Smart + Keyword)` : `${TERMS.referenceDocumentSearch} (Keyword only)`}
-          </StatusBadge>
+      {/* Global Search Index Health Panel */}
+      <div className="rounded-xl border border-[#c5d7ee] bg-white px-4 py-3 text-[11px] text-[#335074] space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone="neutral">Documents: {docsStoredCount}</StatusBadge>
+            <StatusBadge tone="info">Readable: {docsExtractedCount}</StatusBadge>
+            <StatusBadge tone="info">Sections: {chunksStoredCount}</StatusBadge>
+            <StatusBadge tone={vectorsGenerated ? 'success' : 'warning'}>
+              Smart search entries: {indexStatus?.vectorCount ?? 0}
+            </StatusBadge>
+            {failedOrPendingCount > 0 && (
+              <StatusBadge tone="danger">
+                Needs attention: {failedOrPendingCount}
+              </StatusBadge>
+            )}
+            <StatusBadge tone={isHybridActive ? 'success' : 'warning'}>
+              Search: {isHybridActive ? 'Smart + Keyword' : 'Keyword Only'}
+            </StatusBadge>
+          </div>
+          {canManageKb && (
+            <button
+              type="button"
+              disabled={reindexing}
+              onClick={() => void onReindex()}
+              className="inline-flex items-center gap-1 font-semibold text-[#1d4ed8] hover:underline disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
+              {reindexing ? 'Updating…' : ACTIONS.updateDocumentSearch}
+            </button>
+          )}
         </div>
-        {canManageKb && (
-          <button
-            type="button"
-            disabled={reindexing}
-            onClick={() => void onReindex()}
-            className="inline-flex items-center gap-1 font-semibold text-[#1d4ed8] hover:underline disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
-            {reindexing ? 'Updating…' : ACTIONS.updateDocumentSearch}
-          </button>
+        {indexStatus?.modeExplanation && !isHybridActive && (
+          <p className="text-[11px] text-[#536c8c]">{indexStatus.modeExplanation}</p>
+        )}
+        {indexStatus?.embeddingErrorSummary && (
+          <p className="text-[11px] text-amber-800">
+            Latest search setup issue: {indexStatus.embeddingErrorSummary}
+          </p>
         )}
       </div>
-      {indexStatus?.modeExplanation && !isHybridActive && (
-        <p className="px-1 text-[11px] text-[#536c8c]">{indexStatus.modeExplanation}</p>
-      )}
 
       {subTab === 'commercial-resources' && !canViewCostsAndMargins && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
@@ -531,50 +1049,102 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Upload Form */}
+      {/* Redesigned Upload Form */}
       {canUploadOnCurrentTab && showUploadForm && (
         <form onSubmit={handleSubmitUpload} className="amu-section-band overflow-hidden rounded-xl text-xs">
-          <div className="flex items-center justify-between border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
-            <h3 className="text-sm font-bold text-[#0a4d3c]">
-              {subTab === 'customer-requirements'
-                ? 'Upload Customer RFP / Requirements Document'
-                : subTab === 'commercial-resources'
-                  ? 'Add Sales & Commercial Resource'
-                  : 'Add Product Documentation'}
-            </h3>
-            <span className="text-[11px] font-medium text-[#1c6351]">PDF, TXT, Markdown, or HTML</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#0a4d3c]">
+                {subTab === 'customer-requirements'
+                  ? 'Upload Customer RFP / Requirements Document'
+                  : subTab === 'commercial-resources'
+                    ? 'Add Sales & Commercial Resource'
+                    : 'Add Product Documentation'}
+              </h3>
+              <p className="text-[11px] text-[#1c6351]">
+                Documents do not have to belong to a single product. Choose the scope that fits best.
+              </p>
+            </div>
+            <span className="text-[11px] font-medium text-[#1c6351]">PDF, TXT, MD, HTML · Max 10 MB</span>
           </div>
-          <div className="space-y-3 p-5">
+          <div className="space-y-3.5 p-5">
+            {uploadValidationErr && (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {uploadValidationErr}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <input
-                type="text"
-                required
-                value={uploadTitle}
-                onChange={(e) => setUploadTitle(e.target.value)}
-                placeholder="Document title *"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs sm:col-span-2"
-              />
-              <select
-                value={uploadCategory}
-                onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
-              >
-                {uploadCategoryOptions.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-[#1e3e6b]">
+                  Document title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={uploadTitle}
+                  onChange={(e) => setUploadTitle(e.target.value)}
+                  placeholder="Auto-suggested when you choose a file"
+                  className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#1e3e6b]">
+                  Document type *
+                </label>
+                <select
+                  value={uploadCategory}
+                  onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
+                  className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                >
+                  {uploadCategoryOptions.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {subTab !== 'customer-requirements' && (
+              <div className="space-y-1.5 rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-3">
+                <div className="text-[11px] font-semibold text-[#1e3e6b]">
+                  What does this document apply to? (Document scope)
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {DOCUMENT_SCOPE_OPTIONS.map((opt) => {
+                    const selected = uploadScope === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setUploadScope(opt.value)}
+                        className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                          selected
+                            ? 'border-[#1d4ed8] bg-[#e8f0fc] text-[#0e2647]'
+                            : 'border-[#d0dff2] bg-white text-slate-700 hover:bg-[#f1f6fd]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold">{opt.label}</div>
+                        <div className="text-[10px] leading-snug text-slate-500">{opt.description}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <input
                 type="text"
                 value={uploadManufacturer}
                 onChange={(e) => setUploadManufacturer(e.target.value)}
-                placeholder="Manufacturer / Source"
+                placeholder="Manufacturer / Supplier (optional)"
                 className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
               />
               <input
                 type="text"
-                value={uploadSku}
-                onChange={(e) => setUploadSku(e.target.value)}
-                placeholder="Product Code / SKU (optional)"
+                value={uploadModelNumbers}
+                onChange={(e) => setUploadModelNumbers(e.target.value)}
+                placeholder="Model numbers / codes (comma-sep, optional)"
                 className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
               />
               <input
@@ -586,9 +1156,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               />
               <input
                 type="text"
-                value={uploadModel}
-                onChange={(e) => setUploadModel(e.target.value)}
-                placeholder="Model (optional)"
+                value={uploadSku}
+                onChange={(e) => setUploadSku(e.target.value)}
+                placeholder="Primary SKU / Code (optional)"
                 className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
               />
               <input
@@ -602,10 +1172,44 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 type="text"
                 value={uploadBranchScope}
                 onChange={(e) => setUploadBranchScope(e.target.value)}
-                placeholder="Branch IDs (comma-sep)"
+                placeholder="Branch IDs (comma-sep, optional)"
                 className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
               />
             </div>
+
+            {subTab !== 'customer-requirements' &&
+              (uploadScope === 'product-category' || uploadScope === 'supplier-portfolio') && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#1e3e6b]">
+                    Applicable product categories (optional)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRODUCT_CATEGORIES.map((cat) => {
+                      const active = uploadApplicableCategories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() =>
+                            toggleStringInList(
+                              uploadApplicableCategories,
+                              cat,
+                              setUploadApplicableCategories,
+                            )
+                          }
+                          className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
+                            active
+                              ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
+                              : 'border-[#c5d7ee] bg-white text-[#23436e] hover:bg-[#e8f0fc]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             {subTab === 'customer-requirements' ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -623,47 +1227,128 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   type="text"
                   value={uploadOppRef}
                   onChange={(e) => setUploadOppRef(e.target.value)}
-                  placeholder="Opportunity / Tender Ref (e.g. ALTA-2026-047)"
+                  placeholder="Opportunity / Tender Ref (e.g. OPP-2026-047)"
                   className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
                 />
               </div>
             ) : (
               products.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#1e3e6b]">
-                    Link to Odoo / Catalog products (select one or more):
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#1e3e6b]">
+                      Linked catalogue products (optional — {uploadLinkedProductIds.length} selected)
+                    </span>
+                    <input
+                      type="text"
+                      value={uploadProductSearch}
+                      onChange={(e) => setUploadProductSearch(e.target.value)}
+                      placeholder="Filter catalogue by name, SKU, or brand…"
+                      className="w-64 rounded-md border border-[#b0c6e3] bg-white px-2.5 py-1 text-[11px]"
+                    />
                   </div>
+                  {uploadLinkedProductIds.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {uploadLinkedProductIds.map((pid) => {
+                        const p = productById.get(pid);
+                        return (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() =>
+                              toggleStringInList(
+                                uploadLinkedProductIds,
+                                pid,
+                                setUploadLinkedProductIds,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded bg-[#1d4ed8] px-2 py-0.5 text-[10px] font-semibold text-white"
+                          >
+                            {p ? `${p.sku} · ${p.name}` : pid}
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-2">
-                    {products.slice(0, 40).map((p) => {
+                    {filteredUploadProducts.map((p) => {
                       const selected = uploadLinkedProductIds.includes(p.id);
                       return (
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => toggleProductChip(uploadLinkedProductIds, p.id, setUploadLinkedProductIds)}
+                          onClick={() =>
+                            toggleStringInList(
+                              uploadLinkedProductIds,
+                              p.id,
+                              setUploadLinkedProductIds,
+                            )
+                          }
                           className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
                             selected
                               ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
                               : 'border-[#c5d7ee] bg-white text-[#23436e] hover:bg-[#e8f0fc]'
                           }`}
                         >
-                          {p.sku} · {p.name.slice(0, 26)}
+                          {p.sku} · {p.name.slice(0, 32)}
                         </button>
                       );
                     })}
+                    {filteredUploadProducts.length === 0 && (
+                      <span className="text-[11px] text-slate-500">No catalogue products match your filter.</span>
+                    )}
                   </div>
                 </div>
               )
             )}
 
-            <FilePickerField
-              accept=".pdf,.txt,.md,.markdown,.html,.htm"
-              selectedFilename={uploadFilename}
-              selectedFileSize={uploadFileSize}
-              hint="Supported: PDF, TXT, MD, HTML (max 10 MB). Or paste text below."
-              onFileSelect={applySelectedFile}
-              onClear={clearSelectedFile}
-            />
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                type="text"
+                value={uploadApplicabilityNotes}
+                onChange={(e) => setUploadApplicabilityNotes(e.target.value)}
+                placeholder="Applicability notes (e.g. Applies to Gen3 models sold in Ethiopia)"
+                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+              />
+              <select
+                value={uploadReplaceDocId}
+                onChange={(e) => setUploadReplaceDocId(e.target.value)}
+                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+              >
+                <option value="">New document (or select existing to replace with new version)</option>
+                {allDocs
+                  .filter((d) => !d.isBuiltIn && !d.isArchived)
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      Replace: {d.title} (v{d.version || '1.0'})
+                    </option>
+                  ))}
+              </select>
+            </div>
+            {uploadReplaceDocId && (
+              <input
+                type="text"
+                value={uploadReplaceNote}
+                onChange={(e) => setUploadReplaceNote(e.target.value)}
+                placeholder="Version change note (e.g. Updated 2026 spec revision)"
+                className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+              />
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="file"
+                accept=".pdf,.txt,.md,.markdown,.html,.htm"
+                onChange={handleSelectFile}
+                className="text-xs text-slate-600"
+              />
+              {uploadFilename && (
+                <span className="text-xs text-emerald-700">
+                  Selected: {uploadFilename}
+                  {uploadFileSize > 0 ? ` (${(uploadFileSize / 1024).toFixed(0)} KB)` : ''}
+                </span>
+              )}
+            </div>
             {!uploadFileBase64 && (
               <textarea
                 rows={4}
@@ -671,8 +1356,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 onChange={(e) => setUploadTextContent(e.target.value)}
                 placeholder={
                   subTab === 'customer-requirements'
-                    ? 'Paste RFP / RFQ / customer requirement lines (each line will be extracted as pending-review for human verification)…'
-                    : 'Or paste datasheet, manual, or policy text directly…'
+                    ? 'Paste RFP / RFQ / customer requirement lines (each line will be extracted as Needs Review)…'
+                    : 'Or paste datasheet, manual, standard, or policy text directly…'
                 }
                 className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
               />
@@ -693,7 +1378,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   title={ACTION_HINTS.saveDocument}
                   className="rounded-lg bg-[#1d4ed8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
                 >
-                  {uploadingDoc ? 'Saving…' : ACTIONS.saveDocument}
+                  {uploadingDoc ? 'Processing…' : uploadReplaceDocId ? 'Upload New Version' : ACTIONS.saveDocument}
                 </button>
               </div>
             </div>
@@ -703,23 +1388,28 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
 
       {/* Search & Filters Card */}
       <div className="amu-section-band overflow-hidden rounded-xl">
-        <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-2.5">
+        <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold uppercase tracking-wide text-[#173f7d]">
-            {subTab === 'search' ? TERMS.referenceDocumentSearch : 'Filter Documents'}
+            {subTab === 'search' ? TERMS.referenceDocumentSearch : 'Search & Filter Documents'}
           </h3>
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1e3e6b]">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setShowArchived(next);
+                void triggerSearch({ includeArchived: next });
+              }}
+            />
+            Show archived
+          </label>
         </div>
         <div className="space-y-3 p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void onSearch({
-                q: searchQuery,
-                category: filterCategory,
-                sku: filterSku,
-                productName: filterProductName,
-                resourceGroup: subTab === 'search' ? 'ALL' : subTab,
-                linkedRef: filterLinkedRef,
-              });
+              void triggerSearch();
             }}
             className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6"
           >
@@ -731,48 +1421,91 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               className="lg:col-span-2"
             />
             <FilterSelect
-              label="Category"
+              label="Document type"
               value={filterCategory}
               onChange={setFilterCategory}
               options={[
-                { value: 'ALL', label: 'All categories' },
+                { value: 'ALL', label: 'All types' },
                 ...uploadCategoryOptions.map((c) => ({ value: c, label: c })),
               ]}
             />
-            <SearchField
-              label={TERMS.productCodeSku}
-              value={filterSku}
-              onChange={setFilterSku}
-              placeholder="Product Code (SKU)"
+            <FilterSelect
+              label="Document scope"
+              value={filterScope}
+              onChange={setFilterScope}
+              options={[
+                { value: 'ALL', label: 'All scopes' },
+                ...DOCUMENT_SCOPE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+              ]}
             />
             <SearchField
-              label="Product name or linked ref"
-              value={subTab === 'customer-requirements' ? filterLinkedRef : filterProductName}
-              onChange={subTab === 'customer-requirements' ? setFilterLinkedRef : setFilterProductName}
-              placeholder={subTab === 'customer-requirements' ? 'Opportunity / Tender ref' : 'Product name'}
+              label="Manufacturer"
+              value={filterManufacturer}
+              onChange={setFilterManufacturer}
+              placeholder="Manufacturer"
             />
             <button
               type="submit"
               disabled={kbLoading}
               className="rounded-lg bg-[#1d4ed8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
             >
-              {kbLoading ? 'Searching…' : 'Search'}
+              {kbLoading ? 'Searching…' : 'Apply & Search'}
             </button>
           </form>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <SearchField
+              label={TERMS.productCodeSku}
+              value={filterSku}
+              onChange={setFilterSku}
+              placeholder="Filter by SKU"
+            />
+            <SearchField
+              label="Product name or ref"
+              value={subTab === 'customer-requirements' ? filterLinkedRef : filterProductName}
+              onChange={subTab === 'customer-requirements' ? setFilterLinkedRef : setFilterProductName}
+              placeholder={subTab === 'customer-requirements' ? 'Opportunity / Tender ref' : 'Filter by product name'}
+            />
+            <FilterSelect
+              label="Product association"
+              value={filterAssociation}
+              onChange={setFilterAssociation}
+              options={[
+                { value: 'ALL', label: 'Any link status' },
+                { value: 'verified', label: 'Verified product links' },
+                { value: 'suggested', label: 'Suggested links (review)' },
+                { value: 'unlinked', label: 'No product link' },
+              ]}
+            />
+            <FilterSelect
+              label="Processing status"
+              value={filterStatus}
+              onChange={setFilterStatus}
+              options={[
+                { value: 'ALL', label: 'All statuses' },
+                { value: 'indexed', label: 'Vectors indexed' },
+                { value: 'not-configured', label: 'Keyword search only' },
+                { value: 'failed', label: 'Embedding failed' },
+                { value: 'pending', label: 'Embedding pending' },
+              ]}
+            />
+          </div>
 
           {kbData?.retrieval && (
             <div className="space-y-3 border-t border-[#cad9ee] pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <span>
                   {kbData.retrieval.citations.length} result(s) ·{' '}
-                  {kbData.retrieval.retrievalMode === 'hybrid' ? 'Hybrid retrieval' : 'Lexical fallback'}
+                  {kbData.retrieval.retrievalMode === 'hybrid'
+                    ? 'Hybrid (Keyword + Semantic) search'
+                    : 'Keyword Search Only (0 semantic vectors used)'}
                 </span>
-                  {kbData.retrieval.citations.length > 0 && (
+                {kbData.retrieval.citations.length > 0 && (
                   <button
                     type="button"
                     onClick={() =>
                       onAskWithResults(
-                        `Using search_knowledge_base for "${searchQuery}"${filterSku ? ` (SKU ${filterSku})` : ''}, summarize the verified answer with exact document titles and page citations.`,
+                        `Using search_knowledge_base for "${searchQuery}"${filterSku ? ` (SKU ${filterSku})` : ''}, summarize the verified answer with exact document titles, page citations, and whether each source is product-specific or general reference.`,
                       )
                     }
                     className="font-semibold text-[#1d4ed8] hover:underline"
@@ -783,19 +1516,22 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               </div>
               {kbData.retrieval.insufficientEvidence ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                  No matching evidence found for &ldquo;{searchQuery}&rdquo;. Do not assume compliance without uploading or linking the source document.
+                  No matching evidence found for &ldquo;{searchQuery}&rdquo;. Do not assume compliance without uploading or verifying the source document.
                 </div>
               ) : (
                 <div className="divide-y divide-[#d4e0ef]">
                   {kbData.retrieval.citations.map((cit) => {
                     const isOpen = inspectedCitation?.chunkId === cit.chunkId;
+                    const assoc = getAssociationBadge(cit.associationStatus);
                     return (
-                      <div key={cit.chunkId} className="py-2.5 text-xs space-y-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div>
+                      <div key={cit.chunkId} className="space-y-1.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-bold text-[#0e2647]">{cit.documentTitle}</span>
+                            <StatusBadge tone={assoc.tone}>{assoc.label}</StatusBadge>
                             <span className="text-slate-500">
-                              {' '}· p.{cit.pageNumber} · {cit.category} · score {cit.score}
+                              p.{cit.pageNumber}
+                              {cit.section ? ` · ${cit.section}` : ''} · {cit.category} · score {cit.score}
                             </span>
                           </div>
                           <button
@@ -803,13 +1539,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                             onClick={() => setInspectedCitation(isOpen ? null : cit)}
                             className="font-semibold text-[#1d4ed8] hover:underline"
                           >
-                            {isOpen ? 'Hide' : 'Evidence'}
+                            {isOpen ? 'Hide details' : 'Source details'}
                           </button>
                         </div>
                         <p className="text-slate-700">{cit.excerpt}</p>
                         {isOpen && (
                           <div className="rounded-lg bg-[#eef4fc] p-2.5 text-[11px] text-slate-600">
-                            Chunk: <span className="font-mono">{cit.chunkId}</span> · Method: {cit.retrievalMethod} · SKU: {cit.productSku || '—'}
+                            Scope: {getScopeLabel(cit.documentScope)} · Method: {cit.retrievalMethod} · SKU: {cit.productSku || '—'} · Chunk: <span className="font-mono">{cit.chunkId}</span>
                           </div>
                         )}
                       </div>
@@ -824,21 +1560,26 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
 
       {/* Document List */}
       <div className="amu-section-band overflow-hidden rounded-xl">
-        <div className="flex items-center justify-between border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
-          <h3 className="text-sm font-bold text-[#085c56]">
-            {subTab === 'product-docs'
-              ? 'Product Documentation'
-              : subTab === 'commercial-resources'
-                ? 'Sales & Commercial Resources'
-                : subTab === 'customer-requirements'
-                  ? 'Customer Requirements & RFP Documents'
-                  : 'All Authorized Resources'}{' '}
-            ({visibleDocs.length})
-          </h3>
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold text-[#085c56]">
+              {subTab === 'product-docs'
+                ? 'Product Documentation'
+                : subTab === 'commercial-resources'
+                  ? 'Sales & Commercial Resources'
+                  : subTab === 'customer-requirements'
+                    ? 'Customer Requirements & RFP Documents'
+                    : 'All Authorized Resources'}{' '}
+              ({visibleDocs.length})
+            </h3>
+            <p className="max-w-3xl text-xs leading-relaxed text-[#185954]">
+              {getTabPurposeCopy(subTab)}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => void onRefresh()}
-            className="inline-flex items-center gap-1 rounded-md border border-[#8ed0c8] bg-white/80 px-2.5 py-1 text-xs font-semibold text-[#085c56] hover:bg-white"
+            onClick={() => void triggerSearch()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#8ed0c8] bg-white/80 px-2.5 py-1 text-xs font-semibold text-[#085c56] hover:bg-white"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
@@ -847,148 +1588,296 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
 
         {visibleDocs.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-slate-500">
-            No documents in this section yet.
+            No documents match the current view or filters.
             {canUploadOnCurrentTab ? ' Use the upload button above to add one.' : ''}
           </p>
         ) : (
           <div className="divide-y divide-[#cad9ee]">
             {documentPage.pageItems.map((doc) => {
               const isExpanded = expandedDocId === doc.id;
-              const isEditingLinks = editingLinksDocId === doc.id;
+              const isEditing = editingMetaDocId === doc.id;
+              const detail = docDetailsById[doc.id];
+              const plainStatus = derivePlainProcessingStatus(doc);
               const reqs = getDocRequirements(doc);
               const linkedCustomer = doc.linkedCustomerId ? customerById.get(doc.linkedCustomerId) : undefined;
-              const linkedProducts = (doc.linkedProductIds ?? [])
+              const verifiedProducts = (doc.linkedProductIds ?? [])
                 .map((id) => productById.get(id))
                 .filter((p): p is FilteredProduct => Boolean(p));
+              const suggestedCandidates = (doc.aiMetadataSuggestions?.candidateProductMatches ?? []).filter(
+                (m) => m.status === 'suggested',
+              );
+              const activePageNum = activePreviewPageByDoc[doc.id] ?? detail?.pages[0]?.pageNumber ?? 1;
+              const activePreviewPage = detail?.pages.find((p) => p.pageNumber === activePageNum);
 
               return (
-                <div key={doc.id} className="px-5 py-3.5 space-y-2">
+                <div key={doc.id} className={`space-y-2 px-5 py-3.5 ${doc.isArchived ? 'bg-slate-50/70' : ''}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <BookOpen className="h-4 w-4 shrink-0 text-[#1d4ed8]" />
                         <span className="text-sm font-bold text-[#0e2647]">{doc.title}</span>
-                        <StatusBadge tone={doc.status === 'failed' ? 'danger' : doc.status === 'outdated' ? 'warning' : 'success'}>
-                          {doc.status ?? 'indexed'}
-                        </StatusBadge>
+                        <span title={plainStatus.detail || 'Text has been read and can be searched. This does not mean the file is linked to a product.'}>
+                          <StatusBadge tone={plainStatus.tone}>
+                            {formatStatusDisplayLabel(plainStatus.label)}
+                          </StatusBadge>
+                        </span>
+                        {getDocGroup(doc) !== 'customer-requirements' && (
+                          <StatusBadge tone="neutral">{getScopeLabel(doc.documentScope)}</StatusBadge>
+                        )}
+                        {suggestedCandidates.length > 0 && (
+                          <StatusBadge tone="warning">
+                            {suggestedCandidates.length} suggested {suggestedCandidates.length === 1 ? 'link' : 'links'} to review
+                          </StatusBadge>
+                        )}
                         {getDocGroup(doc) === 'customer-requirements' && reqs.length > 0 && (
                           <StatusBadge tone={reqs.some((r) => r.reviewStatus === 'pending-review') ? 'warning' : 'info'}>
-                            {reqs.length} req(s) · {reqs.filter((r) => r.reviewStatus === 'pending-review').length} pending review
+                            {reqs.length} {reqs.length === 1 ? 'requirement' : 'requirements'} · {reqs.filter((r) => r.reviewStatus === 'pending-review').length} pending review
                           </StatusBadge>
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-slate-500">
                         <span>{doc.category}</span>
-                        {doc.productSku && <span className="font-mono text-slate-700">· {doc.productSku}</span>}
                         {doc.manufacturer && <span>· {doc.manufacturer}</span>}
-                        {doc.version && <span>· v{doc.version}</span>}
-                        {doc.pageCount !== undefined && <span>· {doc.pageCount}p</span>}
+                        {formatDocumentVersion(doc.version) && (
+                          <span>· {formatDocumentVersion(doc.version)}</span>
+                        )}
+                        {doc.pageCount !== undefined && (
+                          <span>· {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
+                        )}
+                        {doc.chunkCount !== undefined && (
+                          <span>· {doc.chunkCount} searchable {doc.chunkCount === 1 ? 'section' : 'sections'}</span>
+                        )}
                         {linkedCustomer && <span className="text-[#1748a8]">· Customer: {linkedCustomer.name}</span>}
                         {doc.linkedOpportunityRef && (
                           <span className="font-mono text-[#925800]">· Ref: {doc.linkedOpportunityRef}</span>
                         )}
                       </div>
-                      {(linkedProducts.length > 0 || (doc.linkedSkus?.length ?? 0) > 0) && (
+                      {verifiedProducts.length > 0 || (doc.applicableCategories?.length ?? 0) > 0 ? (
                         <div className="flex flex-wrap gap-1 pl-6 pt-0.5">
-                          {linkedProducts.map((lp) => (
+                          {verifiedProducts.map((lp) => (
                             <span
                               key={lp.id}
                               className="inline-flex items-center gap-1 rounded bg-[#e8f0fc] px-2 py-0.5 text-[10px] font-semibold text-[#173f7d]"
                             >
                               <Link2 className="h-2.5 w-2.5" />
-                              {lp.name} ({lp.sku})
+                              Linked to: {lp.name} ({lp.sku})
                             </span>
                           ))}
-                          {linkedProducts.length === 0 &&
-                            (doc.linkedSkus ?? []).map((sku) => (
-                              <span
-                                key={sku}
-                                className="inline-flex items-center gap-1 rounded bg-[#edf3fb] px-2 py-0.5 font-mono text-[10px] text-[#2c4a73]"
-                              >
-                                {sku}
-                              </span>
-                            ))}
+                          {(doc.applicableCategories ?? []).map((cat) => (
+                            <span
+                              key={cat}
+                              className="inline-flex items-center rounded bg-[#edf7f5] px-2 py-0.5 text-[10px] font-semibold text-[#085c56]"
+                            >
+                              Category: {cat}
+                            </span>
+                          ))}
                         </div>
+                      ) : (
+                        getDocGroup(doc) !== 'customer-requirements' && (
+                          <div className="pl-6 pt-0.5">
+                            <span className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              Not linked to a product
+                            </span>
+                          </div>
+                        )
+                      )}
+                      {plainStatus.detail && (doc.embeddingStatus === 'failed' || doc.status === 'failed' || doc.extractionStatus === 'needs-ocr') && (
+                        <p className="pl-6 text-[11px] text-amber-800">{plainStatus.detail}</p>
                       )}
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setExpandedDocId(isExpanded ? null : doc.id)}
+                        onClick={() => handleToggleExpand(doc.id)}
                         className="inline-flex items-center gap-1 rounded-md border border-[#c5d7ee] bg-white px-2.5 py-1 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
                       >
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                        {getDocGroup(doc) === 'customer-requirements' ? 'Review Reqs' : 'Specs & Preview'}
+                        {getDocGroup(doc) === 'customer-requirements' ? 'Review requirements' : 'Details & Preview'}
                       </button>
-                      {canManageKb && (
+                      {canManageKb && !doc.isArchived && (
                         <>
                           <button
                             type="button"
                             onClick={() => {
-                              if (isEditingLinks) {
-                                setEditingLinksDocId(null);
+                              if (isEditing) {
+                                setEditingMetaDocId(null);
+                                setEditDraft(null);
                               } else {
-                                setEditingLinksDocId(doc.id);
-                                setDraftProductIds(doc.linkedProductIds ?? []);
+                                startEditingMetadata(doc);
                               }
                             }}
                             className="inline-flex items-center gap-1 rounded-md border border-[#c5d7ee] bg-white px-2 py-1 text-xs text-[#1e3e6b] hover:bg-[#edf3fb]"
                           >
-                            <Link2 className="h-3 w-3" />
-                            Link products
+                            <Edit3 className="h-3 w-3" />
+                            Edit
                           </button>
+                          {(doc.embeddingStatus === 'failed' || doc.embeddingStatus === 'pending') &&
+                            (doc.chunkCount ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                disabled={retryingEmbDocId === doc.id}
+                                onClick={() => void handleRetryEmbedding(doc)}
+                                className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                {retryingEmbDocId === doc.id ? 'Retrying…' : 'Retry smart search'}
+                              </button>
+                            )}
                           <button
                             type="button"
                             disabled={reprocessingDocId === doc.id}
                             onClick={() => void onReprocessDoc(doc.id)}
                             className="rounded-md px-2 py-1 text-xs text-slate-600 hover:bg-[#dce8f8] disabled:opacity-50"
                           >
-                            {reprocessingDocId === doc.id ? 'Extracting…' : ACTIONS.extractDocAgain}
+                            {reprocessingDocId === doc.id ? 'Processing…' : ACTIONS.extractDocAgain}
                           </button>
-                          {!doc.isBuiltIn && (
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteDoc(doc.id)}
-                              className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                              aria-label={`Delete ${doc.title}`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
                         </>
+                      )}
+                      {canManageKb && !doc.isBuiltIn && (
+                        <button
+                          type="button"
+                          disabled={archivingDocId === doc.id}
+                          onClick={() => void handleArchiveToggle(doc, !doc.isArchived)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                          title={doc.isArchived ? 'Restore document' : 'Archive without deleting history'}
+                        >
+                          {doc.isArchived ? <RotateCcw className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+                          {doc.isArchived ? 'Restore' : 'Archive'}
+                        </button>
+                      )}
+                      {canManageKb && !doc.isBuiltIn && (
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteDoc(doc.id)}
+                          className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          aria-label={`Delete ${doc.title}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>
 
-                  {isEditingLinks && (
-                    <div className="ml-6 space-y-2 rounded-lg border border-[#b7cef0] bg-[#f4f8ff] p-3">
+                  {/* Metadata & Verified Product Links Editor */}
+                  {isEditing && editDraft && (
+                    <div className="ml-6 space-y-2.5 rounded-lg border border-[#b7cef0] bg-[#f4f8ff] p-3.5 text-xs">
                       <div className="text-[11px] font-bold text-[#173f7d]">
-                        Link this document to Odoo / Catalog products (by stable product ID & SKU)
+                        Edit Document Metadata & Verified Product Links
                       </div>
-                      <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
-                        {products.map((p) => {
-                          const selected = draftProductIds.includes(p.id);
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => toggleProductChip(draftProductIds, p.id, setDraftProductIds)}
-                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
-                                selected
-                                  ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
-                                  : 'border-[#c5d7ee] bg-white text-[#23436e]'
-                              }`}
-                            >
-                              {p.sku} · {p.name.slice(0, 24)}
-                            </button>
-                          );
-                        })}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          value={editDraft.title}
+                          onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
+                          placeholder="Title"
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
+                        />
+                        <select
+                          value={editDraft.category}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, category: e.target.value as KnowledgeCategory })
+                          }
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {ALL_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={editDraft.documentScope}
+                          onChange={(e) =>
+                            setEditDraft({
+                              ...editDraft,
+                              documentScope: e.target.value as KnowledgeDocumentScope,
+                            })
+                          }
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {DOCUMENT_SCOPE_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={editDraft.manufacturer}
+                          onChange={(e) => setEditDraft({ ...editDraft, manufacturer: e.target.value })}
+                          placeholder="Manufacturer"
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.modelNumbers}
+                          onChange={(e) => setEditDraft({ ...editDraft, modelNumbers: e.target.value })}
+                          placeholder="Model numbers (comma-sep)"
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.applicableCategories}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, applicableCategories: e.target.value })
+                          }
+                          placeholder="Applicable categories (comma-sep)"
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.applicabilityNotes}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, applicabilityNotes: e.target.value })
+                          }
+                          placeholder="Applicability notes"
+                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#1e3e6b]">
+                            Verified product associations ({editDraft.linkedProductIds.length})
+                          </span>
+                          <input
+                            type="text"
+                            value={editProductSearch}
+                            onChange={(e) => setEditProductSearch(e.target.value)}
+                            placeholder="Search products…"
+                            className="w-56 rounded border border-[#b0c6e3] bg-white px-2 py-1 text-[11px]"
+                          />
+                        </div>
+                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded border border-[#d0dff2] bg-white p-2">
+                          {filteredEditProducts.map((p) => {
+                            const selected = editDraft.linkedProductIds.includes(p.id);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    linkedProductIds: selected
+                                      ? editDraft.linkedProductIds.filter((id) => id !== p.id)
+                                      : [...editDraft.linkedProductIds, p.id],
+                                  })
+                                }
+                                className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
+                                  selected
+                                    ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
+                                    : 'border-[#c5d7ee] bg-white text-[#23436e]'
+                                }`}
+                              >
+                                {p.sku} · {p.name.slice(0, 28)}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => setEditingLinksDocId(null)}
+                          onClick={() => {
+                            setEditingMetaDocId(null);
+                            setEditDraft(null);
+                          }}
                           className="rounded px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-200/70"
                         >
                           Cancel
@@ -996,22 +1885,187 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         <button
                           type="button"
                           disabled={savingMetaId === doc.id}
-                          onClick={() => void saveProductLinks(doc)}
+                          onClick={() => void saveMetadataEdits(doc)}
                           className="rounded bg-[#1d4ed8] px-3 py-1 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
                         >
-                          {savingMetaId === doc.id ? 'Saving…' : 'Save links'}
+                          {savingMetaId === doc.id ? 'Saving…' : 'Save changes'}
                         </button>
                       </div>
                     </div>
                   )}
 
+                  {/* Full Document Detail & Preview */}
                   {isExpanded && (
-                    <div className="ml-6 space-y-3 rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-3.5 text-xs">
-                      {/* Extracted Specs with page evidence */}
+                    <div className="ml-6 space-y-3 rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-4 text-xs">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-[11px]">
+                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
+                          <div className="text-slate-500">Extraction</div>
+                          <div className="font-bold text-[#0e2647]">{doc.extractionStatus ?? 'extracted'}</div>
+                        </div>
+                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
+                          <div className="text-slate-500">Embeddings</div>
+                          <div className="font-bold text-[#0e2647]">{doc.embeddingStatus ?? 'not-configured'}</div>
+                        </div>
+                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
+                          <div className="text-slate-500">Indexing</div>
+                          <div className="font-bold text-[#0e2647]">{doc.indexingStatus ?? 'keyword-only'}</div>
+                        </div>
+                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
+                          <div className="text-slate-500">Last processed</div>
+                          <div className="font-bold text-[#0e2647]">
+                            {doc.lastProcessedAt
+                              ? new Date(doc.lastProcessedAt).toLocaleDateString()
+                              : doc.updatedAt
+                                ? new Date(doc.updatedAt).toLocaleDateString()
+                                : '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {doc.applicabilityNotes && (
+                        <div className="rounded border border-[#d6e3f3] bg-white px-3 py-2 text-[11px] text-slate-700">
+                          <strong>Applicability:</strong> {doc.applicabilityNotes}
+                        </div>
+                      )}
+
+                      {doc.embeddingError && (
+                        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                          <strong>Embedding error:</strong> {doc.embeddingError}
+                        </div>
+                      )}
+
+                      {/* AI / Extracted Metadata Suggestions — ALWAYS Needs Review */}
+                      <div className="rounded-lg border border-[#c5d7ee] bg-white p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#1748a8]">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            Extracted Metadata & Candidate Links (Needs Review)
+                          </div>
+                          {canManageKb && !doc.isArchived && (
+                            <button
+                              type="button"
+                              disabled={suggestingDocId === doc.id}
+                              onClick={() => void handleSuggestMetadata(doc)}
+                              className="rounded border border-[#b0c6e3] bg-[#edf3fb] px-2.5 py-1 text-[10px] font-semibold text-[#173f7d] hover:bg-[#dce8f8] disabled:opacity-50"
+                            >
+                              {suggestingDocId === doc.id ? 'Scanning…' : 'Scan for Suggestions'}
+                            </button>
+                          )}
+                        </div>
+                        {doc.aiMetadataSuggestions ? (
+                          <div className="space-y-1.5 text-[11px] text-slate-700">
+                            {doc.aiMetadataSuggestions.suggestedManufacturer && (
+                              <div><strong>Detected manufacturer:</strong> {doc.aiMetadataSuggestions.suggestedManufacturer}</div>
+                            )}
+                            {doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 && (
+                              <div>
+                                <strong>Detected models:</strong>{' '}
+                                {doc.aiMetadataSuggestions.suggestedModelNumbers.join(', ')}
+                              </div>
+                            )}
+                            {doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 && (
+                              <div>
+                                <strong>Detected SKUs / codes:</strong>{' '}
+                                {doc.aiMetadataSuggestions.suggestedProductCodes.join(', ')}
+                              </div>
+                            )}
+                            {doc.aiMetadataSuggestions.suggestedTechnologies.length > 0 && (
+                              <div>
+                                <strong>Technologies:</strong>{' '}
+                                {doc.aiMetadataSuggestions.suggestedTechnologies.join(', ')}
+                              </div>
+                            )}
+                            {doc.aiMetadataSuggestions.suggestedWarranty && (
+                              <div><strong>Warranty hint:</strong> {doc.aiMetadataSuggestions.suggestedWarranty}</div>
+                            )}
+                            {doc.aiMetadataSuggestions.candidateProductMatches.length > 0 ? (
+                              <div className="space-y-1 pt-1">
+                                <div className="font-semibold text-[#0e2647]">Candidate catalogue matches:</div>
+                                {doc.aiMetadataSuggestions.candidateProductMatches.map((cand) => (
+                                  <div
+                                    key={cand.productId}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#e1ebf7] bg-[#f8fbff] px-2.5 py-1.5"
+                                  >
+                                    <div>
+                                      <span className="font-semibold">{cand.name}</span>{' '}
+                                      <span className="font-mono text-slate-500">({cand.sku})</span> — {cand.reason}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <StatusBadge
+                                        tone={
+                                          cand.status === 'confirmed'
+                                            ? 'success'
+                                            : cand.status === 'rejected'
+                                              ? 'danger'
+                                              : 'warning'
+                                        }
+                                      >
+                                        {cand.status === 'confirmed'
+                                          ? 'Verified'
+                                          : cand.status === 'rejected'
+                                            ? 'Rejected'
+                                            : 'Suggested'}
+                                      </StatusBadge>
+                                      {canManageKb && cand.status === 'suggested' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={savingMetaId === doc.id}
+                                            onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'verified')}
+                                            className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
+                                          >
+                                            Confirm link
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={savingMetaId === doc.id}
+                                            onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'rejected')}
+                                            className="rounded bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 hover:bg-red-200"
+                                          >
+                                            Reject
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-slate-500">
+                                No automatic candidate product matches found. Links remain untouched.
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-500">
+                            Click &ldquo;Scan for Suggestions&rdquo; to detect models, SKUs, and candidate products without auto-linking.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Version history */}
+                      {(doc.versionHistory?.length ?? 0) > 0 && (
+                        <div className="rounded-lg border border-[#d6e3f3] bg-white p-3 space-y-1.5">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2c4a73]">
+                            <History className="h-3.5 w-3.5" />
+                            Version History
+                          </div>
+                          {doc.versionHistory!.map((v, i) => (
+                            <div key={i} className="text-[11px] text-slate-600">
+                              <span className="font-semibold text-[#0e2647]">v{v.version}</span> · replaced{' '}
+                              {new Date(v.replacedAt).toLocaleDateString()}
+                              {v.sourceFilename ? ` · ${v.sourceFilename}` : ''}
+                              {v.note ? ` — ${v.note}` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Extracted Specs */}
                       {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
                         <div>
                           <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1748a8]">
-                            Specifications (with source page)
+                            Extracted Specifications (with source page)
                           </div>
                           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                             {doc.extractedSpecs.map((spec, idx) => (
@@ -1025,7 +2079,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         </div>
                       )}
 
-                      {/* Customer Requirements Extraction & Human Review */}
+                      {/* Customer Requirements Review */}
                       {getDocGroup(doc) === 'customer-requirements' && (
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1140,16 +2194,56 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         </div>
                       )}
 
-                      {doc.contentText && (
-                        <div>
-                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                            Document Excerpt
+                      {/* Extracted Text & Page Preview */}
+                      <div className="space-y-2 rounded-lg border border-[#d6e3f3] bg-white p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-bold text-[#2c4a73]">
+                            Extracted Text & Page Preview
                           </div>
-                          <p className="line-clamp-4 whitespace-pre-line text-[11px] leading-relaxed text-slate-600">
-                            {doc.contentText}
-                          </p>
+                          {loadingDetailId === doc.id && (
+                            <span className="text-[10px] text-slate-500">Loading pages…</span>
+                          )}
                         </div>
-                      )}
+                        {detail && detail.pages.length > 0 ? (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap gap-1">
+                              {detail.pages.map((pg) => (
+                                <button
+                                  key={pg.pageNumber}
+                                  type="button"
+                                  onClick={() =>
+                                    setActivePreviewPageByDoc((prev) => ({
+                                      ...prev,
+                                      [doc.id]: pg.pageNumber,
+                                    }))
+                                  }
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                    activePageNum === pg.pageNumber
+                                      ? 'bg-[#1d4ed8] text-white'
+                                      : 'bg-[#edf3fb] text-[#1e3e6b] hover:bg-[#dce8f8]'
+                                  }`}
+                                >
+                                  Page {pg.pageNumber}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded border border-[#e1ebf7] bg-[#f8fbff] p-2.5 font-mono text-[11px] leading-relaxed text-slate-700">
+                              {activePreviewPage?.section && (
+                                <div className="mb-1 font-sans font-bold text-[#1748a8]">
+                                  Section: {activePreviewPage.section}
+                                </div>
+                              )}
+                              {activePreviewPage?.text || 'No text on this page.'}
+                            </div>
+                          </div>
+                        ) : doc.contentText ? (
+                          <p className="max-h-40 overflow-y-auto whitespace-pre-line text-[11px] leading-relaxed text-slate-600">
+                            {doc.contentText.slice(0, 2000)}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">No extracted text stored for this document.</p>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1177,7 +2271,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       <div className="flex items-center gap-1.5 text-xs text-slate-500">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#0ca678]" />
         <span>
-          Manufacturer documents and customer RFP documents remain separated by category while sharing one authorized AMU RAG index.
+          Manufacturer documents, general references, and customer RFP documents remain clearly separated by scope while sharing one authorized AMU RAG index.
         </span>
       </div>
     </div>

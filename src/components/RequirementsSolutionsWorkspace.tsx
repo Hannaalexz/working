@@ -26,6 +26,7 @@ import { ProductIntelligenceView } from './ProductIntelligenceView.tsx';
 import {
   ResourceIntelligenceWorkspace,
   type KnowledgeApiPayload,
+  type ResourceSearchParams,
 } from './ResourceIntelligenceWorkspace.tsx';
 import {
   EmptyState,
@@ -138,25 +139,29 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   }, [solutionPrefill]);
 
   const fetchRfpDocs = useCallback(
-    async (params?: {
-      q?: string;
-      category?: string;
-      sku?: string;
-      productName?: string;
-      resourceGroup?: string;
-      linkedRef?: string;
-    }) => {
+    async (params?: Partial<ResourceSearchParams>) => {
       setKbLoading(true);
       setKbError('');
       try {
         const qs = new URLSearchParams();
-        if (branchFilter && branchFilter.toLowerCase() !== 'all') qs.set('branchId', branchFilter);
+        if (branchFilter && branchFilter.toLowerCase() !== 'all') qs.set('branchFilter', branchFilter);
         if (params?.q?.trim()) qs.set('q', params.q.trim());
         if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
         if (params?.sku?.trim()) qs.set('sku', params.sku.trim());
         if (params?.productName?.trim()) qs.set('productName', params.productName.trim());
         qs.set('resourceGroup', params?.resourceGroup || 'customer-requirements');
-        if (params?.linkedRef?.trim()) qs.set('linkedRef', params.linkedRef.trim());
+        if (params?.linkedRef?.trim()) qs.set('linkedOpportunityRef', params.linkedRef.trim());
+        if (params?.manufacturer?.trim()) qs.set('manufacturer', params.manufacturer.trim());
+        if (params?.documentScope && params.documentScope !== 'ALL') {
+          qs.set('documentScope', params.documentScope);
+        }
+        if (params?.embeddingStatus && params.embeddingStatus !== 'ALL') {
+          qs.set('embeddingStatus', params.embeddingStatus);
+        }
+        if (params?.associationStatus && params.associationStatus !== 'ALL') {
+          qs.set('associationStatus', params.associationStatus);
+        }
+        if (params?.includeArchived) qs.set('includeArchived', 'true');
 
         const payload = await apiRequestJson<KnowledgeApiPayload>(
           `/api/knowledge/documents?${qs.toString()}`,

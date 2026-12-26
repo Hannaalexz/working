@@ -489,10 +489,25 @@ export class HybridKnowledgeRetriever implements KnowledgeRetriever {
     };
 
     const { docs, chunks } = await this.getChunksAndDocs();
-    const docStatusById = new Map(docs.map((d) => [d.id, d.status ?? 'indexed']));
+    const docById = new Map(docs.map((d) => [d.id, d]));
 
     const authorizedChunks = chunks.filter((c) => {
-      if (docStatusById.get(c.documentId) === 'failed') return false;
+      const parentDoc = docById.get(c.documentId);
+      if (parentDoc?.status === 'failed') return false;
+      if (parentDoc?.isArchived && !request.includeArchived) return false;
+      if (request.linkedProductId) {
+        const verifiedIds = parentDoc?.linkedProductIds ?? [];
+        const assocIds = (parentDoc?.productAssociations ?? [])
+          .filter((a) => a.verificationStatus !== 'rejected')
+          .map((a) => a.productId);
+        if (!verifiedIds.includes(request.linkedProductId) && !assocIds.includes(request.linkedProductId)) {
+          return false;
+        }
+      }
+      if (request.documentScope) {
+        const effectiveScope = parentDoc?.documentScope ?? c.metadata.documentScope ?? 'general-reference';
+        if (effectiveScope !== request.documentScope) return false;
+      }
       if (!isChunkMetadataAuthorized(c.metadata, request.authContext, request.branchFilter)) {
         return false;
       }
@@ -501,6 +516,7 @@ export class HybridKnowledgeRetriever implements KnowledgeRetriever {
         manufacturer: request.manufacturer,
         productSku: request.productSku,
         model: request.model,
+        documentScope: request.documentScope,
       });
     });
 
@@ -683,11 +699,32 @@ export class HybridKnowledgeRetriever implements KnowledgeRetriever {
             ? 'vector'
             : 'lexical';
 
+      const parentDoc = docById.get(chunk.documentId);
+      const effectiveScope = parentDoc?.documentScope ?? chunk.metadata.documentScope;
+      const verifiedProductIds = parentDoc?.linkedProductIds ?? [];
+      const hasSuggestedOnly =
+        verifiedProductIds.length === 0 &&
+        Boolean(parentDoc?.productAssociations?.some((a) => a.verificationStatus === 'suggested'));
+      const associationStatus: CitationReference['associationStatus'] =
+        verifiedProductIds.length > 0 || effectiveScope === 'specific-product' || effectiveScope === 'multiple-products'
+          ? 'verified-product'
+          : hasSuggestedOnly
+            ? 'suggested-product'
+            : effectiveScope === 'product-category'
+              ? 'category-reference'
+              : effectiveScope === 'supplier-portfolio'
+                ? 'supplier-reference'
+                : 'general-reference';
+
       const citation: CitationReference = {
         chunkId: chunk.id,
         documentId: chunk.documentId,
         documentTitle: chunk.metadata.documentTitle,
         category: chunk.metadata.category,
+        documentScope: effectiveScope,
+        applicableCategories: parentDoc?.applicableCategories ?? chunk.metadata.applicableCategories,
+        linkedProductIds: verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
+        associationStatus,
         pageNumber: chunk.metadata.pageNumber,
         section: chunk.metadata.section,
         sourceFilename: chunk.metadata.sourceFilename,

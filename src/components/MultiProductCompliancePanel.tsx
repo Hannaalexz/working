@@ -605,7 +605,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                       <td className="max-w-[280px] px-3 py-3 text-[11px] text-slate-700 space-y-1">
                         <p>{row.explanation}</p>
                         {row.evidenceDocTitle && (
-                          <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {evDoc && onOpenDocument ? (
                               <button
                                 type="button"
@@ -619,6 +619,17 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                               <span className="font-medium text-[#066862]">
                                 Evidence: {row.evidenceDocTitle}
                                 {row.evidencePage ? ` (p.${row.evidencePage})` : ''}
+                              </span>
+                            )}
+                            {evDoc && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                {evDoc.documentScope === 'specific-product' || evDoc.documentScope === 'multiple-products'
+                                  ? 'Product-specific'
+                                  : evDoc.documentScope === 'product-category'
+                                    ? 'Category ref'
+                                    : evDoc.documentScope === 'supplier-portfolio'
+                                      ? 'Supplier ref'
+                                      : 'General ref'}
                               </span>
                             )}
                           </div>

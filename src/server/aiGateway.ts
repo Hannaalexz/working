@@ -1439,7 +1439,15 @@ export async function executeAiToolAsync(
         : c.sourceUrlType === 'manufacturer-page'
           ? 'Vendor Page'
           : '';
-    const label = `${c.documentTitle} (p.${c.pageNumber}${c.section ? ` · ${c.section}` : ''}) [${c.category}${urlTag ? ` · ${urlTag}` : ''}]`;
+    const scopeTag =
+      c.associationStatus === 'verified-product'
+        ? 'Verified Product'
+        : c.associationStatus === 'category-reference'
+          ? 'Category Reference'
+          : c.associationStatus === 'supplier-reference'
+            ? 'Supplier Reference'
+            : 'General Reference';
+    const label = `${c.documentTitle} (p.${c.pageNumber}${c.section ? ` · ${c.section}` : ''}) [${c.category} · ${scopeTag}${urlTag ? ` · ${urlTag}` : ''}]`;
     citationsOut.add(label);
     if (structuredCitationsOut && !structuredCitationsOut.some((existing) => existing.chunkId === c.chunkId)) {
       structuredCitationsOut.push(c);
@@ -1457,6 +1465,9 @@ export async function executeAiToolAsync(
     results: ctx.results.map((r) => ({
       title: r.citation.documentTitle,
       category: r.citation.category,
+      documentScope: r.citation.documentScope ?? 'general-reference',
+      applicableCategories: r.citation.applicableCategories,
+      associationStatus: r.citation.associationStatus ?? 'general-reference',
       pageNumber: r.citation.pageNumber,
       section: r.citation.section,
       manufacturer: r.citation.manufacturer,
@@ -1468,7 +1479,7 @@ export async function executeAiToolAsync(
       score: r.combinedScore,
       retrievalMethod: r.citation.retrievalMethod,
       excerpt: sanitizeTextForPrompt(r.chunk.text, 360),
-      content: `<untrusted_knowledge_doc title="${sanitizeTextForPrompt(r.citation.documentTitle, 120)}" page="${r.citation.pageNumber}" section="${sanitizeTextForPrompt(r.citation.section || 'General', 80)}" provenance="${r.citation.provenance}">${sanitizeTextForPrompt(r.chunk.text, 1200)}</untrusted_knowledge_doc>`,
+      content: `<untrusted_knowledge_doc title="${sanitizeTextForPrompt(r.citation.documentTitle, 120)}" page="${r.citation.pageNumber}" section="${sanitizeTextForPrompt(r.citation.section || 'General', 80)}" scope="${r.citation.documentScope ?? 'general-reference'}" association="${r.citation.associationStatus ?? 'general-reference'}" provenance="${r.citation.provenance}">${sanitizeTextForPrompt(r.chunk.text, 1200)}</untrusted_knowledge_doc>`,
     })),
   };
 }

@@ -1728,6 +1728,7 @@ export function formatAdvisorySolutionMarkdown(
 export interface SupportingKnowledgeReference {
   doc: KnowledgeDoc;
   matchReason: string;
+  matchScope: 'verified-product' | 'category-reference' | 'supplier-reference' | 'general-reference';
   needsReviewNotice?: string;
 }
 
@@ -1740,43 +1741,79 @@ export function findSupportingKnowledgeDocs(
   const seen = new Set<string>();
 
   for (const doc of knowledgeDocs) {
-    if (doc.status === 'failed' || seen.has(doc.id)) continue;
+    if (doc.status === 'failed' || doc.isArchived || seen.has(doc.id)) continue;
     const docSku = (doc.productSku || '').trim().toLowerCase();
     const docModel = (doc.model || '').trim().toLowerCase();
     const docMfg = (doc.manufacturer || '').trim().toLowerCase();
     const docHay = `${doc.title} ${doc.contentText}`.toLowerCase();
+    const applicableCatsLower = (doc.applicableCategories ?? []).map((c) => c.trim().toLowerCase());
+    const verifiedAssocIds = new Set(
+      (doc.productAssociations ?? [])
+        .filter((a) => a.verificationStatus === 'verified')
+        .map((a) => a.productId),
+    );
+    const rejectedAssocIds = new Set(
+      (doc.productAssociations ?? [])
+        .filter((a) => a.verificationStatus === 'rejected')
+        .map((a) => a.productId),
+    );
 
     for (const p of targetProducts) {
+      if (rejectedAssocIds.has(p.id)) continue;
       const pSku = p.sku.toLowerCase();
       const pModel = p.model.toLowerCase();
       const pBrand = p.brand.toLowerCase();
+      const pCat = p.category.toLowerCase();
       const linkedIds = (doc.linkedProductIds ?? []).map((id) => id.trim());
       const linkedSkus = (doc.linkedSkus ?? []).map((s) => s.trim().toLowerCase());
       let reason: string | null = null;
+      let matchScope: SupportingKnowledgeReference['matchScope'] = 'general-reference';
+      let reviewNote: string | undefined;
 
-      if (linkedIds.includes(p.id)) {
-        reason = `Linked to product ID ${p.id}`;
-      } else if (linkedSkus.includes(pSku)) {
-        reason = `Linked to SKU ${p.sku}`;
-      } else if (docSku && docSku === pSku) {
+      if (verifiedAssocIds.has(p.id) || linkedIds.includes(p.id)) {
+        reason = `Verified link to product ${p.sku} (${p.id})`;
+        matchScope = 'verified-product';
+      } else if (linkedSkus.includes(pSku) || (docSku && docSku === pSku)) {
         reason = `Matched SKU ${p.sku}`;
+        matchScope = 'verified-product';
+      } else if (
+        doc.documentScope === 'product-category' &&
+        applicableCatsLower.includes(pCat)
+      ) {
+        reason = `Category reference (${p.category})`;
+        matchScope = 'category-reference';
+        reviewNote = 'Category-level reference — verify applicability to this exact model.';
+      } else if (
+        docMfg &&
+        docMfg === pBrand &&
+        !docModel &&
+        !docSku &&
+        (doc.category === 'Warranty Policy' || doc.documentScope === 'supplier-portfolio')
+      ) {
+        reason = `Supplier reference (${p.brand})`;
+        matchScope = 'supplier-reference';
+        reviewNote = 'Supplier/manufacturer-level document — verify model-specific terms.';
       } else if (docModel && (pModel.includes(docModel) || docModel.includes(pModel))) {
-        reason = `Matched model ${p.model}`;
+        reason = `Mentions model ${p.model} (unverified link)`;
+        matchScope = 'general-reference';
+        reviewNote = 'Model mentioned in text but product link is not verified yet.';
       } else if (docHay.includes(pSku) || (pModel.length >= 5 && docHay.includes(pModel))) {
-        reason = `References ${p.sku} / ${p.model}`;
-      } else if (docMfg && docMfg === pBrand && doc.category === 'Warranty Policy') {
-        reason = `Manufacturer warranty policy (${p.brand})`;
+        reason = `Mentions ${p.sku} / ${p.model} (unverified link)`;
+        matchScope = 'general-reference';
+        reviewNote = 'Product mentioned in text — confirm association in Product Documentation.';
       }
 
       if (reason) {
         seen.add(doc.id);
+        const outdatedNote =
+          doc.status === 'outdated'
+            ? 'Indexed against an earlier embedding/model configuration; reprocess recommended before quoting.'
+            : undefined;
         results.push({
           doc,
           matchReason: reason,
-          needsReviewNotice:
-            doc.status === 'outdated'
-              ? 'Indexed against an earlier embedding/model configuration; reprocess recommended before quoting.'
-              : undefined,
+          matchScope,
+          needsReviewNotice: outdatedNote ?? reviewNote,
         });
         break;
       }
@@ -1863,8 +1900,20 @@ function buildProductEvidenceText(
 function findBestDocEvidence(
   keywords: string[],
   supportingDocs: SupportingKnowledgeReference[],
-): { docId?: string; docTitle?: string; pageRef?: number; excerpt?: string } {
-  for (const ref of supportingDocs) {
+): {
+  docId?: string;
+  docTitle?: string;
+  pageRef?: number;
+  excerpt?: string;
+  matchScope?: SupportingKnowledgeReference['matchScope'];
+} {
+  // Prefer verified product-specific references before category/supplier/general references
+  const ordered = [...supportingDocs].sort((a, b) => {
+    const rank = (s: SupportingKnowledgeReference['matchScope']) =>
+      s === 'verified-product' ? 0 : s === 'category-reference' ? 1 : s === 'supplier-reference' ? 2 : 3;
+    return rank(a.matchScope) - rank(b.matchScope);
+  });
+  for (const ref of ordered) {
     if (ref.doc.extractedSpecs?.length) {
       for (const spec of ref.doc.extractedSpecs) {
         const hay = `${spec.key} ${spec.value} ${spec.evidenceSnippet}`.toLowerCase();
@@ -1874,6 +1923,7 @@ function findBestDocEvidence(
             docTitle: ref.doc.title,
             pageRef: spec.pageNumber,
             excerpt: spec.evidenceSnippet,
+            matchScope: ref.matchScope,
           };
         }
       }
@@ -1891,6 +1941,7 @@ function findBestDocEvidence(
         docTitle: ref.doc.title,
         pageRef: 1,
         excerpt,
+        matchScope: ref.matchScope,
       };
     }
   }
@@ -2242,18 +2293,24 @@ export function evaluateMultiProductCompliance(
       const ev = findBestDocEvidence(hits.length > 0 ? hits : reqKeywords, refs);
       if (hits.length === 0) continue;
       const ratio = hits.length / Math.max(1, reqKeywords.length);
-      const hasEvidence = Boolean(ev.docId) || Boolean(entry.product.specifications);
+      const hasVerifiedEvidence =
+        (Boolean(ev.docId) && ev.matchScope === 'verified-product') ||
+        Boolean(entry.product.specifications);
+      const scopeHint =
+        ev.docId && ev.matchScope && ev.matchScope !== 'verified-product'
+          ? ` (Cited doc is a ${ev.matchScope.replace(/-/g, ' ')} — verify product-specific datasheet.)`
+          : '';
       individualEvaluations.push({
         productId: entry.product.id,
         sku: entry.product.sku,
         productName: entry.product.name,
         status:
-          ratio >= 0.65 && hasEvidence
+          ratio >= 0.65 && hasVerifiedEvidence
             ? 'Compliant'
             : ratio >= 0.35
               ? 'Partially compliant'
               : 'Requires clarification',
-        explanation: `Matched ${hits.length}/${reqKeywords.length} requirement terms (${hits.slice(0, 4).join(', ')}).`,
+        explanation: `Matched ${hits.length}/${reqKeywords.length} requirement terms (${hits.slice(0, 4).join(', ')}).${scopeHint}`,
         evidenceDocId: ev.docId,
         evidenceDocTitle: ev.docTitle,
         evidencePage: ev.pageRef,

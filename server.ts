@@ -103,9 +103,11 @@ import {
   type CustomerInteractionRecord,
   type CustomerInteractionType,
   type CustomerSegment,
+  type DocumentProductAssociation,
   type ExtractedRequirementItem,
   type KnowledgeCategory,
   type KnowledgeDoc,
+  type KnowledgeDocumentScope,
   type KnowledgeResourceGroup,
   type SolutionComplianceAssessment,
   SAVED_OPPORTUNITY_STATUSES,
@@ -153,10 +155,21 @@ const VALID_KNOWLEDGE_CATEGORIES: readonly KnowledgeCategory[] = [
   'Troubleshooting Guide',
   'Product Catalogue',
   'Technical Certificate',
+  'Technical Standard',
+  'General Reference',
+  'Other',
   'Customer RFP',
   'Customer RFQ',
   'Customer Requirements',
   'Clarification Document',
+];
+
+const VALID_DOCUMENT_SCOPES: readonly KnowledgeDocumentScope[] = [
+  'general-reference',
+  'product-category',
+  'multiple-products',
+  'specific-product',
+  'supplier-portfolio',
 ];
 
 const VALID_RESOURCE_GROUPS: readonly KnowledgeResourceGroup[] = [
@@ -169,6 +182,56 @@ function parseStringArrayField(raw: unknown): string[] | undefined | null {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string')) return null;
   return Array.from(new Set(raw.map((v) => v.trim()).filter(Boolean))).slice(0, 100);
+}
+
+function parseProductAssociationsField(
+  raw: unknown,
+  actor?: { uid: string; name: string },
+): DocumentProductAssociation[] | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return null;
+  const now = new Date().toISOString();
+  const results: DocumentProductAssociation[] = [];
+  for (const item of raw.slice(0, 100)) {
+    if (!isPlainObject(item)) return null;
+    const productId = typeof item.productId === 'string' ? item.productId.trim() : '';
+    if (!productId) return null;
+    const assocType =
+      item.associationType === 'primary' ||
+      item.associationType === 'applicable' ||
+      item.associationType === 'reference' ||
+      item.associationType === 'mentioned'
+        ? item.associationType
+        : 'applicable';
+    const verStatus =
+      item.verificationStatus === 'verified' ||
+      item.verificationStatus === 'suggested' ||
+      item.verificationStatus === 'rejected'
+        ? item.verificationStatus
+        : 'suggested';
+    results.push({
+      productId,
+      sku: typeof item.sku === 'string' ? item.sku.trim() || undefined : undefined,
+      productName: typeof item.productName === 'string' ? item.productName.trim() || undefined : undefined,
+      associationType: assocType,
+      verificationStatus: verStatus,
+      verifiedByUid:
+        verStatus === 'verified' || verStatus === 'rejected'
+          ? (typeof item.verifiedByUid === 'string' ? item.verifiedByUid : actor?.uid)
+          : undefined,
+      verifiedByName:
+        verStatus === 'verified' || verStatus === 'rejected'
+          ? (typeof item.verifiedByName === 'string' ? item.verifiedByName : actor?.name)
+          : undefined,
+      verifiedAt:
+        verStatus === 'verified' || verStatus === 'rejected'
+          ? (typeof item.verifiedAt === 'string' ? item.verifiedAt : now)
+          : undefined,
+      confidenceNote:
+        typeof item.confidenceNote === 'string' ? item.confidenceNote.slice(0, 300) : undefined,
+    });
+  }
+  return results;
 }
 
 
@@ -1025,19 +1088,30 @@ export function registerSecuredApiRoutes(
       const parsedCategory = parseOptionalQueryString(req.query.category, 'category');
       const parsedSku = parseOptionalQueryString(req.query.sku, 'sku');
       const parsedProductId = parseOptionalQueryString(req.query.productId, 'productId');
+      const parsedLinkedProductId = parseOptionalQueryString(req.query.linkedProductId, 'linkedProductId');
       const parsedProductName = parseOptionalQueryString(req.query.productName, 'productName');
       const parsedResourceGroup = parseOptionalQueryString(req.query.resourceGroup, 'resourceGroup');
+      const parsedDocumentScope = parseOptionalQueryString(req.query.documentScope, 'documentScope');
+      const parsedEmbeddingStatus = parseOptionalQueryString(req.query.embeddingStatus, 'embeddingStatus');
+      const parsedExtractionStatus = parseOptionalQueryString(req.query.extractionStatus, 'extractionStatus');
+      const parsedAssocFilter = parseOptionalQueryString(req.query.associationStatus, 'associationStatus');
       const parsedCustomerId = parseOptionalQueryString(req.query.linkedCustomerId, 'linkedCustomerId');
       const parsedIntakeId = parseOptionalQueryString(req.query.linkedIntakeId, 'linkedIntakeId');
       const parsedOppRef = parseOptionalQueryString(req.query.linkedOpportunityRef, 'linkedOpportunityRef');
       const parsedManufacturer = parseOptionalQueryString(req.query.manufacturer, 'manufacturer');
       const parsedBranchFilter = parseOptionalQueryString(req.query.branchFilter, 'branchFilter');
+      const includeArchived = req.query.includeArchived === 'true';
       if (!parsedQ.ok) { res.status(400).json({ error: parsedQ.error }); return; }
       if (!parsedCategory.ok) { res.status(400).json({ error: parsedCategory.error }); return; }
       if (!parsedSku.ok) { res.status(400).json({ error: parsedSku.error }); return; }
       if (!parsedProductId.ok) { res.status(400).json({ error: parsedProductId.error }); return; }
+      if (!parsedLinkedProductId.ok) { res.status(400).json({ error: parsedLinkedProductId.error }); return; }
       if (!parsedProductName.ok) { res.status(400).json({ error: parsedProductName.error }); return; }
       if (!parsedResourceGroup.ok) { res.status(400).json({ error: parsedResourceGroup.error }); return; }
+      if (!parsedDocumentScope.ok) { res.status(400).json({ error: parsedDocumentScope.error }); return; }
+      if (!parsedEmbeddingStatus.ok) { res.status(400).json({ error: parsedEmbeddingStatus.error }); return; }
+      if (!parsedExtractionStatus.ok) { res.status(400).json({ error: parsedExtractionStatus.error }); return; }
+      if (!parsedAssocFilter.ok) { res.status(400).json({ error: parsedAssocFilter.error }); return; }
       if (!parsedCustomerId.ok) { res.status(400).json({ error: parsedCustomerId.error }); return; }
       if (!parsedIntakeId.ok) { res.status(400).json({ error: parsedIntakeId.error }); return; }
       if (!parsedOppRef.ok) { res.status(400).json({ error: parsedOppRef.error }); return; }
@@ -1046,14 +1120,26 @@ export function registerSecuredApiRoutes(
       const q = parsedQ.value ?? '';
       const category = parsedCategory.value as KnowledgeCategory | undefined;
       const productSku = parsedSku.value;
-      const productId = parsedProductId.value;
+      const productId = parsedProductId.value ?? parsedLinkedProductId.value;
       const productName = parsedProductName.value?.toLowerCase();
       const resourceGroup = parsedResourceGroup.value as KnowledgeResourceGroup | undefined;
+      const documentScope = parsedDocumentScope.value as KnowledgeDocumentScope | undefined;
+      const embeddingStatusFilter = parsedEmbeddingStatus.value;
+      const extractionStatusFilter = parsedExtractionStatus.value;
+      const assocStatusFilter = parsedAssocFilter.value;
       const linkedCustomerId = parsedCustomerId.value;
       const linkedIntakeId = parsedIntakeId.value;
       const linkedOpportunityRef = parsedOppRef.value;
       const manufacturer = parsedManufacturer.value;
       const branchFilter = parsedBranchFilter.value;
+
+      if (
+        documentScope &&
+        !VALID_DOCUMENT_SCOPES.includes(documentScope)
+      ) {
+        res.status(400).json({ error: `Invalid documentScope '${documentScope}'.` });
+        return;
+      }
 
       if (branchFilter && branchFilter !== 'ALL' && !isBranchAuthorized(req.authContext, branchFilter)) {
         recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchFilter);
@@ -1071,9 +1157,26 @@ export function registerSecuredApiRoutes(
           ...d,
           resourceGroup: d.resourceGroup ?? deriveResourceGroup(d.category),
         }))
+        .filter((d) => includeArchived || !d.isArchived)
         .filter((d) => (canViewPricingDocs || d.category !== 'Pricing Policy'))
         .filter((d) => (!category || d.category === category))
         .filter((d) => (!resourceGroup || d.resourceGroup === resourceGroup))
+        .filter((d) => (!documentScope || (d.documentScope ?? 'general-reference') === documentScope))
+        .filter((d) => (!embeddingStatusFilter || d.embeddingStatus === embeddingStatusFilter))
+        .filter((d) => (!extractionStatusFilter || d.extractionStatus === extractionStatusFilter))
+        .filter((d) => {
+          if (!assocStatusFilter) return true;
+          const verifiedCount =
+            (d.productAssociations ?? []).filter((a) => a.verificationStatus === 'verified').length ||
+            (d.linkedProductIds ?? []).length;
+          const suggestedCount = (d.productAssociations ?? []).filter(
+            (a) => a.verificationStatus === 'suggested',
+          ).length;
+          if (assocStatusFilter === 'verified') return verifiedCount > 0;
+          if (assocStatusFilter === 'suggested') return suggestedCount > 0;
+          if (assocStatusFilter === 'unlinked') return verifiedCount === 0;
+          return true;
+        })
         .filter((d) => {
           if (!productSku) return true;
           const needle = productSku.toLowerCase();
@@ -1089,7 +1192,7 @@ export function registerSecuredApiRoutes(
         .filter((d) => (!manufacturer || (d.manufacturer || '').toLowerCase() === manufacturer.toLowerCase()))
         .filter((d) => {
           if (!productName) return true;
-          return `${d.title} ${d.model ?? ''} ${d.productSku ?? ''} ${(d.linkedSkus ?? []).join(' ')} ${d.contentText.slice(0, 600)}`.toLowerCase().includes(productName);
+          return `${d.title} ${d.model ?? ''} ${(d.modelNumbers ?? []).join(' ')} ${d.productSku ?? ''} ${(d.linkedSkus ?? []).join(' ')} ${d.contentText.slice(0, 600)}`.toLowerCase().includes(productName);
         })
         .filter((d) => isDocumentAuthorized(d, req.authContext, branchFilter));
 
@@ -1100,6 +1203,9 @@ export function registerSecuredApiRoutes(
             branchFilter,
             category,
             productSku,
+            linkedProductId: productId,
+            documentScope,
+            includeArchived,
             manufacturer,
             topK: 10,
           })
@@ -1130,6 +1236,12 @@ export function registerSecuredApiRoutes(
           embeddingDimensions: diagnostics.embeddingDimensions ?? null,
           embeddingIndexVersion: diagnostics.embeddingIndexVersion ?? 1,
           vectorCount: diagnostics.vectorCount,
+          documentsStored: diagnostics.documentsStored,
+          documentsExtracted: diagnostics.documentsExtracted,
+          documentsArchived: diagnostics.documentsArchived,
+          chunksStored: diagnostics.chunksStored,
+          failedOrPendingCount: diagnostics.failedOrPendingCount,
+          embeddingErrorSummary: diagnostics.embeddingErrorSummary,
         },
         canManageKnowledge: Boolean(req.authContext.permissions.manageUsersAndIntegrations),
         canUploadCustomerRequirements: Boolean(
@@ -1140,6 +1252,37 @@ export function registerSecuredApiRoutes(
     } catch (error) {
       console.error('Failed to load or search knowledge documents:', error);
       res.status(500).json({ error: 'Failed to retrieve authorized knowledge documents.' });
+    }
+  });
+
+  app.get('/api/knowledge/documents/:id', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (!req.authContext) {
+        res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+        return;
+      }
+      const docId = String(req.params.id || '').trim();
+      if (!docId) {
+        res.status(400).json({ error: 'Document ID is required.' });
+        return;
+      }
+      const svc = await resolveKnowledgeService();
+      const detail = await svc.getDocumentDetail(docId);
+      if (!detail || !isDocumentAuthorized(detail.document, req.authContext)) {
+        res.status(404).json({ error: `Knowledge document '${docId}' not found.` });
+        return;
+      }
+      if (
+        detail.document.category === 'Pricing Policy' &&
+        !req.authContext.permissions.viewCostsAndMargins
+      ) {
+        res.status(403).json({ error: 'Forbidden: Pricing policy documents require cost/margin permission.' });
+        return;
+      }
+      res.json(detail);
+    } catch (error) {
+      console.error('Failed to load knowledge document detail:', error);
+      res.status(500).json({ error: 'Failed to load knowledge document detail.' });
     }
   });
 
@@ -1162,6 +1305,10 @@ export function registerSecuredApiRoutes(
           'title',
           'category',
           'resourceGroup',
+          'documentScope',
+          'applicableCategories',
+          'modelNumbers',
+          'applicabilityNotes',
           'sourceFilename',
           'sourceUrl',
           'sourceUrlType',
@@ -1173,10 +1320,13 @@ export function registerSecuredApiRoutes(
           'model',
           'linkedProductIds',
           'linkedSkus',
+          'productAssociations',
           'linkedCustomerId',
           'linkedIntakeId',
           'linkedOpportunityRef',
           'version',
+          'replaceDocumentId',
+          'replaceNote',
           'retrievedAt',
           'allowedRoles',
           'allowedBranchIds',
@@ -1193,6 +1343,10 @@ export function registerSecuredApiRoutes(
           title,
           category,
           resourceGroup,
+          documentScope,
+          applicableCategories,
+          modelNumbers,
+          applicabilityNotes,
           sourceFilename,
           sourceUrl,
           sourceUrlType,
@@ -1204,10 +1358,13 @@ export function registerSecuredApiRoutes(
           model,
           linkedProductIds,
           linkedSkus,
+          productAssociations,
           linkedCustomerId,
           linkedIntakeId,
           linkedOpportunityRef,
           version,
+          replaceDocumentId,
+          replaceNote,
           retrievedAt,
           allowedRoles,
           allowedBranchIds,
@@ -1232,6 +1389,14 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'Invalid resourceGroup value.' });
           return;
         }
+        if (
+          documentScope !== undefined &&
+          (typeof documentScope !== 'string' ||
+            !VALID_DOCUMENT_SCOPES.includes(documentScope as KnowledgeDocumentScope))
+        ) {
+          res.status(400).json({ error: 'Invalid documentScope value.' });
+          return;
+        }
         if (typeof sourceFilename !== 'string' || !sourceFilename.trim()) {
           res.status(400).json({ error: 'sourceFilename is required.' });
           return;
@@ -1242,8 +1407,25 @@ export function registerSecuredApiRoutes(
         }
         const parsedLinkedProductIds = parseStringArrayField(linkedProductIds);
         const parsedLinkedSkus = parseStringArrayField(linkedSkus);
-        if (parsedLinkedProductIds === null || parsedLinkedSkus === null) {
-          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
+        const parsedApplicableCategories = parseStringArrayField(applicableCategories);
+        const parsedModelNumbers = parseStringArrayField(modelNumbers);
+        const parsedAssociations = parseProductAssociationsField(productAssociations, {
+          uid: req.authContext.uid,
+          name: req.authContext.displayName || req.authContext.email,
+        });
+        if (
+          parsedLinkedProductIds === null ||
+          parsedLinkedSkus === null ||
+          parsedApplicableCategories === null ||
+          parsedModelNumbers === null
+        ) {
+          res.status(400).json({
+            error: 'linkedProductIds, linkedSkus, applicableCategories, and modelNumbers must be arrays of strings.',
+          });
+          return;
+        }
+        if (parsedAssociations === null) {
+          res.status(400).json({ error: 'productAssociations must be an array of valid association objects.' });
           return;
         }
         if (
@@ -1274,6 +1456,13 @@ export function registerSecuredApiRoutes(
             typeof resourceGroup === 'string'
               ? (resourceGroup as KnowledgeResourceGroup)
               : undefined,
+          documentScope:
+            typeof documentScope === 'string'
+              ? (documentScope as KnowledgeDocumentScope)
+              : undefined,
+          applicableCategories: parsedApplicableCategories,
+          modelNumbers: parsedModelNumbers,
+          applicabilityNotes: typeof applicabilityNotes === 'string' ? applicabilityNotes.trim() : undefined,
           sourceFilename: sourceFilename.trim(),
           sourceUrl: typeof sourceUrl === 'string' ? sourceUrl.trim() : undefined,
           sourceUrlType:
@@ -1290,10 +1479,13 @@ export function registerSecuredApiRoutes(
           model: typeof model === 'string' ? model.trim() : undefined,
           linkedProductIds: parsedLinkedProductIds,
           linkedSkus: parsedLinkedSkus,
+          productAssociations: parsedAssociations,
           linkedCustomerId: typeof linkedCustomerId === 'string' ? linkedCustomerId.trim() : undefined,
           linkedIntakeId: typeof linkedIntakeId === 'string' ? linkedIntakeId.trim() : undefined,
           linkedOpportunityRef: typeof linkedOpportunityRef === 'string' ? linkedOpportunityRef.trim() : undefined,
           version: typeof version === 'string' ? version.trim() : undefined,
+          replaceDocumentId: typeof replaceDocumentId === 'string' ? replaceDocumentId.trim() : undefined,
+          replaceNote: typeof replaceNote === 'string' ? replaceNote.trim() : undefined,
           retrievedAt: typeof retrievedAt === 'string' ? retrievedAt.trim() : undefined,
           provenance: 'amu-uploaded',
           uploadedByUid: req.authContext.uid,
@@ -1311,7 +1503,7 @@ export function registerSecuredApiRoutes(
           path: req.originalUrl || req.path,
           resourceId: result.document.id,
           branchId: req.authContext.branchId,
-          detail: `Ingested knowledge document "${result.document.title}" (${result.chunksCreated} chunks, status=${result.status}).`,
+          detail: `Ingested knowledge document "${result.document.title}" (scope=${result.document.documentScope}, ${result.chunksCreated} chunks, ${result.vectorsCreated ?? 0} vectors, status=${result.status}, embedding=${result.document.embeddingStatus}).`,
         });
 
         res.status(201).json(result);
@@ -1340,8 +1532,19 @@ export function registerSecuredApiRoutes(
           res.status(error.statusCode).json({ error: error.message });
           return;
         }
+        const rawErrMsg = error instanceof Error ? error.message : 'Unknown error';
         console.error('Knowledge document ingestion error:', error);
-        res.status(500).json({ error: 'Failed to ingest knowledge document.' });
+        if (/exceeds .* limit/i.test(rawErrMsg)) {
+          res.status(413).json({ error: rawErrMsg });
+          return;
+        }
+        if (/column .* does not exist|relation .* does not exist/i.test(rawErrMsg)) {
+          res.status(500).json({
+            error: 'Database schema is missing knowledge document columns. Run pending PostgreSQL migrations (004_amu_knowledge_doc_management.sql).',
+          });
+          return;
+        }
+        res.status(500).json({ error: `Failed to ingest knowledge document: ${rawErrMsg}` });
       }
     },
   );
@@ -1374,8 +1577,13 @@ export function registerSecuredApiRoutes(
           'productSku',
           'model',
           'resourceGroup',
+          'documentScope',
+          'applicableCategories',
+          'modelNumbers',
+          'applicabilityNotes',
           'linkedProductIds',
           'linkedSkus',
+          'productAssociations',
           'linkedCustomerId',
           'linkedIntakeId',
           'linkedOpportunityRef',
@@ -1390,8 +1598,20 @@ export function registerSecuredApiRoutes(
         const buffer = decodeBase64Payload(body.fileBase64);
         const parsedLinkedProductIds = parseStringArrayField(body.linkedProductIds);
         const parsedLinkedSkus = parseStringArrayField(body.linkedSkus);
-        if (parsedLinkedProductIds === null || parsedLinkedSkus === null) {
-          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
+        const parsedApplicableCategories = parseStringArrayField(body.applicableCategories);
+        const parsedModelNumbers = parseStringArrayField(body.modelNumbers);
+        const parsedAssociations = parseProductAssociationsField(body.productAssociations, {
+          uid: req.authContext.uid,
+          name: req.authContext.displayName || req.authContext.email,
+        });
+        if (
+          parsedLinkedProductIds === null ||
+          parsedLinkedSkus === null ||
+          parsedApplicableCategories === null ||
+          parsedModelNumbers === null ||
+          parsedAssociations === null
+        ) {
+          res.status(400).json({ error: 'Invalid array or association field in request body.' });
           return;
         }
 
@@ -1408,8 +1628,17 @@ export function registerSecuredApiRoutes(
             VALID_RESOURCE_GROUPS.includes(body.resourceGroup as KnowledgeResourceGroup)
               ? (body.resourceGroup as KnowledgeResourceGroup)
               : undefined,
+          documentScope:
+            typeof body.documentScope === 'string' &&
+            VALID_DOCUMENT_SCOPES.includes(body.documentScope as KnowledgeDocumentScope)
+              ? (body.documentScope as KnowledgeDocumentScope)
+              : undefined,
+          applicableCategories: parsedApplicableCategories,
+          modelNumbers: parsedModelNumbers,
+          applicabilityNotes: typeof body.applicabilityNotes === 'string' ? body.applicabilityNotes : undefined,
           linkedProductIds: parsedLinkedProductIds,
           linkedSkus: parsedLinkedSkus,
+          productAssociations: parsedAssociations,
           linkedCustomerId: typeof body.linkedCustomerId === 'string' ? body.linkedCustomerId : undefined,
           linkedIntakeId: typeof body.linkedIntakeId === 'string' ? body.linkedIntakeId : undefined,
           linkedOpportunityRef: typeof body.linkedOpportunityRef === 'string' ? body.linkedOpportunityRef : undefined,
@@ -1433,7 +1662,7 @@ export function registerSecuredApiRoutes(
           outcome: 'SUCCESS',
           path: req.originalUrl || req.path,
           resourceId: docId,
-          detail: `Reprocessed knowledge document "${result.document.title}" (${result.chunksCreated} chunks, status=${result.status}).`,
+          detail: `Reprocessed knowledge document "${result.document.title}" (${result.chunksCreated} chunks, status=${result.status}, embedding=${result.document.embeddingStatus}).`,
         });
 
         res.json(result);
@@ -1448,6 +1677,124 @@ export function registerSecuredApiRoutes(
         }
         console.error('Failed to reprocess knowledge document:', error);
         res.status(500).json({ error: 'Failed to reprocess knowledge document.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/retry-embedding',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId) {
+          res.status(400).json({ error: 'Document ID is required.' });
+          return;
+        }
+        const svc = await resolveKnowledgeService();
+        const result = await svc.retryDocumentEmbedding(docId);
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: 'KNOWLEDGE_DOCUMENT_RETRY_EMBEDDING',
+          outcome: result.embeddingStatus === 'indexed' ? 'SUCCESS' : 'ERROR',
+          path: req.originalUrl || req.path,
+          resourceId: docId,
+          detail: `Retried embeddings for "${result.document.title}": status=${result.embeddingStatus}, vectors=${result.vectorsCreated}${result.embeddingError ? `, error=${result.embeddingError}` : ''}.`,
+        });
+
+        res.json(result);
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to retry document embedding:', error);
+        res.status(500).json({ error: 'Failed to retry embedding generation.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/archive',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId) {
+          res.status(400).json({ error: 'Document ID is required.' });
+          return;
+        }
+        const shouldArchive = !(isPlainObject(req.body) && req.body.archived === false);
+        const svc = await resolveKnowledgeService();
+        const doc = shouldArchive
+          ? await svc.archiveDocument(docId, req.authContext.uid)
+          : await svc.restoreDocument(docId);
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'ADMIN',
+          action: shouldArchive ? 'KNOWLEDGE_DOCUMENT_ARCHIVE' : 'KNOWLEDGE_DOCUMENT_RESTORE',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: docId,
+          detail: `${shouldArchive ? 'Archived' : 'Restored'} knowledge document "${doc.title}".`,
+        });
+
+        res.json({ document: doc });
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to archive/restore knowledge document:', error);
+        res.status(500).json({ error: 'Failed to update document archive state.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/suggest-metadata',
+    authMiddleware,
+    requirePermission('manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const docId = String(req.params.id || '').trim();
+        if (!docId) {
+          res.status(400).json({ error: 'Document ID is required.' });
+          return;
+        }
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const filtered = filterWorkspaceDataset(dataset, req.authContext);
+        const svc = await resolveKnowledgeService();
+        const result = await svc.suggestMetadataForDocument(docId, filtered.products);
+        res.json(result);
+      } catch (error) {
+        if (error instanceof KnowledgeConflictError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Failed to generate document metadata suggestions:', error);
+        res.status(500).json({ error: 'Failed to generate document metadata suggestions.' });
       }
     },
   );
@@ -1566,8 +1913,20 @@ export function registerSecuredApiRoutes(
 
         const parsedProductIds = parseStringArrayField(req.body.linkedProductIds);
         const parsedSkus = parseStringArrayField(req.body.linkedSkus);
-        if (parsedProductIds === null || parsedSkus === null) {
-          res.status(400).json({ error: 'linkedProductIds and linkedSkus must be arrays of strings.' });
+        const parsedApplicableCategories = parseStringArrayField(req.body.applicableCategories);
+        const parsedModelNumbers = parseStringArrayField(req.body.modelNumbers);
+        const parsedAssociations = parseProductAssociationsField(req.body.productAssociations, {
+          uid: req.authContext.uid,
+          name: req.authContext.displayName || req.authContext.email,
+        });
+        if (
+          parsedProductIds === null ||
+          parsedSkus === null ||
+          parsedApplicableCategories === null ||
+          parsedModelNumbers === null ||
+          parsedAssociations === null
+        ) {
+          res.status(400).json({ error: 'Invalid array or productAssociations field in request body.' });
           return;
         }
 
@@ -1617,6 +1976,11 @@ export function registerSecuredApiRoutes(
 
         const updated = await svc.updateDocumentMetadata(docId, {
           title: typeof req.body.title === 'string' ? req.body.title : undefined,
+          category:
+            typeof req.body.category === 'string' &&
+            VALID_KNOWLEDGE_CATEGORIES.includes(req.body.category as KnowledgeCategory)
+              ? (req.body.category as KnowledgeCategory)
+              : undefined,
           productSku: typeof req.body.productSku === 'string' ? req.body.productSku : undefined,
           manufacturer: typeof req.body.manufacturer === 'string' ? req.body.manufacturer : undefined,
           model: typeof req.body.model === 'string' ? req.body.model : undefined,
@@ -1625,8 +1989,18 @@ export function registerSecuredApiRoutes(
             VALID_RESOURCE_GROUPS.includes(req.body.resourceGroup as KnowledgeResourceGroup)
               ? (req.body.resourceGroup as KnowledgeResourceGroup)
               : undefined,
+          documentScope:
+            typeof req.body.documentScope === 'string' &&
+            VALID_DOCUMENT_SCOPES.includes(req.body.documentScope as KnowledgeDocumentScope)
+              ? (req.body.documentScope as KnowledgeDocumentScope)
+              : undefined,
+          applicableCategories: parsedApplicableCategories,
+          modelNumbers: parsedModelNumbers,
+          applicabilityNotes:
+            typeof req.body.applicabilityNotes === 'string' ? req.body.applicabilityNotes : undefined,
           linkedProductIds: parsedProductIds,
           linkedSkus: parsedSkus,
+          productAssociations: parsedAssociations,
           linkedCustomerId:
             typeof req.body.linkedCustomerId === 'string' ? req.body.linkedCustomerId : undefined,
           linkedIntakeId:
@@ -1634,6 +2008,9 @@ export function registerSecuredApiRoutes(
           linkedOpportunityRef:
             typeof req.body.linkedOpportunityRef === 'string' ? req.body.linkedOpportunityRef : undefined,
           extractedRequirements: sanitizedRequirements,
+          aiMetadataSuggestions: isPlainObject(req.body.aiMetadataSuggestions)
+            ? (req.body.aiMetadataSuggestions as unknown as KnowledgeDoc['aiMetadataSuggestions'])
+            : undefined,
         });
 
         await recordSecurityAuditEvent({
@@ -1645,7 +2022,7 @@ export function registerSecuredApiRoutes(
           outcome: 'SUCCESS',
           path: req.originalUrl || req.path,
           resourceId: docId,
-          detail: `Updated metadata/links/requirements for "${updated.title}" (${updated.linkedProductIds?.length ?? 0} product IDs, ${updated.extractedRequirements?.length ?? 0} requirements).`,
+          detail: `Updated metadata/links/requirements for "${updated.title}" (scope=${updated.documentScope}, ${updated.linkedProductIds?.length ?? 0} verified product IDs, ${updated.extractedRequirements?.length ?? 0} requirements).`,
         });
 
         res.json({ document: updated });

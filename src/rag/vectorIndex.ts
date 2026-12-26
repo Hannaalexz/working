@@ -86,6 +86,13 @@ export function matchesVectorFilters(
   ) {
     return false;
   }
+  if (
+    filters.documentScope &&
+    metadata.documentScope &&
+    metadata.documentScope !== filters.documentScope
+  ) {
+    return false;
+  }
   if (filters.documentIds && !filters.documentIds.includes(metadata.documentId)) {
     return false;
   }

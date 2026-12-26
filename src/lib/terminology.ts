@@ -59,7 +59,7 @@ export const ACTIONS = {
   saveOpportunity: 'Save Opportunity',
   checkTenderWebsite: 'Check a Public Tender Website or Feed',
   saveDocument: 'Save Document',
-  extractDocAgain: 'Extract Document Information Again',
+  extractDocAgain: 'Re-read Document',
   updateDocumentSearch: 'Update Document Search',
   askAmuAboutDocs: 'Ask AMU About These Documents',
   checkPricingApprovalRules: 'Check Pricing & Approval Rules',

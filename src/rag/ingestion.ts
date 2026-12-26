@@ -694,9 +694,18 @@ export class DefaultDocumentParser implements DocumentParser {
       }
 
       const combinedText = pages.map((p) => p.text).join('\n\n');
-      if (pages.length === 0 || !isReadableExtractedText(combinedText)) {
+      if (pages.length === 0) {
+        const rawLatin1 = pdfBuf.toString('latin1');
+        const hasImages = /\/Subtype\s*\/Image\b/.test(rawLatin1);
         throw new DocumentExtractionError(
-          'Unable to extract readable text from PDF (corrupted, empty, garbled font encoding, or scanned image-only PDF without OCR).',
+          hasImages
+            ? 'Scanned/image-only PDF detected (no selectable text layer). OCR required before indexing.'
+            : 'Unable to extract readable text from PDF (empty, corrupted, or no text content).',
+        );
+      }
+      if (!isReadableExtractedText(combinedText)) {
+        throw new DocumentExtractionError(
+          'Unable to extract readable text from PDF (corrupted, garbled font encoding, or scanned image-only PDF requiring OCR).',
         );
       }
 
@@ -808,13 +817,22 @@ export class DefaultDocumentNormalizer implements DocumentNormalizer {
       manufacturer: input.manufacturer?.trim() || undefined,
       productSku: input.productSku?.trim() || undefined,
       model: input.model?.trim() || undefined,
+      modelNumbers: input.modelNumbers?.length
+        ? Array.from(new Set(input.modelNumbers.map((v) => v.trim()).filter(Boolean)))
+        : undefined,
       resourceGroup: input.resourceGroup,
+      documentScope: input.documentScope,
+      applicableCategories: input.applicableCategories?.length
+        ? Array.from(new Set(input.applicableCategories.map((v) => v.trim()).filter(Boolean)))
+        : undefined,
+      applicabilityNotes: input.applicabilityNotes?.trim() || undefined,
       linkedProductIds: input.linkedProductIds?.length
         ? Array.from(new Set(input.linkedProductIds.map((v) => v.trim()).filter(Boolean)))
         : undefined,
       linkedSkus: input.linkedSkus?.length
         ? Array.from(new Set(input.linkedSkus.map((v) => v.trim()).filter(Boolean)))
         : undefined,
+      productAssociations: input.productAssociations?.length ? [...input.productAssociations] : undefined,
       linkedCustomerId: input.linkedCustomerId?.trim() || undefined,
       linkedIntakeId: input.linkedIntakeId?.trim() || undefined,
       linkedOpportunityRef: input.linkedOpportunityRef?.trim() || undefined,
@@ -860,7 +878,10 @@ export class SemanticBoundaryChunker implements DocumentChunker {
           manufacturer: document.manufacturer,
           productSku: document.productSku,
           model: document.model,
+          modelNumbers: document.modelNumbers,
           category: document.category,
+          documentScope: document.documentScope,
+          applicableCategories: document.applicableCategories,
           pageNumber: page.pageNumber,
           section: sectionSnapshot,
           sourceFilename: document.sourceFilename,
