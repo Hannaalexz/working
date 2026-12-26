@@ -4,7 +4,7 @@
 
 The platform is suitable for a **synthetic-data demonstration of advisory sales, demand/inventory, product, customer, and installed-base workflows**. It is not verified against live AMU business data. Firebase sign-in, Gemini, Odoo staging, and Firestore emulator verification were blocked by unavailable credentials or services; no end-to-end business journey is claimed as live-verified.
 
-The implementation keeps operational decisions in Odoo 18. The platform exposes read-only Odoo integration foundations and does not create official quotations, sales orders, service requests, repairs, or inventory transactions.
+The implementation keeps operational decisions in Odoo 18. The platform exposes read-only Odoo integration foundations and does not create official quotations, sales orders, service requests, repairs, or inventory transactions.c
 
 ## Capability and workflow status
 

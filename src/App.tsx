@@ -1015,11 +1015,11 @@ function AmuWorkspace() {
   );
 
   return (
-    <div key={authContext.uid} className="flex h-dvh overflow-hidden bg-[#edf4fc]">
+    <div key={authContext.uid} className="flex h-full w-full overflow-hidden bg-[#edf4fc]">
       {/* Desktop Azure Sidebar */}
       <aside
         className={`amu-sidebar hidden shrink-0 flex-col text-white transition-[width] duration-150 lg:flex ${
-          sidebarCollapsed ? 'w-16' : 'w-60'
+          sidebarCollapsed ? 'w-16' : 'w-56'
         }`}
       >
         <div className={`flex h-16 items-center border-b border-white/15 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
@@ -1097,7 +1097,7 @@ function AmuWorkspace() {
 
       {/* Main Content Shell */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative z-20 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#bed1eb] bg-gradient-to-r from-[#f8fbff] via-[#fafcff] to-[#f1faf7] px-3 py-2 sm:px-6">
+        <header className="relative z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#bed1eb] bg-gradient-to-r from-[#f8fbff] via-[#fafcff] to-[#f1faf7] px-3 py-1.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -1287,8 +1287,8 @@ function AmuWorkspace() {
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto bg-[#f5f8fc]">
-          <div className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-5 sm:px-6">
+        <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#f5f8fc]">
+          <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-5">
           {/* Single compact truthful workspace status strip */}
           <div
             role="status"

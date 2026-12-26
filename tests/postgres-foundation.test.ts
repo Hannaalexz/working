@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { KnowledgeService } from '../src/rag/knowledgeService.ts';
 import {
+  MAX_PG_SOURCE_BYTES,
   PostgresKnowledgeRepository,
   PostgresVectorIndex,
 } from '../src/rag/postgresKnowledgeAdapter.ts';
@@ -230,7 +231,7 @@ test(
         updatedAt: new Date().toISOString(),
       });
       await authStore.audits.appendEvent({
-        id: 'aud_pg_test_01',
+        id: `aud_pg_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         timestamp: new Date().toISOString(),
         actorUid: testUid,
         actorEmail: 'pg-test-user@amu.example',
@@ -323,6 +324,77 @@ test(
         const loadedBytes = await kbRepo.loadSourceBytes('kb_demo_ups_2200_ds');
         assert.ok(loadedBytes?.equals(sampleBytes));
         await kbRepo.deleteSourceBytes('kb_demo_ups_2200_ds');
+
+        // Atomic ingestion regression check (parent -> source bytes -> chunks in one transaction)
+        const atomicDocId = 'kb_pg_test_atomic_upload';
+        const atomicBytes = Buffer.from(
+          'AMU Atomic Ingestion Test\n\nWi-Fi 6 demo datasheet U6-Pro 18W PoE+ NET-AP6-PRO.',
+          'utf8',
+        );
+        try {
+          const ingestRes = await kbSvc.ingestDocument({
+            id: atomicDocId,
+            title: 'Atomic FK Regression Test Datasheet',
+            category: 'Product Datasheet',
+            resourceGroup: 'product-docs',
+            productSku: 'NET-AP6-PRO',
+            linkedProductIds: ['prod_ap_wifi6'],
+            linkedSkus: ['NET-AP6-PRO'],
+            sourceFilename: 'atomic-fk-test.txt',
+            mimeType: 'text/plain',
+            buffer: atomicBytes,
+            provenance: 'amu-uploaded',
+            uploadedByUid: testUid,
+          });
+          assert.equal(ingestRes.status, 'indexed');
+          assert.ok(ingestRes.chunksCreated >= 1);
+          const storedBytes = await kbRepo.loadSourceBytes(atomicDocId);
+          assert.ok(storedBytes?.equals(atomicBytes));
+          const fileMeta = await pool2.query<{ mime_type: string; byte_size: number }>(
+            'SELECT mime_type, byte_size FROM knowledge_document_files WHERE document_id = $1',
+            [atomicDocId],
+          );
+          assert.equal(fileMeta.rows[0]?.mime_type, 'text/plain');
+          assert.equal(fileMeta.rows[0]?.byte_size, atomicBytes.byteLength);
+        } finally {
+          await kbRepo.deleteDocument(atomicDocId);
+        }
+
+        // FK constraint must remain active (23503 on missing parent)
+        await assert.rejects(
+          () => kbRepo.saveSourceBytes('kb_pg_nonexistent_parent_check', Buffer.from('x'), 'text/plain'),
+          (err: unknown) => {
+            const pgErr = err as { code?: string; constraint?: string };
+            return (
+              pgErr.code === '23503' &&
+              pgErr.constraint === 'knowledge_document_files_document_id_fkey'
+            );
+          },
+        );
+
+        // Oversized buffer (>5 MB) must roll back atomically without leaving an orphan parent row
+        const oversizedId = 'kb_pg_test_oversized_rollback';
+        const header = Buffer.from('AMU Oversized Rollback Test.\n\n', 'utf8');
+        const oversizedBytes = Buffer.concat([
+          header,
+          Buffer.alloc(MAX_PG_SOURCE_BYTES + 128 - header.byteLength, 0x20),
+        ]);
+        await assert.rejects(
+          () =>
+            kbSvc.ingestDocument({
+              id: oversizedId,
+              title: 'Oversized Atomic Rollback Check',
+              category: 'Product Datasheet',
+              sourceFilename: 'oversized-rollback.txt',
+              mimeType: 'text/plain',
+              buffer: oversizedBytes,
+              provenance: 'amu-uploaded',
+              uploadedByUid: testUid,
+            }),
+          /exceeds PostgreSQL BYTEA storage limit/i,
+        );
+        assert.equal(await kbRepo.getDocumentById(oversizedId), null);
+        assert.equal(await kbRepo.loadSourceBytes(oversizedId), null);
 
         // AI conversations & preferences owner isolation
         const userStore = new PostgresUserWorkspaceStore(pool2);

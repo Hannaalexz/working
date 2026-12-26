@@ -293,7 +293,14 @@ export interface KnowledgeRepository {
   replaceDocumentChunks(documentId: string, chunks: KnowledgeChunk[]): Promise<void>;
   deleteDocumentChunks(documentId: string): Promise<void>;
   markNonMatchingEmbeddingsOutdated(activeConfig: EmbeddingConfig): Promise<number>;
-  saveSourceBytes?(documentId: string, bytes: Buffer): Promise<void>;
+  saveSourceBytes?(documentId: string, bytes: Buffer, mimeType?: string): Promise<void>;
   loadSourceBytes?(documentId: string): Promise<Buffer | null>;
   deleteSourceBytes?(documentId: string): Promise<void>;
+  saveDocumentWithSourceAndChunks?(params: {
+    document: KnowledgeDoc;
+    chunks: KnowledgeChunk[];
+    sourceBytes?: Buffer;
+    sourceMimeType?: string;
+    clearSourceBytes?: boolean;
+  }): Promise<void>;
 }

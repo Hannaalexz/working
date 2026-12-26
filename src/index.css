@@ -27,13 +27,33 @@
     --amu-border-strong: #a7bfe0;
   }
 
-  html,
+  html {
+    font-size: 14px;
+    height: 100%;
+    overflow: hidden;
+  }
+
   body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
     font-family: var(--font-sans);
     background-color: var(--amu-canvas);
     color: #0f2544;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  @media (min-width: 1536px) {
+    html {
+      font-size: 15px;
+    }
   }
 
   h1,

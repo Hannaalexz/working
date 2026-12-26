@@ -53,14 +53,14 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 rounded-xl border border-[#b9cde8] bg-gradient-to-r from-[#eef4fc] via-[#e9f2fc] to-[#e4f5f2] px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+    <header className="flex flex-col gap-2.5 rounded-xl border border-[#b9cde8] bg-gradient-to-r from-[#eef4fc] via-[#e9f2fc] to-[#e4f5f2] px-4 py-3 shadow-xs sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-bold tracking-tight text-[#0e2647] sm:text-[22px]">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-lg font-bold tracking-tight text-[#0e2647] sm:text-xl">{title}</h1>
           {badge}
         </div>
         {subtitle && (
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#3c597d]">{subtitle}</p>
+          <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[#3c597d]">{subtitle}</p>
         )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -165,7 +165,7 @@ export function KpiCard({
         </span>
       </div>
       <div
-        className={`relative z-10 mt-2.5 text-2xl font-bold tracking-tight tabular-nums ${
+        className={`relative z-10 mt-2 text-xl font-bold tracking-tight tabular-nums sm:text-[22px] ${
           isBright ? 'text-white' : palette.value
         }`}
       >
@@ -546,7 +546,7 @@ export function FilePickerField({
   };
 
   return (
-    <div className={className}>
+    <div className={`relative ${className}`}>
       <input
         ref={inputRef}
         id={inputId}

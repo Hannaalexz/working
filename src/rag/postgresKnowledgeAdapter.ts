@@ -122,8 +122,11 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
     return res.rows[0] ? mapDocRow(res.rows[0]) : null;
   }
 
-  async saveDocument(doc: KnowledgeDoc): Promise<void> {
-    await this.pool.query(
+  private async upsertDocumentWithExecutor(
+    executor: pg.Pool | pg.PoolClient,
+    doc: KnowledgeDoc,
+  ): Promise<void> {
+    await executor.query(
       `INSERT INTO knowledge_documents (
          id, title, category, resource_group, content_text, uploaded_by_uid,
          manufacturer, product_sku, linked_product_ids, linked_skus,
@@ -216,6 +219,102 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
     );
   }
 
+  private async upsertSourceBytesWithExecutor(
+    executor: pg.Pool | pg.PoolClient,
+    documentId: string,
+    bytes: Buffer,
+    mimeType = 'application/octet-stream',
+  ): Promise<void> {
+    if (bytes.byteLength > MAX_PG_SOURCE_BYTES) {
+      throw new Error(
+        `Source document exceeds PostgreSQL BYTEA storage limit (${Math.round(MAX_PG_SOURCE_BYTES / (1024 * 1024))} MB).`,
+      );
+    }
+    await executor.query(
+      `INSERT INTO knowledge_document_files (document_id, mime_type, byte_size, content_bytes, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (document_id) DO UPDATE SET
+         mime_type = EXCLUDED.mime_type,
+         byte_size = EXCLUDED.byte_size,
+         content_bytes = EXCLUDED.content_bytes,
+         updated_at = NOW()`,
+      [documentId, mimeType || 'application/octet-stream', bytes.byteLength, bytes],
+    );
+  }
+
+  private async replaceChunksWithExecutor(
+    client: pg.PoolClient,
+    documentId: string,
+    chunks: KnowledgeChunk[],
+  ): Promise<void> {
+    await client.query('DELETE FROM knowledge_chunks WHERE document_id = $1', [documentId]);
+    for (const ch of chunks) {
+      await client.query(
+        `INSERT INTO knowledge_chunks (
+           id, document_id, chunk_index, text, metadata,
+           page_number, section, category, manufacturer, product_sku, model,
+           allowed_roles, allowed_branch_ids, ingested_at
+         ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          ch.id,
+          documentId,
+          ch.chunkIndex,
+          ch.text,
+          JSON.stringify(ch.metadata),
+          ch.metadata.pageNumber ?? 1,
+          ch.metadata.section ?? null,
+          ch.metadata.category,
+          ch.metadata.manufacturer ?? null,
+          ch.metadata.productSku ?? null,
+          ch.metadata.model ?? null,
+          ch.metadata.allowedRoles ?? null,
+          ch.metadata.allowedBranchIds ?? null,
+          ch.metadata.ingestedAt ?? new Date().toISOString(),
+        ],
+      );
+    }
+  }
+
+  async saveDocument(doc: KnowledgeDoc): Promise<void> {
+    await this.upsertDocumentWithExecutor(this.pool, doc);
+  }
+
+  /**
+   * Atomically persists parent document metadata, optional source file bytes,
+   * and replacement chunks inside a single PostgreSQL transaction so the
+   * knowledge_document_files FK always sees its parent row and failures roll
+   * back completely with no orphan records.
+   */
+  async saveDocumentWithSourceAndChunks(params: {
+    document: KnowledgeDoc;
+    chunks: KnowledgeChunk[];
+    sourceBytes?: Buffer;
+    sourceMimeType?: string;
+    clearSourceBytes?: boolean;
+  }): Promise<void> {
+    if (params.sourceBytes && params.sourceBytes.byteLength > MAX_PG_SOURCE_BYTES) {
+      throw new Error(
+        `Source document exceeds PostgreSQL BYTEA storage limit (${Math.round(MAX_PG_SOURCE_BYTES / (1024 * 1024))} MB).`,
+      );
+    }
+    await withTransaction(this.pool, async (client) => {
+      await this.upsertDocumentWithExecutor(client, params.document);
+      if (params.sourceBytes) {
+        await this.upsertSourceBytesWithExecutor(
+          client,
+          params.document.id,
+          params.sourceBytes,
+          params.sourceMimeType ?? params.document.mimeType ?? 'application/octet-stream',
+        );
+      } else if (params.clearSourceBytes) {
+        await client.query('DELETE FROM knowledge_document_files WHERE document_id = $1', [
+          params.document.id,
+        ]);
+      }
+      await this.replaceChunksWithExecutor(client, params.document.id, params.chunks);
+    });
+  }
+
   async deleteDocument(id: string): Promise<boolean> {
     const res = await this.pool.query('DELETE FROM knowledge_documents WHERE id = $1', [id]);
     return (res.rowCount ?? 0) > 0;
@@ -235,32 +334,7 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
 
   async replaceDocumentChunks(documentId: string, chunks: KnowledgeChunk[]): Promise<void> {
     await withTransaction(this.pool, async (client) => {
-      await client.query('DELETE FROM knowledge_chunks WHERE document_id = $1', [documentId]);
-      for (const ch of chunks) {
-        await client.query(
-          `INSERT INTO knowledge_chunks (
-             id, document_id, chunk_index, text, metadata,
-             page_number, section, category, manufacturer, product_sku, model,
-             allowed_roles, allowed_branch_ids, ingested_at
-           ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-          [
-            ch.id,
-            documentId,
-            ch.chunkIndex,
-            ch.text,
-            JSON.stringify(ch.metadata),
-            ch.metadata.pageNumber ?? 1,
-            ch.metadata.section ?? null,
-            ch.metadata.category,
-            ch.metadata.manufacturer ?? null,
-            ch.metadata.productSku ?? null,
-            ch.metadata.model ?? null,
-            ch.metadata.allowedRoles ?? null,
-            ch.metadata.allowedBranchIds ?? null,
-            ch.metadata.ingestedAt ?? new Date().toISOString(),
-          ],
-        );
-      }
+      await this.replaceChunksWithExecutor(client, documentId, chunks);
     });
   }
 
@@ -284,21 +358,8 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
     return res.rowCount ?? 0;
   }
 
-  async saveSourceBytes(documentId: string, bytes: Buffer): Promise<void> {
-    if (bytes.byteLength > MAX_PG_SOURCE_BYTES) {
-      throw new Error(
-        `Source document exceeds PostgreSQL BYTEA storage limit (${Math.round(MAX_PG_SOURCE_BYTES / (1024 * 1024))} MB).`,
-      );
-    }
-    await this.pool.query(
-      `INSERT INTO knowledge_document_files (document_id, byte_size, content_bytes, updated_at)
-       VALUES ($1, $2, $3, NOW())
-       ON CONFLICT (document_id) DO UPDATE SET
-         byte_size = EXCLUDED.byte_size,
-         content_bytes = EXCLUDED.content_bytes,
-         updated_at = NOW()`,
-      [documentId, bytes.byteLength, bytes],
-    );
+  async saveSourceBytes(documentId: string, bytes: Buffer, mimeType?: string): Promise<void> {
+    await this.upsertSourceBytesWithExecutor(this.pool, documentId, bytes, mimeType);
   }
 
   async loadSourceBytes(documentId: string): Promise<Buffer | null> {

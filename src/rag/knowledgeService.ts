@@ -511,13 +511,8 @@ export class KnowledgeService implements KnowledgeRetriever {
       }
     }
 
-    // Track source for reprocessing (memory + optional persistent source byte storage)
-    this.sourceCache.set(normalized.id, { ...input, id: normalized.id });
-    if (input.buffer && this.repository.saveSourceBytes) {
-      await this.repository.saveSourceBytes(normalized.id, input.buffer);
-    } else if (!input.buffer && this.repository.deleteSourceBytes) {
-      await this.repository.deleteSourceBytes(normalized.id);
-    }
+    // NOTE: Do NOT persist source bytes before the parent knowledge_documents row exists;
+    // PostgreSQL enforces knowledge_document_files_document_id_fkey. Persisted atomically below.
 
     const resourceGroup = deriveResourceGroup(normalized.category, normalized.resourceGroup);
     const mergedLinkedSkus = Array.from(
@@ -593,10 +588,28 @@ export class KnowledgeService implements KnowledgeRetriever {
       allowedBranchIds: normalized.allowedBranchIds,
       isBuiltIn: normalized.isBuiltIn,
     };
-    await this.repository.saveDocument(pendingDoc);
-
     const chunks = this.chunker.chunk(normalized, now);
-    await this.repository.replaceDocumentChunks(normalized.id, chunks);
+
+    // Persist parent document metadata, optional source bytes, and replacement chunks
+    // atomically (single PostgreSQL transaction) so FK constraints always see the parent row.
+    if (this.repository.saveDocumentWithSourceAndChunks) {
+      await this.repository.saveDocumentWithSourceAndChunks({
+        document: pendingDoc,
+        chunks,
+        sourceBytes: input.buffer,
+        sourceMimeType: normalized.mimeType,
+        clearSourceBytes: !input.buffer,
+      });
+    } else {
+      await this.repository.saveDocument(pendingDoc);
+      if (input.buffer && this.repository.saveSourceBytes) {
+        await this.repository.saveSourceBytes(normalized.id, input.buffer, normalized.mimeType);
+      } else if (!input.buffer && this.repository.deleteSourceBytes) {
+        await this.repository.deleteSourceBytes(normalized.id);
+      }
+      await this.repository.replaceDocumentChunks(normalized.id, chunks);
+    }
+    this.sourceCache.set(normalized.id, { ...input, id: normalized.id });
     // Always purge previous vector records before attempting new embeddings so stale vectors never linger
     await this.vectorIndex.deleteByDocumentId(normalized.id);
 

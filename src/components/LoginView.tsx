@@ -84,7 +84,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   return (
-    <div className="grid min-h-screen w-full grid-cols-1 bg-white lg:grid-cols-12">
+    <div className="grid h-dvh w-full grid-cols-1 overflow-y-auto bg-white lg:grid-cols-12 lg:overflow-hidden">
       {/* Left architectural brand panel */}
       <aside
         aria-label="AMU Sales Intelligence"
@@ -105,7 +105,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         />
 
         {/* Brand mark */}
-        <div className="relative z-10 flex items-center gap-2.5 p-10 xl:p-14">
+        <div className="relative z-10 flex items-center gap-2.5 p-8 xl:p-12">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 ring-1 ring-white/25 backdrop-blur-sm">
             <BarChart3 className="h-4.5 w-4.5 text-white" aria-hidden="true" />
           </div>
@@ -115,14 +115,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Calm editorial message */}
-        <div className="relative z-10 max-w-lg p-10 pt-0 xl:p-14 xl:pt-0">
+        <div className="relative z-10 max-w-lg p-8 pt-0 xl:p-12 xl:pt-0">
           <h1
-            className="text-3xl font-semibold leading-[1.18] tracking-tight text-white xl:text-[2.25rem]"
+            className="text-2xl font-semibold leading-[1.2] tracking-tight text-white xl:text-3xl"
             style={{ textWrap: 'balance' }}
           >
             Sales, solutions, and stock in one calm workspace.
           </h1>
-          <p className="mt-4 text-[15px] leading-relaxed text-white/80">
+          <p className="mt-3 text-sm leading-relaxed text-white/80">
             Review customer requests, verify product compatibility, prepare quotation drafts, and follow open opportunities without switching tools.
           </p>
 
@@ -139,9 +139,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </aside>
 
       {/* Right clean authentication form */}
-      <main className="flex min-h-screen flex-col justify-between bg-white px-6 py-8 sm:px-12 lg:col-span-6 lg:px-16">
+      <main className="flex min-h-full flex-col justify-between bg-white px-6 py-6 sm:px-10 lg:col-span-6 lg:h-full lg:overflow-y-auto lg:px-14">
         {/* Mobile brand header */}
-        <div className="flex items-center gap-2.5 lg:invisible">
+        <div className="flex items-center gap-2.5 lg:hidden">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#163a70]">
             <BarChart3 className="h-4.5 w-4.5 text-white" aria-hidden="true" />
           </div>
@@ -151,9 +151,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {/* Centered form container */}
-        <div className="mx-auto my-10 w-full max-w-[380px] lg:my-auto">
-          <div className="mb-7">
-            <h2 className="text-2xl font-bold tracking-tight text-[#0f2544]">
+        <div className="mx-auto my-6 w-full max-w-[360px] lg:my-auto">
+          <div className="mb-5">
+            <h2 className="text-xl font-bold tracking-tight text-[#0f2544]">
               {isRegister ? 'Create your account' : 'Sign in'}
             </h2>
             <p className="mt-1.5 text-sm text-slate-600">
