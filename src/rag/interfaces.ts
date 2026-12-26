@@ -1,10 +1,13 @@
 import type {
   AuthContext,
+  DocumentProductAssociation,
   EnterpriseRole,
   KnowledgeCategory,
   KnowledgeDoc,
   KnowledgeDocProvenance,
   KnowledgeDocStatus,
+  KnowledgeDocumentScope,
+  KnowledgeResourceGroup,
   KnowledgeSourceUrlType,
 } from '../types/enterprise.ts';
 
@@ -12,7 +15,11 @@ export interface DocumentSourceInput {
   id?: string;
   title: string;
   category: KnowledgeCategory;
-  resourceGroup?: import('../types/enterprise.ts').KnowledgeResourceGroup;
+  resourceGroup?: KnowledgeResourceGroup;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
+  modelNumbers?: string[];
+  applicabilityNotes?: string;
   sourceFilename: string;
   sourceUrl?: string;
   sourceUrlType?: KnowledgeSourceUrlType;
@@ -23,11 +30,14 @@ export interface DocumentSourceInput {
   productSku?: string;
   linkedProductIds?: string[];
   linkedSkus?: string[];
+  productAssociations?: DocumentProductAssociation[];
   linkedCustomerId?: string;
   linkedIntakeId?: string;
   linkedOpportunityRef?: string;
   model?: string;
   version?: string;
+  replaceDocumentId?: string;
+  replaceNote?: string;
   retrievedAt?: string;
   provenance?: KnowledgeDocProvenance;
   uploadedByUid: string;
@@ -66,7 +76,11 @@ export interface NormalizedDocument {
   id: string;
   title: string;
   category: KnowledgeCategory;
-  resourceGroup?: import('../types/enterprise.ts').KnowledgeResourceGroup;
+  resourceGroup?: KnowledgeResourceGroup;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
+  modelNumbers?: string[];
+  applicabilityNotes?: string;
   sourceFilename: string;
   sourceUrl?: string;
   sourceUrlType?: KnowledgeSourceUrlType;
@@ -80,6 +94,7 @@ export interface NormalizedDocument {
   productSku?: string;
   linkedProductIds?: string[];
   linkedSkus?: string[];
+  productAssociations?: DocumentProductAssociation[];
   linkedCustomerId?: string;
   linkedIntakeId?: string;
   linkedOpportunityRef?: string;
@@ -103,7 +118,10 @@ export interface ChunkMetadata {
   manufacturer?: string;
   productSku?: string;
   model?: string;
+  modelNumbers?: string[];
   category: KnowledgeCategory;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
   pageNumber: number;
   section?: string;
   sourceFilename: string;
@@ -161,6 +179,7 @@ export interface VectorRecord {
 
 export interface VectorSearchFilters {
   category?: KnowledgeCategory;
+  documentScope?: KnowledgeDocumentScope;
   manufacturer?: string;
   productSku?: string;
   model?: string;
@@ -194,11 +213,22 @@ export interface VectorIndex {
   listDocumentIds?(): Promise<string[]>;
 }
 
+export type CitationAssociationStatus =
+  | 'verified-product'
+  | 'suggested-product'
+  | 'category-reference'
+  | 'supplier-reference'
+  | 'general-reference';
+
 export interface CitationReference {
   chunkId: string;
   documentId: string;
   documentTitle: string;
   category: KnowledgeCategory;
+  documentScope?: KnowledgeDocumentScope;
+  applicableCategories?: string[];
+  linkedProductIds?: string[];
+  associationStatus?: CitationAssociationStatus;
   pageNumber: number;
   section?: string;
   sourceFilename?: string;
@@ -261,6 +291,9 @@ export interface RetrievalQuery {
   category?: KnowledgeCategory;
   manufacturer?: string;
   productSku?: string;
+  linkedProductId?: string;
+  documentScope?: KnowledgeDocumentScope;
+  includeArchived?: boolean;
   model?: string;
   topK?: number;
   minSimilarity?: number;
@@ -278,6 +311,7 @@ export interface KnowledgeIngestionRecord {
   document: KnowledgeDoc;
   status: KnowledgeDocStatus;
   chunksCreated: number;
+  vectorsCreated?: number;
   duplicateOfDocumentId?: string;
   reprocessed?: boolean;
   warnings: string[];

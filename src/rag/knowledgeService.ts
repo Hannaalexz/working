@@ -2,12 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AuthContext,
+  DocumentEmbeddingStatus,
+  DocumentExtractionStatus,
+  DocumentIndexingStatus,
+  DocumentMetadataSuggestions,
+  DocumentProductAssociation,
+  DocumentVersionEntry,
   ExtractedRequirementItem,
+  FilteredProduct,
+  KnowledgeCategory,
   KnowledgeDoc,
   KnowledgeDocStatus,
+  KnowledgeDocumentScope,
   KnowledgeResourceGroup,
 } from '../types/enterprise.ts';
 import {
+  buildDeterministicMetadataSuggestions,
+  derivePlainProcessingStatus,
   deriveResourceGroup,
   extractRequirementsFromPages,
   extractStructuredSpecsFromPages,
@@ -355,6 +366,85 @@ export class FileBackedKnowledgeRepository implements KnowledgeRepository {
   }
 }
 
+function resolveVerifiedProductLinks(
+  linkedProductIds: string[] | undefined,
+  productAssociations: DocumentProductAssociation[] | undefined,
+  existing?: KnowledgeDoc | null,
+): {
+  verifiedProductIds: string[];
+  mergedAssociations?: DocumentProductAssociation[];
+} {
+  const assocList =
+    productAssociations !== undefined ? productAssociations : existing?.productAssociations;
+
+  const nonVerifiedIds = new Set<string>();
+  const verifiedFromAssoc = new Set<string>();
+  if (assocList) {
+    for (const assoc of assocList) {
+      const pid = assoc.productId.trim();
+      if (!pid) continue;
+      if (assoc.verificationStatus === 'verified') {
+        verifiedFromAssoc.add(pid);
+      } else {
+        nonVerifiedIds.add(pid);
+      }
+    }
+  }
+
+  const baseIds =
+    linkedProductIds !== undefined ? linkedProductIds : existing?.linkedProductIds ?? [];
+  const mergedSet = new Set<string>();
+  for (const id of baseIds) {
+    const clean = id.trim();
+    if (clean && !nonVerifiedIds.has(clean)) {
+      mergedSet.add(clean);
+    }
+  }
+  for (const id of verifiedFromAssoc) {
+    mergedSet.add(id);
+  }
+
+  return {
+    verifiedProductIds: Array.from(mergedSet),
+    mergedAssociations: assocList && assocList.length > 0 ? assocList.map((a) => ({ ...a })) : undefined,
+  };
+}
+
+function inferDocumentScope(
+  explicit: KnowledgeDocumentScope | undefined,
+  category: KnowledgeCategory,
+  manufacturer: string | undefined,
+  productSku: string | undefined,
+  verifiedProductIds: string[],
+): KnowledgeDocumentScope {
+  if (explicit) return explicit;
+  if (verifiedProductIds.length === 1) return 'specific-product';
+  if (verifiedProductIds.length > 1) return 'multiple-products';
+  if (productSku && productSku.trim()) return 'specific-product';
+  if ((category === 'Product Catalogue' || category === 'Warranty Policy') && manufacturer?.trim()) {
+    return 'supplier-portfolio';
+  }
+  return 'general-reference';
+}
+
+function buildVersionEntryFromDoc(
+  doc: KnowledgeDoc,
+  replacedAt: string,
+  replacedByUid?: string,
+  note?: string,
+): DocumentVersionEntry {
+  return {
+    version: doc.version || '1.0',
+    replacedAt,
+    replacedByUid,
+    sourceFilename: doc.sourceFilename,
+    contentHash: doc.contentHash,
+    sourceFileHash: doc.sourceFileHash,
+    pageCount: doc.pageCount,
+    note,
+  };
+}
+
 export class KnowledgeService implements KnowledgeRetriever {
   readonly repository: KnowledgeRepository;
   readonly vectorIndex: VectorIndex;
@@ -435,74 +525,120 @@ export class KnowledgeService implements KnowledgeRetriever {
     const warnings: string[] = [];
     const now = new Date().toISOString();
 
+    const replaceTargetId = input.replaceDocumentId?.trim();
+    const replaceTarget = replaceTargetId
+      ? await this.repository.getDocumentById(replaceTargetId)
+      : null;
+    if (replaceTargetId && !replaceTarget) {
+      throw new KnowledgeConflictError(
+        `Document to replace '${replaceTargetId}' not found.`,
+        404,
+      );
+    }
+
+    const effectiveInput: DocumentSourceInput = replaceTarget
+      ? { ...input, id: replaceTarget.id }
+      : input;
+    const effectiveOptions = replaceTarget
+      ? { ...options, allowOverwriteIfSameId: true, allowDuplicateContent: true }
+      : options;
+
     let parsed;
     try {
-      parsed = await this.parser.parse(input);
+      parsed = await this.parser.parse(effectiveInput);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Document extraction failed.';
-      const cleanTitle = (input.title || '').trim();
+      const cleanTitle = (effectiveInput.title || '').trim();
+      const isNeedsOcr = /OCR|scanned|image-only/i.test(errorMsg);
       // Only persist 'failed' document tracking when request metadata passed basic validation (extraction failure)
       if (cleanTitle && err?.constructor?.name !== 'DocumentValidationError') {
         const failedId =
-          (input.id || '').trim() ||
+          (effectiveInput.id || '').trim() ||
           `kb_failed_${Date.now().toString(36)}`;
         const failedDoc: KnowledgeDoc = {
           id: failedId,
           title: cleanTitle,
-          category: input.category,
+          category: effectiveInput.category,
           contentText: '',
-          uploadedByUid: input.uploadedByUid,
-          sourceFilename: input.sourceFilename,
-          sourceUrl: input.sourceUrl,
-          mimeType: input.mimeType,
-          manufacturer: input.manufacturer,
-          productSku: input.productSku,
-          model: input.model,
-          resourceGroup: deriveResourceGroup(input.category, input.resourceGroup),
-          linkedProductIds: input.linkedProductIds,
-          linkedSkus: input.linkedSkus,
-          linkedCustomerId: input.linkedCustomerId,
-          linkedIntakeId: input.linkedIntakeId,
-          linkedOpportunityRef: input.linkedOpportunityRef,
-          version: input.version,
-          provenance: input.provenance ?? 'amu-uploaded',
+          uploadedByUid: effectiveInput.uploadedByUid,
+          sourceFilename: effectiveInput.sourceFilename,
+          sourceUrl: effectiveInput.sourceUrl,
+          mimeType: effectiveInput.mimeType,
+          manufacturer: effectiveInput.manufacturer,
+          productSku: effectiveInput.productSku,
+          model: effectiveInput.model,
+          modelNumbers: effectiveInput.modelNumbers,
+          resourceGroup: deriveResourceGroup(effectiveInput.category, effectiveInput.resourceGroup),
+          documentScope: inferDocumentScope(
+            effectiveInput.documentScope,
+            effectiveInput.category,
+            effectiveInput.manufacturer,
+            effectiveInput.productSku,
+            effectiveInput.linkedProductIds ?? [],
+          ),
+          applicableCategories: effectiveInput.applicableCategories,
+          applicabilityNotes: effectiveInput.applicabilityNotes,
+          linkedProductIds: effectiveInput.linkedProductIds,
+          linkedSkus: effectiveInput.linkedSkus,
+          productAssociations: effectiveInput.productAssociations,
+          linkedCustomerId: effectiveInput.linkedCustomerId,
+          linkedIntakeId: effectiveInput.linkedIntakeId,
+          linkedOpportunityRef: effectiveInput.linkedOpportunityRef,
+          version: effectiveInput.version,
+          provenance: effectiveInput.provenance ?? 'amu-uploaded',
           status: 'failed',
+          extractionStatus: isNeedsOcr ? 'needs-ocr' : 'failed',
+          embeddingStatus: this.embeddingProvider?.isAvailable() ? 'pending' : 'not-configured',
+          indexingStatus: 'failed',
           errorMessage: errorMsg,
-          retrievedAt: input.retrievedAt,
+          lastProcessedAt: now,
+          retrievedAt: effectiveInput.retrievedAt,
           ingestedAt: now,
           updatedAt: now,
-          allowedRoles: input.allowedRoles,
-          allowedBranchIds: input.allowedBranchIds,
-          isBuiltIn: input.isBuiltIn,
+          allowedRoles: effectiveInput.allowedRoles,
+          allowedBranchIds: effectiveInput.allowedBranchIds,
+          isBuiltIn: effectiveInput.isBuiltIn,
         };
         await this.repository.saveDocument(failedDoc);
       }
       throw err;
     }
 
-    const normalized = this.normalizer.normalize(parsed, input);
+    const normalized = this.normalizer.normalize(parsed, effectiveInput);
 
-    // Duplicate detection by contentHash
+    // Duplicate detection by contentHash (and raw sourceFileHash)
     const duplicate = await this.repository.findByContentHash(normalized.contentHash);
-    if (duplicate && duplicate.id !== normalized.id && !options.allowDuplicateContent) {
+    if (duplicate && duplicate.id !== normalized.id && !effectiveOptions.allowDuplicateContent) {
       throw new KnowledgeConflictError(
         `Duplicate document detected: identical normalized content already indexed under "${duplicate.title}" (${duplicate.id}).`,
         409,
       );
     }
+    if (normalized.sourceFileHash && !effectiveOptions.allowDuplicateContent) {
+      const allDocs = await this.repository.listDocuments();
+      const rawDup = allDocs.find(
+        (d) => d.id !== normalized.id && d.sourceFileHash === normalized.sourceFileHash,
+      );
+      if (rawDup) {
+        throw new KnowledgeConflictError(
+          `Duplicate file detected: identical raw file already stored under "${rawDup.title}" (${rawDup.id}).`,
+          409,
+        );
+      }
+    }
 
-    const existingSameId = await this.repository.getDocumentById(normalized.id);
+    const existingSameId = replaceTarget ?? (await this.repository.getDocumentById(normalized.id));
     if (existingSameId) {
       const unchangedContent = existingSameId.contentHash === normalized.contentHash;
       const sameVersion = existingSameId.version === normalized.version;
-      if (!options.allowOverwriteIfSameId) {
+      if (!effectiveOptions.allowOverwriteIfSameId) {
         if (unchangedContent && sameVersion && existingSameId.status === 'indexed') {
           throw new KnowledgeConflictError(
             `Document "${existingSameId.title}" (${existingSameId.id}) already exists with identical content and version. Use reprocessing to re-index.`,
             409,
           );
         }
-        if (!unchangedContent && !input.version) {
+        if (!unchangedContent && !effectiveInput.version) {
           throw new KnowledgeConflictError(
             `Document ID "${existingSameId.id}" already exists with different content. Provide a new document version or trigger explicit reprocessing.`,
             409,
@@ -515,15 +651,52 @@ export class KnowledgeService implements KnowledgeRetriever {
     // PostgreSQL enforces knowledge_document_files_document_id_fkey. Persisted atomically below.
 
     const resourceGroup = deriveResourceGroup(normalized.category, normalized.resourceGroup);
+    const { verifiedProductIds, mergedAssociations } = resolveVerifiedProductLinks(
+      normalized.linkedProductIds,
+      normalized.productAssociations,
+      existingSameId,
+    );
     const mergedLinkedSkus = Array.from(
       new Set([
         ...(normalized.linkedSkus ?? existingSameId?.linkedSkus ?? []),
         ...(normalized.productSku ? [normalized.productSku] : []),
       ]),
     );
-    const mergedLinkedProductIds = Array.from(
-      new Set(normalized.linkedProductIds ?? existingSameId?.linkedProductIds ?? []),
+    const documentScope = inferDocumentScope(
+      normalized.documentScope ?? existingSameId?.documentScope,
+      normalized.category,
+      normalized.manufacturer,
+      normalized.productSku,
+      verifiedProductIds,
     );
+    const aiMetadataSuggestions =
+      buildDeterministicMetadataSuggestions({
+        pages: normalized.pages,
+        title: normalized.title,
+        sourceFilename: normalized.sourceFilename,
+        manufacturer: normalized.manufacturer,
+      });
+    const mergedModelNumbers = Array.from(
+      new Set([
+        ...(normalized.modelNumbers ?? existingSameId?.modelNumbers ?? []),
+        ...(normalized.model ? [normalized.model] : []),
+        ...aiMetadataSuggestions.suggestedModelNumbers,
+      ]),
+    );
+    const mergedApplicableCategories =
+      normalized.applicableCategories ?? existingSameId?.applicableCategories;
+    const versionHistory: DocumentVersionEntry[] = replaceTarget
+      ? [
+          ...(replaceTarget.versionHistory ?? []),
+          buildVersionEntryFromDoc(
+            replaceTarget,
+            now,
+            effectiveInput.uploadedByUid,
+            effectiveInput.replaceNote,
+          ),
+        ]
+      : [...(existingSameId?.versionHistory ?? [])];
+
     const extractedSpecs =
       resourceGroup === 'product-docs'
         ? extractStructuredSpecsFromPages(normalized.pages, normalized.id, normalized.title)
@@ -548,19 +721,29 @@ export class KnowledgeService implements KnowledgeRetriever {
       });
     }
 
+    const extractionStatus: DocumentExtractionStatus = 'extracted';
+
     // Record pending stage explicitly before chunking/embedding
     const pendingDoc: KnowledgeDoc = {
       id: normalized.id,
       title: normalized.title,
       category: normalized.category,
       resourceGroup,
+      documentScope,
+      applicableCategories:
+        mergedApplicableCategories && mergedApplicableCategories.length > 0
+          ? mergedApplicableCategories
+          : undefined,
+      modelNumbers: mergedModelNumbers.length > 0 ? mergedModelNumbers : undefined,
+      applicabilityNotes: normalized.applicabilityNotes ?? existingSameId?.applicabilityNotes,
       contentText: normalized.normalizedText.slice(0, 24_000),
       uploadedByUid: normalized.uploadedByUid,
       manufacturer: normalized.manufacturer,
       productSku: normalized.productSku,
       model: normalized.model,
-      linkedProductIds: mergedLinkedProductIds.length > 0 ? mergedLinkedProductIds : undefined,
+      linkedProductIds: verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
       linkedSkus: mergedLinkedSkus.length > 0 ? mergedLinkedSkus : undefined,
+      productAssociations: mergedAssociations,
       linkedCustomerId: normalized.linkedCustomerId ?? existingSameId?.linkedCustomerId,
       linkedIntakeId: normalized.linkedIntakeId ?? existingSameId?.linkedIntakeId,
       linkedOpportunityRef:
@@ -570,17 +753,26 @@ export class KnowledgeService implements KnowledgeRetriever {
         extractedRequirements && extractedRequirements.length > 0
           ? extractedRequirements
           : undefined,
+      aiMetadataSuggestions,
       sourceFilename: normalized.sourceFilename,
       sourceUrl: normalized.sourceUrl,
       sourceUrlType: normalized.sourceUrlType,
       mimeType: normalized.mimeType,
       provenance: normalized.provenance,
       version: normalized.version,
+      versionHistory: versionHistory.length > 0 ? versionHistory : undefined,
       contentHash: normalized.contentHash,
       sourceFileHash: normalized.sourceFileHash ?? existingSameId?.sourceFileHash,
       status: 'pending',
+      extractionStatus,
+      embeddingStatus: this.embeddingProvider?.isAvailable() ? 'pending' : 'not-configured',
+      indexingStatus: 'indexing',
       pageCount: normalized.pageCount,
       chunkCount: 0,
+      lastProcessedAt: now,
+      isArchived: existingSameId?.isArchived ?? false,
+      archivedAt: existingSameId?.archivedAt,
+      archivedByUid: existingSameId?.archivedByUid,
       retrievedAt: normalized.retrievedAt ?? existingSameId?.retrievedAt,
       ingestedAt: existingSameId?.ingestedAt ?? now,
       updatedAt: now,
@@ -596,20 +788,24 @@ export class KnowledgeService implements KnowledgeRetriever {
       await this.repository.saveDocumentWithSourceAndChunks({
         document: pendingDoc,
         chunks,
-        sourceBytes: input.buffer,
+        sourceBytes: effectiveInput.buffer,
         sourceMimeType: normalized.mimeType,
-        clearSourceBytes: !input.buffer,
+        clearSourceBytes: !effectiveInput.buffer,
       });
     } else {
       await this.repository.saveDocument(pendingDoc);
-      if (input.buffer && this.repository.saveSourceBytes) {
-        await this.repository.saveSourceBytes(normalized.id, input.buffer, normalized.mimeType);
-      } else if (!input.buffer && this.repository.deleteSourceBytes) {
+      if (effectiveInput.buffer && this.repository.saveSourceBytes) {
+        await this.repository.saveSourceBytes(
+          normalized.id,
+          effectiveInput.buffer,
+          normalized.mimeType,
+        );
+      } else if (!effectiveInput.buffer && this.repository.deleteSourceBytes) {
         await this.repository.deleteSourceBytes(normalized.id);
       }
       await this.repository.replaceDocumentChunks(normalized.id, chunks);
     }
-    this.sourceCache.set(normalized.id, { ...input, id: normalized.id });
+    this.sourceCache.set(normalized.id, { ...effectiveInput, id: normalized.id });
     // Always purge previous vector records before attempting new embeddings so stale vectors never linger
     await this.vectorIndex.deleteByDocumentId(normalized.id);
 
@@ -617,6 +813,10 @@ export class KnowledgeService implements KnowledgeRetriever {
     let embeddingDimensions: number | undefined;
     let embeddingIndexVersion: number | undefined;
     let finalStatus: KnowledgeDocStatus = 'indexed';
+    let embeddingStatus: DocumentEmbeddingStatus = 'not-configured';
+    let embeddingError: string | undefined;
+    let indexingStatus: DocumentIndexingStatus = 'keyword-only';
+    let vectorsCreated = 0;
     let errorMessage: string | undefined;
 
     if (this.embeddingProvider?.isAvailable() && chunks.length > 0) {
@@ -633,31 +833,47 @@ export class KnowledgeService implements KnowledgeRetriever {
           metadata: chunk.metadata,
         }));
         await this.vectorIndex.upsert(vectorRecords, this.embeddingProvider.config);
+        vectorsCreated = vectorRecords.length;
         embeddingModel = this.embeddingProvider.config.modelId;
         embeddingDimensions = this.embeddingProvider.config.dimensions;
         embeddingIndexVersion = this.embeddingProvider.config.indexVersion ?? 1;
+        embeddingStatus = 'indexed';
+        indexingStatus = 'hybrid-indexed';
       } catch (err) {
         if (err instanceof VectorIndexConfigMismatchError) {
           finalStatus = 'outdated';
+          embeddingStatus = 'failed';
+          embeddingError = err.message;
+          indexingStatus = 'outdated';
           errorMessage = err.message;
           warnings.push(err.message);
         } else {
           const msg = err instanceof Error ? err.message : 'Embedding generation failed.';
+          embeddingStatus = 'failed';
+          embeddingError = msg;
+          indexingStatus = 'keyword-only';
           warnings.push(`Indexed for lexical search; embedding skipped (${msg}).`);
         }
       }
     } else if (chunks.length > 0) {
+      embeddingStatus = 'not-configured';
+      indexingStatus = 'keyword-only';
       warnings.push('Indexed for lexical retrieval only (no active embedding provider configured).');
     }
 
     const finalDoc: KnowledgeDoc = {
       ...pendingDoc,
       status: finalStatus,
+      extractionStatus,
+      embeddingStatus,
+      embeddingError,
+      indexingStatus,
       errorMessage,
       chunkCount: chunks.length,
       embeddingModel,
       embeddingDimensions,
       embeddingIndexVersion,
+      lastProcessedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     await this.repository.saveDocument(finalDoc);
@@ -666,6 +882,7 @@ export class KnowledgeService implements KnowledgeRetriever {
       document: finalDoc,
       status: finalStatus,
       chunksCreated: chunks.length,
+      vectorsCreated,
       reprocessed: Boolean(existingSameId),
       warnings,
     };
@@ -720,9 +937,14 @@ export class KnowledgeService implements KnowledgeRetriever {
         manufacturer: updatedInput?.manufacturer ?? existing.manufacturer,
         productSku: updatedInput?.productSku ?? existing.productSku,
         model: updatedInput?.model ?? existing.model,
+        modelNumbers: updatedInput?.modelNumbers ?? existing.modelNumbers,
         resourceGroup: updatedInput?.resourceGroup ?? existing.resourceGroup,
+        documentScope: updatedInput?.documentScope ?? existing.documentScope,
+        applicableCategories: updatedInput?.applicableCategories ?? existing.applicableCategories,
+        applicabilityNotes: updatedInput?.applicabilityNotes ?? existing.applicabilityNotes,
         linkedProductIds: updatedInput?.linkedProductIds ?? existing.linkedProductIds,
         linkedSkus: updatedInput?.linkedSkus ?? existing.linkedSkus,
+        productAssociations: updatedInput?.productAssociations ?? existing.productAssociations,
         linkedCustomerId: updatedInput?.linkedCustomerId ?? existing.linkedCustomerId,
         linkedIntakeId: updatedInput?.linkedIntakeId ?? existing.linkedIntakeId,
         linkedOpportunityRef: updatedInput?.linkedOpportunityRef ?? existing.linkedOpportunityRef,
@@ -931,20 +1153,255 @@ export class KnowledgeService implements KnowledgeRetriever {
     return refreshed.filter((d) => isDocumentAuthorized(d, authContext, branchFilter));
   }
 
+  async getDocumentDetail(documentId: string): Promise<{
+    document: KnowledgeDoc;
+    pages: Array<{ pageNumber: number; section?: string; text: string; chunkCount: number }>;
+    chunks: KnowledgeChunk[];
+    plainStatus: ReturnType<typeof derivePlainProcessingStatus>;
+    versionHistory: DocumentVersionEntry[];
+  } | null> {
+    const document = await this.repository.getDocumentById(documentId);
+    if (!document) return null;
+    const chunks = (await this.repository.listChunks(documentId)).sort(
+      (a, b) => a.chunkIndex - b.chunkIndex,
+    );
+    const pageMap = new Map<
+      number,
+      { pageNumber: number; section?: string; parts: string[]; chunkCount: number }
+    >();
+    for (const ch of chunks) {
+      const pageNum = ch.metadata.pageNumber || 1;
+      const entry = pageMap.get(pageNum);
+      if (entry) {
+        entry.parts.push(ch.text);
+        entry.chunkCount += 1;
+        if (!entry.section && ch.metadata.section) entry.section = ch.metadata.section;
+      } else {
+        pageMap.set(pageNum, {
+          pageNumber: pageNum,
+          section: ch.metadata.section,
+          parts: [ch.text],
+          chunkCount: 1,
+        });
+      }
+    }
+    const pages = Array.from(pageMap.values())
+      .sort((a, b) => a.pageNumber - b.pageNumber)
+      .map((p) => ({
+        pageNumber: p.pageNumber,
+        section: p.section,
+        text: p.parts.join('\n\n'),
+        chunkCount: p.chunkCount,
+      }));
+    if (pages.length === 0 && document.contentText.trim()) {
+      pages.push({
+        pageNumber: 1,
+        section: undefined,
+        text: document.contentText,
+        chunkCount: 0,
+      });
+    }
+    return {
+      document,
+      pages,
+      chunks,
+      plainStatus: derivePlainProcessingStatus(document),
+      versionHistory: document.versionHistory ?? [],
+    };
+  }
+
+  async retryDocumentEmbedding(documentId: string): Promise<{
+    document: KnowledgeDoc;
+    embeddingStatus: DocumentEmbeddingStatus;
+    vectorsCreated: number;
+    embeddingError?: string;
+    warnings: string[];
+  }> {
+    return this.enqueueMutation(async () => {
+      const existing = await this.repository.getDocumentById(documentId);
+      if (!existing) {
+        throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
+      }
+      const warnings: string[] = [];
+      const chunks = await this.repository.listChunks(documentId);
+      if (!this.embeddingProvider || !this.embeddingProvider.isAvailable()) {
+        const msg = 'No active embedding provider is configured.';
+        warnings.push(msg);
+        const updated: KnowledgeDoc = {
+          ...existing,
+          embeddingStatus: 'not-configured',
+          embeddingError: undefined,
+          indexingStatus: chunks.length > 0 ? 'keyword-only' : 'pending',
+          updatedAt: new Date().toISOString(),
+        };
+        await this.repository.saveDocument(updated);
+        return {
+          document: updated,
+          embeddingStatus: 'not-configured',
+          vectorsCreated: 0,
+          warnings,
+        };
+      }
+      if (chunks.length === 0) {
+        const msg = 'Document has no extracted chunks to embed. Reprocess the document first.';
+        warnings.push(msg);
+        return {
+          document: existing,
+          embeddingStatus: 'failed',
+          vectorsCreated: 0,
+          embeddingError: msg,
+          warnings,
+        };
+      }
+
+      await this.vectorIndex.deleteByDocumentId(documentId);
+      const now = new Date().toISOString();
+      try {
+        const embedded = await this.embeddingProvider.embedDocuments(chunks.map((c) => c.text));
+        const vectorRecords: VectorRecord[] = chunks.map((chunk, i) => ({
+          chunkId: chunk.id,
+          documentId,
+          vector: embedded[i].values,
+          modelId: embedded[i].modelId,
+          dimensions: embedded[i].dimensions,
+          metadata: chunk.metadata,
+        }));
+        await this.vectorIndex.upsert(vectorRecords, this.embeddingProvider.config);
+        const updated: KnowledgeDoc = {
+          ...existing,
+          status: 'indexed',
+          extractionStatus: existing.extractionStatus ?? 'extracted',
+          embeddingStatus: 'indexed',
+          embeddingError: undefined,
+          indexingStatus: 'hybrid-indexed',
+          errorMessage: undefined,
+          embeddingModel: this.embeddingProvider.config.modelId,
+          embeddingDimensions: this.embeddingProvider.config.dimensions,
+          embeddingIndexVersion: this.embeddingProvider.config.indexVersion ?? 1,
+          lastProcessedAt: now,
+          updatedAt: now,
+        };
+        await this.repository.saveDocument(updated);
+        return {
+          document: updated,
+          embeddingStatus: 'indexed',
+          vectorsCreated: vectorRecords.length,
+          warnings,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Embedding retry failed.';
+        warnings.push(msg);
+        const updated: KnowledgeDoc = {
+          ...existing,
+          embeddingStatus: 'failed',
+          embeddingError: msg,
+          indexingStatus: err instanceof VectorIndexConfigMismatchError ? 'outdated' : 'keyword-only',
+          errorMessage: err instanceof VectorIndexConfigMismatchError ? msg : existing.errorMessage,
+          lastProcessedAt: now,
+          updatedAt: now,
+        };
+        await this.repository.saveDocument(updated);
+        return {
+          document: updated,
+          embeddingStatus: 'failed',
+          vectorsCreated: 0,
+          embeddingError: msg,
+          warnings,
+        };
+      }
+    });
+  }
+
+  async archiveDocument(documentId: string, actorUid?: string): Promise<KnowledgeDoc> {
+    return this.enqueueMutation(async () => {
+      const existing = await this.repository.getDocumentById(documentId);
+      if (!existing) {
+        throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
+      }
+      const now = new Date().toISOString();
+      const updated: KnowledgeDoc = {
+        ...existing,
+        isArchived: true,
+        archivedAt: now,
+        archivedByUid: actorUid,
+        updatedAt: now,
+      };
+      await this.repository.saveDocument(updated);
+      return updated;
+    });
+  }
+
+  async restoreDocument(documentId: string): Promise<KnowledgeDoc> {
+    return this.enqueueMutation(async () => {
+      const existing = await this.repository.getDocumentById(documentId);
+      if (!existing) {
+        throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
+      }
+      const now = new Date().toISOString();
+      const updated: KnowledgeDoc = {
+        ...existing,
+        isArchived: false,
+        archivedAt: undefined,
+        archivedByUid: undefined,
+        updatedAt: now,
+      };
+      await this.repository.saveDocument(updated);
+      return updated;
+    });
+  }
+
+  async suggestMetadataForDocument(
+    documentId: string,
+    catalogProducts: FilteredProduct[] = [],
+  ): Promise<{ document: KnowledgeDoc; suggestions: DocumentMetadataSuggestions }> {
+    return this.enqueueMutation(async () => {
+      const detail = await this.getDocumentDetail(documentId);
+      if (!detail) {
+        throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
+      }
+      const pages = detail.pages.map((p) => ({
+        pageNumber: p.pageNumber,
+        text: p.text,
+        detectedSection: p.section,
+      }));
+      const suggestions = buildDeterministicMetadataSuggestions({
+        pages,
+        title: detail.document.title,
+        sourceFilename: detail.document.sourceFilename ?? `${detail.document.id}.txt`,
+        manufacturer: detail.document.manufacturer,
+        catalogProducts,
+      });
+      const updated: KnowledgeDoc = {
+        ...detail.document,
+        aiMetadataSuggestions: suggestions,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.repository.saveDocument(updated);
+      return { document: updated, suggestions };
+    });
+  }
+
   async updateDocumentMetadata(
     documentId: string,
     updates: {
       title?: string;
+      category?: KnowledgeCategory;
       resourceGroup?: KnowledgeResourceGroup;
+      documentScope?: KnowledgeDocumentScope;
+      applicableCategories?: string[];
+      modelNumbers?: string[];
+      applicabilityNotes?: string;
       productSku?: string;
       manufacturer?: string;
       model?: string;
       linkedProductIds?: string[];
       linkedSkus?: string[];
+      productAssociations?: DocumentProductAssociation[];
       linkedCustomerId?: string;
       linkedIntakeId?: string;
       linkedOpportunityRef?: string;
       extractedRequirements?: ExtractedRequirementItem[];
+      aiMetadataSuggestions?: DocumentMetadataSuggestions;
     },
   ): Promise<KnowledgeDoc> {
     return this.enqueueMutation(async () => {
@@ -952,22 +1409,54 @@ export class KnowledgeService implements KnowledgeRetriever {
       if (!existing) {
         throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
       }
+      const { verifiedProductIds, mergedAssociations } = resolveVerifiedProductLinks(
+        updates.linkedProductIds,
+        updates.productAssociations,
+        existing,
+      );
+      const nextCategory = updates.category ?? existing.category;
+      const nextManufacturer =
+        updates.manufacturer !== undefined
+          ? updates.manufacturer.trim() || undefined
+          : existing.manufacturer;
+      const nextProductSku =
+        updates.productSku !== undefined
+          ? updates.productSku.trim() || undefined
+          : existing.productSku;
       const next: KnowledgeDoc = {
         ...existing,
         title: updates.title?.trim() || existing.title,
-        resourceGroup: updates.resourceGroup ?? existing.resourceGroup ?? deriveResourceGroup(existing.category),
-        productSku: updates.productSku !== undefined ? updates.productSku.trim() || undefined : existing.productSku,
-        manufacturer:
-          updates.manufacturer !== undefined ? updates.manufacturer.trim() || undefined : existing.manufacturer,
+        category: nextCategory,
+        resourceGroup:
+          updates.resourceGroup ?? existing.resourceGroup ?? deriveResourceGroup(nextCategory),
+        documentScope: inferDocumentScope(
+          updates.documentScope ?? existing.documentScope,
+          nextCategory,
+          nextManufacturer,
+          nextProductSku,
+          verifiedProductIds,
+        ),
+        applicableCategories:
+          updates.applicableCategories !== undefined
+            ? Array.from(new Set(updates.applicableCategories.map((v) => v.trim()).filter(Boolean)))
+            : existing.applicableCategories,
+        modelNumbers:
+          updates.modelNumbers !== undefined
+            ? Array.from(new Set(updates.modelNumbers.map((v) => v.trim()).filter(Boolean)))
+            : existing.modelNumbers,
+        applicabilityNotes:
+          updates.applicabilityNotes !== undefined
+            ? updates.applicabilityNotes.trim() || undefined
+            : existing.applicabilityNotes,
+        productSku: nextProductSku,
+        manufacturer: nextManufacturer,
         model: updates.model !== undefined ? updates.model.trim() || undefined : existing.model,
-        linkedProductIds:
-          updates.linkedProductIds !== undefined
-            ? Array.from(new Set(updates.linkedProductIds.map((v) => v.trim()).filter(Boolean)))
-            : existing.linkedProductIds,
+        linkedProductIds: verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
         linkedSkus:
           updates.linkedSkus !== undefined
             ? Array.from(new Set(updates.linkedSkus.map((v) => v.trim()).filter(Boolean)))
             : existing.linkedSkus,
+        productAssociations: mergedAssociations,
         linkedCustomerId:
           updates.linkedCustomerId !== undefined
             ? updates.linkedCustomerId.trim() || undefined
@@ -984,6 +1473,10 @@ export class KnowledgeService implements KnowledgeRetriever {
           updates.extractedRequirements !== undefined
             ? updates.extractedRequirements
             : existing.extractedRequirements,
+        aiMetadataSuggestions:
+          updates.aiMetadataSuggestions !== undefined
+            ? updates.aiMetadataSuggestions
+            : existing.aiMetadataSuggestions,
         updatedAt: new Date().toISOString(),
       };
       await this.repository.saveDocument(next);
@@ -996,6 +1489,12 @@ export class KnowledgeService implements KnowledgeRetriever {
     embeddingConfigured: boolean;
     vectorsGenerated: boolean;
     vectorCount: number;
+    documentsStored: number;
+    documentsExtracted: number;
+    documentsArchived: number;
+    chunksStored: number;
+    failedOrPendingCount: number;
+    embeddingErrorSummary?: string;
     activeRetrievalMode: 'hybrid' | 'lexical-fallback';
     modeExplanation: string;
     embeddingModel?: string;
@@ -1003,10 +1502,29 @@ export class KnowledgeService implements KnowledgeRetriever {
     embeddingIndexVersion?: number;
   }> {
     const embeddingConfigured = Boolean(this.embeddingProvider?.isAvailable());
-    const [vectorCount, indexConfig] = await Promise.all([
+    const [vectorCount, indexConfig, docs, chunks] = await Promise.all([
       this.vectorIndex.count(),
       this.vectorIndex.getConfig(),
+      this.repository.listDocuments(),
+      this.repository.listChunks(),
     ]);
+    const documentsStored = docs.length;
+    const documentsArchived = docs.filter((d) => Boolean(d.isArchived)).length;
+    const documentsExtracted = docs.filter(
+      (d) =>
+        d.extractionStatus === 'extracted' ||
+        (d.extractionStatus === undefined && d.status !== 'failed' && (d.chunkCount ?? 0) > 0),
+    ).length;
+    const failedOrPendingCount = docs.filter(
+      (d) =>
+        !d.isArchived &&
+        (d.status === 'failed' ||
+          d.status === 'pending' ||
+          d.extractionStatus === 'needs-ocr' ||
+          d.extractionStatus === 'failed' ||
+          d.embeddingStatus === 'failed'),
+    ).length;
+    const firstEmbeddingError = docs.find((d) => !d.isArchived && d.embeddingError)?.embeddingError;
     const vectorsGenerated = vectorCount > 0;
     const activeRetrievalMode = embeddingConfigured && vectorsGenerated ? 'hybrid' : 'lexical-fallback';
     const modeExplanation = !embeddingConfigured
@@ -1020,6 +1538,12 @@ export class KnowledgeService implements KnowledgeRetriever {
       embeddingConfigured,
       vectorsGenerated,
       vectorCount,
+      documentsStored,
+      documentsExtracted,
+      documentsArchived,
+      chunksStored: chunks.length,
+      failedOrPendingCount,
+      ...(firstEmbeddingError ? { embeddingErrorSummary: firstEmbeddingError } : {}),
       activeRetrievalMode,
       modeExplanation,
       embeddingModel: embeddingConfigured ? this.embeddingProvider?.config.modelId : indexConfig?.modelId,

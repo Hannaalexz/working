@@ -1,5 +1,9 @@
 import type pg from 'pg';
-import type { KnowledgeDoc } from '../types/enterprise.ts';
+import type {
+  DocumentProductAssociation,
+  DocumentVersionEntry,
+  KnowledgeDoc,
+} from '../types/enterprise.ts';
 import { withTransaction } from '../server/db/postgresPool.ts';
 import { cosineSimilarity } from './embeddings.ts';
 import type {
@@ -23,12 +27,23 @@ function toIso(v: Date | string | null | undefined): string | undefined {
   return v instanceof Date ? v.toISOString() : String(v);
 }
 
-function mapDocRow(row: Record<string, unknown>): KnowledgeDoc {
+function mapDocRow(
+  row: Record<string, unknown>,
+  productAssociations?: DocumentProductAssociation[],
+): KnowledgeDoc {
   return {
     id: String(row.id),
     title: String(row.title),
     category: row.category as KnowledgeDoc['category'],
     ...(row.resource_group ? { resourceGroup: row.resource_group as KnowledgeDoc['resourceGroup'] } : {}),
+    ...(row.document_scope ? { documentScope: row.document_scope as KnowledgeDoc['documentScope'] } : {}),
+    ...(Array.isArray(row.applicable_categories) && row.applicable_categories.length > 0
+      ? { applicableCategories: row.applicable_categories as string[] }
+      : {}),
+    ...(Array.isArray(row.model_numbers) && row.model_numbers.length > 0
+      ? { modelNumbers: row.model_numbers as string[] }
+      : {}),
+    ...(row.applicability_notes ? { applicabilityNotes: String(row.applicability_notes) } : {}),
     contentText: String(row.content_text ?? ''),
     uploadedByUid: String(row.uploaded_by_uid),
     ...(row.manufacturer ? { manufacturer: String(row.manufacturer) } : {}),
@@ -38,6 +53,9 @@ function mapDocRow(row: Record<string, unknown>): KnowledgeDoc {
       : {}),
     ...(Array.isArray(row.linked_skus) && row.linked_skus.length > 0
       ? { linkedSkus: row.linked_skus as string[] }
+      : {}),
+    ...(productAssociations && productAssociations.length > 0
+      ? { productAssociations }
       : {}),
     ...(row.linked_customer_id ? { linkedCustomerId: String(row.linked_customer_id) } : {}),
     ...(row.linked_intake_id ? { linkedIntakeId: String(row.linked_intake_id) } : {}),
@@ -49,15 +67,25 @@ function mapDocRow(row: Record<string, unknown>): KnowledgeDoc {
     ...(row.mime_type ? { mimeType: String(row.mime_type) } : {}),
     provenance: row.provenance as KnowledgeDoc['provenance'],
     ...(row.version ? { version: String(row.version) } : {}),
+    ...(Array.isArray(row.version_history) && row.version_history.length > 0
+      ? { versionHistory: row.version_history as DocumentVersionEntry[] }
+      : {}),
     ...(row.content_hash ? { contentHash: String(row.content_hash) } : {}),
     ...(row.source_file_hash ? { sourceFileHash: String(row.source_file_hash) } : {}),
     status: row.status as KnowledgeDoc['status'],
+    ...(row.extraction_status ? { extractionStatus: row.extraction_status as KnowledgeDoc['extractionStatus'] } : {}),
+    ...(row.embedding_status ? { embeddingStatus: row.embedding_status as KnowledgeDoc['embeddingStatus'] } : {}),
+    ...(row.embedding_error ? { embeddingError: String(row.embedding_error) } : {}),
+    ...(row.indexing_status ? { indexingStatus: row.indexing_status as KnowledgeDoc['indexingStatus'] } : {}),
     ...(row.error_message ? { errorMessage: String(row.error_message) } : {}),
     ...(row.page_count !== null && row.page_count !== undefined ? { pageCount: Number(row.page_count) } : {}),
     chunkCount: Number(row.chunk_count) || 0,
     ...(row.extracted_specs ? { extractedSpecs: row.extracted_specs as KnowledgeDoc['extractedSpecs'] } : {}),
     ...(row.extracted_requirements
       ? { extractedRequirements: row.extracted_requirements as KnowledgeDoc['extractedRequirements'] }
+      : {}),
+    ...(row.ai_metadata_suggestions
+      ? { aiMetadataSuggestions: row.ai_metadata_suggestions as KnowledgeDoc['aiMetadataSuggestions'] }
       : {}),
     ...(row.embedding_model ? { embeddingModel: String(row.embedding_model) } : {}),
     ...(row.embedding_dimensions !== null && row.embedding_dimensions !== undefined
@@ -66,6 +94,10 @@ function mapDocRow(row: Record<string, unknown>): KnowledgeDoc {
     ...(row.embedding_index_version !== null && row.embedding_index_version !== undefined
       ? { embeddingIndexVersion: Number(row.embedding_index_version) }
       : {}),
+    ...(row.last_processed_at ? { lastProcessedAt: toIso(row.last_processed_at as Date) } : {}),
+    ...(row.is_archived !== undefined && row.is_archived !== null ? { isArchived: Boolean(row.is_archived) } : {}),
+    ...(row.archived_at ? { archivedAt: toIso(row.archived_at as Date) } : {}),
+    ...(row.archived_by_uid ? { archivedByUid: String(row.archived_by_uid) } : {}),
     ...(row.retrieved_at ? { retrievedAt: toIso(row.retrieved_at as Date) } : {}),
     ...(row.ingested_at ? { ingestedAt: toIso(row.ingested_at as Date) } : {}),
     ...(row.updated_at ? { updatedAt: toIso(row.updated_at as Date) } : {}),
@@ -76,6 +108,21 @@ function mapDocRow(row: Record<string, unknown>): KnowledgeDoc {
       ? { allowedBranchIds: row.allowed_branch_ids as string[] }
       : {}),
     ...(row.is_built_in ? { isBuiltIn: true } : {}),
+  };
+}
+
+function mapAssociationRow(row: Record<string, unknown>): DocumentProductAssociation {
+  return {
+    productId: String(row.product_id),
+    ...(row.sku ? { sku: String(row.sku) } : {}),
+    ...(row.product_name ? { productName: String(row.product_name) } : {}),
+    associationType: (row.association_type as DocumentProductAssociation['associationType']) || 'applicable',
+    verificationStatus:
+      (row.verification_status as DocumentProductAssociation['verificationStatus']) || 'verified',
+    ...(row.verified_by_uid ? { verifiedByUid: String(row.verified_by_uid) } : {}),
+    ...(row.verified_by_name ? { verifiedByName: String(row.verified_by_name) } : {}),
+    ...(row.verified_at ? { verifiedAt: toIso(row.verified_at as Date) } : {}),
+    ...(row.confidence_note ? { confidenceNote: String(row.confidence_note) } : {}),
   };
 }
 
@@ -102,16 +149,42 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
     this.pool = pool;
   }
 
+  private async loadAssociationsByDocIds(
+    docIds: string[],
+  ): Promise<Map<string, DocumentProductAssociation[]>> {
+    const map = new Map<string, DocumentProductAssociation[]>();
+    if (docIds.length === 0) return map;
+    const res = await this.pool.query(
+      `SELECT document_id, product_id, sku, product_name, association_type,
+              verification_status, verified_by_uid, verified_by_name,
+              verified_at, confidence_note
+       FROM knowledge_document_products
+       WHERE document_id = ANY($1::text[])
+       ORDER BY id ASC`,
+      [docIds],
+    );
+    for (const row of res.rows) {
+      const docId = String(row.document_id);
+      const list = map.get(docId) ?? [];
+      list.push(mapAssociationRow(row));
+      map.set(docId, list);
+    }
+    return map;
+  }
+
   async listDocuments(): Promise<KnowledgeDoc[]> {
     const res = await this.pool.query(
       'SELECT * FROM knowledge_documents ORDER BY updated_at DESC, id ASC',
     );
-    return res.rows.map(mapDocRow);
+    const assocMap = await this.loadAssociationsByDocIds(res.rows.map((r) => String(r.id)));
+    return res.rows.map((r) => mapDocRow(r, assocMap.get(String(r.id))));
   }
 
   async getDocumentById(id: string): Promise<KnowledgeDoc | null> {
     const res = await this.pool.query('SELECT * FROM knowledge_documents WHERE id = $1', [id]);
-    return res.rows[0] ? mapDocRow(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const assocMap = await this.loadAssociationsByDocIds([id]);
+    return mapDocRow(res.rows[0], assocMap.get(id));
   }
 
   async findByContentHash(contentHash: string): Promise<KnowledgeDoc | null> {
@@ -119,7 +192,10 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
       'SELECT * FROM knowledge_documents WHERE content_hash = $1 LIMIT 1',
       [contentHash],
     );
-    return res.rows[0] ? mapDocRow(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const docId = String(res.rows[0].id);
+    const assocMap = await this.loadAssociationsByDocIds([docId]);
+    return mapDocRow(res.rows[0], assocMap.get(docId));
   }
 
   private async upsertDocumentWithExecutor(
@@ -128,23 +204,33 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
   ): Promise<void> {
     await executor.query(
       `INSERT INTO knowledge_documents (
-         id, title, category, resource_group, content_text, uploaded_by_uid,
+         id, title, category, resource_group, document_scope,
+         applicable_categories, model_numbers, applicability_notes,
+         content_text, uploaded_by_uid,
          manufacturer, product_sku, linked_product_ids, linked_skus,
          linked_customer_id, linked_intake_id, linked_opportunity_ref, model,
          source_filename, source_url, source_url_type, mime_type, provenance,
-         version, content_hash, source_file_hash, status, error_message,
-         page_count, chunk_count, extracted_specs, extracted_requirements,
-         embedding_model, embedding_dimensions, embedding_index_version,
+         version, version_history, content_hash, source_file_hash, status,
+         extraction_status, embedding_status, embedding_error, indexing_status,
+         error_message, page_count, chunk_count, extracted_specs, extracted_requirements,
+         ai_metadata_suggestions, embedding_model, embedding_dimensions, embedding_index_version,
+         last_processed_at, is_archived, archived_at, archived_by_uid,
          retrieved_at, ingested_at, updated_at, allowed_roles, allowed_branch_ids,
          is_built_in, is_synthetic
        ) VALUES (
          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-         $20,$21,$22,$23,$24,$25,$26,$27::jsonb,$28::jsonb,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38
+         $20,$21,$22,$23,$24,$25::jsonb,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,
+         $36::jsonb,$37::jsonb,$38::jsonb,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,
+         $49,$50,$51,$52
        )
        ON CONFLICT (id) DO UPDATE SET
          title = EXCLUDED.title,
          category = EXCLUDED.category,
          resource_group = EXCLUDED.resource_group,
+         document_scope = EXCLUDED.document_scope,
+         applicable_categories = EXCLUDED.applicable_categories,
+         model_numbers = EXCLUDED.model_numbers,
+         applicability_notes = EXCLUDED.applicability_notes,
          content_text = EXCLUDED.content_text,
          manufacturer = EXCLUDED.manufacturer,
          product_sku = EXCLUDED.product_sku,
@@ -160,17 +246,27 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
          mime_type = EXCLUDED.mime_type,
          provenance = EXCLUDED.provenance,
          version = EXCLUDED.version,
+         version_history = EXCLUDED.version_history,
          content_hash = EXCLUDED.content_hash,
          source_file_hash = EXCLUDED.source_file_hash,
          status = EXCLUDED.status,
+         extraction_status = EXCLUDED.extraction_status,
+         embedding_status = EXCLUDED.embedding_status,
+         embedding_error = EXCLUDED.embedding_error,
+         indexing_status = EXCLUDED.indexing_status,
          error_message = EXCLUDED.error_message,
          page_count = EXCLUDED.page_count,
          chunk_count = EXCLUDED.chunk_count,
          extracted_specs = EXCLUDED.extracted_specs,
          extracted_requirements = EXCLUDED.extracted_requirements,
+         ai_metadata_suggestions = EXCLUDED.ai_metadata_suggestions,
          embedding_model = EXCLUDED.embedding_model,
          embedding_dimensions = EXCLUDED.embedding_dimensions,
          embedding_index_version = EXCLUDED.embedding_index_version,
+         last_processed_at = EXCLUDED.last_processed_at,
+         is_archived = EXCLUDED.is_archived,
+         archived_at = EXCLUDED.archived_at,
+         archived_by_uid = EXCLUDED.archived_by_uid,
          retrieved_at = EXCLUDED.retrieved_at,
          updated_at = EXCLUDED.updated_at,
          allowed_roles = EXCLUDED.allowed_roles,
@@ -181,6 +277,10 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
         doc.title,
         doc.category,
         doc.resourceGroup ?? null,
+        doc.documentScope ?? 'general-reference',
+        doc.applicableCategories ?? [],
+        doc.modelNumbers ?? [],
+        doc.applicabilityNotes ?? null,
         doc.contentText ?? '',
         doc.uploadedByUid || 'platform_managed',
         doc.manufacturer ?? null,
@@ -197,17 +297,27 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
         doc.mimeType ?? null,
         doc.provenance ?? 'amu-uploaded',
         doc.version ?? null,
+        JSON.stringify(doc.versionHistory ?? []),
         doc.contentHash ?? null,
         doc.sourceFileHash ?? null,
         doc.status ?? 'indexed',
+        doc.extractionStatus ?? null,
+        doc.embeddingStatus ?? null,
+        doc.embeddingError ?? null,
+        doc.indexingStatus ?? null,
         doc.errorMessage ?? null,
         doc.pageCount ?? null,
         doc.chunkCount ?? 0,
         doc.extractedSpecs ? JSON.stringify(doc.extractedSpecs) : null,
         doc.extractedRequirements ? JSON.stringify(doc.extractedRequirements) : null,
+        doc.aiMetadataSuggestions ? JSON.stringify(doc.aiMetadataSuggestions) : null,
         doc.embeddingModel ?? null,
         doc.embeddingDimensions ?? null,
         doc.embeddingIndexVersion ?? null,
+        doc.lastProcessedAt ?? null,
+        Boolean(doc.isArchived),
+        doc.archivedAt ?? null,
+        doc.archivedByUid ?? null,
         doc.retrievedAt ?? null,
         doc.ingestedAt ?? new Date().toISOString(),
         doc.updatedAt ?? new Date().toISOString(),
@@ -217,6 +327,74 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
         doc.uploadedByUid === 'synthetic_demo_seed' || doc.id.startsWith('kb_demo_'),
       ],
     );
+
+    if (doc.productAssociations) {
+      await executor.query('DELETE FROM knowledge_document_products WHERE document_id = $1', [
+        doc.id,
+      ]);
+      for (const assoc of doc.productAssociations) {
+        await executor.query(
+          `INSERT INTO knowledge_document_products (
+             document_id, product_id, sku, product_name, association_type,
+             verification_status, verified_by_uid, verified_by_name,
+             verified_at, confidence_note, updated_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+           ON CONFLICT (document_id, product_id) DO UPDATE SET
+             sku = EXCLUDED.sku,
+             product_name = EXCLUDED.product_name,
+             association_type = EXCLUDED.association_type,
+             verification_status = EXCLUDED.verification_status,
+             verified_by_uid = EXCLUDED.verified_by_uid,
+             verified_by_name = EXCLUDED.verified_by_name,
+             verified_at = EXCLUDED.verified_at,
+             confidence_note = EXCLUDED.confidence_note,
+             updated_at = NOW()`,
+          [
+            doc.id,
+            assoc.productId,
+            assoc.sku ?? null,
+            assoc.productName ?? null,
+            assoc.associationType || 'applicable',
+            assoc.verificationStatus || 'verified',
+            assoc.verifiedByUid ?? null,
+            assoc.verifiedByName ?? null,
+            assoc.verifiedAt ?? null,
+            assoc.confidenceNote ?? null,
+          ],
+        );
+      }
+    }
+
+    if (doc.versionHistory && doc.versionHistory.length > 0) {
+      const existingVersions = await executor.query(
+        'SELECT version, COALESCE(content_hash, \'\') AS ch FROM knowledge_document_versions WHERE document_id = $1',
+        [doc.id],
+      );
+      const seen = new Set(
+        existingVersions.rows.map((r) => `${String(r.version)}|${String(r.ch)}`),
+      );
+      for (const vh of doc.versionHistory) {
+        const key = `${vh.version}|${vh.contentHash ?? ''}`;
+        if (seen.has(key)) continue;
+        await executor.query(
+          `INSERT INTO knowledge_document_versions (
+             document_id, version, source_filename, content_hash, source_file_hash,
+             page_count, note, replaced_by_uid, replaced_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [
+            doc.id,
+            vh.version,
+            vh.sourceFilename ?? null,
+            vh.contentHash ?? null,
+            vh.sourceFileHash ?? null,
+            vh.pageCount ?? null,
+            vh.note ?? null,
+            vh.replacedByUid ?? null,
+            vh.replacedAt || new Date().toISOString(),
+          ],
+        );
+      }
+    }
   }
 
   private async upsertSourceBytesWithExecutor(
@@ -276,7 +454,9 @@ export class PostgresKnowledgeRepository implements KnowledgeRepository {
   }
 
   async saveDocument(doc: KnowledgeDoc): Promise<void> {
-    await this.upsertDocumentWithExecutor(this.pool, doc);
+    await withTransaction(this.pool, async (client) => {
+      await this.upsertDocumentWithExecutor(client, doc);
+    });
   }
 
   /**

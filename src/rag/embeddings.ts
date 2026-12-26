@@ -112,15 +112,28 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
         'Gemini embedding provider is unavailable because GEMINI_API_KEY is not configured.',
       );
     }
-    return new GoogleGenAI({
+    const client = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    }) as unknown as AiEmbeddingClient;
+    });
+    return {
+      models: {
+        embedContent: ({ model, contents, config }) => client.models.embedContent({
+          model,
+          // Gemini Embedding 2 combines plain strings into one multipart input.
+          contents: contents.map((text) => ({ parts: [{ text }] })),
+          config,
+        }),
+      },
+    };
   }
 
   private sanitizeProviderError(err: unknown): string {
     const apiKey = (this.apiKeyProvider() || '').trim();
-    let msg = err instanceof Error ? err.message : String(err ?? 'Embedding request failed');
+    const baseMsg = err instanceof Error ? err.message : String(err ?? 'Embedding request failed');
+    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+    const causeDetail = cause?.code || cause?.message ? ` [${cause.code || cause.message}]` : '';
+    let msg = `${baseMsg}${causeDetail}`;
     if (apiKey && msg.includes(apiKey)) {
       msg = msg.split(apiKey).join('[REDACTED_KEY]');
     }
@@ -129,10 +142,11 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
 
   private isRetryableEmbeddingError(err: unknown): boolean {
     const status = Number((err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode ?? 0);
-    if (status === 401 || status === 403 || status === 400) return false;
+    if (status === 401 || status === 403 || status === 400 || status === 404) return false;
     if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
       return true;
     }
+    const causeCode = String((err as { cause?: { code?: string } })?.cause?.code ?? '').toLowerCase();
     const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
     if (msg.includes('api key') || msg.includes('permission') || msg.includes('unauthorized') || msg.includes('forbidden')) {
       return false;
@@ -143,7 +157,14 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
       msg.includes('quota') ||
       msg.includes('503') ||
       msg.includes('timeout') ||
-      msg.includes('econnreset')
+      msg.includes('fetch failed') ||
+      msg.includes('econnreset') ||
+      msg.includes('etimedout') ||
+      causeCode === 'econnreset' ||
+      causeCode === 'etimedout' ||
+      causeCode === 'eai_again' ||
+      causeCode === 'und_err_connect_timeout' ||
+      causeCode === 'und_err_socket'
     );
   }
 
