@@ -9,6 +9,7 @@ import {
   ClipboardCopy,
   Download,
   ExternalLink,
+  Eye,
   Filter,
   FolderOpen,
   HelpCircle,
@@ -42,6 +43,7 @@ import {
   type DependencyClassification,
   type SolutionDraft,
   type SolutionItemInput,
+  type SolutionRequirementEntry,
 } from '../engines/productIntelligence.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
@@ -103,6 +105,10 @@ interface Props {
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
   onManageDocumentsForProduct?: (product: FilteredProduct) => void;
   onStartSolutionWithProduct?: (product: FilteredProduct) => void;
+  onStartSolutionWithProducts?: (items: Array<{ productId: string; quantity: number }>) => void;
+  solutionCartItems?: Array<{ productId: string; quantity: number }>;
+  onToggleCartProduct?: (productId: string) => void;
+  onClearCart?: () => void;
   onSendSolutionToQuotation?: (handoff: SolutionQuotationHandoff) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
@@ -232,6 +238,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   onOpenDocument,
   onManageDocumentsForProduct,
   onStartSolutionWithProduct,
+  onStartSolutionWithProducts,
+  solutionCartItems,
+  onToggleCartProduct,
+  onClearCart,
   onSendSolutionToQuotation,
   onOpenAiWithPrompt,
 }) => {
@@ -260,6 +270,105 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   );
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showComparisonTable, setShowComparisonTable] = useState(false);
+  const [productHistoryStack, setProductHistoryStack] = useState<string[]>([]);
+  const [localCollectedItems, setLocalCollectedItems] = useState<
+    Array<{ product: FilteredProduct; quantity: number }>
+  >([]);
+  const usingGlobalCart = Boolean(solutionCartItems && onToggleCartProduct);
+  const collectedSolutionItems = useMemo(() => {
+    if (usingGlobalCart && solutionCartItems) {
+      return solutionCartItems
+        .map((item) => {
+          const product = data.products.find((p) => p.id === item.productId);
+          return product ? { product, quantity: item.quantity } : null;
+        })
+        .filter((entry): entry is { product: FilteredProduct; quantity: number } => Boolean(entry));
+    }
+    return localCollectedItems;
+  }, [usingGlobalCart, solutionCartItems, data.products, localCollectedItems]);
+
+  function closeProductModal() {
+    setDetailOpen(false);
+    setProductHistoryStack([]);
+  }
+
+  function openRelatedProduct(nextId: string) {
+    if (selectedProductId && selectedProductId !== nextId) {
+      setProductHistoryStack((prev) => [...prev, selectedProductId]);
+    }
+    setSelectedProductId(nextId);
+    setDetailTab('overview');
+  }
+
+  function goBackToPreviousProduct() {
+    setProductHistoryStack((prev) => {
+      if (prev.length === 0) return prev;
+      const previousId = prev[prev.length - 1];
+      setSelectedProductId(previousId);
+      setDetailTab('overview');
+      return prev.slice(0, -1);
+    });
+  }
+
+  function isProductCollected(productId: string) {
+    return collectedSolutionItems.some((item) => item.product.id === productId);
+  }
+
+  function toggleCollectProduct(product: FilteredProduct) {
+    if (usingGlobalCart && onToggleCartProduct) {
+      onToggleCartProduct(product.id);
+      return;
+    }
+    setLocalCollectedItems((prev) =>
+      prev.some((item) => item.product.id === product.id)
+        ? prev.filter((item) => item.product.id !== product.id)
+        : [...prev, { product, quantity: 1 }],
+    );
+  }
+
+  function clearCollectedProducts() {
+    if (usingGlobalCart && onClearCart) {
+      onClearCart();
+      return;
+    }
+    setLocalCollectedItems([]);
+  }
+
+  function openComparisonTray() {
+    setShowComparisonTable(true);
+    closeProductModal();
+    window.setTimeout(() => {
+      document.getElementById('product-comparison-tray')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 60);
+  }
+
+  function launchCollectedSolution() {
+    if (collectedSolutionItems.length === 0) return;
+    if (onStartSolutionWithProducts) {
+      onStartSolutionWithProducts(
+        collectedSolutionItems.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
+      );
+    } else if (collectedSolutionItems.length === 1 && onStartSolutionWithProduct) {
+      onStartSolutionWithProduct(collectedSolutionItems[0].product);
+    } else {
+      collectedSolutionItems.forEach((i) => addProductToSolution(i.product, i.quantity));
+      setActiveTab('solutions');
+    }
+    clearCollectedProducts();
+    closeProductModal();
+  }
+
+  useEffect(() => {
+    if (!detailOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeProductModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailOpen]);
 
   // Solution Builder persisted draft state (AdvisoryDraftRepository — never written to Odoo)
   const currentUserLabel = authContext?.displayName || authContext?.email || 'Current user';
@@ -401,35 +510,183 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   useEffect(() => {
     if (!solutionPrefill) return;
     setActiveTab('solutions');
-    if (solutionPrefill.customerId) {
+
+    const isFreshContext =
+      solutionPrefill.sourceType === 'opportunity' ||
+      solutionPrefill.sourceType === 'rfp' ||
+      solutionPrefill.sourceType === 'compatibility' ||
+      solutionPrefill.sourceType === 'cart';
+
+    // Match customer by explicit ID or organization name
+    const matchedCustomer = solutionPrefill.customerId
+      ? data.customers.find((c) => c.id === solutionPrefill.customerId)
+      : solutionPrefill.organization
+        ? data.customers.find(
+            (c) => c.name.trim().toLowerCase() === solutionPrefill.organization!.trim().toLowerCase(),
+          )
+        : undefined;
+
+    if (matchedCustomer) {
+      setLinkedCustomerId(matchedCustomer.id);
+    } else if (solutionPrefill.customerId) {
       setLinkedCustomerId(solutionPrefill.customerId);
+    } else if (isFreshContext) {
+      setLinkedCustomerId('');
     }
+
+    // Automatically discover linked RFP / knowledge documents matching sourceDocumentIds or opportunity ref
+    const refLower = solutionPrefill.reference?.trim().toLowerCase();
+    const explicitDocIds = new Set(solutionPrefill.sourceDocumentIds ?? []);
+    const matchedDocs = data.knowledgeDocs.filter((doc) => {
+      if (doc.isArchived) return false;
+      if (explicitDocIds.has(doc.id)) return true;
+      if (refLower && doc.linkedOpportunityRef && doc.linkedOpportunityRef.trim().toLowerCase() === refLower) {
+        return true;
+      }
+      return false;
+    });
+
+    // Build deduplicated requirements from explicit prefill + linked RFP docs
+    const reqMap = new Map<string, SolutionRequirementEntry>();
+    for (const r of solutionPrefill.requirements ?? []) {
+      reqMap.set(r.id, r);
+    }
+    for (const doc of matchedDocs) {
+      for (const r of doc.extractedRequirements ?? []) {
+        if (!reqMap.has(r.id)) {
+          reqMap.set(r.id, {
+            id: r.id,
+            requirementCode: r.requirementCode,
+            title: r.title,
+            specification: r.specification,
+            category: r.category,
+            mandatory: r.mandatory,
+            source: 'extracted-document',
+            reviewStatus: r.reviewStatus === 'approved' ? 'confirmed' : 'needs-review',
+            sourceDocumentId: doc.id,
+            sourceDocumentTitle: doc.title,
+            sourcePage: r.sourcePage,
+          });
+        }
+      }
+    }
+    const importedReqs = Array.from(reqMap.values());
+    const matchedDocIds = Array.from(
+      new Set([...(solutionPrefill.sourceDocumentIds ?? []), ...matchedDocs.map((d) => d.id)]),
+    );
+
+    // Resolve single/multi product additions
+    const skuProduct = solutionPrefill.productSku
+      ? data.products.find((p) => p.sku.toLowerCase() === solutionPrefill.productSku!.toLowerCase())
+      : undefined;
+    const incomingItems: Array<{ productId: string; quantity: number }> = [
+      ...(solutionPrefill.productIds ?? []).map((p) => ({
+        productId: p.productId,
+        quantity: Math.max(1, p.quantity ?? 1),
+      })),
+      ...(solutionPrefill.productId ? [{ productId: solutionPrefill.productId, quantity: 1 }] : []),
+      ...(skuProduct ? [{ productId: skuProduct.id, quantity: 1 }] : []),
+    ];
+
     setDraft((prev) => {
-      const nextItems =
-        solutionPrefill.productId &&
-        !prev.items.some((item) => item.productId === solutionPrefill.productId)
-          ? [
-              ...prev.items,
-              {
-                productId: solutionPrefill.productId,
-                quantity: 1,
-                groupName: prev.groups[0] || DEFAULT_GROUPS[0],
-              },
-            ]
-          : prev.items;
+      const base = isFreshContext ? createEmptyDraft(branchFilter, currentUserLabel) : prev;
+      const nextItems = [...base.items];
+      for (const inc of incomingItems) {
+        if (!data.products.some((p) => p.id === inc.productId)) continue;
+        const existingIdx = nextItems.findIndex((item) => item.productId === inc.productId);
+        if (existingIdx >= 0) {
+          nextItems[existingIdx] = {
+            ...nextItems[existingIdx],
+            quantity: Math.max(nextItems[existingIdx].quantity, inc.quantity),
+          };
+        } else {
+          nextItems.push({
+            productId: inc.productId,
+            quantity: inc.quantity,
+            groupName: base.groups[0] || DEFAULT_GROUPS[0],
+          });
+        }
+      }
+
+      const existingReqs = new Set((base.requirements ?? []).map((r) => r.id));
+      const mergedReqs = [
+        ...(base.requirements ?? []),
+        ...importedReqs.filter((r) => !existingReqs.has(r.id)),
+      ];
+
+      const mergedDocIds = Array.from(
+        new Set([...(base.supportingDocIds ?? []), ...matchedDocIds]),
+      );
+
+      const contextParts = [
+        solutionPrefill.reference ? `Ref: ${solutionPrefill.reference}` : '',
+        solutionPrefill.category ? solutionPrefill.category : '',
+        solutionPrefill.deadline ? `Due ${solutionPrefill.deadline}` : '',
+      ].filter(Boolean);
+
       return {
-        ...prev,
-        title: solutionPrefill.title || prev.title,
-        customerName: solutionPrefill.organization || prev.customerName,
+        ...base,
+        title: solutionPrefill.title || base.title,
+        customerName: matchedCustomer?.name || solutionPrefill.organization || base.customerName,
+        customerContext: contextParts.join(' · ') || base.customerContext,
+        linkedCustomerId: matchedCustomer?.id || solutionPrefill.customerId || base.linkedCustomerId,
         requirementsNotes: solutionPrefill.notes
-          ? [prev.requirementsNotes, solutionPrefill.notes].filter(Boolean).join('\n\n')
-          : prev.requirementsNotes,
+          ? isFreshContext
+            ? solutionPrefill.notes
+            : [base.requirementsNotes, solutionPrefill.notes].filter(Boolean).join('\n\n')
+          : base.requirementsNotes,
+        requirements: mergedReqs,
+        supportingDocIds: mergedDocIds.length > 0 ? mergedDocIds : base.supportingDocIds,
         items: nextItems,
         updatedAt: new Date().toISOString(),
       };
     });
+
+    // Jump straight to Requirements step when requirements were imported; jump straight to Groups when coming from Solution Cart
+    if (importedReqs.length > 0) {
+      setSolutionStage('requirements');
+    } else if (
+      (solutionPrefill.sourceType === 'cart' || solutionPrefill.sourceType === 'compatibility') &&
+      incomingItems.length > 0
+    ) {
+      setSolutionStage('groups');
+    } else {
+      setSolutionStage('start');
+    }
+
+    const summaryBits = [
+      importedReqs.length > 0
+        ? `${importedReqs.length} requirement${importedReqs.length === 1 ? '' : 's'}`
+        : '',
+      matchedDocIds.length > 0
+        ? `${matchedDocIds.length} document${matchedDocIds.length === 1 ? '' : 's'}`
+        : '',
+      incomingItems.length > 0
+        ? `${incomingItems.length} product${incomingItems.length === 1 ? '' : 's'}`
+        : '',
+    ].filter(Boolean);
+
+    const sourceName =
+      solutionPrefill.sourceType === 'rfp'
+        ? 'RFP'
+        : solutionPrefill.sourceType === 'opportunity'
+          ? 'Opportunity'
+          : solutionPrefill.sourceType === 'cart'
+            ? 'Solution Cart'
+            : solutionPrefill.sourceType === 'compatibility'
+              ? 'Compatibility Check'
+              : 'Source';
+
+    setSolutionDraftNotice(
+      solutionPrefill.sourceType === 'cart'
+        ? `Loaded ${incomingItems.length} collected product${incomingItems.length === 1 ? '' : 's'} into Groups.`
+        : summaryBits.length > 0
+          ? `Loaded from ${sourceName}: "${solutionPrefill.title || solutionPrefill.organization || 'Untitled'}" (${summaryBits.join(', ')} included).`
+          : `Loaded from ${sourceName}: "${solutionPrefill.title || solutionPrefill.organization || 'Untitled'}".`,
+    );
+
     onClearSolutionPrefill?.();
-  }, [solutionPrefill, onClearSolutionPrefill]);
+  }, [solutionPrefill, data.customers, data.knowledgeDocs, data.products, branchFilter, currentUserLabel, onClearSolutionPrefill]);
 
   useEffect(() => {
     if (selectedNormalized?.product && effectiveUid) {
@@ -1038,58 +1295,39 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
       {activeTab === 'catalog' ? (
         <div className="space-y-4">
-          {detailOpen && selectedNormalized ? (
-            /* Dedicated Full-Width Product Detail View */
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDetailOpen(false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Product Catalogue
-                </button>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleCompare(selectedNormalized.product.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      compareIds.includes(selectedNormalized.product.id)
-                        ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
-                        : 'border-[#b4cae6] bg-white text-[#1c3d69] hover:bg-[#edf4fc]'
-                    }`}
-                  >
-                    <ArrowLeftRight className="h-3.5 w-3.5" />
-                    {compareIds.includes(selectedNormalized.product.id)
-                      ? 'In Comparison ✓'
-                      : ACTIONS.compareProduct}
-                  </button>
-                  <button
-                    type="button"
-                    title="Include this product in a proposed solution for a customer."
-                    onClick={() => {
-                      if (onStartSolutionWithProduct) {
-                        onStartSolutionWithProduct(selectedNormalized.product);
-                      } else {
-                        addProductToSolution(selectedNormalized.product, 1);
-                        setActiveTab('solutions');
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    {ACTIONS.addToSolution}
-                  </button>
-                </div>
-              </div>
-
-              {/* Product Detail Header */}
-              <div className="rounded-xl border border-[#b9cde8] bg-white p-5 space-y-4 shadow-xs">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1.5 min-w-0">
+          {detailOpen && selectedNormalized && (() => {
+            const prevProductId = productHistoryStack[productHistoryStack.length - 1];
+            const prevProduct = prevProductId
+              ? data.products.find((p) => p.id === prevProductId)
+              : undefined;
+            const currentCollected = isProductCollected(selectedNormalized.product.id);
+            return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="product-details-modal-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+              onClick={closeProductModal}
+            >
+              <div
+                className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Sticky Modal Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f3f4f6] px-6 py-4">
+                  <div className="min-w-0 space-y-1.5">
+                    {prevProduct && (
+                      <button
+                        type="button"
+                        onClick={goBackToPreviousProduct}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        Back to {prevProduct.name}
+                      </button>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-[#eef4fc] px-2 py-0.5 font-mono text-xs font-semibold text-[#1748a8]">
+                      <span className="rounded bg-[#f3f4f6] px-2 py-0.5 font-mono text-xs font-semibold text-[#111827]">
                         {selectedNormalized.product.sku}
                       </span>
                       <span
@@ -1100,14 +1338,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         {selectedNormalized.lifecycleStatus}
                       </span>
                       <StatusBadge tone="neutral">{selectedNormalized.productType}</StatusBadge>
-                      <StatusBadge tone={selectedNormalized.provenance.isSynthetic ? 'warning' : 'info'}>
-                        {selectedNormalized.provenance.isSynthetic ? 'Demo Catalogue' : 'Live Odoo Catalogue'}
-                      </StatusBadge>
                     </div>
-                    <h2 className="text-xl font-bold text-[#0e2647]">
+                    <h2 id="product-details-modal-title" className="text-lg font-semibold text-[#111827]">
                       {selectedNormalized.product.name}
                     </h2>
-                    <p className="text-xs text-[#3f5b80]">
+                    <p className="text-xs text-[#6b7280]">
                       {selectedNormalized.product.brand}
                       {selectedNormalized.product.manufacturer &&
                       selectedNormalized.product.manufacturer !== selectedNormalized.product.brand
@@ -1119,15 +1354,28 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         ` · ${selectedNormalized.product.variant || selectedNormalized.product.model}`}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
-                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-[#b4cae6] bg-[#f4f8fd] px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#e5effc]"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {ACTIONS.explainProductSpecs}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      {ACTIONS.explainProductSpecs}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeProductModal}
+                      aria-label="Close product details"
+                      className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
+
+                {/* Scrollable Body */}
+                <div className="flex-1 space-y-4 overflow-y-auto bg-[#f9fafb] p-6">
 
                 {/* 4 Detail Tabs */}
                 <ViewTabs
@@ -1393,16 +1641,21 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                 {/* Tab 3: Documents */}
                 {detailTab === 'documents' && (
-                  <div className="space-y-3 pt-1">
+                  <div className="space-y-4 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs text-[#3f5b80]">
-                        Datasheets, brochures, manuals, installation guides, warranty documents, and certificates linked to this product.
-                      </p>
+                      <span className="text-xs text-[#6b7280]">
+                        {selectedSupportingDocs.length === 0
+                          ? 'No documents linked to this product yet.'
+                          : `${selectedSupportingDocs.length} ${selectedSupportingDocs.length === 1 ? 'document' : 'documents'} available for this product.`}
+                      </span>
                       {onManageDocumentsForProduct && (
                         <button
                           type="button"
-                          onClick={() => onManageDocumentsForProduct(selectedNormalized.product)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e]"
+                          onClick={() => {
+                            closeProductModal();
+                            onManageDocumentsForProduct(selectedNormalized.product);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
                         >
                           <Upload className="h-3.5 w-3.5" />
                           {ACTIONS.uploadOrLinkDocument}
@@ -1413,39 +1666,38 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     {selectedSupportingDocs.length === 0 ? (
                       <EmptyState
                         title="No documents linked yet"
-                        description="No datasheets, brochures, manuals, warranty documents, standards, or certificates are linked to this product code yet."
+                        description="Upload a datasheet, manual, or warranty document to link it to this product."
                       />
                     ) : (
                       <div className="space-y-4">
                         {[
                           {
-                            sectionTitle: 'Product-Specific Documents (Verified Links)',
-                            sectionNote: 'Confirmed product datasheets, manuals, installation guides, and certificates linked to this SKU.',
+                            sectionTitle: 'Linked to this product',
+                            sectionNote: '',
                             entries: selectedSupportingDocs.filter((e) => e.matchScope === 'verified-product'),
                           },
                           {
-                            sectionTitle: 'Category, Supplier & General References',
-                            sectionNote: 'Broader category guides, vendor policies, standards, or documents that mention this model without a verified link.',
+                            sectionTitle: 'Related references',
+                            sectionNote: '',
                             entries: selectedSupportingDocs.filter((e) => e.matchScope !== 'verified-product'),
                           },
                         ].map((sec) => {
                           if (sec.entries.length === 0) return null;
                           return (
                             <div key={sec.sectionTitle} className="space-y-2.5">
-                              <div className="border-b border-[#d6e4f7] pb-1">
-                                <div className="text-xs font-bold text-[#0e2647]">
+                              <div className="border-b border-[#e5e7eb] pb-1.5">
+                                <div className="text-xs font-semibold text-[#111827]">
                                   {sec.sectionTitle} ({sec.entries.length})
                                 </div>
-                                <p className="text-[11px] text-slate-500">{sec.sectionNote}</p>
                               </div>
                               {[
                                 { label: 'Datasheets', cats: ['Product Datasheet'] },
                                 { label: 'Brochures & Catalogues', cats: ['Product Catalogue'] },
-                                { label: 'Manuals & Installation Guides', cats: ['Product Manual', 'Installation Guide'] },
+                                { label: 'Manuals & Guides', cats: ['Product Manual', 'Installation Guide'] },
                                 { label: 'Troubleshooting', cats: ['Troubleshooting Guide'] },
-                                { label: 'Warranty Documents', cats: ['Warranty Policy'] },
+                                { label: 'Warranties', cats: ['Warranty Policy'] },
                                 {
-                                  label: 'Certificates, Standards & General References',
+                                  label: 'Certificates & References',
                                   cats: ['Technical Certificate', 'Technical Standard', 'General Reference', 'Other'],
                                 },
                               ].map((group) => {
@@ -1455,21 +1707,21 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 if (groupDocs.length === 0) return null;
                                 return (
                                   <div key={group.label} className="space-y-1.5">
-                                    <div className="text-[11px] font-bold text-[#1c3d69]">
-                                      {group.label} ({groupDocs.length})
+                                    <div className="text-[11px] font-medium text-[#6b7280]">
+                                      {group.label}
                                     </div>
-                                    {groupDocs.map(({ doc, matchReason, matchScope, needsReviewNotice }) => (
+                                    {groupDocs.map(({ doc, matchScope, needsReviewNotice }) => (
                                       <div
                                         key={doc.id}
-                                        className="space-y-2 rounded-lg border border-[#cad9ee] bg-[#f7fafe] p-3 text-xs"
+                                        className="space-y-2 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] p-3 text-xs"
                                       >
                                         <div className="flex flex-wrap items-start justify-between gap-2">
                                           <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                              <span className="font-semibold text-[#0e2647]">{doc.title}</span>
+                                              <span className="font-semibold text-[#111827]">{doc.title}</span>
                                               <StatusBadge tone={matchScope === 'verified-product' ? 'success' : 'warning'}>
                                                 {matchScope === 'verified-product'
-                                                  ? 'Verified product'
+                                                  ? 'Verified'
                                                   : matchScope === 'category-reference'
                                                     ? 'Category ref'
                                                     : matchScope === 'supplier-reference'
@@ -1477,20 +1729,17 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                                       : 'General ref'}
                                               </StatusBadge>
                                             </div>
-                                            <div className="mt-0.5 text-[11px] text-slate-600">
+                                            <div className="mt-0.5 text-[11px] text-[#6b7280]">
                                               {doc.category}
-                                              {doc.version ? ` · Version ${doc.version}` : ''}
+                                              {doc.version && doc.version !== 'odoo-sync' ? ` · Version ${doc.version}` : ''}
                                               {doc.pageCount ? ` · ${doc.pageCount} pages` : ''}
-                                              {' · '}
-                                              {selectedNormalized.product.sku}
-                                              {matchReason ? ` · ${matchReason}` : ''}
                                             </div>
                                           </div>
                                           {onOpenDocument && (
                                             <button
                                               type="button"
                                               onClick={() => onOpenDocument(doc)}
-                                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#f3f4f6]"
                                             >
                                               <BookOpen className="h-3.5 w-3.5" />
                                               {ACTIONS.openDocument}
@@ -1501,37 +1750,34 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                           <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
                                         )}
                                         {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
-                                          <div className="grid gap-1 border-t border-[#d6e4f7] pt-2 sm:grid-cols-2">
+                                          <div className="grid gap-1 border-t border-[#e5e7eb] pt-2 sm:grid-cols-2">
                                             {doc.extractedSpecs.slice(0, 6).map((spec, sIdx) => (
                                               <div
                                                 key={sIdx}
-                                                className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#1e3a5f]"
+                                                className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#374151]"
                                               >
                                                 <span className="min-w-0 truncate">
-                                            <span className="font-semibold">{spec.key}:</span> {spec.value}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => onOpenDocument?.(doc, spec.pageNumber)}
-                                            className="shrink-0 font-semibold tabular-nums text-[#1d4ed8] hover:underline"
-                                          >
-                                            p.{spec.pageNumber}
-                                          </button>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
+                                                  <span className="font-semibold">{spec.key}:</span> {spec.value}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => onOpenDocument?.(doc, spec.pageNumber)}
+                                                  className="shrink-0 font-semibold tabular-nums text-[#0f766e] hover:underline"
+                                                >
+                                                  p.{spec.pageNumber}
+                                                </button>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })}
                             </div>
                           );
                         })}
-                        </div>
-                        );
-                        })}
-                        <p className="text-[11px] text-slate-500">
-                          Linked documents are managed in AMU and provide supporting technical references without altering product catalogue records.
-                        </p>
                       </div>
                     )}
                   </div>
@@ -1591,68 +1837,62 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       {groups.map((group) => (
                         <div key={group.title} className="space-y-2">
                           <div>
-                            <h3 className="text-xs font-bold text-[#0e2647]">
+                            <h3 className="text-xs font-semibold text-[#111827]">
                               {group.title} ({group.items.length})
                             </h3>
                             {group.note && (
-                              <p className="text-[11px] text-slate-500">{group.note}</p>
+                              <p className="text-[11px] text-[#6b7280]">{group.note}</p>
                             )}
                           </div>
                           {group.items.length === 0 ? (
-                            <p className="rounded-lg border border-dashed border-[#cad9ee] bg-[#f7fafe] px-3 py-2.5 text-xs italic text-slate-500">
+                            <p className="rounded-lg border border-dashed border-[#d1d5db] bg-white px-3 py-2.5 text-xs italic text-[#6b7280]">
                               {group.emptyText}
                             </p>
                           ) : (
                             <div className="grid gap-2 md:grid-cols-2">
                               {group.items.map((rel) => {
                                 const isCompared = compareIds.includes(rel.id);
+                                const relCollected = isProductCollected(rel.id);
                                 return (
                                   <div
                                     key={rel.id}
-                                    className="flex flex-col justify-between gap-2 rounded-lg border border-[#bfd1ea] bg-[#f7fafe] p-3 text-xs"
+                                    className="flex flex-col justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-white p-3 text-xs"
                                   >
                                     <div>
-                                      <div className="font-mono text-[11px] font-semibold text-[#1748a8]">
+                                      <div className="font-mono text-[11px] font-medium text-[#6b7280]">
                                         {rel.sku}
                                       </div>
-                                      <div className="font-semibold text-[#0e2647]">{rel.name}</div>
-                                      <div className="mt-0.5 text-[11px] text-slate-500">
+                                      <div className="font-semibold text-[#111827]">{rel.name}</div>
+                                      <div className="mt-0.5 text-[11px] text-[#6b7280]">
                                         {group.reasonFor(rel)}
                                       </div>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e1ebf7] pt-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#f3f4f6] pt-2">
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          setSelectedProductId(rel.id);
-                                          setDetailTab('overview');
-                                        }}
-                                        className="rounded-md border border-[#b4cae6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1c3d69] hover:bg-[#edf4fc]"
+                                        onClick={() => openRelatedProduct(rel.id)}
+                                        className="rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
                                       >
                                         {ACTIONS.viewProduct}
                                       </button>
                                       <button
                                         type="button"
-                                        title="Include this product in a proposed solution for a customer."
-                                        onClick={() => {
-                                          if (onStartSolutionWithProduct) {
-                                            onStartSolutionWithProduct(rel);
-                                          } else {
-                                            addProductToSolution(rel, 1);
-                                            setActiveTab('solutions');
-                                          }
-                                        }}
-                                        className="rounded-md bg-[#0ca678] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#098c65]"
+                                        onClick={() => toggleCollectProduct(rel)}
+                                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                          relCollected
+                                            ? 'border border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                                            : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                                        }`}
                                       >
-                                        {ACTIONS.addToSolution}
+                                        {relCollected ? 'Collected ✓' : '+ Collect'}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => toggleCompare(rel.id)}
-                                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
                                           isCompared
-                                            ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
-                                            : 'border-[#b4cae6] bg-white text-[#1c3d69] hover:bg-[#edf4fc]'
+                                            ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                                            : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
                                         }`}
                                       >
                                         {isCompared ? 'Compared ✓' : 'Compare'}
@@ -1668,11 +1908,79 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     </div>
                   );
                 })()}
+                </div>
+                {/* Sticky Modal Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(selectedNormalized.product.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        compareIds.includes(selectedNormalized.product.id)
+                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                          : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                      }`}
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                      {compareIds.includes(selectedNormalized.product.id)
+                        ? 'In Comparison ✓'
+                        : ACTIONS.compareProduct}
+                    </button>
+                    {comparedProducts.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={openComparisonTray}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#141923] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1f2937]"
+                      >
+                        View Comparison ({comparedProducts.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={closeProductModal}
+                      className="rounded-lg border border-[#d1d5db] bg-white px-3.5 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleCollectProduct(selectedNormalized.product)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        currentCollected
+                          ? 'border border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                          : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                      }`}
+                    >
+                      {currentCollected ? (
+                        <>Collected ✓</>
+                      ) : (
+                        <>
+                          <Plus className="h-3.5 w-3.5" />
+                          Collect
+                        </>
+                      )}
+                    </button>
+                    {collectedSolutionItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={launchCollectedSolution}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#141923] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f2937]"
+                      >
+                        Build Solution ({collectedSolutionItems.length})
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
-          ) : (
-            /* Simplified Main Product Catalogue View */
-            <>
+            );
+          })()}
+
+          {/* Simplified Main Product Catalogue View */}
+          <>
               {/* Search Bar + Collapsible Filters */}
               {(() => {
                 const activeChips: Array<{ key: string; label: string; clear: () => void }> = [];
@@ -1964,26 +2272,41 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                   <div className="inline-flex items-center gap-1.5">
                                     <button
                                       type="button"
+                                      title={isProductCollected(p.id) ? 'Remove from Solution Cart' : 'Collect for solution'}
+                                      onClick={() => toggleCollectProduct(p)}
+                                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                        isProductCollected(p.id)
+                                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                                          : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                                      }`}
+                                    >
+                                      {isProductCollected(p.id) ? 'Collected ✓' : '+ Collect'}
+                                    </button>
+                                    <button
+                                      type="button"
                                       title={isCompared ? 'Remove from comparison' : 'Add to comparison'}
                                       onClick={() => toggleCompare(p.id)}
                                       className={`rounded-md border p-1.5 transition-colors ${
                                         isCompared
-                                          ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
-                                          : 'border-[#c3d5ec] bg-white text-slate-500 hover:bg-[#edf4fc] hover:text-[#1748a8]'
+                                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                                          : 'border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]'
                                       }`}
                                     >
                                       <ArrowLeftRight className="h-3.5 w-3.5" />
                                     </button>
                                     <button
                                       type="button"
+                                      title="View product"
+                                      aria-label={`View ${p.name}`}
                                       onClick={() => {
+                                        setProductHistoryStack([]);
                                         setSelectedProductId(p.id);
                                         setDetailTab('overview');
                                         setDetailOpen(true);
                                       }}
-                                      className="rounded-md bg-[#2563eb] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1d4ed8]"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
                                     >
-                                      {ACTIONS.viewProduct}
+                                      <Eye className="h-3.5 w-3.5" />
                                     </button>
                                   </div>
                                 </td>
@@ -2005,15 +2328,17 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 )}
               </div>
             </>
-          )}
 
           {/* Compact Comparison Tray (only shown when 1+ products added) */}
           {comparedProducts.length > 0 && (
-            <div className="rounded-xl border border-[#8eb2e0] bg-[#eef5fd] p-4 space-y-3 shadow-xs">
+            <div
+              id="product-comparison-tray"
+              className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-xs"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0e2647]">
-                    <ArrowLeftRight className="h-4 w-4 text-[#1d4ed8]" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                    <ArrowLeftRight className="h-4 w-4 text-[#0f766e]" />
                     Compare Products ({comparedProducts.length}/4)
                   </span>
                   {comparedProducts.map((cp) => (
@@ -2130,6 +2455,52 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Local fallback collector bar only when header Solution Cart is not mounted */}
+          {!usingGlobalCart && collectedSolutionItems.length > 0 && (
+            <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#141923] bg-[#141923] px-4 py-3 text-white shadow-lg">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold whitespace-nowrap">
+                  Solution Cart ({collectedSolutionItems.length})
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {collectedSolutionItems.map(({ product }) => (
+                    <span
+                      key={product.id}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2 py-0.5 text-[11px] text-white"
+                    >
+                      <span className="max-w-[160px] truncate">{product.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleCollectProduct(product)}
+                        aria-label={`Remove ${product.name}`}
+                        className="text-white/70 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={clearCollectedProducts}
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={launchCollectedSolution}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                >
+                  Build Solution ({collectedSolutionItems.length})
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
         </div>

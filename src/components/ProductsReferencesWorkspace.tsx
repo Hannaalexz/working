@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, FileText, GitCompare, Package } from 'lucide-react';
+import { ArrowLeft, FileText, Package } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { PRODUCT_DOC_CATEGORIES } from '../lib/documentMetadata.ts';
 import type { NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
@@ -12,14 +13,13 @@ import type {
   RolePermissions,
 } from '../types/enterprise.ts';
 import { ProductIntelligenceView } from './ProductIntelligenceView.tsx';
-import { PRODUCT_DOC_CATEGORIES } from '../lib/documentMetadata.ts';
 import {
   ResourceIntelligenceWorkspace,
   type KnowledgeApiPayload,
   type ResourceSearchParams,
   type ResourceWorkspaceTab,
 } from './ResourceIntelligenceWorkspace.tsx';
-import { KpiCard, PageHeader, StatusBadge, ViewTabs } from './ui/WorkspacePrimitives.tsx';
+import { KpiCard, PageHeader, ViewTabs } from './ui/WorkspacePrimitives.tsx';
 
 export type ProductsSection =
   | 'overview'
@@ -44,6 +44,10 @@ interface ProductsReferencesWorkspaceProps {
   onClearFocusedProduct?: () => void;
   onOpenDocument: (doc: KnowledgeDoc, page?: number) => void;
   onStartSolutionWithProduct: (product: FilteredProduct) => void;
+  onStartSolutionWithProducts?: (items: Array<{ productId: string; quantity: number }>) => void;
+  solutionCartItems?: Array<{ productId: string; quantity: number }>;
+  onToggleCartProduct?: (productId: string) => void;
+  onClearCart?: () => void;
   onRefreshData: () => Promise<void>;
   onOpenAiWithPrompt: (prompt: string, context?: AiWorkflowLaunchContext) => void;
 }
@@ -62,15 +66,15 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
   onClearFocusedProduct,
   onOpenDocument,
   onStartSolutionWithProduct,
+  onStartSolutionWithProducts,
+  solutionCartItems,
+  onToggleCartProduct,
+  onClearCart,
   onRefreshData,
   onOpenAiWithPrompt,
 }) => {
-  const [panelMode, setPanelMode] = useState<'catalogue' | 'documents' | 'compatibility'>(
-    section === 'documents' || initialSubView === 'references'
-      ? 'documents'
-      : section === 'compatibility'
-        ? 'compatibility'
-        : 'catalogue',
+  const [panelMode, setPanelMode] = useState<'catalogue' | 'documents'>(
+    section === 'documents' || initialSubView === 'references' ? 'documents' : 'catalogue',
   );
   const [resourceTab, setResourceTab] = useState<ResourceWorkspaceTab>(initialResourceTab);
   const [kbData, setKbData] = useState<KnowledgeApiPayload | null>(null);
@@ -84,8 +88,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
 
   useEffect(() => {
     if (section === 'documents') setPanelMode('documents');
-    else if (section === 'compatibility') setPanelMode('compatibility');
-    else if (section === 'catalogue' || section === 'specs' || section === 'overview') {
+    else if (section === 'catalogue' || section === 'specs' || section === 'overview' || section === 'compatibility') {
       setPanelMode('catalogue');
     } else {
       setPanelMode(initialSubView === 'references' ? 'documents' : 'catalogue');
@@ -129,7 +132,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
         );
         setKbData(payload);
       } catch (err) {
-        setKbError(err instanceof Error ? err.message : 'Unable to load reference documents.');
+        setKbError(err instanceof Error ? err.message : 'Unable to load documents.');
       } finally {
         setKbLoading(false);
       }
@@ -152,11 +155,11 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
         `/api/knowledge/documents/${encodeURIComponent(docId)}/reprocess`,
         { method: 'POST' },
       );
-      setKbNotice(`Reprocessed "${res.document.title}" (${res.chunksCreated} chunk(s)).`);
+      setKbNotice(`Refreshed "${res.document.title}".`);
       await fetchKnowledgeBase();
       await onRefreshData();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Failed to reprocess document.');
+      setKbError(err instanceof Error ? err.message : 'Could not re-read document.');
     } finally {
       setReprocessingDocId(null);
     }
@@ -169,11 +172,11 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(docId)}`, {
         method: 'DELETE',
       });
-      setKbNotice('Document removed from AMU reference store.');
+      setKbNotice('Document removed.');
       await fetchKnowledgeBase();
       await onRefreshData();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Failed to delete document.');
+      setKbError(err instanceof Error ? err.message : 'Could not remove document.');
     }
   }
 
@@ -182,16 +185,14 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
     setKbError('');
     setKbNotice('');
     try {
-      const res = await apiRequestJson<{ reindexedDocs?: number; totalVectors?: number; skippedFailed?: number }>(
+      const res = await apiRequestJson<{ reindexedDocs?: number }>(
         '/api/knowledge/reindex',
         { method: 'POST' },
       );
-      setKbNotice(
-        `Vector index rebuilt (${res.reindexedDocs ?? 0} document(s), ${res.totalVectors ?? 0} vector(s)${res.skippedFailed ? `, ${res.skippedFailed} skipped` : ''}).`,
-      );
+      setKbNotice(`Document search updated (${res.reindexedDocs ?? 0} document${res.reindexedDocs === 1 ? '' : 's'}).`);
       await fetchKnowledgeBase();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Index rebuild failed.');
+      setKbError(err instanceof Error ? err.message : 'Could not update document search.');
     } finally {
       setReindexing(false);
     }
@@ -220,19 +221,25 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       ).length,
     [allDocs],
   );
+  const catalogDocsCount = useMemo(
+    () =>
+      allDocs.filter(
+        (d) =>
+          !d.isArchived &&
+          d.resourceGroup !== 'customer-requirements' &&
+          !['Customer RFP', 'Customer RFQ', 'Customer Requirements', 'Clarification Document'].includes(
+            d.category,
+          ),
+      ).length,
+    [allDocs],
+  );
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
-  const isSynthetic = data.provenance?.isSynthetic !== false;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Product Catalogue"
-        subtitle="Find products, view their specifications, and access datasheets and technical references."
-        badge={
-          <StatusBadge tone={isSynthetic ? 'warning' : 'info'}>
-            {isSynthetic ? 'Demo Catalogue' : 'Live Odoo Catalogue'}
-          </StatusBadge>
-        }
+        subtitle="Track products, compare specs side by side, and manage product datasheets."
         actions={
           panelMode !== 'catalogue' ? (
             <button
@@ -241,28 +248,28 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
                 setDocContextSku('');
                 setPanelMode('catalogue');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Product Catalogue
+              Back to Products
             </button>
           ) : undefined
         }
       />
 
-      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard label="Total products" value={data.products.length} variant="blue-teal" />
-        <KpiCard label="Active products" value={activeProductsCount} tone="success" />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard label="Products" value={data.products.length} />
+        <KpiCard label="Active" value={activeProductsCount} tone="success" />
         <KpiCard
-          label="End of sale / discontinued"
+          label="Discontinued"
           value={eosProductsCount}
           tone={eosProductsCount > 0 ? 'warning' : 'neutral'}
         />
-        <KpiCard label="Linked product documents" value={productDocsCount} tone="info" />
+        <KpiCard label="Documents" value={productDocsCount} />
       </div>
 
       <ViewTabs
-        label="Product Catalogue workspace tabs"
+        label="Product Catalogue tabs"
         activeId={panelMode}
         onChange={(next) => {
           if (next === 'catalogue') setDocContextSku('');
@@ -278,28 +285,16 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
               </>
             ),
             badge: data.products.length,
-            description: 'Search products, inspect specifications, compare items, and open product documents.',
           },
           {
             id: 'documents',
             label: (
               <>
                 <FileText className="h-3.5 w-3.5" />
-                Product Documents
+                Datasheets &amp; Docs
               </>
             ),
-            badge: allDocs.length,
-            description: 'Browse, upload, or link datasheets, manuals, brochures, warranty documents, and certificates.',
-          },
-          {
-            id: 'compatibility',
-            label: (
-              <>
-                <GitCompare className="h-3.5 w-3.5" />
-                Compatibility
-              </>
-            ),
-            description: 'Check product combinations, power requirements, accessories, and rack space.',
+            badge: catalogDocsCount,
           },
         ]}
       />
@@ -324,66 +319,39 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
             void fetchKnowledgeBase({ sku: product.sku, q: product.sku });
           }}
           onStartSolutionWithProduct={onStartSolutionWithProduct}
+          onStartSolutionWithProducts={onStartSolutionWithProducts}
+          solutionCartItems={solutionCartItems}
+          onToggleCartProduct={onToggleCartProduct}
+          onClearCart={onClearCart}
           onOpenAiWithPrompt={(prompt) =>
-            onOpenAiWithPrompt(prompt, { label: 'Product & Documentation Inquiry' })
+            onOpenAiWithPrompt(prompt, { label: 'Product Inquiry' })
           }
         />
       )}
 
-      {panelMode === 'compatibility' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#c8d8ee] bg-[#f4f8fd] px-4 py-2.5 text-xs text-[#284870]">
-            <span className="inline-flex items-center gap-1.5">
-              <GitCompare className="h-3.5 w-3.5 text-[#1d4ed8]" />
-              Combine products to verify technical compatibility, required accessories, power dependencies, and related solutions.
-            </span>
-          </div>
-          <ProductIntelligenceView
-            mode="solutions"
-            hideHeader={true}
-            data={data}
-            role={role}
-            permissions={permissions}
-            authUid={authUid}
-            authContext={authContext}
-            branchFilter={branchFilter}
-            onOpenDocument={onOpenDocument}
-            onOpenAiWithPrompt={(prompt) =>
-              onOpenAiWithPrompt(prompt, { label: 'Product Compatibility Review' })
-            }
-          />
-        </div>
-      )}
-
       {panelMode === 'documents' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d0dff2] bg-white px-4 py-2.5 text-xs text-slate-600">
-            <span className="inline-flex items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5 text-[#1d4ed8]" />
-              {docContextSku ? (
-                <>
-                  Showing documents linked to SKU <strong className="font-mono text-[#0f2544]">{docContextSku}</strong>.
-                </>
-              ) : (
-                'AMU-managed documents are linked directly to authoritative Odoo product IDs and SKUs.'
-              )}
-            </span>
-            {docContextSku && (
+          {docContextSku && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-white px-4 py-2.5 text-xs text-[#374151]">
+              <span>
+                Filtered by SKU <strong className="font-mono text-[#111827]">{docContextSku}</strong>
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   setDocContextSku('');
                   void fetchKnowledgeBase();
                 }}
-                className="font-semibold text-[#1d4ed8] hover:underline"
+                className="font-medium text-[#0f766e] hover:underline"
               >
                 Show all documents
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <ResourceIntelligenceWorkspace
-            initialTab={resourceTab}
+            initialTab={resourceTab === 'customer-requirements' ? 'product-docs' : resourceTab}
+            allowedTabs={['product-docs', 'commercial-resources', 'search']}
             products={data.products}
             customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
             branchFilter={branchFilter}
@@ -413,15 +381,13 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
                   body: JSON.stringify(body),
                 });
                 setKbNotice(
-                  `Indexed "${res.document.title}" (${res.chunksCreated} chunk(s)).${
-                    res.warnings?.length ? ` ${res.warnings[0]}` : ''
-                  }`,
+                  `Saved "${res.document.title}".${res.warnings?.length ? ` ${res.warnings[0]}` : ''}`,
                 );
                 await fetchKnowledgeBase();
                 await onRefreshData();
                 return true;
               } catch (err) {
-                setKbError(err instanceof Error ? err.message : 'Document ingestion failed.');
+                setKbError(err instanceof Error ? err.message : 'Upload failed.');
                 return false;
               } finally {
                 setUploadingDoc(false);
@@ -432,7 +398,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
             onReindex={handleReindex}
             onRefresh={() => fetchKnowledgeBase()}
             onAskWithResults={(promptText) =>
-              onOpenAiWithPrompt(promptText, { label: 'Reference Document Search' })
+              onOpenAiWithPrompt(promptText, { label: 'Document Search' })
             }
             onSetNotice={setKbNotice}
             onSetError={setKbError}

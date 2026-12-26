@@ -1,22 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Bell,
-  Boxes,
-  Clock,
-  FileSpreadsheet,
-  FileText,
-  Layers,
-  Lightbulb,
-  Package,
-  Sparkles,
-  Users,
-  Wrench,
-} from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { getRecentlyViewed, type RecentlyViewedItem } from '../lib/recentlyViewed.ts';
-import { ACTIONS, TERMS } from '../lib/terminology.ts';
+import { ACTIONS } from '../lib/terminology.ts';
 import { canNavigateTo, type AgentKey, type NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
@@ -26,7 +12,7 @@ import type {
   SavedOpportunityRecord,
 } from '../types/enterprise.ts';
 import { NotificationsPage } from './NotificationsPage.tsx';
-import { EmptyState, PageHeader, StatusBadge } from './ui/WorkspacePrimitives.tsx';
+import { EmptyState, PageHeader } from './ui/WorkspacePrimitives.tsx';
 
 export type HomeSection = 'dashboard' | 'activities' | 'notifications';
 
@@ -50,6 +36,12 @@ interface HomeWorkspaceViewProps {
   ) => void;
   onOpenAiWithPrompt: (prompt: string) => void;
 }
+
+const PRIORITY_TEXT_CLASS: Record<'High' | 'Medium' | 'Normal', string> = {
+  High: 'text-[#b91c1c]',
+  Medium: 'text-[#b45309]',
+  Normal: 'text-[#6b7280]',
+};
 
 export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
   data,
@@ -146,20 +138,18 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     const list: Array<{
       id: string;
       title: string;
-      meta: string;
+      detail: string;
       priority: 'High' | 'Medium' | 'Normal';
       dest: NavigationKey;
-      icon: React.ReactNode;
     }> = [];
 
     if (lowStockCount > 0 && canNavigateTo('inventory-risks', permissions, role, allowedAgents)) {
       list.push({
         id: 'stock',
-        title: `${lowStockCount} low-stock or reorder alert${lowStockCount === 1 ? '' : 's'}`,
-        meta: 'Review branch stock cover in Low Stock & Stockout Risks',
+        title: `${lowStockCount} low-stock alert${lowStockCount === 1 ? '' : 's'}`,
+        detail: 'Low Stock & Risks',
         priority: 'High',
         dest: 'inventory-risks',
-        icon: <AlertTriangle className="h-4 w-4 text-[#b42318]" />,
       });
     }
     if (
@@ -168,11 +158,10 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     ) {
       list.push({
         id: 'rfp-review',
-        title: `${pendingReviewReqsCount} extracted requirement${pendingReviewReqsCount === 1 ? '' : 's'} pending review`,
-        meta: `Confirm ${TERMS.customerRequestRfp} requirements before matching products`,
+        title: `${pendingReviewReqsCount} requirement${pendingReviewReqsCount === 1 ? '' : 's'} to review`,
+        detail: 'Customer Requests',
         priority: 'High',
         dest: 'requirements-extracted',
-        icon: <FileText className="h-4 w-4 text-[#1748a8]" />,
       });
     }
     if (
@@ -181,11 +170,10 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     ) {
       list.push({
         id: 'quotes',
-        title: `${openQuotes.length} open quotation${openQuotes.length === 1 ? '' : 's'} awaiting follow-up`,
-        meta: 'Check pending reviews and customer responses in Quotation Follow-ups',
+        title: `${openQuotes.length} open quotation${openQuotes.length === 1 ? '' : 's'}`,
+        detail: 'Quotation Follow-ups',
         priority: 'Medium',
         dest: 'quotations-followups',
-        icon: <FileSpreadsheet className="h-4 w-4 text-[#1748a8]" />,
       });
     }
     if (
@@ -194,11 +182,10 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     ) {
       list.push({
         id: 'retention',
-        title: `${quietCustomersCount} customer${quietCustomersCount === 1 ? '' : 's'} showing lower activity`,
-        meta: `Review supporting details and prepare a message in ${TERMS.customerActivityRetention}`,
+        title: `${quietCustomersCount} quiet customer${quietCustomersCount === 1 ? '' : 's'}`,
+        detail: 'Retention',
         priority: 'Medium',
         dest: 'customers-retention',
-        icon: <Users className="h-4 w-4 text-[#b54708]" />,
       });
     }
     if (
@@ -207,11 +194,10 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     ) {
       list.push({
         id: 'opps',
-        title: `${opportunitiesToEvaluate.length} saved opportunit${opportunitiesToEvaluate.length === 1 ? 'y' : 'ies'} awaiting evaluation`,
-        meta: 'Review product fit and follow-up dates',
+        title: `${opportunitiesToEvaluate.length} opportunit${opportunitiesToEvaluate.length === 1 ? 'y' : 'ies'} to review`,
+        detail: 'Opportunities',
         priority: 'Normal',
         dest: 'opportunities-followups',
-        icon: <Lightbulb className="h-4 w-4 text-[#1748a8]" />,
       });
     }
     if (
@@ -220,11 +206,10 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     ) {
       list.push({
         id: 'warranty',
-        title: `${warrantyAttentionCount} service or out-of-warranty item${warrantyAttentionCount === 1 ? '' : 's'}`,
-        meta: 'Review installed equipment coverage and service needs',
+        title: `${warrantyAttentionCount} service item${warrantyAttentionCount === 1 ? '' : 's'}`,
+        detail: 'Equipment & Service',
         priority: 'Medium',
         dest: 'service-warranty',
-        icon: <Wrench className="h-4 w-4 text-[#b54708]" />,
       });
     }
     return list;
@@ -240,41 +225,38 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
     allowedAgents,
   ]);
 
-  const allQuickShortcuts: Array<{
-    label: string;
-    dest: NavigationKey;
-    icon: React.ReactNode;
-  }> = [
-    { label: 'Customer Directory', dest: 'customers-directory', icon: <Users className="h-3.5 w-3.5 text-[#1748a8]" /> },
-    { label: 'Product Catalogue', dest: 'products-catalogue', icon: <Package className="h-3.5 w-3.5 text-[#066862]" /> },
-    { label: 'Find Tenders', dest: 'opportunities-discover', icon: <Lightbulb className="h-3.5 w-3.5 text-[#925800]" /> },
-    { label: 'Solution Builder', dest: 'requirements-solution-builder', icon: <Layers className="h-3.5 w-3.5 text-[#066862]" /> },
-    { label: ACTIONS.prepareQuotation, dest: 'quotations-prepare', icon: <FileSpreadsheet className="h-3.5 w-3.5 text-[#1748a8]" /> },
-    { label: 'Stock Availability', dest: 'inventory-availability', icon: <Boxes className="h-3.5 w-3.5 text-[#925800]" /> },
-    { label: 'Notifications', dest: 'home-notifications', icon: <Bell className="h-3.5 w-3.5 text-[#1748a8]" /> },
+  const allQuickShortcuts: Array<{ label: string; dest: NavigationKey }> = [
+    { label: 'Customers', dest: 'customers-directory' },
+    { label: 'Products', dest: 'products-catalogue' },
+    { label: 'Tenders', dest: 'opportunities-discover' },
+    { label: 'Solution Builder', dest: 'requirements-solution-builder' },
+    { label: ACTIONS.prepareQuotation, dest: 'quotations-prepare' },
+    { label: 'Stock', dest: 'inventory-availability' },
+    { label: 'Reports', dest: 'insights-executive' },
   ];
   const quickShortcuts = allQuickShortcuts.filter((s) =>
     canNavigateTo(s.dest, permissions, role, allowedAgents),
   );
 
   const firstName = (authContext.displayName || authContext.email || 'there').split(/[\s@]/)[0];
-  const isSynthetic = data.provenance?.isSynthetic !== false;
 
   if (section === 'activities') {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader
           title="My Activities"
-          subtitle="Actionable follow-ups across customer retention, open quotations, requirement reviews, stock risks, and saved opportunities."
-          badge={<StatusBadge tone={activities.length > 0 ? 'info' : 'success'}>{activities.length} Open</StatusBadge>}
+          subtitle={
+            activities.length > 0
+              ? `${activities.length} open item${activities.length === 1 ? '' : 's'} across your workspace.`
+              : 'All caught up.'
+          }
           actions={
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onNavigate('home-notifications')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8cde8] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#edf4fc] whitespace-nowrap"
+                className="rounded-lg border border-[#d1d5db] bg-white px-3.5 py-2 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
               >
-                <Bell className="h-3.5 w-3.5" />
                 Notifications
               </button>
               <button
@@ -284,49 +266,35 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
                     'Prioritize my open activities today across low-stock risks, quiet customers, pending RFPs, and open quotations.',
                   )
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#098c65] whitespace-nowrap"
+                className="rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] whitespace-nowrap"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                Prioritize with AMU
+                Prioritize
               </button>
             </div>
           }
         />
 
         {activities.length === 0 ? (
-          <EmptyState title="All caught up">
-            There are no urgent follow-ups, pending requirement reviews, or low-stock alerts in your current branch view.
-          </EmptyState>
+          <EmptyState title="All caught up" description="No pending follow-ups or alerts right now." />
         ) : (
-          <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-            <ul className="divide-y divide-[#edf2f9]">
+          <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+            <ul className="divide-y divide-[#f3f4f6]">
               {activities.map((item) => (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={() => onNavigate(item.dest)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-[#f4f8fd]"
+                    className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f9fafb]"
                   >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className="mt-0.5 shrink-0">{item.icon}</span>
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[#0f2544]">{item.title}</div>
-                        <div className="mt-0.5 text-xs text-slate-600">{item.meta}</div>
-                      </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#111827]">{item.title}</div>
+                      <div className="mt-0.5 text-xs text-[#6b7280]">{item.detail}</div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <StatusBadge
-                        tone={
-                          item.priority === 'High'
-                            ? 'danger'
-                            : item.priority === 'Medium'
-                              ? 'warning'
-                              : 'info'
-                        }
-                      >
+                    <div className="flex shrink-0 items-center gap-4">
+                      <span className={`text-xs font-medium ${PRIORITY_TEXT_CLASS[item.priority]}`}>
                         {item.priority}
-                      </StatusBadge>
-                      <ArrowRight className="h-4 w-4 text-slate-400" />
+                      </span>
+                      <ArrowRight className="h-4 w-4 text-[#9ca3af]" />
                     </div>
                   </button>
                 </li>
@@ -335,35 +303,33 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           </section>
         )}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {canNavigateTo('opportunities-saved', permissions, role, allowedAgents) && (
-            <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Saved Opportunities to Evaluate</h2>
+            <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[#111827]">Saved Opportunities</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('opportunities-saved')}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
                 >
-                  Open Saved →
+                  View all
                 </button>
               </div>
               {opportunitiesToEvaluate.length === 0 ? (
-                <p className="px-5 py-5 text-xs text-slate-500">No saved opportunities pending evaluation.</p>
+                <p className="px-5 py-6 text-xs text-[#6b7280]">No opportunities waiting for review.</p>
               ) : (
-                <ul className="divide-y divide-[#edf2f9]">
+                <ul className="divide-y divide-[#f3f4f6]">
                   {opportunitiesToEvaluate.slice(0, 6).map((opp) => (
                     <li key={opp.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#0f2544]">{opp.title}</div>
-                        <div className="truncate text-[11px] text-slate-500">
+                        <div className="truncate font-medium text-[#111827]">{opp.title}</div>
+                        <div className="mt-0.5 truncate text-[#6b7280]">
                           {opp.procuringOrganization}
                           {opp.deadline ? ` · Due ${opp.deadline}` : ''}
                         </div>
                       </div>
-                      <StatusBadge tone={opp.priority === 'High' ? 'danger' : 'info'}>
-                        {opp.internalStatus}
-                      </StatusBadge>
+                      <span className="shrink-0 text-[#6b7280]">{opp.internalStatus}</span>
                     </li>
                   ))}
                 </ul>
@@ -372,34 +338,38 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           )}
 
           {canNavigateTo('quotations-followups', permissions, role, allowedAgents) && (
-            <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Quotations Awaiting Follow-up</h2>
+            <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[#111827]">Open Quotations</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('quotations-followups')}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
                 >
-                  Open Follow-ups →
+                  View all
                 </button>
               </div>
               {openQuotes.length === 0 ? (
-                <p className="px-5 py-5 text-xs text-slate-500">No open quotations awaiting review.</p>
+                <p className="px-5 py-6 text-xs text-[#6b7280]">No open quotations right now.</p>
               ) : (
-                <ul className="divide-y divide-[#edf2f9]">
+                <ul className="divide-y divide-[#f3f4f6]">
                   {openQuotes.slice(0, 6).map((q) => (
                     <li key={q.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#0f2544]">
-                          {q.quoteNumber} · {q.customerName}
+                        <div className="truncate font-medium text-[#111827]">
+                          {q.customerName}
                         </div>
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          ${Math.round(q.totalAmount).toLocaleString()}
+                        <div className="mt-0.5 text-[#6b7280] tabular-nums">
+                          <span className="font-mono">{q.quoteNumber}</span> · ${Math.round(q.totalAmount).toLocaleString()}
                         </div>
                       </div>
-                      <StatusBadge tone={q.status === 'Pending Approval' ? 'warning' : 'info'}>
+                      <span
+                        className={`shrink-0 font-medium ${
+                          q.status === 'Pending Approval' ? 'text-[#b45309]' : 'text-[#6b7280]'
+                        }`}
+                      >
                         {q.status}
-                      </StatusBadge>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -429,124 +399,109 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
   }
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title={`Welcome back, ${firstName}`}
-        subtitle="Your daily dashboard for customer follow-ups, opportunities, active requirements, pending reviews, and quick record access."
-        badge={
-          <StatusBadge tone={isSynthetic ? 'warning' : 'success'}>
-            {isSynthetic ? 'Demo Data' : 'Live · Odoo 18'}
-          </StatusBadge>
-        }
-        actions={
-          <button
-            type="button"
-            onClick={() =>
-              onOpenAiWithPrompt(
-                'Summarize my top priorities today across open quotations, low-stock risks, customer follow-ups, and active opportunities.',
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#098c65] whitespace-nowrap"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Ask AMU
-          </button>
-        }
-      />
-
-      {quickShortcuts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {quickShortcuts.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onClick={() => onNavigate(item.dest)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#c5d6ec] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] transition-colors hover:border-[#8bb3e8] hover:bg-[#edf4fc] whitespace-nowrap"
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#111827]">
+            Welcome back, {firstName}
+          </h1>
+          {quickShortcuts.length > 0 && (
+            <nav aria-label="Quick links" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              {quickShortcuts.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => onNavigate(item.dest)}
+                  className="font-medium text-[#6b7280] transition-colors hover:text-[#0f766e] hover:underline whitespace-nowrap"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          )}
         </div>
-      )}
+      </div>
 
       {summary && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section
+          aria-label="Key metrics"
+          className="grid grid-cols-2 gap-4 lg:grid-cols-4"
+        >
           {permissions.viewCostsAndMargins && (
-            <div className="rounded-xl border border-[#c8d8ee] bg-white px-4 py-3">
-              <div className="text-[11px] font-medium text-slate-500">Confirmed revenue</div>
-              <div className="mt-1 text-xl font-bold tracking-tight text-[#0f2544] tabular-nums">
+            <div className="rounded-xl border border-[#e5e7eb] bg-white px-5 py-4">
+              <div className="text-xs font-medium text-[#6b7280]">Confirmed revenue</div>
+              <div className="mt-2 text-2xl font-semibold tracking-tight text-[#111827] tabular-nums">
                 ${Math.round(summary.sales.revenue).toLocaleString()}
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+              <div className="mt-1 text-xs text-[#6b7280] tabular-nums">
                 {summary.sales.orderCount} order{summary.sales.orderCount === 1 ? '' : 's'}
               </div>
             </div>
           )}
-          <div className="rounded-xl border border-[#c8d8ee] bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Open quotations</div>
-            <div className="mt-1 text-xl font-bold tracking-tight text-[#0f2544] tabular-nums">
+          <div className="rounded-xl border border-[#e5e7eb] bg-white px-5 py-4">
+            <div className="text-xs font-medium text-[#6b7280]">Open quotations</div>
+            <div className="mt-2 text-2xl font-semibold tracking-tight text-[#111827] tabular-nums">
               {openQuotes.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-              ${Math.round(summary.sales.openQuotationsValue).toLocaleString()} pipeline
+            <div className="mt-1 text-xs text-[#6b7280] tabular-nums">
+              ${Math.round(summary.sales.openQuotationsValue).toLocaleString()} total value
             </div>
           </div>
-          <div className="rounded-xl border border-[#c8d8ee] bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Active {TERMS.customerRequestRfp}s</div>
-            <div className="mt-1 text-xl font-bold tracking-tight text-[#0f2544] tabular-nums">
+          <div className="rounded-xl border border-[#e5e7eb] bg-white px-5 py-4">
+            <div className="text-xs font-medium text-[#6b7280]">Customer requests</div>
+            <div className="mt-2 text-2xl font-semibold tracking-tight text-[#111827] tabular-nums">
               {pendingRfpDocs.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-              {pendingReviewReqsCount} requirement{pendingReviewReqsCount === 1 ? '' : 's'} to review
+            <div className="mt-1 text-xs text-[#6b7280] tabular-nums">
+              {pendingReviewReqsCount} to review
             </div>
           </div>
-          <div className="rounded-xl border border-[#c8d8ee] bg-white px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Catalogue &amp; references</div>
-            <div className="mt-1 text-xl font-bold tracking-tight text-[#0f2544] tabular-nums">
+          <div className="rounded-xl border border-[#e5e7eb] bg-white px-5 py-4">
+            <div className="text-xs font-medium text-[#6b7280]">Products</div>
+            <div className="mt-2 text-2xl font-semibold tracking-tight text-[#111827] tabular-nums">
               {data.products.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-              {data.knowledgeDocs.length} linked reference{data.knowledgeDocs.length === 1 ? '' : 's'}
+            <div className="mt-1 text-xs text-[#6b7280] tabular-nums">
+              {data.knowledgeDocs.length} document{data.knowledgeDocs.length === 1 ? '' : 's'}
             </div>
           </div>
-        </div>
+        </section>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-5 lg:col-span-7">
-          <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-            <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-              <h2 className="text-sm font-bold text-[#0f2544]">My activities &amp; follow-ups</h2>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-7">
+          <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+            <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-[#111827]">Priorities</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('home-activities')}
-                className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                className="text-xs font-medium text-[#0f766e] hover:underline"
               >
-                View all ({activities.length}) →
+                View all ({activities.length})
               </button>
             </div>
             {activities.length === 0 ? (
-              <p className="px-5 py-6 text-xs text-slate-500">
-                All caught up for this branch view.
-              </p>
+              <p className="px-5 py-8 text-xs text-[#6b7280]">All caught up.</p>
             ) : (
-              <ul className="divide-y divide-[#edf2f9]">
+              <ul className="divide-y divide-[#f3f4f6]">
                 {activities.slice(0, 5).map((item) => (
                   <li key={item.id}>
                     <button
                       type="button"
                       onClick={() => onNavigate(item.dest)}
-                      className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-[#f4f8fd]"
+                      className="flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[#f9fafb]"
                     >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span className="mt-0.5 shrink-0">{item.icon}</span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#0f2544]">{item.title}</div>
-                          <div className="text-[11px] text-slate-500">{item.meta}</div>
-                        </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-[#111827]">{item.title}</div>
+                        <div className="mt-0.5 text-xs text-[#6b7280]">{item.detail}</div>
                       </div>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className={`text-xs font-medium ${PRIORITY_TEXT_CLASS[item.priority]}`}>
+                          {item.priority}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 text-[#9ca3af]" />
+                      </div>
                     </button>
                   </li>
                 ))}
@@ -555,42 +510,46 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           </section>
 
           {canNavigateTo('opportunities', permissions, role, allowedAgents) && (
-            <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Opportunities requiring evaluation</h2>
+            <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[#111827]">Opportunities</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('opportunities-saved')}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
                 >
-                  Open Saved →
+                  Open saved
                 </button>
               </div>
               {opportunitiesToEvaluate.length === 0 ? (
-                <div className="px-5 py-5 text-xs text-slate-500">
-                  No saved opportunities awaiting evaluation yet.{' '}
+                <div className="px-5 py-6 text-xs text-[#6b7280]">
+                  No opportunities waiting.{' '}
                   <button
                     type="button"
                     onClick={() => onNavigate('opportunities-discover')}
-                    className="font-semibold text-[#1d4ed8] hover:underline"
+                    className="font-medium text-[#0f766e] hover:underline"
                   >
-                    Find tenders &amp; opportunities
+                    Find opportunities
                   </button>
                 </div>
               ) : (
-                <ul className="divide-y divide-[#edf2f9]">
+                <ul className="divide-y divide-[#f3f4f6]">
                   {opportunitiesToEvaluate.slice(0, 5).map((opp) => (
                     <li key={opp.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#0f2544]">{opp.title}</div>
-                        <div className="truncate text-[11px] text-slate-500">
+                        <div className="truncate font-medium text-[#111827]">{opp.title}</div>
+                        <div className="mt-0.5 truncate text-[#6b7280]">
                           {opp.procuringOrganization}
                           {opp.deadline ? ` · Due ${opp.deadline}` : ''}
                         </div>
                       </div>
-                      <StatusBadge tone={opp.priority === 'High' ? 'danger' : 'info'}>
+                      <span
+                        className={`shrink-0 font-medium ${
+                          opp.priority === 'High' ? 'text-[#b91c1c]' : 'text-[#6b7280]'
+                        }`}
+                      >
                         {opp.internalStatus}
-                      </StatusBadge>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -599,42 +558,38 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           )}
         </div>
 
-        <div className="space-y-5 lg:col-span-5">
+        <div className="space-y-6 lg:col-span-5">
           {canNavigateTo('requirements-solutions', permissions, role, allowedAgents) && (
-            <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Active customer requirements</h2>
+            <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[#111827]">Customer Requests</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('requirements-rfps')}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
                 >
-                  Open Customer Requests →
+                  Open
                 </button>
               </div>
               {pendingRfpDocs.length === 0 ? (
-                <div className="px-5 py-5 text-xs text-slate-500">
-                  No uploaded Customer Requests (RFPs) yet.
-                </div>
+                <p className="px-5 py-6 text-xs text-[#6b7280]">No customer requests yet.</p>
               ) : (
-                <ul className="divide-y divide-[#edf2f9]">
+                <ul className="divide-y divide-[#f3f4f6]">
                   {pendingRfpDocs.slice(0, 4).map((doc) => {
                     const pendingCount = (doc.extractedRequirements ?? []).filter(
                       (r) => r.reviewStatus === 'pending-review',
                     ).length;
                     return (
-                      <li key={doc.id} className="flex items-center justify-between gap-2 px-5 py-3 text-xs">
+                      <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 font-semibold text-[#0f2544]">
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#1d4ed8]" />
-                            <span className="truncate">{doc.title}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {doc.category}
-                            {doc.linkedOpportunityRef ? ` · ${doc.linkedOpportunityRef}` : ''}
-                          </div>
+                          <div className="truncate font-medium text-[#111827]">{doc.title}</div>
+                          <div className="mt-0.5 text-[#6b7280]">{doc.category}</div>
                         </div>
-                        <span className="shrink-0 text-[11px] font-medium text-amber-800 tabular-nums">
+                        <span
+                          className={`shrink-0 font-medium tabular-nums ${
+                            pendingCount > 0 ? 'text-[#b45309]' : 'text-[#15803d]'
+                          }`}
+                        >
                           {pendingCount > 0 ? `${pendingCount} to review` : 'Ready'}
                         </span>
                       </li>
@@ -646,34 +601,36 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           )}
 
           {canNavigateTo('quotations', permissions, role, allowedAgents) && (
-            <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Pending commercial reviews</h2>
+            <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[#111827]">Open Quotations</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('quotations-followups')}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
                 >
-                  Follow-ups →
+                  Follow-ups
                 </button>
               </div>
               {openQuotes.length === 0 ? (
-                <p className="px-5 py-5 text-xs text-slate-500">No open quotations awaiting review.</p>
+                <p className="px-5 py-6 text-xs text-[#6b7280]">No open quotations right now.</p>
               ) : (
-                <ul className="divide-y divide-[#edf2f9]">
+                <ul className="divide-y divide-[#f3f4f6]">
                   {openQuotes.slice(0, 4).map((q) => (
-                    <li key={q.id} className="flex items-center justify-between gap-2 px-5 py-2.5 text-xs">
+                    <li key={q.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#0f2544]">
-                          {q.quoteNumber} · {q.customerName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          {q.status} · ${Math.round(q.totalAmount).toLocaleString()}
+                        <div className="truncate font-medium text-[#111827]">{q.customerName}</div>
+                        <div className="mt-0.5 text-[#6b7280] tabular-nums">
+                          <span className="font-mono">{q.quoteNumber}</span> · ${Math.round(q.totalAmount).toLocaleString()}
                         </div>
                       </div>
-                      <StatusBadge tone={q.status === 'Pending Approval' ? 'warning' : 'info'}>
+                      <span
+                        className={`shrink-0 font-medium ${
+                          q.status === 'Pending Approval' ? 'text-[#b45309]' : 'text-[#6b7280]'
+                        }`}
+                      >
                         {q.status}
-                      </StatusBadge>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -681,20 +638,17 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
             </section>
           )}
 
-          <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-            <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-              <h2 className="flex items-center gap-1.5 text-sm font-bold text-[#0f2544]">
-                <Clock className="h-3.5 w-3.5 text-slate-500" />
-                Recently viewed
-              </h2>
+          <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+            <div className="border-b border-[#f3f4f6] px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-[#111827]">Recently Viewed</h2>
             </div>
             {recentItems.length === 0 ? (
-              <p className="px-5 py-5 text-xs text-slate-500">
-                Customers, products, and quotations you open will appear here for quick return.
+              <p className="px-5 py-6 text-xs text-[#6b7280]">
+                Items you open will appear here.
               </p>
             ) : (
-              <ul className="divide-y divide-[#edf2f9]">
-                {recentItems.slice(0, 6).map((item) => (
+              <ul className="divide-y divide-[#f3f4f6]">
+                {recentItems.slice(0, 5).map((item) => (
                   <li key={`${item.kind}-${item.id}`}>
                     <button
                       type="button"
@@ -703,16 +657,16 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
                         else if (item.kind === 'product') onNavigate('products-catalogue', { productId: item.id });
                         else onNavigate('quotations-drafts');
                       }}
-                      className="flex w-full items-center justify-between gap-2 px-5 py-2.5 text-left text-xs transition-colors hover:bg-[#f4f8fd]"
+                      className="flex w-full items-center justify-between gap-2 px-5 py-2.5 text-left text-xs transition-colors hover:bg-[#f9fafb]"
                     >
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-[#0f2544]">{item.title}</div>
-                        <div className="text-[11px] capitalize text-slate-500">
+                        <div className="truncate font-medium text-[#111827]">{item.title}</div>
+                        <div className="capitalize text-[#6b7280]">
                           {item.kind}
                           {item.subtitle ? ` · ${item.subtitle}` : ''}
                         </div>
                       </div>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#9ca3af]" />
                     </button>
                   </li>
                 ))}
@@ -721,19 +675,6 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
           </section>
         </div>
       </div>
-
-      {canNavigateTo('insights', permissions, role, allowedAgents) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d6e3f3] bg-white px-5 py-3 text-xs text-slate-600">
-          <span>Looking for sales trends, customer insights, product performance, or executive briefings?</span>
-          <button
-            type="button"
-            onClick={() => onNavigate('insights-executive')}
-            className="font-semibold text-[#1d4ed8] hover:underline"
-          >
-            Open Executive Overview →
-          </button>
-        </div>
-      )}
     </div>
   );
 };

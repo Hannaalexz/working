@@ -14,6 +14,7 @@ import {
   Sparkles,
   UserPlus,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { EnterpriseRole, type AgentKey, type RolePermissions } from './types/enterprise.ts';
@@ -36,6 +37,7 @@ export type PrimaryNavigationKey =
   | 'inventory'
   | 'insights'
   | 'assistant'
+  | 'settings'
   | 'administration';
 
 export type CustomersSubKey =
@@ -199,13 +201,20 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
       { key: 'customers-directory', title: 'Customer Directory', icon: Users },
       {
         key: 'customers-intake',
-        title: 'New Customer Intake & Leads',
+        title: 'Leads & Intake',
         icon: UserPlus,
       },
       {
         key: 'customers-retention',
-        title: 'Retention & Replenishment',
+        title: 'Retention & Pipeline',
         icon: Activity,
+      },
+      {
+        key: 'service-warranty',
+        title: 'Equipment & Service',
+        icon: Wrench,
+        agent: 'assets',
+        permission: 'manageAssetsAndService',
       },
     ],
   },
@@ -269,6 +278,11 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
     key: 'assistant',
     title: 'Ask AMU',
     icon: Sparkles,
+  },
+  {
+    key: 'settings',
+    title: 'Settings',
+    icon: Settings,
   },
   {
     key: 'administration',
@@ -385,7 +399,7 @@ const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
 
 const CONTEXTUAL_TITLES: Partial<Record<NavigationKey, string>> = {
   'home-notifications': 'Notifications',
-  'service-warranty': 'Service & Warranty',
+  'service-warranty': 'Equipment & Service',
   'hardware-assets': 'Installed Equipment',
   'warranty-lifecycle': 'Warranty & Lifecycle',
   'service-history': 'Service History',
@@ -505,6 +519,7 @@ export function canNavigateTo(
     key === 'home-activities' ||
     key === 'home-notifications' ||
     key === 'assistant' ||
+    key === 'settings' ||
     key === 'knowledge'
   ) {
     return true;

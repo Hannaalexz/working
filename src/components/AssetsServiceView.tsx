@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Mail, QrCode, Sparkles, User } from 'lucide-react';
-import QRCode from 'qrcode';
+import {
+  ArrowLeft,
+  Eye,
+  Mail,
+  Sparkles,
+  User,
+  X,
+} from 'lucide-react';
 import {
   type InstalledAssetIntelligence,
   type InstalledBaseIntelligence,
@@ -16,15 +22,9 @@ import {
 import {
   EmptyState,
   FilterSelect,
-  KpiCard,
-  PageHeader,
   PaginationControls,
   SearchField,
-  StatusBadge,
-  SystemNotice,
-  ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
-
 import { OutreachDraftModal } from './OutreachDraftModal.tsx';
 
 interface Props {
@@ -36,8 +36,40 @@ interface Props {
   initialSearch?: string;
   onClearInitialSearch?: () => void;
   onOpenCustomer360?: (customerId: string) => void;
+  onBackToCustomers?: () => void;
   onRefreshData: () => Promise<void>;
   onOpenAiWithPrompt: (prompt: string) => void;
+}
+
+function warrantyLabel(status: InstalledAssetIntelligence['warrantyStatus']): string {
+  switch (status) {
+    case 'active':
+      return 'Active';
+    case 'approaching-expiry':
+      return 'Expiring soon';
+    case 'expired':
+      return 'Expired';
+    case 'invalid':
+      return 'Check date';
+    case 'missing':
+      return 'No date';
+    default:
+      return 'Unknown';
+  }
+}
+
+function warrantyTextColor(status: InstalledAssetIntelligence['warrantyStatus']): string {
+  switch (status) {
+    case 'active':
+      return 'text-emerald-700';
+    case 'approaching-expiry':
+      return 'text-amber-700';
+    case 'expired':
+    case 'invalid':
+      return 'text-red-700';
+    default:
+      return 'text-[#6b7280]';
+  }
 }
 
 export const AssetsServiceView: React.FC<Props> = ({
@@ -49,20 +81,19 @@ export const AssetsServiceView: React.FC<Props> = ({
   initialSearch,
   onClearInitialSearch,
   onOpenCustomer360,
+  onBackToCustomers,
   onOpenAiWithPrompt,
 }) => {
   const [activeMode, setActiveMode] = useState<'assets' | 'warranty' | 'service'>(mode);
   useEffect(() => {
     setActiveMode(mode);
   }, [mode]);
+
   const [search, setSearch] = useState('');
   const [warrantyTierFilter, setWarrantyTierFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [manufacturerFilter, setManufacturerFilter] = useState<string>('all');
-  const [assetStatusFilter, setAssetStatusFilter] = useState<string>('all');
   const [serviceSearch, setServiceSearch] = useState('');
   const [serviceClaimFilter, setServiceClaimFilter] = useState<string>('all');
-  const [qrAsset, setQrAsset] = useState<{ asset: InstalledAssetIntelligence; dataUrl: string } | null>(null);
   const [outreachTarget, setOutreachTarget] = useState<{
     customerId: string;
     customerName: string;
@@ -106,7 +137,7 @@ export const AssetsServiceView: React.FC<Props> = ({
       })
       .catch((error: unknown) => {
         if (active) {
-          setInstalledError(error instanceof Error ? error.message : 'Unable to load installed-base intelligence.');
+          setInstalledError(error instanceof Error ? error.message : 'Unable to load equipment records.');
           setInstalledIntelligence(null);
         }
       })
@@ -118,15 +149,6 @@ export const AssetsServiceView: React.FC<Props> = ({
     };
   }, [branchFilter]);
 
-  const warrantyTierCounts = useMemo(() => {
-    return {
-      expired: installedIntelligence?.summary.expiredWarrantyCount ?? 0,
-      approaching: installedIntelligence?.summary.approachingWarrantyCount ?? 0,
-      active: installedIntelligence?.summary.activeWarrantyCount ?? 0,
-      unknown: installedIntelligence?.summary.unknownWarrantyCount ?? 0,
-    };
-  }, [installedIntelligence]);
-
   const filteredServiceRecords = useMemo(() => {
     const q = serviceSearch.toLowerCase();
     const allBranches = !branchFilter || branchFilter.toLowerCase() === 'all';
@@ -134,7 +156,9 @@ export const AssetsServiceView: React.FC<Props> = ({
     return data.serviceRecords.filter((srv) => {
       const matchBranch =
         allBranches ||
-        (srv.branchId ? srv.branchId === branchFilter : scopedAssets.some((asset) => asset.assetId === srv.assetId));
+        (srv.branchId
+          ? srv.branchId === branchFilter
+          : scopedAssets.some((asset) => asset.assetId === srv.assetId));
       const matchClaim = serviceClaimFilter === 'all' || srv.warrantyClaimStatus === serviceClaimFilter;
       const matchQ =
         !q ||
@@ -156,32 +180,24 @@ export const AssetsServiceView: React.FC<Props> = ({
             .toLowerCase()
             .includes(q);
         const matchTier =
-          warrantyTierFilter === 'all' ||
-          (warrantyTierFilter === 'approaching-expiry'
-            ? asset.warrantyStatus === 'approaching-expiry'
-            : asset.warrantyStatus === warrantyTierFilter);
+          warrantyTierFilter === 'all' || asset.warrantyStatus === warrantyTierFilter;
         const matchCategory = categoryFilter === 'all' || asset.category === categoryFilter;
-        const matchManufacturer =
-          manufacturerFilter === 'all' ||
-          asset.manufacturer.toLowerCase().includes(manufacturerFilter.toLowerCase());
-        const matchStatus = assetStatusFilter === 'all' || asset.assetStatus === assetStatusFilter;
-        return matchQ && matchTier && matchCategory && matchManufacturer && matchStatus;
+        return matchQ && matchTier && matchCategory;
       });
-  }, [installedIntelligence, branchFilter, search, warrantyTierFilter, categoryFilter, manufacturerFilter, assetStatusFilter]);
+  }, [installedIntelligence, branchFilter, search, warrantyTierFilter, categoryFilter]);
 
-  const selectedAsset = installedIntelligence?.assets.find((asset) => asset.assetId === selectedAssetId) ?? null;
+  const selectedAsset =
+    installedIntelligence?.assets.find((asset) => asset.assetId === selectedAssetId) ?? null;
   const selectedAssetServices = useMemo(
     () =>
       selectedAsset
-        ? filteredServiceRecords.filter(
-            (s) => s.assetId === selectedAsset.assetId,
-          )
+        ? data.serviceRecords.filter((s) => s.assetId === selectedAsset.assetId)
         : [],
-    [selectedAsset, filteredServiceRecords],
+    [selectedAsset, data.serviceRecords],
   );
+
   const assetPage = usePaginatedItems(evaluatedAssets, 10);
   const servicePage = usePaginatedItems(filteredServiceRecords, 10);
-  const selectedServicePage = usePaginatedItems(selectedAssetServices, 5);
   const assetCategories = useMemo(
     () =>
       Array.from(
@@ -193,139 +209,117 @@ export const AssetsServiceView: React.FC<Props> = ({
       ).sort(),
     [installedIntelligence?.assets],
   );
-  const assetManufacturers = useMemo(
-    () => Array.from(new Set((installedIntelligence?.assets ?? []).map((asset) => asset.manufacturer).filter(Boolean))).sort(),
-    [installedIntelligence?.assets],
-  );
-  const assetStatuses = useMemo(
-    () => Array.from(new Set((installedIntelligence?.assets ?? []).map((asset) => asset.assetStatus))).sort(),
-    [installedIntelligence?.assets],
-  );
-
-  async function openQrModal(asset: InstalledAssetIntelligence) {
-    const payload = JSON.stringify({
-      assetTag: asset.assetTag,
-      serialNumber: asset.serialNumber,
-      model: asset.model,
-      customer: asset.customerName,
-    });
-    const dataUrl = await QRCode.toDataURL(payload, { width: 220, margin: 2 });
-    setQrAsset({ asset, dataUrl });
-  }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Service & Warranty"
-        subtitle="Installed equipment, recorded warranty dates, lifecycle coverage, and service history."
-        badge={<StatusBadge tone="neutral">Read-only · Odoo 18 authoritative</StatusBadge>}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <ViewTabs
-              label="Service & Warranty views"
-              activeId={activeMode}
-              onChange={setActiveMode}
-              items={[
-                { id: 'assets', label: 'Installed Equipment' },
-                { id: 'warranty', label: 'Warranty & Lifecycle' },
-                { id: 'service', label: 'Service History' },
-              ]}
-            />
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          {onBackToCustomers && (
             <button
               type="button"
-              onClick={() =>
-                onOpenAiWithPrompt(
-                  'Which customer assets have warranties expiring within 90 days, repeated service tickets, or qualify for hardware refresh replacement?',
-                )
-              }
-              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#0ca678] px-3 py-2 text-xs font-semibold text-white hover:bg-[#098c65]"
+              onClick={onBackToCustomers}
+              className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#6b7280] transition-colors hover:text-[#111827]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              Ask AMU
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Customers
             </button>
+          )}
+          <h2 className="text-xl font-semibold tracking-tight text-[#111827]">
+            Equipment &amp; Service
+          </h2>
+          <p className="mt-0.5 text-sm text-[#6b7280]">
+            Track customer devices, warranty dates, and past service visits.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Equipment & Service views"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#f3f4f6] p-1"
+          >
+            {(
+              [
+                { id: 'assets', label: 'Equipment' },
+                { id: 'warranty', label: 'Warranties' },
+                { id: 'service', label: 'Service History' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeMode === tab.id}
+                onClick={() => {
+                  setActiveMode(tab.id);
+                  if (tab.id === 'warranty' && warrantyTierFilter === 'all') {
+                    setWarrantyTierFilter('approaching-expiry');
+                  } else if (tab.id === 'assets') {
+                    setWarrantyTierFilter('all');
+                  }
+                }}
+                className={
+                  activeMode === tab.id
+                    ? 'rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] shadow-sm whitespace-nowrap'
+                    : 'rounded-md px-3 py-1.5 text-xs font-medium text-[#6b7280] hover:text-[#111827] whitespace-nowrap'
+                }
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-        }
-      />
-      <SystemNotice tone="info" title="Registered Equipment vs Service Tickets (Read-Only)">
-        {data.provenance?.isSynthetic
-          ? 'Showing synthetic demonstration assets and service records. Maintenance and repair operations remain in Odoo 18.'
-          : `Registered equipment (maintenance.equipment) in Odoo 18: ${data.assets.length}. Helpdesk service tickets (ict.helpdesk.ticket): ${data.serviceRecords.length}. Helpdesk tickets are shown distinctly under Service History and are not labeled as registered physical equipment.`}
-      </SystemNotice>
+
+          <button
+            type="button"
+            onClick={() =>
+              onOpenAiWithPrompt(
+                'Which customer equipment has warranties expiring within 90 days, repeated service visits, or may need replacement soon?',
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+            Ask AI
+          </button>
+        </div>
+      </div>
 
       {installedLoading && (
-        <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3 text-xs text-slate-600">
-          Loading server-computed installed-base intelligence…
+        <div className="rounded-lg border border-[#e5e7eb] bg-white px-4 py-3 text-xs text-[#6b7280]">
+          Loading equipment records…
         </div>
       )}
       {installedError && (
-        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
           {installedError}
         </div>
       )}
-      {installedIntelligence && (
-        <div className="space-y-3">
-          {installedIntelligence.provenance.isSynthetic && (
-            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Demo Data – Not Live Business Records. These assets are sample records, not a verified installed-base record.
-            </div>
-          )}
-          {activeMode === 'assets' && <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <KpiCard label="Installed assets" value={installedIntelligence.summary.assetCount} tone="info" />
-            <KpiCard label="Customer-linked assets" value={installedIntelligence.summary.customerLinkedAssetCount} tone="success" />
-            <KpiCard label="Warranty follow-up" value={installedIntelligence.summary.approachingWarrantyCount + installedIntelligence.summary.expiredWarrantyCount} tone="warning" />
-            <KpiCard label="Incomplete records" value={installedIntelligence.summary.incompleteRecordCount} tone="neutral" />
-          </div>}
-          <p className="text-[11px] text-slate-500">
-            Source: {installedIntelligence.provenance.label} · Assessment date: {installedIntelligence.referenceDate}
-          </p>
-          {installedIntelligence.missingDataWarnings.length > 0 && (
-            <details className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <summary className="cursor-pointer font-medium">Installed-base data quality warnings</summary>
-              <ul className="mt-2 list-disc pl-5 space-y-1">
-                {installedIntelligence.missingDataWarnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </div>
-      )}
 
-      {activeMode === 'warranty' && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <KpiCard label="Expired" value={warrantyTierCounts.expired} tone="danger" />
-          <KpiCard label="Approaching (90 days)" value={warrantyTierCounts.approaching} tone="warning" />
-          <KpiCard label="Active coverage" value={warrantyTierCounts.active} tone="success" />
-          <KpiCard label="Unknown / invalid" value={warrantyTierCounts.unknown} tone="neutral" />
-        </div>
-      )}
-
-      {mode !== 'service' && (
+      {activeMode !== 'service' && (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <SearchField
-              label="Search hardware assets"
+              label="Search equipment"
               value={search}
               onChange={setSearch}
-              placeholder="Serial, asset tag, customer, model, or location"
-              className="sm:col-span-2 xl:col-span-1"
+              placeholder="Model, serial number, or customer"
+              className="sm:col-span-2"
             />
             <FilterSelect
-              label="Filter by warranty status"
+              label="Warranty"
               value={warrantyTierFilter}
               onChange={setWarrantyTierFilter}
               options={[
-                { value: 'all', label: 'All warranty statuses' },
-                { value: 'approaching-expiry', label: 'Approaching expiry (90 days)' },
-                { value: 'expired', label: 'Expired warranty' },
-                { value: 'active', label: 'Active coverage' },
-                { value: 'unknown', label: 'Unknown warranty' },
-                { value: 'missing', label: 'Missing warranty dates' },
-                { value: 'invalid', label: 'Invalid warranty dates' },
+                { value: 'all', label: 'All warranties' },
+                { value: 'approaching-expiry', label: 'Expiring soon (90 days)' },
+                { value: 'expired', label: 'Expired' },
+                { value: 'active', label: 'Active' },
+                { value: 'missing', label: 'No date' },
               ]}
             />
             <FilterSelect
-              label="Filter by product category"
+              label="Category"
               value={categoryFilter}
               onChange={setCategoryFilter}
               options={[
@@ -333,139 +327,118 @@ export const AssetsServiceView: React.FC<Props> = ({
                 ...assetCategories.map((category) => ({ value: category, label: category })),
               ]}
             />
-            <FilterSelect
-              label="Filter by asset status"
-              value={assetStatusFilter}
-              onChange={setAssetStatusFilter}
-              options={[
-                { value: 'all', label: 'All asset statuses' },
-                ...assetStatuses.map((status) => ({ value: status, label: status })),
-              ]}
-            />
-            <FilterSelect
-              label="Filter by manufacturer"
-              value={manufacturerFilter}
-              onChange={setManufacturerFilter}
-              options={[
-                { value: 'all', label: 'All manufacturers' },
-                ...assetManufacturers.map((manufacturer) => ({ value: manufacturer, label: manufacturer })),
-              ]}
-            />
           </div>
 
-          <div className="amu-section-band rounded-xl overflow-hidden">
+          {search.trim() && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] px-3.5 py-2 text-xs text-[#374151]">
+              <span>
+                Filtered by <strong className="font-semibold text-[#111827]">{search}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setServiceSearch('');
+                }}
+                className="font-medium text-[#0f766e] hover:underline whitespace-nowrap"
+              >
+                Show all
+              </button>
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
-                    <th className="py-3 px-4 font-medium">Serial / Tag</th>
-                    <th className="py-3 px-3 font-medium">Hardware Model</th>
-                    <th className="py-3 px-3 font-medium">Customer &amp; Location</th>
-                    <th className="py-3 px-3 font-medium">Warranty Status</th>
-                    <th className="py-3 px-3 font-medium text-right">Services</th>
-                    <th className="py-3 px-3 font-medium">Lifecycle &amp; Service</th>
-                    <th className="py-3 px-4 font-medium text-right">QR / History</th>
+                  <tr className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                    <th className="px-4 py-3 font-medium">Equipment</th>
+                    <th className="px-3 py-3 font-medium">Customer</th>
+                    <th className="px-3 py-3 font-medium">Warranty</th>
+                    <th className="px-3 py-3 text-right font-medium">Service Visits</th>
+                    <th className="px-4 py-3 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#cad9ee]">
+                <tbody className="divide-y divide-[#f3f4f6]">
                   {evaluatedAssets.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-4">
-                        <EmptyState title="No assets found">No hardware assets match the current branch and filters.</EmptyState>
+                      <td colSpan={5} className="p-6">
+                        <EmptyState title="No equipment found">
+                          Try clearing your search or changing the warranty filter.
+                        </EmptyState>
                       </td>
                     </tr>
                   ) : (
                     assetPage.pageItems.map((asset) => (
-                      <tr key={asset.assetId} className="hover:bg-blue-50">
-                        <td className="py-3 px-4">
-                          <div className="font-mono font-semibold text-[#0f2544]">{asset.serialNumber ?? 'Serial unavailable'}</div>
-                          <div className="font-mono text-[11px] text-slate-400">{asset.assetTag ?? 'Asset ID unavailable'}</div>
+                      <tr key={asset.assetId} className="transition-colors hover:bg-[#f9fafb]">
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#111827]">{asset.model}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {[asset.manufacturer, asset.serialNumber ?? 'No serial']
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
                         </td>
-                        <td className="py-3 px-3">
-                          <div className="font-medium text-[#0f2544]">{asset.model}</div>
-                          <div className="text-slate-500">{asset.manufacturer} · {asset.sku}</div>
-                        </td>
-                        <td className="py-3 px-3">
+                        <td className="px-3 py-3">
                           {asset.customerId && onOpenCustomer360 ? (
                             <button
                               type="button"
                               onClick={() => onOpenCustomer360(asset.customerId!)}
-                              className="inline-flex items-center gap-1 font-medium text-[#2563eb] hover:underline text-left"
+                              className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline text-left"
                             >
                               <User className="h-3 w-3 shrink-0" />
                               {asset.customerName}
                             </button>
                           ) : (
-                            <div className="font-medium text-[#0f2544]">{asset.customerName}</div>
+                            <div className="font-medium text-[#111827]">{asset.customerName}</div>
                           )}
-                          <div className="text-slate-500">{asset.location}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">{asset.location}</div>
                         </td>
-                        <td className="py-3 px-3 tabular-nums">
-                          <StatusBadge tone={
-                            asset.warrantyStatus === 'expired' || asset.warrantyStatus === 'invalid'
-                              ? 'danger'
-                              : asset.warrantyStatus === 'approaching-expiry'
-                                ? 'warning'
-                                : asset.warrantyStatus === 'active'
-                                  ? 'success'
-                                  : 'neutral'
-                          }>{asset.warrantyStatus}</StatusBadge>
-                          <div className="font-mono text-[11px] text-slate-500">
-                            {asset.warrantyExpiry
-                              ? `Exp ${asset.warrantyExpiry} (${asset.daysUntilWarrantyExpiry}d)`
-                              : 'Expiry date unavailable'}
+                        <td className="px-3 py-3 tabular-nums">
+                          <div className={`font-medium ${warrantyTextColor(asset.warrantyStatus)}`}>
+                            {warrantyLabel(asset.warrantyStatus)}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            Source: {asset.dataSource === 'synthetic' ? 'Demo Data' : asset.dataSource}
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {asset.warrantyExpiry ? `Exp ${asset.warrantyExpiry}` : 'No expiry date'}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums">
-                          <div>{asset.serviceCount}</div>
-                          <div className="text-[11px] text-slate-400">recorded entries</div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="font-medium text-slate-800">{asset.lifecycleStatus}</div>
-                          <div className="text-[11px] text-slate-400">
-                            {asset.dataSource === 'synthetic' ? 'Demo Data' : asset.dataSource}
-                          </div>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          <div className="font-medium text-[#111827]">{asset.serviceCount}</div>
                           {asset.repeatService && (
-                            <div className="text-[11px] text-amber-700">Repeated service recorded</div>
+                            <div className="mt-0.5 text-[11px] text-amber-700">Repeat visits</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
-                          {canDraftOutreach && asset.customerId && (
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() =>
-                                setOutreachTarget({
-                                  customerId: asset.customerId!,
-                                  customerName: asset.customerName,
-                                  sku: asset.sku || undefined,
-                                  expectedDate: asset.warrantyExpiry || undefined,
-                                  contextLabel: `Asset ${asset.serialNumber ?? asset.assetId} · Warranty ${asset.warrantyStatus}`,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md"
+                              onClick={() => setSelectedAssetId(asset.assetId)}
+                              title="View details & service history"
+                              aria-label={`View details for ${asset.model}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#e5e7eb] bg-white text-[#374151] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827]"
                             >
-                              <Mail className="w-3.5 h-3.5" />
-                              Prepare Customer Message
+                              <Eye className="h-3.5 w-3.5" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openQrModal(asset)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-[#dce8f8] hover:bg-slate-200 rounded-md"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                            QR
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedAssetId(asset.assetId)}
-                            className="px-2.5 py-1 text-xs font-medium text-[#2563eb] bg-blue-50 hover:bg-slate-200/70 rounded-md"
-                          >
-                            Timeline
-                          </button>
+                            {canDraftOutreach && asset.customerId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOutreachTarget({
+                                    customerId: asset.customerId!,
+                                    customerName: asset.customerName,
+                                    sku: asset.sku || undefined,
+                                    expectedDate: asset.warrantyExpiry || undefined,
+                                    contextLabel: `${asset.model} (${asset.serialNumber ?? asset.assetId})`,
+                                  })
+                                }
+                                title="Draft customer message"
+                                aria-label={`Draft message for ${asset.customerName}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#e5e7eb] bg-white text-[#374151] transition-colors hover:bg-[#f3f4f6] hover:text-[#0f766e]"
+                              >
+                                <Mail className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -479,70 +452,9 @@ export const AssetsServiceView: React.FC<Props> = ({
               pageSize={assetPage.pageSize}
               totalItems={assetPage.totalItems}
               onPageChange={assetPage.setPage}
-              label="assets"
+              label="devices"
             />
           </div>
-
-          {selectedAsset && (
-            <div className="amu-section-band rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#0f2544]">
-                    Chronological Service History · {selectedAsset.serialNumber ?? 'Serial unavailable'} ({selectedAsset.customerName})
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Installed {selectedAsset.installationDate ?? 'date unavailable'} · {selectedAsset.location}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedAssetId(null)}
-                  className="text-xs text-slate-500 hover:text-[#0f2544]"
-                >
-                  Close
-                </button>
-              </div>
-              {selectedAssetServices.length === 0 ? (
-                <p className="text-xs text-slate-500">No service interventions recorded for this serial number.</p>
-              ) : (
-                <>
-                  <div className="divide-y divide-[#cad9ee] text-xs">
-                    {selectedServicePage.pageItems.map((srv) => (
-                      <div key={srv.id} className="py-3 flex justify-between gap-4">
-                        <div>
-                          <div className="font-semibold text-[#0f2544]">{srv.faultDescription}</div>
-                          <div className="text-slate-600 mt-0.5">
-                            Diagnosis: {srv.diagnosis || 'N/A'} · Parts: {srv.partsReplaced || 'None'}
-                          </div>
-                          <div className="text-slate-400 mt-0.5">
-                            Tech: {srv.technicianName} · {srv.warrantyClaimStatus}
-                          </div>
-                        </div>
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <div>{srv.serviceDate}</div>
-                          <div className="text-slate-600">
-                            {perms.viewCostsAndMargins &&
-                            typeof srv.laborCost === 'number' &&
-                            typeof srv.serviceCost === 'number'
-                              ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
-                              : 'Cost restricted'}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <PaginationControls
-                    page={selectedServicePage.page}
-                    pageCount={selectedServicePage.pageCount}
-                    pageSize={selectedServicePage.pageSize}
-                    totalItems={selectedServicePage.totalItems}
-                    onPageChange={selectedServicePage.setPage}
-                    label="service records"
-                  />
-                </>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -553,95 +465,90 @@ export const AssetsServiceView: React.FC<Props> = ({
               label="Search service history"
               value={serviceSearch}
               onChange={setServiceSearch}
-              placeholder="Serial, customer, issue, or technician"
+              placeholder="Customer, serial number, issue, or technician"
               className="flex-1"
             />
             <FilterSelect
-              label="Filter by warranty claim status"
+              label="Coverage"
               value={serviceClaimFilter}
               onChange={setServiceClaimFilter}
               options={[
-                { value: 'all', label: 'All claim statuses' },
-                ...['Covered Under Warranty', 'Out of Warranty', 'Claim Pending', 'Resolved'].map((status) => ({ value: status, label: status })),
+                { value: 'all', label: 'All visits' },
+                { value: 'Covered Under Warranty', label: 'Under warranty' },
+                { value: 'Out of Warranty', label: 'Out of warranty' },
+                { value: 'Claim Pending', label: 'Claim pending' },
+                { value: 'Resolved', label: 'Resolved' },
               ]}
             />
           </div>
 
-          <div className="amu-section-band rounded-xl overflow-hidden">
+          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#bfd1ea] bg-[#e6eef8] text-slate-500">
-                    <th className="py-3 px-4 font-medium">Dates / Ticket Ref</th>
-                    <th className="py-3 px-3 font-medium">Serial #</th>
-                    <th className="py-3 px-3 font-medium">Customer</th>
-                    <th className="py-3 px-3 font-medium">Product / Issue / Diagnosis</th>
-                    <th className="py-3 px-3 font-medium">Contract / Status</th>
-                    <th className="py-3 px-3 font-medium">Warranty / Priority</th>
-                    <th className="py-3 px-4 font-medium text-right">Total Cost</th>
+                  <tr className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                    <th className="px-4 py-3 font-medium">Date</th>
+                    <th className="px-3 py-3 font-medium">Customer &amp; Device</th>
+                    <th className="px-3 py-3 font-medium">Issue</th>
+                    <th className="px-3 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 text-right font-medium">Cost</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#cad9ee]">
+                <tbody className="divide-y divide-[#f3f4f6]">
                   {filteredServiceRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-4">
-                        <EmptyState title="No service records found">No service records match the current branch, search, or claim filter.</EmptyState>
+                      <td colSpan={5} className="p-6">
+                        <EmptyState title="No service visits found">
+                          Try clearing your search or changing the filter.
+                        </EmptyState>
                       </td>
                     </tr>
                   ) : (
                     servicePage.pageItems.map((srv) => (
-                      <tr key={srv.id} className="hover:bg-blue-50">
-                        <td className="py-3 px-4">
-                          <div className="font-mono font-semibold text-[#0f2544]">{srv.ticketReference || srv.id}</div>
-                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            {srv.serviceDate}{srv.nextMaintenanceDate ? ` → ${srv.nextMaintenanceDate}` : ''}
+                      <tr key={srv.id} className="transition-colors hover:bg-[#f9fafb]">
+                        <td className="px-4 py-3 tabular-nums whitespace-nowrap">
+                          <div className="font-medium text-[#111827]">{srv.serviceDate}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {srv.ticketReference || srv.serialNumber}
                           </div>
                         </td>
-                        <td className="py-3 px-3 font-mono font-semibold text-[#0f2544]">{srv.serialNumber}</td>
-                        <td className="py-3 px-3 font-medium text-slate-800">{srv.customerName}</td>
-                        <td className="py-3 px-3 max-w-md">
-                          <div className="font-medium text-[#0f2544]">{srv.faultDescription}</div>
-                          <div className="text-slate-500">
-                            {[srv.vendorName, srv.productModel || srv.serviceTypeName, srv.diagnosis]
+                        <td className="px-3 py-3">
+                          <div className="font-medium text-[#111827]">{srv.customerName}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {[srv.productModel || srv.serviceTypeName, srv.serialNumber]
                               .filter(Boolean)
-                              .join(' · ') || 'No additional detail'}
+                              .join(' · ')}
                           </div>
                         </td>
-                        <td className="py-3 px-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <StatusBadge tone={srv.resolutionStatus === 'Resolved' ? 'success' : srv.resolutionStatus === 'In Progress' ? 'info' : 'warning'}>
-                              {srv.resolutionStatus}
-                            </StatusBadge>
-                            {srv.escalated && <StatusBadge tone="danger">Escalated</StatusBadge>}
-                          </div>
-                          <div className="mt-1 text-[11px] text-slate-500">
-                            Contract: {srv.contractReference || 'None'}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <StatusBadge
-                            tone={
-                              srv.warrantyClaimStatus === 'Out of Warranty'
-                                ? 'warning'
-                                : srv.warrantyClaimStatus === 'Claim Pending'
-                                  ? 'info'
-                                  : srv.warrantyClaimStatus === 'Resolved'
-                                    ? 'neutral'
-                                    : 'success'
-                            }
-                          >
-                            {srv.warrantyClaimStatus}
-                          </StatusBadge>
-                          {srv.priorityLabel && (
-                            <div className="mt-1 text-[11px] text-slate-500 uppercase">Priority: {srv.priorityLabel}</div>
+                        <td className="px-3 py-3 max-w-md">
+                          <div className="font-medium text-[#111827]">{srv.faultDescription}</div>
+                          {srv.diagnosis && (
+                            <div className="mt-0.5 text-[11px] text-[#6b7280]">{srv.diagnosis}</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
+                        <td className="px-3 py-3">
+                          <div
+                            className={`font-medium ${
+                              srv.escalated
+                                ? 'text-red-700'
+                                : srv.resolutionStatus === 'Resolved'
+                                  ? 'text-emerald-700'
+                                  : 'text-[#374151]'
+                            }`}
+                          >
+                            {srv.resolutionStatus}
+                            {srv.escalated ? ' · Escalated' : ''}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {srv.warrantyClaimStatus}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium tabular-nums text-[#111827]">
                           {perms.viewCostsAndMargins &&
                           typeof srv.laborCost === 'number' &&
                           typeof srv.serviceCost === 'number'
                             ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
-                            : 'Restricted'}
+                            : '—'}
                         </td>
                       </tr>
                     ))
@@ -655,42 +562,171 @@ export const AssetsServiceView: React.FC<Props> = ({
               pageSize={servicePage.pageSize}
               totalItems={servicePage.totalItems}
               onPageChange={servicePage.setPage}
-              label="service records"
+              label="service visits"
             />
           </div>
         </div>
       )}
 
-      {/* QR Code Label Modal */}
-      {qrAsset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+      {/* Equipment Detail Modal */}
+      {selectedAsset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setSelectedAssetId(null)}
+        >
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="asset-qr-title"
-            className="w-full max-w-sm space-y-4 amu-section-band rounded-xl p-5 text-center shadow-xl"
+            aria-labelledby="equipment-detail-title"
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            <h3 id="asset-qr-title" className="text-base font-semibold text-[#0f2544]">Asset Tag &amp; Serial QR Code</h3>
-            <img
-              src={qrAsset.dataUrl}
-              alt={`QR code for ${qrAsset.asset.serialNumber}`}
-              className="mx-auto border border-[#bfd1ea] rounded-md"
-            />
-            <div className="text-xs space-y-1">
-              <div className="font-mono font-semibold text-[#0f2544]">{qrAsset.asset.serialNumber}</div>
-              <div className="text-slate-600">{qrAsset.asset.model} · {qrAsset.asset.assetTag ?? 'Asset ID unavailable'}</div>
-              <div className="text-slate-500">{qrAsset.asset.customerName}</div>
+            <div className="flex items-start justify-between gap-3 border-b border-[#e5e7eb] px-5 py-4">
+              <div>
+                <h3 id="equipment-detail-title" className="text-base font-semibold text-[#111827]">
+                  {selectedAsset.model}
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6b7280]">
+                  {[
+                    selectedAsset.manufacturer,
+                    selectedAsset.serialNumber ?? 'No serial',
+                    selectedAsset.assetTag,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAssetId(null)}
+                aria-label="Close"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setQrAsset(null)}
-              className="w-full px-4 py-2 text-xs font-medium text-white bg-[#2563eb] hover:bg-[#1d4ed8] rounded-md"
-            >
-              Done
-            </button>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-lg bg-[#f9fafb] p-3">
+                  <dt className="text-[11px] text-[#6b7280]">Customer</dt>
+                  <dd className="mt-0.5 text-xs font-semibold text-[#111827]">
+                    {selectedAsset.customerName}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-[#f9fafb] p-3">
+                  <dt className="text-[11px] text-[#6b7280]">Location</dt>
+                  <dd className="mt-0.5 text-xs font-semibold text-[#111827]">
+                    {selectedAsset.location || '—'}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-[#f9fafb] p-3">
+                  <dt className="text-[11px] text-[#6b7280]">Installed</dt>
+                  <dd className="mt-0.5 text-xs font-semibold tabular-nums text-[#111827]">
+                    {selectedAsset.installationDate ?? '—'}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-[#f9fafb] p-3">
+                  <dt className="text-[11px] text-[#6b7280]">Warranty</dt>
+                  <dd
+                    className={`mt-0.5 text-xs font-semibold tabular-nums ${warrantyTextColor(
+                      selectedAsset.warrantyStatus,
+                    )}`}
+                  >
+                    {warrantyLabel(selectedAsset.warrantyStatus)}
+                    {selectedAsset.warrantyExpiry ? ` · ${selectedAsset.warrantyExpiry}` : ''}
+                  </dd>
+                </div>
+              </dl>
+
+              <div>
+                <h4 className="mb-2 text-xs font-semibold text-[#111827]">
+                  Service History ({selectedAssetServices.length})
+                </h4>
+                {selectedAssetServices.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[#d1d5db] px-4 py-5 text-center text-xs text-[#6b7280]">
+                    No service visits recorded for this device.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#f3f4f6] rounded-lg border border-[#e5e7eb]">
+                    {selectedAssetServices.map((srv) => (
+                      <div key={srv.id} className="flex items-start justify-between gap-4 px-4 py-3 text-xs">
+                        <div>
+                          <div className="font-medium text-[#111827]">{srv.faultDescription}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {[
+                              srv.diagnosis,
+                              srv.partsReplaced ? `Parts: ${srv.partsReplaced}` : '',
+                              srv.technicianName,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="font-medium text-[#111827]">{srv.serviceDate}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                            {perms.viewCostsAndMargins &&
+                            typeof srv.laborCost === 'number' &&
+                            typeof srv.serviceCost === 'number'
+                              ? `$${(srv.laborCost + srv.serviceCost).toLocaleString()}`
+                              : srv.warrantyClaimStatus}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-5 py-3">
+              {selectedAsset.customerId && onOpenCustomer360 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = selectedAsset.customerId!;
+                    setSelectedAssetId(null);
+                    onOpenCustomer360(id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  View Customer
+                </button>
+              )}
+              {canDraftOutreach && selectedAsset.customerId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const asset = selectedAsset;
+                    setSelectedAssetId(null);
+                    setOutreachTarget({
+                      customerId: asset.customerId!,
+                      customerName: asset.customerName,
+                      sku: asset.sku || undefined,
+                      expectedDate: asset.warrantyExpiry || undefined,
+                      contextLabel: `${asset.model} (${asset.serialNumber ?? asset.assetId})`,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Draft Message
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedAssetId(null)}
+                className="rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
+
       {outreachTarget && (
         <OutreachDraftModal
           open={true}

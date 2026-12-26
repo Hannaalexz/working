@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import {
+  WORKSPACE_SETTINGS_EVENT,
+  loadWorkspaceSettings,
+  type NotificationSettings,
+} from '../lib/workspaceSettings.ts';
+import {
   loadReadNotificationIds,
   saveReadNotificationIds,
   subscribeReadNotificationChanges,
@@ -85,6 +90,9 @@ export const NotificationCenter: React.FC<Props> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<WorkspaceNotification[]>([]);
+  const [notifSettings, setNotifSettings] = useState<NotificationSettings>(
+    () => loadWorkspaceSettings().notifications,
+  );
   const [isDemoData, setIsDemoData] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -146,20 +154,41 @@ export const NotificationCenter: React.FC<Props> = ({
     };
   }, [open]);
 
+  useEffect(() => {
+    const syncSettings = () => setNotifSettings(loadWorkspaceSettings().notifications);
+    window.addEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
+    return () => window.removeEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
+  }, []);
+
+  const enabledNotifications = useMemo(
+    () =>
+      notifications.filter((n) => {
+        if (n.category === 'stock') return notifSettings.stockAlerts;
+        if (n.category === 'customer') return notifSettings.customerAlerts;
+        if (n.category === 'warranty') return notifSettings.warrantyAlerts;
+        if (n.category === 'quotation') return notifSettings.quotationAlerts;
+        if (n.category === 'tender' || n.category === 'opportunity' || n.category === 'requirement') {
+          return notifSettings.tenderAlerts;
+        }
+        return true;
+      }),
+    [notifications, notifSettings],
+  );
+
   const unreadCount = useMemo(
-    () => notifications.filter((n) => !readIds.has(n.id)).length,
-    [notifications, readIds],
+    () => enabledNotifications.filter((n) => !readIds.has(n.id)).length,
+    [enabledNotifications, readIds],
   );
 
   const criticalUnreadCount = useMemo(
-    () => notifications.filter((n) => !readIds.has(n.id) && n.severity === 'critical').length,
-    [notifications, readIds],
+    () => enabledNotifications.filter((n) => !readIds.has(n.id) && n.severity === 'critical').length,
+    [enabledNotifications, readIds],
   );
 
   const visibleItems = useMemo(() => {
-    if (filter === 'all') return notifications;
-    return notifications.filter((n) => n.category === filter);
-  }, [notifications, filter]);
+    if (filter === 'all') return enabledNotifications;
+    return enabledNotifications.filter((n) => n.category === filter);
+  }, [enabledNotifications, filter]);
 
   const markRead = (id: string) => {
     setReadIds((prev) => {

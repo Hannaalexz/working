@@ -5,9 +5,8 @@ import {
   BookOpen,
   Briefcase,
   Check,
-  ChevronDown,
-  ChevronUp,
   Edit3,
+  Eye,
   FileText,
   FileUp,
   History,
@@ -16,7 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -227,6 +226,7 @@ export interface ResourceSearchParams {
 
 interface Props {
   initialTab?: ResourceWorkspaceTab;
+  allowedTabs?: ResourceWorkspaceTab[];
   products: FilteredProduct[];
   customers: Array<{ id: string; name: string }>;
   branchFilter?: string;
@@ -248,11 +248,13 @@ interface Props {
   onAskWithResults: (prompt: string) => void;
   onSetNotice: (msg: string) => void;
   onSetError: (msg: string) => void;
+  onBuildSolutionFromRfp?: (doc: KnowledgeDoc) => void;
   fallbackDocs: KnowledgeDoc[];
 }
 
 export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   initialTab = 'product-docs',
+  allowedTabs,
   products,
   customers,
   canManageKb,
@@ -273,10 +275,22 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   onAskWithResults,
   onSetNotice,
   onSetError,
+  onBuildSolutionFromRfp,
   fallbackDocs,
 }) => {
-  const [subTab, setSubTab] = useState<ResourceWorkspaceTab>(initialTab);
+  const effectiveTabs = useMemo<ResourceWorkspaceTab[]>(
+    () =>
+      allowedTabs && allowedTabs.length > 0
+        ? allowedTabs
+        : ['product-docs', 'commercial-resources', 'customer-requirements', 'search'],
+    [allowedTabs],
+  );
+  const resolvedInitialTab: ResourceWorkspaceTab = effectiveTabs.includes(initialTab)
+    ? initialTab
+    : effectiveTabs[0];
+  const [subTab, setSubTab] = useState<ResourceWorkspaceTab>(resolvedInitialTab);
   const [showUploadForm, setShowUploadForm] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   // Unified search / filter controls
   const [searchQuery, setSearchQuery] = useState('');
@@ -345,17 +359,40 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   const [newReqText, setNewReqText] = useState('');
 
   useEffect(() => {
-    setSubTab(initialTab);
-    if (initialTab === 'customer-requirements') {
+    const nextTab = effectiveTabs.includes(initialTab) ? initialTab : effectiveTabs[0];
+    setSubTab(nextTab);
+    if (nextTab === 'customer-requirements') {
       setUploadCategory('Customer RFP');
-    } else if (initialTab === 'commercial-resources') {
+    } else if (nextTab === 'commercial-resources') {
       setUploadCategory('Sales Playbook');
-    } else if (initialTab === 'product-docs') {
+    } else if (nextTab === 'product-docs') {
       setUploadCategory('Product Datasheet');
     }
-  }, [initialTab]);
+  }, [initialTab, effectiveTabs]);
 
-  const allDocs = kbData?.documents ?? fallbackDocs;
+  useEffect(() => {
+    if (!expandedDocId && !editingMetaDocId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingMetaDocId) {
+          setEditingMetaDocId(null);
+          setEditDraft(null);
+        } else {
+          setExpandedDocId(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expandedDocId, editingMetaDocId]);
+
+  const rawDocs = kbData?.documents ?? fallbackDocs;
+  const allDocs = useMemo(() => {
+    if (!allowedTabs || allowedTabs.length === 0) return rawDocs;
+    const allowedGroups = new Set(allowedTabs.filter((t) => t !== 'search'));
+    if (allowedGroups.size === 0) return rawDocs;
+    return rawDocs.filter((d) => allowedGroups.has(getDocGroup(d)));
+  }, [rawDocs, allowedTabs]);
   const visibleDocs = useMemo(() => {
     if (subTab === 'search') return allDocs;
     return allDocs.filter((d) => getDocGroup(d) === subTab);
@@ -397,15 +434,15 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   }, [allDocs]);
 
   const indexStatus = kbData?.indexStatus;
-  const vectorsGenerated = Boolean(indexStatus?.vectorsGenerated ?? (indexStatus?.vectorCount ?? 0) > 0);
-  const isHybridActive = Boolean(indexStatus?.embeddingConfigured && vectorsGenerated);
-  const docsStoredCount = indexStatus?.documentsStored ?? allDocs.filter((d) => !d.isArchived).length;
-  const docsExtractedCount =
-    indexStatus?.documentsExtracted ??
-    allDocs.filter((d) => !d.isArchived && (d.extractionStatus === 'extracted' || (d.chunkCount ?? 0) > 0)).length;
-  const chunksStoredCount =
-    indexStatus?.chunksStored ?? allDocs.reduce((acc, d) => acc + (d.chunkCount ?? 0), 0);
-  const failedOrPendingCount = indexStatus?.failedOrPendingCount ?? 0;
+  const activeFilterCount =
+    (filterCategory !== 'ALL' ? 1 : 0) +
+    (filterScope !== 'ALL' ? 1 : 0) +
+    (filterManufacturer.trim() ? 1 : 0) +
+    (filterSku.trim() ? 1 : 0) +
+    ((subTab === 'customer-requirements' ? filterLinkedRef : filterProductName).trim() ? 1 : 0) +
+    (filterAssociation !== 'ALL' ? 1 : 0) +
+    (filterStatus !== 'ALL' ? 1 : 0) +
+    (showArchived ? 1 : 0);
 
   const canUploadOnCurrentTab =
     canManageKb || (subTab === 'customer-requirements' && Boolean(kbData?.canUploadCustomerRequirements));
@@ -417,7 +454,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         ? COMMERCIAL_RESOURCE_CATEGORIES
         : subTab === 'product-docs'
           ? PRODUCT_DOC_CATEGORIES
-          : ALL_CATEGORIES;
+          : allowedTabs && !allowedTabs.includes('customer-requirements')
+            ? [...PRODUCT_DOC_CATEGORIES, ...COMMERCIAL_RESOURCE_CATEGORIES]
+            : ALL_CATEGORIES;
 
   function handleSelectFile(e: React.ChangeEvent<HTMLInputElement>) {
     setUploadValidationErr('');
@@ -476,7 +515,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       category: overrides?.category ?? filterCategory,
       sku: overrides?.sku ?? filterSku,
       productName: overrides?.productName ?? filterProductName,
-      resourceGroup: overrides?.resourceGroup ?? (subTab === 'search' ? 'ALL' : subTab),
+      resourceGroup:
+        overrides?.resourceGroup ??
+        (subTab === 'search'
+          ? effectiveTabs.length === 2 && effectiveTabs.includes('customer-requirements')
+            ? 'customer-requirements'
+            : 'ALL'
+          : subTab),
       linkedRef: overrides?.linkedRef ?? filterLinkedRef,
       manufacturer: overrides?.manufacturer ?? filterManufacturer,
       documentScope: overrides?.documentScope ?? filterScope,
@@ -952,34 +997,46 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       )}
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#b7cef0] bg-[#edf3fb] p-2">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Resources & Product Intelligence views">
-          {[
-            { id: 'product-docs' as const, label: `Product Documentation (${counts.productDocs})`, icon: <BookOpen className="h-3.5 w-3.5" /> },
-            { id: 'commercial-resources' as const, label: `Sales & Commercial (${counts.commercial})`, icon: <Briefcase className="h-3.5 w-3.5" /> },
-            { id: 'customer-requirements' as const, label: `Customer Requirements & RFPs (${counts.reqs})`, icon: <FileText className="h-3.5 w-3.5" /> },
-            { id: 'search' as const, label: 'Search', icon: <Search className="h-3.5 w-3.5" /> },
-          ].map((tab) => {
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSubTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'bg-[#1d4ed8] text-white shadow-xs'
-                    : 'bg-white/75 text-[#1e3e6b] hover:bg-white'
-                }`}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white px-3 py-2.5">
+        {effectiveTabs.length > 1 ? (
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Document views">
+            {[
+              { id: 'product-docs' as const, label: `Product Datasheets & Docs (${counts.productDocs})`, icon: <BookOpen className="h-3.5 w-3.5" /> },
+              { id: 'commercial-resources' as const, label: `Sales & Commercial (${counts.commercial})`, icon: <Briefcase className="h-3.5 w-3.5" /> },
+              { id: 'customer-requirements' as const, label: `Customer Requirements & RFPs (${counts.reqs})`, icon: <FileText className="h-3.5 w-3.5" /> },
+              { id: 'search' as const, label: 'Search', icon: <Search className="h-3.5 w-3.5" /> },
+            ]
+              .filter((tab) => effectiveTabs.includes(tab.id))
+              .map((tab) => {
+                const active = subTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSubTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-[#141923] text-white'
+                        : 'bg-[#f6f7f9] text-[#374151] hover:bg-[#eceff3]'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                  </button>
+                );
+              })}
+          </div>
+        ) : (
+          <div className="px-1 text-xs font-medium text-[#374151]">
+            {subTab === 'customer-requirements'
+              ? `Uploaded RFP & requirement files (${counts.reqs})`
+              : subTab === 'commercial-resources'
+                ? `Sales & commercial resources (${counts.commercial})`
+                : `Product datasheets & technical documents (${counts.productDocs})`}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           {canUploadOnCurrentTab && (
@@ -989,59 +1046,24 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 setUploadValidationErr('');
                 setShowUploadForm((prev) => !prev);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#098c65]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
             >
               {showUploadForm ? <X className="h-3.5 w-3.5" /> : <FileUp className="h-3.5 w-3.5" />}
               {showUploadForm
                 ? 'Close form'
                 : subTab === 'customer-requirements'
                   ? 'Upload RFP / Requirements'
-                  : 'Add document'}
+                  : 'Upload Datasheet / Doc'}
             </button>
           )}
         </div>
       </div>
 
-      {/* Global Search Index Health Panel */}
-      <div className="rounded-xl border border-[#c5d7ee] bg-white px-4 py-3 text-[11px] text-[#335074] space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone="neutral">Documents: {docsStoredCount}</StatusBadge>
-            <StatusBadge tone="info">Readable: {docsExtractedCount}</StatusBadge>
-            <StatusBadge tone="info">Sections: {chunksStoredCount}</StatusBadge>
-            <StatusBadge tone={vectorsGenerated ? 'success' : 'warning'}>
-              Smart search entries: {indexStatus?.vectorCount ?? 0}
-            </StatusBadge>
-            {failedOrPendingCount > 0 && (
-              <StatusBadge tone="danger">
-                Needs attention: {failedOrPendingCount}
-              </StatusBadge>
-            )}
-            <StatusBadge tone={isHybridActive ? 'success' : 'warning'}>
-              Search: {isHybridActive ? 'Smart + Keyword' : 'Keyword Only'}
-            </StatusBadge>
-          </div>
-          {canManageKb && (
-            <button
-              type="button"
-              disabled={reindexing}
-              onClick={() => void onReindex()}
-              className="inline-flex items-center gap-1 font-semibold text-[#1d4ed8] hover:underline disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
-              {reindexing ? 'Updating…' : ACTIONS.updateDocumentSearch}
-            </button>
-          )}
+      {indexStatus?.embeddingErrorSummary && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+          Search indexing issue: {indexStatus.embeddingErrorSummary}
         </div>
-        {indexStatus?.modeExplanation && !isHybridActive && (
-          <p className="text-[11px] text-[#536c8c]">{indexStatus.modeExplanation}</p>
-        )}
-        {indexStatus?.embeddingErrorSummary && (
-          <p className="text-[11px] text-amber-800">
-            Latest search setup issue: {indexStatus.embeddingErrorSummary}
-          </p>
-        )}
-      </div>
+      )}
 
       {subTab === 'commercial-resources' && !canViewCostsAndMargins && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
@@ -1386,218 +1408,261 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         </form>
       )}
 
-      {/* Search & Filters Card */}
-      <div className="amu-section-band overflow-hidden rounded-xl">
-        <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-bold uppercase tracking-wide text-[#173f7d]">
-            {subTab === 'search' ? TERMS.referenceDocumentSearch : 'Search & Filter Documents'}
-          </h3>
-          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1e3e6b]">
-            <input
-              type="checkbox"
-              checked={showArchived}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setShowArchived(next);
-                void triggerSearch({ includeArchived: next });
-              }}
-            />
-            Show archived
-          </label>
-        </div>
-        <div className="space-y-3 p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void triggerSearch();
-            }}
-            className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6"
+      {/* Simple Search Bar with Optional Filters */}
+      <div className="rounded-xl border border-[#e5e7eb] bg-white p-3.5 space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void triggerSearch();
+          }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <SearchField
+            label="Search documents"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder={
+              subTab === 'customer-requirements'
+                ? 'Search RFPs by title, customer, or keyword…'
+                : 'Search datasheets, manuals, or SKUs…'
+            }
+            className="min-w-[220px] flex-1"
+          />
+          <button
+            type="submit"
+            disabled={kbLoading}
+            className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f2937] disabled:opacity-50"
           >
-            <SearchField
-              label="Search resources"
-              value={searchQuery}
-              onChange={setSearchQuery}
-              placeholder="Search specs, RFPs, warranties, manuals…"
-              className="lg:col-span-2"
-            />
-            <FilterSelect
-              label="Document type"
-              value={filterCategory}
-              onChange={setFilterCategory}
-              options={[
-                { value: 'ALL', label: 'All types' },
-                ...uploadCategoryOptions.map((c) => ({ value: c, label: c })),
-              ]}
-            />
-            <FilterSelect
-              label="Document scope"
-              value={filterScope}
-              onChange={setFilterScope}
-              options={[
-                { value: 'ALL', label: 'All scopes' },
-                ...DOCUMENT_SCOPE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
-              ]}
-            />
-            <SearchField
-              label="Manufacturer"
-              value={filterManufacturer}
-              onChange={setFilterManufacturer}
-              placeholder="Manufacturer"
-            />
-            <button
-              type="submit"
-              disabled={kbLoading}
-              className="rounded-lg bg-[#1d4ed8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
-            >
-              {kbLoading ? 'Searching…' : 'Apply & Search'}
-            </button>
-          </form>
+            {kbLoading ? 'Searching…' : 'Search'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowFilters((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+              showFilters || activeFilterCount > 0
+                ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f9fafb]'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </button>
+        </form>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <SearchField
-              label={TERMS.productCodeSku}
-              value={filterSku}
-              onChange={setFilterSku}
-              placeholder="Filter by SKU"
-            />
-            <SearchField
-              label="Product name or ref"
-              value={subTab === 'customer-requirements' ? filterLinkedRef : filterProductName}
-              onChange={subTab === 'customer-requirements' ? setFilterLinkedRef : setFilterProductName}
-              placeholder={subTab === 'customer-requirements' ? 'Opportunity / Tender ref' : 'Filter by product name'}
-            />
-            <FilterSelect
-              label="Product association"
-              value={filterAssociation}
-              onChange={setFilterAssociation}
-              options={[
-                { value: 'ALL', label: 'Any link status' },
-                { value: 'verified', label: 'Verified product links' },
-                { value: 'suggested', label: 'Suggested links (review)' },
-                { value: 'unlinked', label: 'No product link' },
-              ]}
-            />
-            <FilterSelect
-              label="Processing status"
-              value={filterStatus}
-              onChange={setFilterStatus}
-              options={[
-                { value: 'ALL', label: 'All statuses' },
-                { value: 'indexed', label: 'Vectors indexed' },
-                { value: 'not-configured', label: 'Keyword search only' },
-                { value: 'failed', label: 'Embedding failed' },
-                { value: 'pending', label: 'Embedding pending' },
-              ]}
-            />
-          </div>
-
-          {kbData?.retrieval && (
-            <div className="space-y-3 border-t border-[#cad9ee] pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <span>
-                  {kbData.retrieval.citations.length} result(s) ·{' '}
-                  {kbData.retrieval.retrievalMode === 'hybrid'
-                    ? 'Hybrid (Keyword + Semantic) search'
-                    : 'Keyword Search Only (0 semantic vectors used)'}
-                </span>
-                {kbData.retrieval.citations.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAskWithResults(
-                        `Using search_knowledge_base for "${searchQuery}"${filterSku ? ` (SKU ${filterSku})` : ''}, summarize the verified answer with exact document titles, page citations, and whether each source is product-specific or general reference.`,
-                      )
-                    }
-                    className="font-semibold text-[#1d4ed8] hover:underline"
-                  >
-                    {ACTIONS.askAmuAboutDocs} →
-                  </button>
-                )}
+        {showFilters && (
+          <div className="space-y-2.5 border-t border-[#f3f4f6] pt-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <FilterSelect
+                label="Document type"
+                value={filterCategory}
+                onChange={setFilterCategory}
+                options={[
+                  { value: 'ALL', label: 'All types' },
+                  ...uploadCategoryOptions.map((c) => ({ value: c, label: c })),
+                ]}
+              />
+              {subTab !== 'customer-requirements' && (
+                <FilterSelect
+                  label="Applies to"
+                  value={filterScope}
+                  onChange={setFilterScope}
+                  options={[
+                    { value: 'ALL', label: 'All scopes' },
+                    ...DOCUMENT_SCOPE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+                  ]}
+                />
+              )}
+              <SearchField
+                label="Manufacturer"
+                value={filterManufacturer}
+                onChange={setFilterManufacturer}
+                placeholder="Manufacturer"
+              />
+              <SearchField
+                label={TERMS.productCodeSku}
+                value={filterSku}
+                onChange={setFilterSku}
+                placeholder="SKU"
+              />
+              <SearchField
+                label={subTab === 'customer-requirements' ? 'Tender ref' : 'Product name'}
+                value={subTab === 'customer-requirements' ? filterLinkedRef : filterProductName}
+                onChange={subTab === 'customer-requirements' ? setFilterLinkedRef : setFilterProductName}
+                placeholder={subTab === 'customer-requirements' ? 'Tender / opp ref' : 'Product name'}
+              />
+              {subTab !== 'customer-requirements' && (
+                <FilterSelect
+                  label="Product link"
+                  value={filterAssociation}
+                  onChange={setFilterAssociation}
+                  options={[
+                    { value: 'ALL', label: 'Any link status' },
+                    { value: 'verified', label: 'Linked to product' },
+                    { value: 'suggested', label: 'Suggested links' },
+                    { value: 'unlinked', label: 'Not linked' },
+                  ]}
+                />
+              )}
+              <label className="inline-flex items-center gap-1.5 self-center px-1 text-xs text-[#4b5563]">
+                <input
+                  type="checkbox"
+                  checked={showArchived}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setShowArchived(next);
+                    void triggerSearch({ includeArchived: next });
+                  }}
+                />
+                Include archived
+              </label>
+            </div>
+            {activeFilterCount > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterCategory('ALL');
+                    setFilterScope('ALL');
+                    setFilterManufacturer('');
+                    setFilterSku('');
+                    setFilterProductName('');
+                    setFilterLinkedRef('');
+                    setFilterAssociation('ALL');
+                    setFilterStatus('ALL');
+                    setShowArchived(false);
+                    void triggerSearch({
+                      category: 'ALL',
+                      documentScope: 'ALL',
+                      manufacturer: '',
+                      sku: '',
+                      productName: '',
+                      linkedRef: '',
+                      associationStatus: 'ALL',
+                      embeddingStatus: 'ALL',
+                      includeArchived: false,
+                    });
+                  }}
+                  className="text-xs font-medium text-[#0f766e] hover:underline"
+                >
+                  Clear filters
+                </button>
               </div>
-              {kbData.retrieval.insufficientEvidence ? (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                  No matching evidence found for &ldquo;{searchQuery}&rdquo;. Do not assume compliance without uploading or verifying the source document.
-                </div>
-              ) : (
-                <div className="divide-y divide-[#d4e0ef]">
-                  {kbData.retrieval.citations.map((cit) => {
-                    const isOpen = inspectedCitation?.chunkId === cit.chunkId;
-                    const assoc = getAssociationBadge(cit.associationStatus);
-                    return (
-                      <div key={cit.chunkId} className="space-y-1.5 py-2.5 text-xs">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-[#0e2647]">{cit.documentTitle}</span>
-                            <StatusBadge tone={assoc.tone}>{assoc.label}</StatusBadge>
-                            <span className="text-slate-500">
-                              p.{cit.pageNumber}
-                              {cit.section ? ` · ${cit.section}` : ''} · {cit.category} · score {cit.score}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setInspectedCitation(isOpen ? null : cit)}
-                            className="font-semibold text-[#1d4ed8] hover:underline"
-                          >
-                            {isOpen ? 'Hide details' : 'Source details'}
-                          </button>
-                        </div>
-                        <p className="text-slate-700">{cit.excerpt}</p>
-                        {isOpen && (
-                          <div className="rounded-lg bg-[#eef4fc] p-2.5 text-[11px] text-slate-600">
-                            Scope: {getScopeLabel(cit.documentScope)} · Method: {cit.retrievalMethod} · SKU: {cit.productSku || '—'} · Chunk: <span className="font-mono">{cit.chunkId}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+            )}
+          </div>
+        )}
+
+        {kbData?.retrieval && (
+          <div className="space-y-3 border-t border-[#f3f4f6] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6b7280]">
+              <span>
+                {kbData.retrieval.citations.length}{' '}
+                {kbData.retrieval.citations.length === 1 ? 'match' : 'matches'} found
+              </span>
+              {kbData.retrieval.citations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskWithResults(
+                      `Using search_knowledge_base for "${searchQuery}"${filterSku ? ` (SKU ${filterSku})` : ''}, summarize the verified answer with exact document titles, page citations, and whether each source is product-specific or general reference.`,
+                    )
+                  }
+                  className="font-semibold text-[#0f766e] hover:underline"
+                >
+                  {ACTIONS.askAmuAboutDocs} →
+                </button>
               )}
             </div>
-          )}
-        </div>
+            {kbData.retrieval.insufficientEvidence ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                No matching text found for &ldquo;{searchQuery}&rdquo;. Try a shorter keyword or upload the source document.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#f3f4f6]">
+                {kbData.retrieval.citations.map((cit) => {
+                  const isOpen = inspectedCitation?.chunkId === cit.chunkId;
+                  return (
+                    <div key={cit.chunkId} className="space-y-1 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-[#111827]">{cit.documentTitle}</span>
+                          <span className="text-[#6b7280]">
+                            · {cit.category} · p.{cit.pageNumber}
+                            {cit.section ? ` · ${cit.section}` : ''}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setInspectedCitation(isOpen ? null : cit)}
+                          className="font-medium text-[#0f766e] hover:underline"
+                        >
+                          {isOpen ? 'Hide' : 'Details'}
+                        </button>
+                      </div>
+                      <p className="text-[#374151]">{cit.excerpt}</p>
+                      {isOpen && (
+                        <div className="rounded-md bg-[#f6f7f9] px-2.5 py-1.5 text-[11px] text-[#6b7280]">
+                          Applies to: {getScopeLabel(cit.documentScope)}
+                          {cit.productSku ? ` · SKU: ${cit.productSku}` : ''}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Document List */}
-      <div className="amu-section-band overflow-hidden rounded-xl">
-        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-bold text-[#085c56]">
-              {subTab === 'product-docs'
-                ? 'Product Documentation'
-                : subTab === 'commercial-resources'
-                  ? 'Sales & Commercial Resources'
-                  : subTab === 'customer-requirements'
-                    ? 'Customer Requirements & RFP Documents'
-                    : 'All Authorized Resources'}{' '}
-              ({visibleDocs.length})
-            </h3>
-            <p className="max-w-3xl text-xs leading-relaxed text-[#185954]">
-              {getTabPurposeCopy(subTab)}
-            </p>
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f3f4f6] px-5 py-3">
+          <h3 className="text-sm font-semibold text-[#111827]">
+            {subTab === 'product-docs'
+              ? 'Product Datasheets & Guides'
+              : subTab === 'commercial-resources'
+                ? 'Sales & Commercial'
+                : subTab === 'customer-requirements'
+                  ? 'Customer RFPs & Requirements'
+                  : 'Documents'}{' '}
+            <span className="font-normal text-[#6b7280]">({visibleDocs.length})</span>
+          </h3>
+          <div className="flex items-center gap-3">
+            {canManageKb && (
+              <button
+                type="button"
+                disabled={reindexing}
+                onClick={() => void onReindex()}
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#6b7280] hover:text-[#111827] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
+                {reindexing ? 'Updating…' : 'Update search'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void triggerSearch()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f9fafb]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void triggerSearch()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#8ed0c8] bg-white/80 px-2.5 py-1 text-xs font-semibold text-[#085c56] hover:bg-white"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
         </div>
 
         {visibleDocs.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-slate-500">
-            No documents match the current view or filters.
-            {canUploadOnCurrentTab ? ' Use the upload button above to add one.' : ''}
+          <p className="px-5 py-8 text-center text-sm text-[#6b7280]">
+            No documents found.
+            {canUploadOnCurrentTab ? ' Click the upload button above to add one.' : ''}
           </p>
         ) : (
-          <div className="divide-y divide-[#cad9ee]">
+          <div className="divide-y divide-[#f3f4f6]">
             {documentPage.pageItems.map((doc) => {
-              const isExpanded = expandedDocId === doc.id;
-              const isEditing = editingMetaDocId === doc.id;
-              const detail = docDetailsById[doc.id];
               const plainStatus = derivePlainProcessingStatus(doc);
+              const hasIssue =
+                doc.embeddingStatus === 'failed' ||
+                doc.status === 'failed' ||
+                doc.extractionStatus === 'needs-ocr';
               const reqs = getDocRequirements(doc);
               const linkedCustomer = doc.linkedCustomerId ? customerById.get(doc.linkedCustomerId) : undefined;
               const verifiedProducts = (doc.linkedProductIds ?? [])
@@ -1606,36 +1671,31 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               const suggestedCandidates = (doc.aiMetadataSuggestions?.candidateProductMatches ?? []).filter(
                 (m) => m.status === 'suggested',
               );
-              const activePageNum = activePreviewPageByDoc[doc.id] ?? detail?.pages[0]?.pageNumber ?? 1;
-              const activePreviewPage = detail?.pages.find((p) => p.pageNumber === activePageNum);
 
               return (
-                <div key={doc.id} className={`space-y-2 px-5 py-3.5 ${doc.isArchived ? 'bg-slate-50/70' : ''}`}>
+                <div key={doc.id} className={`space-y-2 px-5 py-3.5 ${doc.isArchived ? 'bg-[#f9fafb]' : ''}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <BookOpen className="h-4 w-4 shrink-0 text-[#1d4ed8]" />
-                        <span className="text-sm font-bold text-[#0e2647]">{doc.title}</span>
-                        <span title={plainStatus.detail || 'Text has been read and can be searched. This does not mean the file is linked to a product.'}>
-                          <StatusBadge tone={plainStatus.tone}>
+                        <BookOpen className="h-4 w-4 shrink-0 text-[#6b7280]" />
+                        <span className="text-sm font-semibold text-[#111827]">{doc.title}</span>
+                        {hasIssue && (
+                          <StatusBadge tone="warning">
                             {formatStatusDisplayLabel(plainStatus.label)}
                           </StatusBadge>
-                        </span>
-                        {getDocGroup(doc) !== 'customer-requirements' && (
-                          <StatusBadge tone="neutral">{getScopeLabel(doc.documentScope)}</StatusBadge>
                         )}
                         {suggestedCandidates.length > 0 && (
                           <StatusBadge tone="warning">
-                            {suggestedCandidates.length} suggested {suggestedCandidates.length === 1 ? 'link' : 'links'} to review
+                            {suggestedCandidates.length} suggested {suggestedCandidates.length === 1 ? 'link' : 'links'}
                           </StatusBadge>
                         )}
                         {getDocGroup(doc) === 'customer-requirements' && reqs.length > 0 && (
                           <StatusBadge tone={reqs.some((r) => r.reviewStatus === 'pending-review') ? 'warning' : 'info'}>
-                            {reqs.length} {reqs.length === 1 ? 'requirement' : 'requirements'} · {reqs.filter((r) => r.reviewStatus === 'pending-review').length} pending review
+                            {reqs.length} {reqs.length === 1 ? 'requirement' : 'requirements'}
                           </StatusBadge>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-[#6b7280]">
                         <span>{doc.category}</span>
                         {doc.manufacturer && <span>· {doc.manufacturer}</span>}
                         {formatDocumentVersion(doc.version) && (
@@ -1644,70 +1704,63 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         {doc.pageCount !== undefined && (
                           <span>· {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
                         )}
-                        {doc.chunkCount !== undefined && (
-                          <span>· {doc.chunkCount} searchable {doc.chunkCount === 1 ? 'section' : 'sections'}</span>
-                        )}
-                        {linkedCustomer && <span className="text-[#1748a8]">· Customer: {linkedCustomer.name}</span>}
+                        {linkedCustomer && <span className="text-[#0f766e]">· {linkedCustomer.name}</span>}
                         {doc.linkedOpportunityRef && (
-                          <span className="font-mono text-[#925800]">· Ref: {doc.linkedOpportunityRef}</span>
+                          <span className="font-mono text-[#6b7280]">· {doc.linkedOpportunityRef}</span>
                         )}
                       </div>
-                      {verifiedProducts.length > 0 || (doc.applicableCategories?.length ?? 0) > 0 ? (
-                        <div className="flex flex-wrap gap-1 pl-6 pt-0.5">
+                      {(verifiedProducts.length > 0 || (doc.applicableCategories?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-1.5 pl-6 pt-0.5">
                           {verifiedProducts.map((lp) => (
                             <span
                               key={lp.id}
-                              className="inline-flex items-center gap-1 rounded bg-[#e8f0fc] px-2 py-0.5 text-[10px] font-semibold text-[#173f7d]"
+                              className="inline-flex items-center gap-1 rounded bg-[#f3f4f6] px-2 py-0.5 text-[11px] font-medium text-[#374151]"
                             >
-                              <Link2 className="h-2.5 w-2.5" />
-                              Linked to: {lp.name} ({lp.sku})
+                              <Link2 className="h-2.5 w-2.5 text-[#0f766e]" />
+                              {lp.name} ({lp.sku})
                             </span>
                           ))}
                           {(doc.applicableCategories ?? []).map((cat) => (
                             <span
                               key={cat}
-                              className="inline-flex items-center rounded bg-[#edf7f5] px-2 py-0.5 text-[10px] font-semibold text-[#085c56]"
+                              className="inline-flex items-center rounded bg-[#f0fdfa] px-2 py-0.5 text-[11px] font-medium text-[#0f766e]"
                             >
-                              Category: {cat}
+                              {cat}
                             </span>
                           ))}
                         </div>
-                      ) : (
-                        getDocGroup(doc) !== 'customer-requirements' && (
-                          <div className="pl-6 pt-0.5">
-                            <span className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                              Not linked to a product
-                            </span>
-                          </div>
-                        )
                       )}
-                      {plainStatus.detail && (doc.embeddingStatus === 'failed' || doc.status === 'failed' || doc.extractionStatus === 'needs-ocr') && (
+                      {plainStatus.detail && hasIssue && (
                         <p className="pl-6 text-[11px] text-amber-800">{plainStatus.detail}</p>
                       )}
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {onBuildSolutionFromRfp &&
+                        !doc.isArchived &&
+                        getDocGroup(doc) === 'customer-requirements' && (
+                          <button
+                            type="button"
+                            onClick={() => onBuildSolutionFromRfp(doc)}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                          >
+                            Use in solution
+                          </button>
+                        )}
                       <button
                         type="button"
                         onClick={() => handleToggleExpand(doc.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#c5d7ee] bg-white px-2.5 py-1 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
                       >
-                        {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                        {getDocGroup(doc) === 'customer-requirements' ? 'Review requirements' : 'Details & Preview'}
+                        <Eye className="h-3.5 w-3.5" />
+                        {getDocGroup(doc) === 'customer-requirements' ? 'Review requirements' : 'Details'}
                       </button>
                       {canManageKb && !doc.isArchived && (
                         <>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (isEditing) {
-                                setEditingMetaDocId(null);
-                                setEditDraft(null);
-                              } else {
-                                startEditingMetadata(doc);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#c5d7ee] bg-white px-2 py-1 text-xs text-[#1e3e6b] hover:bg-[#edf3fb]"
+                            onClick={() => startEditingMetadata(doc)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
                           >
                             <Edit3 className="h-3 w-3" />
                             Edit
@@ -1758,495 +1811,6 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {/* Metadata & Verified Product Links Editor */}
-                  {isEditing && editDraft && (
-                    <div className="ml-6 space-y-2.5 rounded-lg border border-[#b7cef0] bg-[#f4f8ff] p-3.5 text-xs">
-                      <div className="text-[11px] font-bold text-[#173f7d]">
-                        Edit Document Metadata & Verified Product Links
-                      </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <input
-                          type="text"
-                          value={editDraft.title}
-                          onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
-                          placeholder="Title"
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
-                        />
-                        <select
-                          value={editDraft.category}
-                          onChange={(e) =>
-                            setEditDraft({ ...editDraft, category: e.target.value as KnowledgeCategory })
-                          }
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          {ALL_CATEGORIES.map((c) => (
-                            <option key={c} value={c}>{c}</option>
-                          ))}
-                        </select>
-                        <select
-                          value={editDraft.documentScope}
-                          onChange={(e) =>
-                            setEditDraft({
-                              ...editDraft,
-                              documentScope: e.target.value as KnowledgeDocumentScope,
-                            })
-                          }
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          {DOCUMENT_SCOPE_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          value={editDraft.manufacturer}
-                          onChange={(e) => setEditDraft({ ...editDraft, manufacturer: e.target.value })}
-                          placeholder="Manufacturer"
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={editDraft.modelNumbers}
-                          onChange={(e) => setEditDraft({ ...editDraft, modelNumbers: e.target.value })}
-                          placeholder="Model numbers (comma-sep)"
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={editDraft.applicableCategories}
-                          onChange={(e) =>
-                            setEditDraft({ ...editDraft, applicableCategories: e.target.value })
-                          }
-                          placeholder="Applicable categories (comma-sep)"
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={editDraft.applicabilityNotes}
-                          onChange={(e) =>
-                            setEditDraft({ ...editDraft, applicabilityNotes: e.target.value })
-                          }
-                          placeholder="Applicability notes"
-                          className="rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-[#1e3e6b]">
-                            Verified product associations ({editDraft.linkedProductIds.length})
-                          </span>
-                          <input
-                            type="text"
-                            value={editProductSearch}
-                            onChange={(e) => setEditProductSearch(e.target.value)}
-                            placeholder="Search products…"
-                            className="w-56 rounded border border-[#b0c6e3] bg-white px-2 py-1 text-[11px]"
-                          />
-                        </div>
-                        <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded border border-[#d0dff2] bg-white p-2">
-                          {filteredEditProducts.map((p) => {
-                            const selected = editDraft.linkedProductIds.includes(p.id);
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() =>
-                                  setEditDraft({
-                                    ...editDraft,
-                                    linkedProductIds: selected
-                                      ? editDraft.linkedProductIds.filter((id) => id !== p.id)
-                                      : [...editDraft.linkedProductIds, p.id],
-                                  })
-                                }
-                                className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
-                                  selected
-                                    ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
-                                    : 'border-[#c5d7ee] bg-white text-[#23436e]'
-                                }`}
-                              >
-                                {p.sku} · {p.name.slice(0, 28)}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMetaDocId(null);
-                            setEditDraft(null);
-                          }}
-                          className="rounded px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-200/70"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingMetaId === doc.id}
-                          onClick={() => void saveMetadataEdits(doc)}
-                          className="rounded bg-[#1d4ed8] px-3 py-1 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
-                        >
-                          {savingMetaId === doc.id ? 'Saving…' : 'Save changes'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Full Document Detail & Preview */}
-                  {isExpanded && (
-                    <div className="ml-6 space-y-3 rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-4 text-xs">
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-[11px]">
-                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
-                          <div className="text-slate-500">Extraction</div>
-                          <div className="font-bold text-[#0e2647]">{doc.extractionStatus ?? 'extracted'}</div>
-                        </div>
-                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
-                          <div className="text-slate-500">Embeddings</div>
-                          <div className="font-bold text-[#0e2647]">{doc.embeddingStatus ?? 'not-configured'}</div>
-                        </div>
-                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
-                          <div className="text-slate-500">Indexing</div>
-                          <div className="font-bold text-[#0e2647]">{doc.indexingStatus ?? 'keyword-only'}</div>
-                        </div>
-                        <div className="rounded border border-[#d6e3f3] bg-white p-2">
-                          <div className="text-slate-500">Last processed</div>
-                          <div className="font-bold text-[#0e2647]">
-                            {doc.lastProcessedAt
-                              ? new Date(doc.lastProcessedAt).toLocaleDateString()
-                              : doc.updatedAt
-                                ? new Date(doc.updatedAt).toLocaleDateString()
-                                : '—'}
-                          </div>
-                        </div>
-                      </div>
-
-                      {doc.applicabilityNotes && (
-                        <div className="rounded border border-[#d6e3f3] bg-white px-3 py-2 text-[11px] text-slate-700">
-                          <strong>Applicability:</strong> {doc.applicabilityNotes}
-                        </div>
-                      )}
-
-                      {doc.embeddingError && (
-                        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
-                          <strong>Embedding error:</strong> {doc.embeddingError}
-                        </div>
-                      )}
-
-                      {/* AI / Extracted Metadata Suggestions — ALWAYS Needs Review */}
-                      <div className="rounded-lg border border-[#c5d7ee] bg-white p-3 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#1748a8]">
-                            <Sparkles className="h-3.5 w-3.5" />
-                            Extracted Metadata & Candidate Links (Needs Review)
-                          </div>
-                          {canManageKb && !doc.isArchived && (
-                            <button
-                              type="button"
-                              disabled={suggestingDocId === doc.id}
-                              onClick={() => void handleSuggestMetadata(doc)}
-                              className="rounded border border-[#b0c6e3] bg-[#edf3fb] px-2.5 py-1 text-[10px] font-semibold text-[#173f7d] hover:bg-[#dce8f8] disabled:opacity-50"
-                            >
-                              {suggestingDocId === doc.id ? 'Scanning…' : 'Scan for Suggestions'}
-                            </button>
-                          )}
-                        </div>
-                        {doc.aiMetadataSuggestions ? (
-                          <div className="space-y-1.5 text-[11px] text-slate-700">
-                            {doc.aiMetadataSuggestions.suggestedManufacturer && (
-                              <div><strong>Detected manufacturer:</strong> {doc.aiMetadataSuggestions.suggestedManufacturer}</div>
-                            )}
-                            {doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 && (
-                              <div>
-                                <strong>Detected models:</strong>{' '}
-                                {doc.aiMetadataSuggestions.suggestedModelNumbers.join(', ')}
-                              </div>
-                            )}
-                            {doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 && (
-                              <div>
-                                <strong>Detected SKUs / codes:</strong>{' '}
-                                {doc.aiMetadataSuggestions.suggestedProductCodes.join(', ')}
-                              </div>
-                            )}
-                            {doc.aiMetadataSuggestions.suggestedTechnologies.length > 0 && (
-                              <div>
-                                <strong>Technologies:</strong>{' '}
-                                {doc.aiMetadataSuggestions.suggestedTechnologies.join(', ')}
-                              </div>
-                            )}
-                            {doc.aiMetadataSuggestions.suggestedWarranty && (
-                              <div><strong>Warranty hint:</strong> {doc.aiMetadataSuggestions.suggestedWarranty}</div>
-                            )}
-                            {doc.aiMetadataSuggestions.candidateProductMatches.length > 0 ? (
-                              <div className="space-y-1 pt-1">
-                                <div className="font-semibold text-[#0e2647]">Candidate catalogue matches:</div>
-                                {doc.aiMetadataSuggestions.candidateProductMatches.map((cand) => (
-                                  <div
-                                    key={cand.productId}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#e1ebf7] bg-[#f8fbff] px-2.5 py-1.5"
-                                  >
-                                    <div>
-                                      <span className="font-semibold">{cand.name}</span>{' '}
-                                      <span className="font-mono text-slate-500">({cand.sku})</span> — {cand.reason}
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                      <StatusBadge
-                                        tone={
-                                          cand.status === 'confirmed'
-                                            ? 'success'
-                                            : cand.status === 'rejected'
-                                              ? 'danger'
-                                              : 'warning'
-                                        }
-                                      >
-                                        {cand.status === 'confirmed'
-                                          ? 'Verified'
-                                          : cand.status === 'rejected'
-                                            ? 'Rejected'
-                                            : 'Suggested'}
-                                      </StatusBadge>
-                                      {canManageKb && cand.status === 'suggested' && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            disabled={savingMetaId === doc.id}
-                                            onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'verified')}
-                                            className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
-                                          >
-                                            Confirm link
-                                          </button>
-                                          <button
-                                            type="button"
-                                            disabled={savingMetaId === doc.id}
-                                            onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'rejected')}
-                                            className="rounded bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 hover:bg-red-200"
-                                          >
-                                            Reject
-                                          </button>
-                                        </>
-                                      )}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="text-slate-500">
-                                No automatic candidate product matches found. Links remain untouched.
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="text-[11px] text-slate-500">
-                            Click &ldquo;Scan for Suggestions&rdquo; to detect models, SKUs, and candidate products without auto-linking.
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Version history */}
-                      {(doc.versionHistory?.length ?? 0) > 0 && (
-                        <div className="rounded-lg border border-[#d6e3f3] bg-white p-3 space-y-1.5">
-                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2c4a73]">
-                            <History className="h-3.5 w-3.5" />
-                            Version History
-                          </div>
-                          {doc.versionHistory!.map((v, i) => (
-                            <div key={i} className="text-[11px] text-slate-600">
-                              <span className="font-semibold text-[#0e2647]">v{v.version}</span> · replaced{' '}
-                              {new Date(v.replacedAt).toLocaleDateString()}
-                              {v.sourceFilename ? ` · ${v.sourceFilename}` : ''}
-                              {v.note ? ` — ${v.note}` : ''}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Extracted Specs */}
-                      {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
-                        <div>
-                          <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1748a8]">
-                            Extracted Specifications (with source page)
-                          </div>
-                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                            {doc.extractedSpecs.map((spec, idx) => (
-                              <div key={idx} className="rounded border border-[#d6e3f3] bg-white px-2.5 py-1.5">
-                                <span className="font-semibold text-[#0e2647]">{spec.key}:</span>{' '}
-                                <span className="text-slate-700">{spec.value}</span>{' '}
-                                <span className="text-[10px] text-[#1d4ed8]">(p.{spec.pageNumber})</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Customer Requirements Review */}
-                      {getDocGroup(doc) === 'customer-requirements' && (
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-[11px] font-bold uppercase tracking-wide text-[#066862]">
-                              Extracted Requirements — Human Review Required
-                            </div>
-                            <button
-                              type="button"
-                              disabled={savingMetaId === doc.id}
-                              onClick={() => void saveReviewedRequirements(doc)}
-                              className="inline-flex items-center gap-1 rounded-md bg-[#0ca678] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#098c65] disabled:opacity-50"
-                            >
-                              <Check className="h-3 w-3" />
-                              {savingMetaId === doc.id ? 'Saving…' : 'Save Review'}
-                            </button>
-                          </div>
-
-                          {reqs.length === 0 ? (
-                            <p className="text-slate-500">No requirements extracted automatically. Add one manually below.</p>
-                          ) : (
-                            <div className="overflow-x-auto rounded-lg border border-[#c5d7ee] bg-white">
-                              <table className="w-full text-left text-[11px]">
-                                <thead className="bg-[#edf3fb] text-[#2c4a73]">
-                                  <tr>
-                                    <th className="px-2.5 py-1.5">Code</th>
-                                    <th className="px-2.5 py-1.5">Requirement Specification</th>
-                                    <th className="px-2.5 py-1.5">Page</th>
-                                    <th className="px-2.5 py-1.5">Status</th>
-                                    <th className="px-2.5 py-1.5">Actions</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[#e1ebf7]">
-                                  {reqs.map((r) => (
-                                    <tr key={r.id}>
-                                      <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-[#1748a8]">
-                                        {r.requirementCode}
-                                      </td>
-                                      <td className="px-2.5 py-2">
-                                        <input
-                                          type="text"
-                                          value={r.specification}
-                                          onChange={(e) =>
-                                            updateLocalReq(doc, r.id, {
-                                              specification: e.target.value,
-                                              reviewStatus: 'edited',
-                                            })
-                                          }
-                                          className="w-full rounded border border-[#d6e3f3] px-2 py-1 text-[11px]"
-                                        />
-                                        {r.reviewedByName && (
-                                          <div className="mt-0.5 text-[10px] text-slate-400">
-                                            Reviewed by {r.reviewedByName}
-                                          </div>
-                                        )}
-                                      </td>
-                                      <td className="whitespace-nowrap px-2.5 py-2 text-slate-600">p.{r.sourcePage}</td>
-                                      <td className="whitespace-nowrap px-2.5 py-2">
-                                        <StatusBadge
-                                          tone={
-                                            r.reviewStatus === 'approved' || r.reviewStatus === 'edited'
-                                              ? 'success'
-                                              : r.reviewStatus === 'rejected'
-                                                ? 'danger'
-                                                : 'warning'
-                                          }
-                                        >
-                                          {r.reviewStatus}
-                                        </StatusBadge>
-                                      </td>
-                                      <td className="whitespace-nowrap px-2.5 py-2">
-                                        <div className="flex gap-1">
-                                          <button
-                                            type="button"
-                                            onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'approved' })}
-                                            className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200"
-                                          >
-                                            Approve
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'rejected' })}
-                                            className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-800 hover:bg-red-200"
-                                          >
-                                            Reject
-                                          </button>
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              value={newReqText}
-                              onChange={(e) => setNewReqText(e.target.value)}
-                              placeholder="Add a missing requirement manually…"
-                              className="flex-1 rounded border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => addManualReq(doc)}
-                              className="inline-flex items-center gap-1 rounded border border-[#9fdcd2] bg-[#dcf3ef] px-2.5 py-1.5 text-xs font-semibold text-[#066862] hover:bg-[#c5ece6]"
-                            >
-                              <Plus className="h-3 w-3" />
-                              Add
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Extracted Text & Page Preview */}
-                      <div className="space-y-2 rounded-lg border border-[#d6e3f3] bg-white p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-[11px] font-bold text-[#2c4a73]">
-                            Extracted Text & Page Preview
-                          </div>
-                          {loadingDetailId === doc.id && (
-                            <span className="text-[10px] text-slate-500">Loading pages…</span>
-                          )}
-                        </div>
-                        {detail && detail.pages.length > 0 ? (
-                          <div className="space-y-2">
-                            <div className="flex flex-wrap gap-1">
-                              {detail.pages.map((pg) => (
-                                <button
-                                  key={pg.pageNumber}
-                                  type="button"
-                                  onClick={() =>
-                                    setActivePreviewPageByDoc((prev) => ({
-                                      ...prev,
-                                      [doc.id]: pg.pageNumber,
-                                    }))
-                                  }
-                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                                    activePageNum === pg.pageNumber
-                                      ? 'bg-[#1d4ed8] text-white'
-                                      : 'bg-[#edf3fb] text-[#1e3e6b] hover:bg-[#dce8f8]'
-                                  }`}
-                                >
-                                  Page {pg.pageNumber}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded border border-[#e1ebf7] bg-[#f8fbff] p-2.5 font-mono text-[11px] leading-relaxed text-slate-700">
-                              {activePreviewPage?.section && (
-                                <div className="mb-1 font-sans font-bold text-[#1748a8]">
-                                  Section: {activePreviewPage.section}
-                                </div>
-                              )}
-                              {activePreviewPage?.text || 'No text on this page.'}
-                            </div>
-                          </div>
-                        ) : doc.contentText ? (
-                          <p className="max-h-40 overflow-y-auto whitespace-pre-line text-[11px] leading-relaxed text-slate-600">
-                            {doc.contentText.slice(0, 2000)}
-                          </p>
-                        ) : (
-                          <p className="text-[11px] text-slate-500">No extracted text stored for this document.</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
                   {doc.errorMessage && <p className="pl-6 text-xs text-red-600">{doc.errorMessage}</p>}
                 </div>
               );
@@ -2255,25 +1819,736 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         )}
 
         {visibleDocs.length > 0 && (
-          <div className="border-t border-[#cad9ee] px-5 py-2.5">
+          <div className="border-t border-[#f3f4f6] px-5 py-2.5">
             <PaginationControls
               page={documentPage.page}
               pageCount={documentPage.pageCount}
               pageSize={documentPage.pageSize}
               totalItems={documentPage.totalItems}
               onPageChange={documentPage.setPage}
-              label="resources"
+              label="documents"
             />
           </div>
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 text-xs text-slate-500">
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#0ca678]" />
-        <span>
-          Manufacturer documents, general references, and customer RFP documents remain clearly separated by scope while sharing one authorized AMU RAG index.
-        </span>
-      </div>
+      {/* Document Details Modal */}
+      {(() => {
+        const doc = expandedDocId ? allDocs.find((d) => d.id === expandedDocId) : undefined;
+        if (!doc) return null;
+        const detail = docDetailsById[doc.id];
+        const reqs = getDocRequirements(doc);
+        const linkedCustomer = doc.linkedCustomerId ? customerById.get(doc.linkedCustomerId) : undefined;
+        const verifiedProducts = (doc.linkedProductIds ?? [])
+          .map((id) => productById.get(id))
+          .filter((p): p is FilteredProduct => Boolean(p));
+        const activePageNum = activePreviewPageByDoc[doc.id] ?? detail?.pages[0]?.pageNumber ?? 1;
+        const activePreviewPage = detail?.pages.find((p) => p.pageNumber === activePageNum);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="doc-details-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+            onClick={() => setExpandedDocId(null)}
+          >
+            <div
+              className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal header */}
+              <div className="flex items-start justify-between gap-4 border-b border-[#f3f4f6] px-6 py-4">
+                <div className="min-w-0 space-y-1">
+                  <h2 id="doc-details-modal-title" className="text-base font-semibold text-[#111827]">
+                    {doc.title}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6b7280]">
+                    <span>{doc.category}</span>
+                    {doc.manufacturer && <span>· {doc.manufacturer}</span>}
+                    {formatDocumentVersion(doc.version) && (
+                      <span>· {formatDocumentVersion(doc.version)}</span>
+                    )}
+                    {doc.pageCount !== undefined && (
+                      <span>· {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
+                    )}
+                    {linkedCustomer && <span className="text-[#0f766e]">· {linkedCustomer.name}</span>}
+                    {doc.linkedOpportunityRef && (
+                      <span className="font-mono">· {doc.linkedOpportunityRef}</span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {canManageKb && !doc.isArchived && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedDocId(null);
+                        startEditingMetadata(doc);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setExpandedDocId(null)}
+                    aria-label="Close document details"
+                    className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Modal body */}
+              <div className="flex-1 space-y-4 overflow-y-auto bg-[#f9fafb] p-6 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6b7280]">
+                  <span>
+                    Last updated:{' '}
+                    <span className="font-medium text-[#111827]">
+                      {doc.lastProcessedAt
+                        ? new Date(doc.lastProcessedAt).toLocaleDateString()
+                        : doc.updatedAt
+                          ? new Date(doc.updatedAt).toLocaleDateString()
+                          : '—'}
+                    </span>
+                  </span>
+                  {doc.applicabilityNotes && (
+                    <span>
+                      Note: <span className="font-medium text-[#111827]">{doc.applicabilityNotes}</span>
+                    </span>
+                  )}
+                </div>
+
+                {verifiedProducts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#6b7280]">Linked products:</span>
+                    {verifiedProducts.map((lp) => (
+                      <span
+                        key={lp.id}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]"
+                      >
+                        <Link2 className="h-2.5 w-2.5 text-[#0f766e]" />
+                        {lp.name} ({lp.sku})
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {doc.embeddingError && (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    <strong>Search update note:</strong> {doc.embeddingError}
+                  </div>
+                )}
+
+                {/* Suggested Product Matches */}
+                <div className="space-y-2 rounded-xl border border-[#e5e7eb] bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      Suggested Product Matches
+                    </div>
+                    {canManageKb && !doc.isArchived && (
+                      <button
+                        type="button"
+                        disabled={suggestingDocId === doc.id}
+                        onClick={() => void handleSuggestMetadata(doc)}
+                        className="rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
+                      >
+                        {suggestingDocId === doc.id ? 'Checking…' : 'Find Matching Products'}
+                      </button>
+                    )}
+                  </div>
+                  {doc.aiMetadataSuggestions ? (
+                    <div className="space-y-2 text-[11px] text-[#374151]">
+                      {(doc.aiMetadataSuggestions.suggestedManufacturer ||
+                        doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 ||
+                        doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 ||
+                        doc.aiMetadataSuggestions.suggestedTechnologies.length > 0 ||
+                        doc.aiMetadataSuggestions.suggestedWarranty) && (
+                        <div className="space-y-1">
+                          {doc.aiMetadataSuggestions.suggestedManufacturer && (
+                            <div><span className="font-medium text-[#111827]">Brand:</span> {doc.aiMetadataSuggestions.suggestedManufacturer}</div>
+                          )}
+                          {doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 && (
+                            <div>
+                              <span className="font-medium text-[#111827]">Models mentioned:</span>{' '}
+                              {doc.aiMetadataSuggestions.suggestedModelNumbers.join(', ')}
+                            </div>
+                          )}
+                          {doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 && (
+                            <div>
+                              <span className="font-medium text-[#111827]">Product codes:</span>{' '}
+                              {doc.aiMetadataSuggestions.suggestedProductCodes.join(', ')}
+                            </div>
+                          )}
+                          {doc.aiMetadataSuggestions.suggestedTechnologies.length > 0 && (
+                            <div>
+                              <span className="font-medium text-[#111827]">Features:</span>{' '}
+                              {doc.aiMetadataSuggestions.suggestedTechnologies.join(', ')}
+                            </div>
+                          )}
+                          {doc.aiMetadataSuggestions.suggestedWarranty && (
+                            <div><span className="font-medium text-[#111827]">Warranty details:</span> {doc.aiMetadataSuggestions.suggestedWarranty}</div>
+                          )}
+                        </div>
+                      )}
+                      {doc.aiMetadataSuggestions.candidateProductMatches.length > 0 ? (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="font-medium text-[#111827]">Matching products:</div>
+                          {doc.aiMetadataSuggestions.candidateProductMatches.map((cand) => (
+                            <div
+                              key={cand.productId}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2"
+                            >
+                              <div>
+                                <span className="font-semibold text-[#111827]">{cand.name}</span>{' '}
+                                <span className="text-[#6b7280]">({cand.sku})</span>
+                                {cand.reason && (
+                                  <span className="text-[#6b7280]"> — {cand.reason}</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <StatusBadge
+                                  tone={
+                                    cand.status === 'confirmed'
+                                      ? 'success'
+                                      : cand.status === 'rejected'
+                                        ? 'danger'
+                                        : 'warning'
+                                  }
+                                >
+                                  {cand.status === 'confirmed'
+                                    ? 'Linked'
+                                    : cand.status === 'rejected'
+                                      ? 'Ignored'
+                                      : 'Suggested'}
+                                </StatusBadge>
+                                {canManageKb && cand.status === 'suggested' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={savingMetaId === doc.id}
+                                      onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'verified')}
+                                      className="rounded bg-[#f0fdfa] px-2 py-0.5 text-[11px] font-semibold text-[#0f766e] hover:bg-[#ccfbf1]"
+                                    >
+                                      Link
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={savingMetaId === doc.id}
+                                      onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'rejected')}
+                                      className="rounded bg-[#f3f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4b5563] hover:bg-[#e5e7eb]"
+                                    >
+                                      Ignore
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[#6b7280]">
+                          No matching products found in the catalogue yet.
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#6b7280]">
+                      Click &ldquo;Find Matching Products&rdquo; to check if this document mentions any products in your catalogue.
+                    </div>
+                  )}
+                </div>
+
+                {/* Version history */}
+                {(doc.versionHistory?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5 rounded-xl border border-[#e5e7eb] bg-white p-4">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                      <History className="h-3.5 w-3.5 text-[#6b7280]" />
+                      Previous Versions
+                    </div>
+                    {doc.versionHistory!.map((v, i) => (
+                      <div key={i} className="text-[11px] text-[#6b7280]">
+                        <span className="font-semibold text-[#111827]">Version {v.version}</span> · replaced{' '}
+                        {new Date(v.replacedAt).toLocaleDateString()}
+                        {v.sourceFilename ? ` · ${v.sourceFilename}` : ''}
+                        {v.note ? ` — ${v.note}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Key Specifications */}
+                {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-[#111827]">
+                      Key Specifications
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {doc.extractedSpecs.map((spec, idx) => (
+                        <div key={idx} className="rounded-md border border-[#e5e7eb] bg-white px-3 py-2">
+                          <span className="font-semibold text-[#111827]">{spec.key}:</span>{' '}
+                          <span className="text-[#374151]">{spec.value}</span>{' '}
+                          <span className="text-[10px] text-[#0f766e]">(p.{spec.pageNumber})</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Customer Requirements Review */}
+                {getDocGroup(doc) === 'customer-requirements' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-[#111827]">
+                        Requirements from this RFP
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingMetaId === doc.id}
+                        onClick={() => void saveReviewedRequirements(doc)}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                      >
+                        <Check className="h-3 w-3" />
+                        {savingMetaId === doc.id ? 'Saving…' : 'Save Changes'}
+                      </button>
+                    </div>
+
+                    {reqs.length === 0 ? (
+                      <p className="text-[#6b7280]">No requirements found yet. You can add one below.</p>
+                    ) : (
+                      <div className="overflow-x-auto rounded-lg border border-[#e5e7eb] bg-white">
+                        <table className="w-full text-left text-[11px]">
+                          <thead className="bg-[#f9fafb] text-[#4b5563]">
+                            <tr>
+                              <th className="px-2.5 py-1.5">Code</th>
+                              <th className="px-2.5 py-1.5">Requirement</th>
+                              <th className="px-2.5 py-1.5">Page</th>
+                              <th className="px-2.5 py-1.5">Status</th>
+                              <th className="px-2.5 py-1.5">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#f3f4f6]">
+                            {reqs.map((r) => (
+                              <tr key={r.id}>
+                                <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-[#111827]">
+                                  {r.requirementCode}
+                                </td>
+                                <td className="px-2.5 py-2">
+                                  <input
+                                    type="text"
+                                    value={r.specification}
+                                    onChange={(e) =>
+                                      updateLocalReq(doc, r.id, {
+                                        specification: e.target.value,
+                                        reviewStatus: 'edited',
+                                      })
+                                    }
+                                    className="w-full rounded border border-[#d1d5db] px-2 py-1 text-[11px]"
+                                  />
+                                  {r.reviewedByName && (
+                                    <div className="mt-0.5 text-[10px] text-[#6b7280]">
+                                      Reviewed by {r.reviewedByName}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-2.5 py-2 text-[#6b7280]">p.{r.sourcePage}</td>
+                                <td className="whitespace-nowrap px-2.5 py-2">
+                                  <StatusBadge
+                                    tone={
+                                      r.reviewStatus === 'approved' || r.reviewStatus === 'edited'
+                                        ? 'success'
+                                        : r.reviewStatus === 'rejected'
+                                          ? 'danger'
+                                          : 'warning'
+                                    }
+                                  >
+                                    {r.reviewStatus.replace('-', ' ')}
+                                  </StatusBadge>
+                                </td>
+                                <td className="whitespace-nowrap px-2.5 py-2">
+                                  <div className="flex gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'approved' })}
+                                      className="rounded bg-[#f0fdfa] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f766e] hover:bg-[#ccfbf1]"
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'rejected' })}
+                                      className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] font-medium text-[#4b5563] hover:bg-[#e5e7eb]"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newReqText}
+                        onChange={(e) => setNewReqText(e.target.value)}
+                        placeholder="Add a requirement…"
+                        className="flex-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addManualReq(doc)}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#f3f4f6]"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Document Preview */}
+                <div className="space-y-2 rounded-xl border border-[#e5e7eb] bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[#111827]">
+                      Document Preview
+                    </div>
+                    {loadingDetailId === doc.id && (
+                      <span className="text-[11px] text-[#6b7280]">Loading…</span>
+                    )}
+                  </div>
+                  {detail && detail.pages.length > 0 ? (
+                    <div className="space-y-2">
+                      {detail.pages.length > 1 && (
+                        <div className="flex flex-wrap gap-1">
+                          {detail.pages.map((pg) => (
+                            <button
+                              key={pg.pageNumber}
+                              type="button"
+                              onClick={() =>
+                                setActivePreviewPageByDoc((prev) => ({
+                                  ...prev,
+                                  [doc.id]: pg.pageNumber,
+                                }))
+                              }
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                                activePageNum === pg.pageNumber
+                                  ? 'bg-[#141923] text-white'
+                                  : 'bg-[#f3f4f6] text-[#374151] hover:bg-[#e5e7eb]'
+                              }`}
+                            >
+                              Page {pg.pageNumber}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#f3f4f6] bg-[#f9fafb] p-3 text-xs leading-relaxed text-[#374151]">
+                        {activePreviewPage?.section && (
+                          <div className="mb-1 font-semibold text-[#111827]">
+                            {activePreviewPage.section}
+                          </div>
+                        )}
+                        {activePreviewPage?.text || 'No text on this page.'}
+                      </div>
+                    </div>
+                  ) : doc.contentText ? (
+                    <p className="max-h-56 overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-[#374151]">
+                      {doc.contentText.slice(0, 2000)}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#6b7280]">No preview available for this document.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Modal footer */}
+              <div className="flex items-center justify-end gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+                {onBuildSolutionFromRfp &&
+                  !doc.isArchived &&
+                  getDocGroup(doc) === 'customer-requirements' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedDocId(null);
+                        onBuildSolutionFromRfp(doc);
+                      }}
+                      className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                    >
+                      Use in solution
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setExpandedDocId(null)}
+                  className="rounded-lg border border-[#d1d5db] bg-white px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Edit Document Modal */}
+      {(() => {
+        const doc = editingMetaDocId ? allDocs.find((d) => d.id === editingMetaDocId) : undefined;
+        if (!doc || !editDraft) return null;
+        const closeEdit = () => {
+          setEditingMetaDocId(null);
+          setEditDraft(null);
+        };
+        const selectedProducts = editDraft.linkedProductIds
+          .map((id) => productById.get(id))
+          .filter((p): p is FilteredProduct => Boolean(p));
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="doc-edit-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+            onClick={closeEdit}
+          >
+            <div
+              className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal header */}
+              <div className="flex items-start justify-between gap-4 border-b border-[#f3f4f6] px-6 py-4">
+                <div>
+                  <h2 id="doc-edit-modal-title" className="text-base font-semibold text-[#111827]">
+                    Edit Document
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6b7280]">
+                    Update document details and choose which products it applies to.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeEdit}
+                  aria-label="Close edit dialog"
+                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Modal body */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs">
+                <div className="space-y-1">
+                  <label className="block font-medium text-[#374151]">Document title</label>
+                  <input
+                    type="text"
+                    value={editDraft.title}
+                    onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
+                    placeholder="Enter a clear title for this document"
+                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="block font-medium text-[#374151]">Document type</label>
+                    <select
+                      value={editDraft.category}
+                      onChange={(e) =>
+                        setEditDraft({ ...editDraft, category: e.target.value as KnowledgeCategory })
+                      }
+                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    >
+                      {ALL_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block font-medium text-[#374151]">Applies to</label>
+                    <select
+                      value={editDraft.documentScope}
+                      onChange={(e) =>
+                        setEditDraft({
+                          ...editDraft,
+                          documentScope: e.target.value as KnowledgeDocumentScope,
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    >
+                      {DOCUMENT_SCOPE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block font-medium text-[#374151]">Brand / manufacturer</label>
+                    <input
+                      type="text"
+                      value={editDraft.manufacturer}
+                      onChange={(e) => setEditDraft({ ...editDraft, manufacturer: e.target.value })}
+                      placeholder="e.g. HP, Canon, Dell"
+                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block font-medium text-[#374151]">Model numbers</label>
+                    <input
+                      type="text"
+                      value={editDraft.modelNumbers}
+                      onChange={(e) => setEditDraft({ ...editDraft, modelNumbers: e.target.value })}
+                      placeholder="e.g. M528, imageRUNNER 8500"
+                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block font-medium text-[#374151]">Product categories (optional)</label>
+                  <input
+                    type="text"
+                    value={editDraft.applicableCategories}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, applicableCategories: e.target.value })
+                    }
+                    placeholder="e.g. Printers, Servers, Storage"
+                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block font-medium text-[#374151]">Notes (optional)</label>
+                  <input
+                    type="text"
+                    value={editDraft.applicabilityNotes}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, applicabilityNotes: e.target.value })
+                    }
+                    placeholder="When should the team use this document?"
+                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                  />
+                </div>
+
+                {/* Linked products checklist */}
+                <div className="space-y-2.5 border-t border-[#f3f4f6] pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-[#111827]">
+                        Linked products ({editDraft.linkedProductIds.length})
+                      </div>
+                      <p className="text-[11px] text-[#6b7280]">
+                        Select products so this document appears on their product page.
+                      </p>
+                    </div>
+                  </div>
+
+                  {selectedProducts.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedProducts.map((p) => (
+                        <span
+                          key={p.id}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#f0fdfa] px-2.5 py-1 text-[11px] font-medium text-[#0f766e]"
+                        >
+                          {p.name} ({p.sku})
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditDraft({
+                                ...editDraft,
+                                linkedProductIds: editDraft.linkedProductIds.filter((id) => id !== p.id),
+                              })
+                            }
+                            aria-label={`Unlink ${p.name}`}
+                            className="hover:text-[#111827]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    value={editProductSearch}
+                    onChange={(e) => setEditProductSearch(e.target.value)}
+                    placeholder="Search products by name or SKU…"
+                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                  />
+
+                  <div className="max-h-52 divide-y divide-[#f3f4f6] overflow-y-auto rounded-lg border border-[#e5e7eb] bg-white">
+                    {filteredEditProducts.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-[11px] text-[#6b7280]">
+                        No matching products found.
+                      </div>
+                    ) : (
+                      filteredEditProducts.map((p) => {
+                        const selected = editDraft.linkedProductIds.includes(p.id);
+                        return (
+                          <label
+                            key={p.id}
+                            className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors ${
+                              selected ? 'bg-[#f0fdfa]' : 'hover:bg-[#f9fafb]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() =>
+                                setEditDraft({
+                                  ...editDraft,
+                                  linkedProductIds: selected
+                                    ? editDraft.linkedProductIds.filter((id) => id !== p.id)
+                                    : [...editDraft.linkedProductIds, p.id],
+                                })
+                              }
+                              className="h-3.5 w-3.5 rounded border-[#d1d5db] accent-[#0f766e]"
+                            />
+                            <span className="min-w-0 flex-1 truncate font-medium text-[#111827]">
+                              {p.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-[#6b7280]">
+                              {p.sku}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal footer */}
+              <div className="flex items-center justify-end gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+                <button
+                  type="button"
+                  onClick={closeEdit}
+                  className="rounded-lg border border-[#d1d5db] bg-white px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMetaId === doc.id || !editDraft.title.trim()}
+                  onClick={() => void saveMetadataEdits(doc)}
+                  className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                >
+                  {savingMetaId === doc.id ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

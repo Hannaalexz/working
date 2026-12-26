@@ -40,6 +40,14 @@ import {
 } from './components/RequirementsSolutionsWorkspace.tsx';
 import { SalesQuotationsView } from './components/SalesQuotationsView.tsx';
 import {
+  SolutionCartMenu,
+  type SolutionCartItem,
+} from './components/SolutionCartMenu.tsx';
+import {
+  WorkspaceSettingsView,
+  type WorkspaceSettingsTab,
+} from './components/WorkspaceSettingsView.tsx';
+import {
   ApiRequestError,
   auth,
   logOut,
@@ -126,7 +134,23 @@ function AmuWorkspace() {
   const [quotationInitialSection, setQuotationInitialSection] = useState<'overview' | 'prepare' | 'drafts' | 'official' | 'followups'>('overview');
   const [inventoryInitialSection, setInventoryInitialSection] = useState<'availability' | 'warehouse' | 'risks' | 'forecast'>('availability');
   const [adminUsersInitialTab, setAdminUsersInitialTab] = useState<'users' | 'roles'>('users');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<WorkspaceSettingsTab>('company');
   const [solutionPrefill, setSolutionPrefill] = useState<SolutionPrefillPayload | null>(null);
+  const [solutionCartItems, setSolutionCartItems] = useState<SolutionCartItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('amu_solution_cart_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (i): i is SolutionCartItem =>
+              Boolean(i && typeof i.productId === 'string' && typeof i.quantity === 'number' && i.quantity > 0),
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [insightsInitialTab, setInsightsInitialTab] = useState<'overview' | 'sales' | 'customers' | 'products' | 'inventory' | 'executive' | 'reports'>('executive');
   const [inventoryInitialMode, setInventoryInitialMode] = useState<'inventory' | 'forecasting'>('inventory');
   const [serviceInitialMode, setServiceInitialMode] = useState<'assets' | 'warranty' | 'service'>('assets');
@@ -173,6 +197,7 @@ function AmuWorkspace() {
     setInventoryInitialSection('availability');
     setAdminUsersInitialTab('users');
     setSolutionPrefill(null);
+    setSolutionCartItems([]);
     setInsightsInitialTab('executive');
     setInventoryInitialMode('inventory');
     setServiceInitialMode('assets');
@@ -204,6 +229,55 @@ function AmuWorkspace() {
     document.addEventListener('pointerdown', closeOnOutsideClick);
     return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
   }, [profileMenuOpen]);
+
+  useEffect(() => {
+    try {
+      if (solutionCartItems.length === 0) {
+        window.localStorage.removeItem('amu_solution_cart_v1');
+      } else {
+        window.localStorage.setItem('amu_solution_cart_v1', JSON.stringify(solutionCartItems));
+      }
+    } catch {
+      // Ignore storage quota/privacy errors
+    }
+  }, [solutionCartItems]);
+
+  const handleToggleCartProduct = useCallback((productId: string) => {
+    setSolutionCartItems((prev) =>
+      prev.some((i) => i.productId === productId)
+        ? prev.filter((i) => i.productId !== productId)
+        : [...prev, { productId, quantity: 1 }],
+    );
+  }, []);
+
+  const handleUpdateCartQty = useCallback((productId: string, delta: number) => {
+    setSolutionCartItems((prev) =>
+      prev
+        .map((i) => (i.productId === productId ? { ...i, quantity: i.quantity + delta } : i))
+        .filter((i) => i.quantity > 0),
+    );
+  }, []);
+
+  const handleRemoveCartProduct = useCallback((productId: string) => {
+    setSolutionCartItems((prev) => prev.filter((i) => i.productId !== productId));
+  }, []);
+
+  const handleClearCart = useCallback(() => {
+    setSolutionCartItems([]);
+  }, []);
+
+  const handleBuildSolutionFromCart = useCallback(() => {
+    if (solutionCartItems.length === 0) return;
+    setSolutionPrefill({
+      sourceType: 'cart',
+      title: 'Selected products',
+      productIds: solutionCartItems,
+    });
+    setSolutionCartItems([]);
+    setRequirementsStep('solution');
+    setRequirementsInitialSection('solution-builder');
+    handleSelectNav('requirements-solution-design');
+  }, [solutionCartItems]);
 
   const loadDataForContext = useCallback(
     async (
@@ -907,14 +981,14 @@ function AmuWorkspace() {
           return (
             <div key={item.key}>
               <div
-                className={`flex w-full items-center rounded-lg transition-all ${
+                className={`flex w-full items-center rounded-lg transition-colors ${
                   compactSidebar ? 'justify-center' : ''
                 } ${
                   isDirectActive
-                    ? 'bg-white text-[#1e5cb3] shadow-sm'
+                    ? 'bg-white/12 text-white'
                     : isParentActive
-                      ? 'bg-white/20 text-white'
-                      : 'text-white/90 hover:bg-white/15 hover:text-white'
+                      ? 'bg-white/8 text-white'
+                      : 'text-[#a1a9b8] hover:bg-white/6 hover:text-white'
                 }`}
               >
                 <button
@@ -937,7 +1011,7 @@ function AmuWorkspace() {
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      isDirectActive ? 'text-[#1e5cb3]' : 'text-white/85'
+                      isDirectActive ? 'text-[#2dd4bf]' : isParentActive ? 'text-white/90' : 'text-[#7c8798]'
                     }`}
                   />
                   {!compactSidebar && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
@@ -951,11 +1025,7 @@ function AmuWorkspace() {
                       e.stopPropagation();
                       toggleMenuExpanded(item.key);
                     }}
-                    className={`mr-1 rounded-md p-1 transition-colors ${
-                      isDirectActive
-                        ? 'text-[#1e5cb3] hover:bg-[#e6f0fc]'
-                        : 'text-white/75 hover:bg-white/15 hover:text-white'
-                    }`}
+                    className="mr-1 rounded-md p-1 text-[#7c8798] transition-colors hover:bg-white/10 hover:text-white"
                   >
                     {isExpanded ? (
                       <ChevronDown className="h-3.5 w-3.5" />
@@ -970,7 +1040,7 @@ function AmuWorkspace() {
                 <div
                   role="group"
                   aria-label={`${item.title} submenu`}
-                  className="ml-4 mt-1 mb-1.5 space-y-0.5 border-l border-white/25 pl-2.5"
+                  className="ml-4 mt-1 mb-1.5 space-y-0.5 border-l border-white/12 pl-2.5"
                 >
                   {children.map((child) => {
                     const ChildIcon = child.icon;
@@ -987,13 +1057,13 @@ function AmuWorkspace() {
                         onClick={() => handleSelectNav(child.key)}
                         className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-snug transition-colors ${
                           childActive
-                            ? 'bg-white font-semibold text-[#1e5cb3] shadow-sm'
-                            : 'font-medium text-white/85 hover:bg-white/15 hover:text-white'
+                            ? 'bg-white/12 font-semibold text-white'
+                            : 'font-medium text-[#98a2b3] hover:bg-white/6 hover:text-white'
                         }`}
                       >
                         <ChildIcon
                           className={`h-3.5 w-3.5 shrink-0 ${
-                            childActive ? 'text-[#1e5cb3]' : 'text-white/75'
+                            childActive ? 'text-[#2dd4bf]' : 'text-[#6c7686]'
                           }`}
                         />
                         <span className="min-w-0 flex-1 truncate">{child.title}</span>
@@ -1007,31 +1077,30 @@ function AmuWorkspace() {
         })}
       </div>
       {!hasAssignedBusinessAgents && !compactSidebar && (
-        <p className="mx-2 mt-3 rounded-lg border border-dashed border-white/30 bg-white/10 px-2.5 py-2 text-[11px] leading-snug text-white/90">
-          No business workspaces assigned to {activeGroupLabel}.
+        <p className="mx-2 mt-3 rounded-lg border border-dashed border-white/20 bg-white/5 px-2.5 py-2 text-[11px] leading-snug text-white/75">
+          No workspaces assigned to {activeGroupLabel}.
         </p>
       )}
     </nav>
   );
 
   return (
-    <div key={authContext.uid} className="flex h-full w-full overflow-hidden bg-[#edf4fc]">
-      {/* Desktop Azure Sidebar */}
+    <div key={authContext.uid} className="flex h-full w-full overflow-hidden bg-[#f6f7f9]">
+      {/* Desktop Obsidian Graphite Sidebar */}
       <aside
-        className={`amu-sidebar hidden shrink-0 flex-col text-white transition-[width] duration-150 lg:flex ${
+        className={`amu-sidebar hidden shrink-0 flex-col border-r border-white/6 text-white transition-[width] duration-150 lg:flex ${
           sidebarCollapsed ? 'w-16' : 'w-56'
         }`}
       >
-        <div className={`flex h-16 items-center border-b border-white/15 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/20">
-            <BarChart3 className="h-4.5 w-4.5 text-white" />
+        <div className={`flex h-14 items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f766e]">
+            <BarChart3 className="h-4 w-4 text-white" />
           </div>
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[16px] font-bold tracking-tight text-white">
-                AMU Intelligence
+              <div className="truncate text-[15px] font-semibold tracking-tight text-white">
+                AMU
               </div>
-              <div className="truncate text-[11px] text-white/75">Sales &amp; Operations</div>
             </div>
           )}
           <button
@@ -1039,7 +1108,7 @@ function AmuWorkspace() {
             aria-label={sidebarCollapsed ? 'Expand desktop navigation' : 'Collapse desktop navigation'}
             title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
             onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            className="hidden rounded-md p-1 text-white/80 hover:bg-white/15 hover:text-white lg:inline-flex"
+            className="hidden rounded-md p-1 text-[#7c8798] hover:bg-white/10 hover:text-white lg:inline-flex"
           >
             {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -1047,23 +1116,18 @@ function AmuWorkspace() {
 
         {renderNavSections()}
 
-        <div className={`border-t border-white/15 bg-black/10 text-xs ${sidebarCollapsed ? 'p-2.5 text-center' : 'space-y-0.5 p-4'}`}>
+        <div className={`border-t border-white/10 text-xs ${sidebarCollapsed ? 'p-2.5 text-center' : 'space-y-0.5 px-4 py-3.5'}`}>
           {sidebarCollapsed ? (
             <UserRound
-              className="mx-auto h-4 w-4 text-white/90"
+              className="mx-auto h-4 w-4 text-white/80"
               aria-label={`${authContext.displayName || firebaseUser.email}, ${activeRole}`}
             />
           ) : (
             <>
-              <div className="truncate font-semibold text-white">
+              <div className="truncate font-medium text-white">
                 {authContext.displayName || firebaseUser.email}
               </div>
-              <div className="truncate text-white/80">{activeGroupLabel}</div>
-              {!authContext.allowAllBranches && (
-                <div className="truncate text-[11px] text-white/65">
-                  Scope: {authContext.allowedBranchIds.join(', ')}
-                </div>
-              )}
+              <div className="truncate text-[11px] text-[#98a2b3]">{activeGroupLabel}</div>
             </>
           )}
         </div>
@@ -1097,80 +1161,69 @@ function AmuWorkspace() {
 
       {/* Main Content Shell */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#bed1eb] bg-gradient-to-r from-[#f8fbff] via-[#fafcff] to-[#f1faf7] px-3 py-1.5 sm:px-5">
+        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#e5e7eb] bg-white px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg p-1.5 text-[#1e4b85] hover:bg-[#dbe7f8] lg:hidden"
+              className="rounded-lg p-1.5 text-[#374151] hover:bg-[#f3f4f6] lg:hidden"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="h-5 w-5" />
             </button>
-            <div aria-label="Breadcrumb" className="min-w-0">
-              <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                <button
-                  type="button"
-                  onClick={() => handleSelectNav('home')}
-                  className="hover:text-[#1d4ed8] hover:underline"
-                >
-                  AMU Workspace
-                </button>
-                {activePrimaryNav !== 'home' && (
-                  <>
-                    <span> / </span>
-                    {isOnSubmenu ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectNav(activePrimaryNav)}
-                        className="hover:text-[#1d4ed8] hover:underline"
-                      >
-                        {activePrimaryTitle}
-                      </button>
-                    ) : (
-                      <span>{activePrimaryTitle}</span>
-                    )}
-                  </>
-                )}
-                {isOnSubmenu && activePrimaryNav === 'home' && (
-                  <span> / Home</span>
-                )}
-              </div>
-              <div className="truncate text-[15px] font-bold text-slate-900">
-                {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
-              </div>
+            <div aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
+              {activePrimaryNav !== 'home' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNav(activePrimaryNav)}
+                    className="hidden truncate text-[#6b7280] hover:text-[#111827] sm:inline"
+                  >
+                    {activePrimaryTitle}
+                  </button>
+                  {isOnSubmenu && <span className="hidden text-[#d1d5db] sm:inline">/</span>}
+                </>
+              )}
+              {(!isOnSubmenu && activePrimaryNav !== 'home') ? null : (
+                <span className="truncate font-semibold text-[#111827]">
+                  {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
+                </span>
+              )}
+              {dataset.provenance?.isSynthetic !== false && (
+                <span className="hidden text-xs text-[#9ca3af] md:inline">
+                  · Sample data
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             {safeNav === 'assistant' ? (
               <button
                 type="button"
                 onClick={() => handleSelectNav(assistantReturnNav)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cceb] bg-[#e2ecfa] px-3 py-1.5 text-xs font-semibold text-[#173f78] hover:bg-[#d3e2f7]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Back to {assistantReturnTitle}</span>
-                <span className="sm:hidden">Back</span>
+                <span className="hidden sm:inline">Back</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => handleOpenAiWithPrompt('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized AMU evidence and explain any gaps.')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#098c65] sm:px-4"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] whitespace-nowrap"
               >
-                <Sparkles className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Ask AMU</span>
+                <span className="sm:hidden">Ask</span>
               </button>
             )}
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-[#2b4d78]">
-              <Building2 className="h-3.5 w-3.5 text-[#3b6da8]" />
+            <div className="hidden sm:flex items-center gap-1.5">
               <select
                 value={branchFilter}
                 disabled={singleBranchLocked}
                 onChange={(e) => void handleBranchFilterChange(e.target.value)}
                 aria-label="Filter by Branch"
-                className="rounded-lg border border-[#b8cde8] bg-[#e4edf9] px-2.5 py-1.5 text-xs font-semibold text-[#112f58] disabled:opacity-75"
+                className="rounded-lg border border-[#e5e7eb] bg-[#f9fafb] px-2.5 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:border-[#d1d5db] disabled:opacity-70"
               >
                 {authContext.allowAllBranches && <option value="">All Branches</option>}
                 {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
@@ -1179,7 +1232,7 @@ function AmuWorkspace() {
                 {branchOptions.length > 0 ? (
                   branchOptions.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.city} ({b.warehouseCode})
+                      {b.city}
                     </option>
                   ))
                 ) : (
@@ -1202,14 +1255,29 @@ function AmuWorkspace() {
               }}
             />
 
+            <SolutionCartMenu
+              items={solutionCartItems}
+              products={dataset.products}
+              onUpdateQty={handleUpdateCartQty}
+              onRemoveItem={handleRemoveCartProduct}
+              onClear={handleClearCart}
+              onBuildSolution={handleBuildSolutionFromCart}
+              onBrowseCatalogue={() => {
+                setProductsInitialSection('catalogue');
+                setProductsSubView('catalog');
+                handleSelectNav('products-catalogue');
+              }}
+            />
+
             <button
               type="button"
               onClick={handleRefresh}
               disabled={loadingData}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8cde8] bg-[#e4edf9] px-2.5 py-1.5 text-xs font-semibold text-[#173f78] hover:bg-[#d4e3f7] disabled:opacity-50"
+              aria-label="Refresh"
+              title="Refresh"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e5e7eb] bg-white text-[#6b7280] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Refresh</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             </button>
 
             <div className="relative" ref={profileMenuRef}>
@@ -1219,47 +1287,37 @@ function AmuWorkspace() {
                 aria-expanded={profileMenuOpen}
                 aria-label="Open account menu"
                 onClick={() => setProfileMenuOpen((open) => !open)}
-                className="inline-flex max-w-48 items-center gap-2 rounded-lg border border-[#b8cde8] bg-[#e4edf9] px-2.5 py-1.5 text-xs font-semibold text-[#112f58] hover:bg-[#d4e3f7]"
+                className="inline-flex max-w-44 items-center gap-2 rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#f3f4f6]"
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0aa89e] text-white">
-                  <UserRound className="h-3.5 w-3.5" />
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#141923] text-[10px] font-semibold text-white">
+                  {(authContext.displayName || firebaseUser.email || 'U').slice(0, 1).toUpperCase()}
                 </span>
                 <span className="hidden truncate sm:inline">{authContext.displayName || firebaseUser.email}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#3b6da8]" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9ca3af]" />
               </button>
               {profileMenuOpen && (
                 <div
                   role="menu"
                   aria-label="Account and session"
-                  className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#b4cae6] bg-[#f2f6fc] p-3 shadow-lg"
+                  className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#e5e7eb] bg-white p-3 shadow-lg"
                 >
-                  <div className="border-b border-[#d0def0] pb-3">
-                    <div className="truncate text-sm font-bold text-[#0e2647]">
+                  <div className="border-b border-[#e5e7eb] pb-2.5">
+                    <div className="truncate text-sm font-semibold text-[#111827]">
                       {authContext.displayName || firebaseUser.email}
                     </div>
-                    <div className="mt-0.5 break-all text-xs text-[#4a6588]">{authContext.email}</div>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-[#8cdbd0] bg-[#ccf3eb] px-2 py-0.5 text-[11px] font-semibold text-[#066862]">
-                        {activeGroupLabel}
-                      </span>
-                      <span className="text-[11px] text-slate-500">
-                        {authContext.emailVerified ? 'Verified identity' : 'Identity unverified'}
-                      </span>
-                    </div>
-                    <div className="mt-2 text-[11px] text-slate-500">
-                      {TERMS.selectedBranch}: {authContext.allowAllBranches ? 'All authorized branches' : authContext.allowedBranchIds.join(', ')}
-                    </div>
+                    <div className="mt-0.5 break-all text-xs text-[#6b7280]">{authContext.email}</div>
+                    <div className="mt-1.5 text-[11px] text-[#6b7280]">{activeGroupLabel}</div>
                   </div>
                   <div className="py-2 sm:hidden">
-                    <label className="block text-[11px] font-medium text-slate-600" htmlFor="mobile-branch-filter">
-                      Branch scope
+                    <label className="block text-[11px] font-medium text-[#6b7280]" htmlFor="mobile-branch-filter">
+                      Branch
                     </label>
                     <select
                       id="mobile-branch-filter"
                       value={branchFilter}
                       disabled={singleBranchLocked}
                       onChange={(event) => void handleBranchFilterChange(event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#c3dcf7] bg-white px-2 py-2 text-xs text-slate-800 disabled:opacity-70"
+                      className="mt-1 w-full rounded-lg border border-[#d1d5db] bg-white px-2 py-2 text-xs text-[#111827] disabled:opacity-70"
                     >
                       {authContext.allowAllBranches && <option value="">All Branches</option>}
                       {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
@@ -1267,7 +1325,7 @@ function AmuWorkspace() {
                       )}
                       {branchOptions.map((branch) => (
                         <option key={branch.id} value={branch.id}>
-                          {branch.city} ({branch.warehouseCode})
+                          {branch.city}
                         </option>
                       ))}
                     </select>
@@ -1276,7 +1334,7 @@ function AmuWorkspace() {
                     type="button"
                     role="menuitem"
                     onClick={() => void handleSignOut()}
-                    className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-medium text-slate-700 hover:bg-[#e6f1fc] hover:text-[#2162b3]"
+                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]"
                   >
                     <LogOut className="h-4 w-4" />
                     Sign out
@@ -1287,58 +1345,11 @@ function AmuWorkspace() {
           </div>
         </header>
 
-        <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#f5f8fc]">
-          <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-5">
-          {/* Single compact truthful workspace status strip */}
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-[#c2d4ec] bg-[#eef3fa] px-4 py-2 text-[11px] font-medium text-[#2c4a73]"
-          >
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {dataset.provenance?.isSynthetic !== false ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                  {TERMS.demoDataNotice}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                  Live Odoo 18 read-only
-                  {dataset.provenance?.retrievedAt && (
-                    <span className="font-mono font-normal text-slate-500">
-                      · {new Date(dataset.provenance.retrievedAt).toLocaleTimeString()}
-                    </span>
-                  )}
-                </span>
-              )}
-              <span className="hidden text-slate-300 sm:inline">|</span>
-              <span className="text-slate-600">
-                AI:{' '}
-                <strong className="font-medium text-slate-800">
-                  {serverHealth?.aiConfigured
-                    ? `Gemini (${serverHealth.aiModel})`
-                    : serverHealth
-                      ? TERMS.aiUnavailableBasicAnalysis
-                      : 'Checking…'}
-                </strong>
-              </span>
-              {dataset.provenance?.mappingWarnings && dataset.provenance.mappingWarnings.length > 0 && (
-                <>
-                  <span className="hidden text-slate-300 sm:inline">|</span>
-                  <span className="font-medium text-amber-800">
-                    {dataset.provenance.mappingWarnings.length} mapping warning(s)
-                  </span>
-                </>
-              )}
-            </div>
-            <span className="font-mono text-[10px] text-slate-500">
-              {TERMS.selectedBranch}: {branchFilter || (authContext.allowAllBranches ? 'All branches' : authContext.allowedBranchIds.join(', '))}
-            </span>
-          </div>
-
+        <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#f6f7f9]">
+          <div className="mx-auto w-full max-w-[1400px] space-y-6 px-5 py-6 sm:px-8">
           {loadingData && !dataset.provenance && (
-            <div className="px-4 py-3 amu-card-sky rounded-xl text-xs font-medium text-[#153e80]">
-              Loading server-filtered AMU workspace dataset...
+            <div className="rounded-xl border border-[#e5e7eb] bg-white px-4 py-3 text-xs font-medium text-[#6b7280]">
+              Loading workspace…
             </div>
           )}
 
@@ -1506,10 +1517,25 @@ function AmuWorkspace() {
               onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
               onStartSolutionWithProduct={(product) => {
                 setSolutionPrefill({
+                  sourceType: 'product',
                   title: `${product.name} solution`,
                   productId: product.id,
-                  notes: `Starting from catalog SKU ${product.sku}.`,
+                  notes: `Starting from SKU ${product.sku}.`,
                 });
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('solution-builder');
+                handleSelectNav('requirements-solution-design');
+              }}
+              solutionCartItems={solutionCartItems}
+              onToggleCartProduct={handleToggleCartProduct}
+              onClearCart={handleClearCart}
+              onStartSolutionWithProducts={(items) => {
+                setSolutionPrefill({
+                  sourceType: 'cart',
+                  title: 'Selected products',
+                  productIds: items,
+                });
+                setSolutionCartItems([]);
                 setRequirementsStep('solution');
                 setRequirementsInitialSection('solution-builder');
                 handleSelectNav('requirements-solution-design');
@@ -1541,13 +1567,22 @@ function AmuWorkspace() {
                         : opportunityInitialSection
               }
               onSelectSection={handleSelectNav}
+              onOpenSettings={(tab) => {
+                setSettingsInitialTab(tab ?? 'websites');
+                handleSelectNav('settings');
+              }}
               onStartRequirements={(payload) => {
                 setSolutionPrefill({
+                  sourceType: 'opportunity',
                   title: payload.title,
                   organization: payload.organization,
                   customerId: payload.customerId,
                   reference: payload.reference,
+                  deadline: payload.deadline,
+                  category: payload.category,
                   notes: payload.notes,
+                  productSku: payload.productSku,
+                  productIds: payload.productIds,
                 });
                 setRequirementsStep('solution');
                 setRequirementsInitialSection('solution-builder');
@@ -1605,6 +1640,12 @@ function AmuWorkspace() {
               initialStep={requirementsStep}
               solutionPrefill={solutionPrefill}
               onClearSolutionPrefill={() => setSolutionPrefill(null)}
+              onLaunchSolutionWithPrefill={(payload) => {
+                setSolutionPrefill(payload);
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('solution-builder');
+                handleSelectNav('requirements-solution-design');
+              }}
               onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
               onSendSolutionToQuotation={(handoff) => {
                 setPendingQuotationHandoff(handoff);
@@ -1711,6 +1752,7 @@ function AmuWorkspace() {
                 setCustomerInitialMode('customers');
                 handleSelectNav('customers-profile');
               }}
+              onBackToCustomers={() => handleSelectNav('customers-directory')}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
@@ -1818,6 +1860,26 @@ function AmuWorkspace() {
               permissions={activePermissions}
               authContext={authContext}
               branchFilter={branchFilter}
+            />
+          )}
+
+          {safeNav === 'settings' && (
+            <WorkspaceSettingsView
+              data={dataset}
+              authContext={authContext}
+              initialTab={settingsInitialTab}
+              onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
+                if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
+                  setPreferredHorizon(prefs.defaultHorizonDays);
+                }
+                if (
+                  prefs.preferredBranchId &&
+                  isRequestedBranchPermitted(prefs.preferredBranchId, authContext) &&
+                  prefs.preferredBranchId !== branchFilter
+                ) {
+                  void handleBranchFilterChange(prefs.preferredBranchId);
+                }
+              }}
             />
           )}
 

@@ -1,18 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
+  Eye,
   FileText,
-  Lightbulb,
   Mail,
   PackageCheck,
   RefreshCw,
+  TrendingUp,
   UserPlus,
-  Users,
   Wrench,
 } from 'lucide-react';
-import {
-  apiRequestJson,
-} from '../lib/firebase.ts';
+import { apiRequestJson } from '../lib/firebase.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type {
   Customer360Profile,
@@ -30,14 +30,12 @@ import type {
   KnowledgeDoc,
   RolePermissions,
 } from '../types/enterprise.ts';
-import { OpportunityDiscoveryPanel } from './OpportunityDiscoveryPanel.tsx';
 import { OutreachDraftModal } from './OutreachDraftModal.tsx';
 import { CustomerIntakePanel } from './CustomerIntakePanel.tsx';
 import { CustomerInteractionsPanel } from './CustomerInteractionsPanel.tsx';
 import {
   EmptyState,
   FilterSelect,
-  KpiCard,
   PageHeader,
   PaginationControls,
   SearchField,
@@ -78,8 +76,6 @@ interface Props {
 
 interface SalesCopilotOpportunitiesResponse {
   opportunities: SalesCopilotOpportunity[];
-  advisoryOnly: true;
-  provenance?: { isSynthetic?: boolean; label?: string };
 }
 
 interface CustomerIntelligenceResponse extends CustomerIntelligenceResult {
@@ -104,23 +100,25 @@ const OPPORTUNITY_TYPES: CustomerOpportunityType[] = [
   'category-expansion',
 ];
 
-const TAB_LABELS: Array<{ id: CustomerIntelligenceTab; label: string; icon: React.ReactNode }> = [
-  { id: 'overview', label: 'Customer Overview', icon: <Users className="h-4 w-4" /> },
-  { id: 'directory', label: 'Customer Directory', icon: <Users className="h-4 w-4" /> },
-  { id: 'customers', label: 'Customer Profile & Purchase History', icon: <Users className="h-4 w-4" /> },
-  { id: 'intakes', label: 'New Customer Intake & Leads', icon: <UserPlus className="h-4 w-4" /> },
-  { id: 'retention', label: 'Customer Retention & At-Risk Accounts', icon: <Activity className="h-4 w-4" /> },
-  { id: 'replenishment', label: 'Repeat Purchase Opportunities', icon: <PackageCheck className="h-4 w-4" /> },
-];
-
-function retentionLabel(classification: RetentionClassification): string {
-  return classification === 'insufficient-history'
-    ? 'Insufficient history'
-    : classification[0].toUpperCase() + classification.slice(1);
+function branchQuery(branchFilter: string): string {
+  return branchFilter && branchFilter.toLowerCase() !== 'all'
+    ? `?branchId=${encodeURIComponent(branchFilter)}`
+    : '';
 }
 
-function retentionTone(classification: RetentionClassification): BadgeTone {
-  switch (classification) {
+function formatCurrency(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—';
+  }
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function retentionTone(status: RetentionClassification): BadgeTone {
+  switch (status) {
     case 'healthy':
       return 'success';
     case 'monitor':
@@ -134,6 +132,21 @@ function retentionTone(classification: RetentionClassification): BadgeTone {
   }
 }
 
+function retentionLabel(status: RetentionClassification): string {
+  switch (status) {
+    case 'healthy':
+      return 'Active';
+    case 'monitor':
+      return 'Watch';
+    case 'declining':
+      return 'Slowing';
+    case 'inactive':
+      return 'Quiet';
+    default:
+      return 'New';
+  }
+}
+
 function priorityTone(priority: string): BadgeTone {
   if (priority === 'high') return 'danger';
   if (priority === 'medium') return 'warning';
@@ -141,28 +154,8 @@ function priorityTone(priority: string): BadgeTone {
   return 'neutral';
 }
 
-function relationshipTone(classification: string): BadgeTone {
-  if (classification === 'repeat') return 'success';
-  if (classification === 'new') return 'info';
-  if (classification === 'inactive') return 'warning';
-  return 'neutral';
-}
-
-function formatCurrency(value: number | null | undefined): string {
-  return typeof value === 'number'
-    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value)
-    : 'Not available';
-}
-
-function branchQuery(branchFilter: string): string {
-  return branchFilter && branchFilter !== 'all'
-    ? `?branchId=${encodeURIComponent(branchFilter)}`
-    : '';
-}
-
 export const CustomersRetentionView: React.FC<Props> = ({
   mode,
-  hideTabs = false,
   onSelectSection,
   branchFilter,
   authUid,
@@ -189,14 +182,11 @@ export const CustomersRetentionView: React.FC<Props> = ({
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [relationshipFilter, setRelationshipFilter] = useState('all');
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'with-history' | 'without-history'>('all');
-  const [branchAssignmentFilter, setBranchAssignmentFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
   const [retentionFilter, setRetentionFilter] = useState('all');
   const [replenishmentSearch, setReplenishmentSearch] = useState('');
   const [replenishmentPriority, setReplenishmentPriority] = useState('all');
   const [opportunitySearch, setOpportunitySearch] = useState('');
   const [opportunityType, setOpportunityType] = useState('all');
-  const [opportunitiesSubView, setOpportunitiesSubView] = useState<'external' | 'account-signals'>('external');
   const [outreachTarget, setOutreachTarget] = useState<{
     customerId: string;
     customerName: string;
@@ -224,12 +214,14 @@ export const CustomersRetentionView: React.FC<Props> = ({
       if (request === requestId.current && authUid) {
         setResult(payload);
         setSelectedCustomerId((current) =>
-          payload.profiles.some((profile) => profile.id === current) ? current : '',
+          payload.profiles.some((profile) => profile.id === current)
+            ? current
+            : payload.profiles[0]?.id ?? '',
         );
       }
     } catch (loadError) {
       if (request === requestId.current) {
-        setError(loadError instanceof Error ? loadError.message : 'Unable to load customer intelligence.');
+        setError(loadError instanceof Error ? loadError.message : 'Unable to load customers.');
         setResult(null);
       }
     } finally {
@@ -248,9 +240,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
       setCopilotOpportunities(Array.isArray(payload.opportunities) ? payload.opportunities : []);
     } catch (err) {
       setCopilotOpportunities([]);
-      setCopilotError(
-        err instanceof Error ? err.message : 'Unable to load sales copilot opportunities.',
-      );
+      setCopilotError(err instanceof Error ? err.message : 'Unable to load pipeline items.');
     } finally {
       setCopilotLoading(false);
     }
@@ -268,7 +258,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
   }, [loadIntelligence]);
 
   useEffect(() => {
-    if (activeTab === 'opportunities') {
+    if (activeTab === 'retention' || activeTab === 'replenishment' || activeTab === 'opportunities') {
       void loadCopilotOpportunities();
     }
   }, [activeTab, loadCopilotOpportunities]);
@@ -284,33 +274,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
   const profiles = result?.profiles ?? [];
   const selectedCustomer = profiles.find((profile) => profile.id === selectedCustomerId);
-  const categories = useMemo(
-    () => Array.from(new Set(profiles.flatMap((profile) => profile.productCategories))).sort(),
-    [profiles],
-  );
+
   const matchingCustomers = useMemo(() => {
-    const query = customerSearch.trim().toLowerCase();
-    return profiles.filter((profile) => {
-      const matchesSearch =
-        !query ||
-        `${profile.name} ${profile.segment} ${profile.city} ${profile.branchName ?? ''} ${profile.productCategories.join(' ')}`
-          .toLowerCase()
-          .includes(query);
-      const matchesRelationship =
-        relationshipFilter === 'all' || profile.relationshipClassification === relationshipFilter;
-      const matchesHistory =
-        historyFilter === 'all' ||
-        (historyFilter === 'with-history' ? profile.purchaseCount > 0 : profile.purchaseCount === 0);
-      const isUnassignedBranch = !profile.branchId || profile.branchId === 'unassigned Depot' || profile.branchId === 'unassigned';
-      const matchesBranchAssign =
-        branchAssignmentFilter === 'all' ||
-        (branchAssignmentFilter === 'unassigned' ? isUnassignedBranch : !isUnassignedBranch);
-      const matchesRetention =
-        retentionFilter === 'all' || profile.retentionClassification === retentionFilter;
-      return matchesSearch && matchesRelationship && matchesHistory && matchesBranchAssign && matchesRetention;
-    });
-  }, [profiles, customerSearch, relationshipFilter, historyFilter, branchAssignmentFilter, retentionFilter]);
-  const retentionCustomers = useMemo(() => {
     const query = customerSearch.trim().toLowerCase();
     return profiles.filter((profile) => {
       const matchesSearch =
@@ -318,79 +283,91 @@ export const CustomersRetentionView: React.FC<Props> = ({
         `${profile.name} ${profile.segment} ${profile.city} ${profile.branchName ?? ''}`
           .toLowerCase()
           .includes(query);
-      return matchesSearch &&
-        (retentionFilter === 'all' || profile.retentionClassification === retentionFilter) &&
-        profile.retentionClassification !== 'healthy';
+      const matchesRel =
+        relationshipFilter === 'all' || profile.relationshipClassification === relationshipFilter;
+      return matchesSearch && matchesRel;
+    });
+  }, [profiles, customerSearch, relationshipFilter]);
+
+  const retentionCustomers = useMemo(() => {
+    const query = customerSearch.trim().toLowerCase();
+    return profiles.filter((profile) => {
+      const matchesSearch = !query || profile.name.toLowerCase().includes(query);
+      const matchesStatus =
+        retentionFilter === 'all'
+          ? profile.retentionClassification !== 'healthy'
+          : profile.retentionClassification === retentionFilter;
+      return matchesSearch && matchesStatus;
     });
   }, [profiles, customerSearch, retentionFilter]);
+
   const matchingReplenishments = useMemo(() => {
     const query = replenishmentSearch.trim().toLowerCase();
-    return (result?.replenishmentRecommendations ?? []).filter((item) => {
-      const matchesSearch =
-        !query || `${item.customerName} ${item.productSku} ${item.productName} ${item.category}`.toLowerCase().includes(query);
-      return matchesSearch && (replenishmentPriority === 'all' || item.priority === replenishmentPriority);
+    return (result?.replenishmentRecommendations ?? []).filter((rec) => {
+      const matchesQ =
+        !query ||
+        `${rec.customerName} ${rec.productName} ${rec.productSku}`.toLowerCase().includes(query);
+      const matchesP = replenishmentPriority === 'all' || rec.priority === replenishmentPriority;
+      return matchesQ && matchesP;
     });
-  }, [result?.replenishmentRecommendations, replenishmentSearch, replenishmentPriority]);
+  }, [result, replenishmentSearch, replenishmentPriority]);
+
   const matchingOpportunities = useMemo(() => {
     const query = opportunitySearch.trim().toLowerCase();
-    return copilotOpportunities.filter((item) => {
-      const matchesSearch =
+    return copilotOpportunities.filter((opp) => {
+      const matchesQ =
         !query ||
-        `${item.customerName} ${item.relevantProductSku} ${item.relevantProductName} ${item.recommendedNextAction}`
+        `${opp.customerName} ${opp.relevantProductName} ${opp.relevantProductSku} ${opp.recommendedNextAction}`
           .toLowerCase()
           .includes(query);
-      return matchesSearch && (opportunityType === 'all' || item.opportunityType === opportunityType);
+      const matchesType = opportunityType === 'all' || opp.opportunityType === opportunityType;
+      return matchesQ && matchesType;
     });
   }, [copilotOpportunities, opportunitySearch, opportunityType]);
-  const prioritizedRetentionCustomers = useMemo(
-    () => [...retentionCustomers].sort((a, b) => priorityOrder(a.followUpPriority) - priorityOrder(b.followUpPriority)),
-    [retentionCustomers],
-  );
-  const customerPage = usePaginatedItems(matchingCustomers, 10);
-  const retentionPage = usePaginatedItems(prioritizedRetentionCustomers, 8);
-  const replenishmentPage = usePaginatedItems(matchingReplenishments, 6);
-  const opportunityPage = usePaginatedItems(matchingOpportunities, 6);
 
-  function openCustomer(customerId: string) {
+  const customerPage = usePaginatedItems(matchingCustomers, 10);
+  const retentionPage = usePaginatedItems(retentionCustomers, 10);
+  const replenishmentPage = usePaginatedItems(matchingReplenishments, 8);
+  const opportunityPage = usePaginatedItems(matchingOpportunities, 8);
+
+  const openCustomer = (customerId: string) => {
+    const profile = profiles.find((p) => p.id === customerId);
     setSelectedCustomerId(customerId);
     setActiveTab('customers');
-    const found = profiles.find((p) => p.id === customerId);
-    if (found) {
+    if (profile && authUid) {
       recordRecentlyViewed(authUid, {
         kind: 'customer',
-        id: found.id,
-        title: found.name,
-        subtitle: found.segment,
+        id: profile.id,
+        title: profile.name,
+        subtitle: profile.segment,
       });
     }
-  }
-
-  const counts = result?.summary.retentionDistribution ?? {
-    healthy: 0,
-    monitor: 0,
-    declining: 0,
-    inactive: 0,
-    'insufficient-history': 0,
   };
-  const noCustomers = profiles.length === 0;
+
+  const atRiskCount = profiles.filter(
+    (p) => p.retentionClassification === 'declining' || p.retentionClassification === 'inactive',
+  ).length;
+
+  const isRetentionHub =
+    activeTab === 'retention' || activeTab === 'replenishment' || activeTab === 'opportunities';
+
   const pageTitle =
     activeTab === 'intakes'
-      ? 'New Customer Intake & Leads'
-      : activeTab === 'retention' || activeTab === 'replenishment'
-        ? 'Customer Activity & Retention'
+      ? 'Leads & Intake'
+      : isRetentionHub
+        ? 'Retention & Pipeline'
         : activeTab === 'customers'
-          ? selectedCustomer?.name ?? 'Customer Directory'
+          ? selectedCustomer?.name ?? 'Customer Profile'
           : 'Customer Directory';
+
   const pageDescription =
     activeTab === 'intakes'
-      ? 'Pre-Odoo customer intakes with server-side duplicate checks and explicit confirmation handoffs.'
-      : activeTab === 'retention'
-        ? 'Identify changes in customer purchasing activity, review evidence, and prepare follow-up actions.'
-        : activeTab === 'replenishment'
-          ? 'Evidence-based repeat purchase and replenishment recommendations from observed customer purchase patterns.'
-          : activeTab === 'customers'
-            ? 'Complete customer profile with purchase history, interactions, linked documents, retention signals, and replenishment actions.'
-            : 'Overview of authorized customers across branches. Select any account to open its complete profile and purchase history.';
+      ? 'Capture new leads, check for duplicates, and track follow-ups.'
+      : isRetentionHub
+        ? 'Follow up with quiet accounts, spot repeat orders, and manage your sales pipeline.'
+        : activeTab === 'customers'
+          ? 'Orders, documents, notes, and quick actions for this customer.'
+          : 'Browse and open your customer accounts.';
 
   return (
     <div className="space-y-5">
@@ -403,9 +380,10 @@ export const CustomersRetentionView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('directory')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
               >
-                ← Back to Directory
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Directory
               </button>
             )}
             {activeTab !== 'intakes' && (
@@ -415,190 +393,76 @@ export const CustomersRetentionView: React.FC<Props> = ({
                   setActiveTab('intakes');
                   onSelectSection?.('customers-intake');
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
               >
-                <UserPlus className="h-4 w-4" />
-                New Customer Intake &amp; Leads
+                <UserPlus className="h-3.5 w-3.5" />
+                New Lead
               </button>
             )}
             <button
               type="button"
-              onClick={() => void loadIntelligence()}
+              onClick={() => {
+                void loadIntelligence();
+                if (isRetentionHub) void loadCopilotOpportunities();
+              }}
               disabled={loading}
-              className="inline-flex items-center justify-center gap-2 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+              aria-label="Refresh"
+              title="Refresh"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         }
       />
 
-      {result?.provenance.isSynthetic && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          <strong>Demo Data – Not Live Business Records.</strong> These examples are not actual AMU customer activity or performance. Retention indicators are not definitive churn predictions.
-        </div>
-      )}
-      {result && !result.provenance.isSynthetic && (
-        <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-4 py-3 text-xs text-slate-700">
-          Source: {result.provenance.label}. Metrics reflect only the available, authorized records.
-        </div>
-      )}
       {error && activeTab !== 'intakes' && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
-          Refresh failed: {error}
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700" role="alert">
+          {error}
         </div>
       )}
 
-      {(activeTab === 'retention' || activeTab === 'replenishment') && (
+      {isRetentionHub && (
         <ViewTabs
-          label="Customer Activity & Retention tabs"
+          label="Retention & Pipeline sections"
           activeId={activeTab}
-          onChange={(next) => setActiveTab(next)}
+          onChange={setActiveTab}
           items={[
             {
               id: 'retention',
               label: (
                 <>
                   <Activity className="h-3.5 w-3.5" />
-                  Retention &amp; At-Risk Accounts ({counts.declining + counts.inactive})
+                  At Risk
                 </>
               ),
+              badge: atRiskCount,
             },
             {
               id: 'replenishment',
               label: (
                 <>
                   <PackageCheck className="h-3.5 w-3.5" />
-                  Repeat Purchase Opportunities ({result?.replenishmentRecommendations.length ?? 0})
+                  Repeat Purchases
                 </>
               ),
+              badge: result?.replenishmentRecommendations.length ?? 0,
+            },
+            {
+              id: 'opportunities',
+              label: (
+                <>
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  Sales Pipeline
+                </>
+              ),
+              badge: copilotOpportunities.length,
             },
           ]}
         />
       )}
 
-      {!hideTabs && activeTab !== 'retention' && activeTab !== 'replenishment' && (
-        <ViewTabs
-          label="Customer intelligence views"
-          activeId={activeTab}
-          onChange={setActiveTab}
-          items={TAB_LABELS.map((tab) => ({
-            id: tab.id,
-            label: <>{tab.icon}{tab.label}</>,
-          }))}
-        />
-      )}
-
-      {activeTab === 'overview' && result && (
-        <section className="space-y-5">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
-            <KpiCard label="Total customers" value={result.summary.customerCount} variant="blue-teal" />
-            <KpiCard label="With order history" value={result.summary.customersWithOrderHistory} tone="success" />
-            <KpiCard label="Declining activity" value={counts.declining} tone={counts.declining > 0 ? 'warning' : 'neutral'} />
-            <KpiCard label="Inactive accounts" value={counts.inactive} tone={counts.inactive > 0 ? 'danger' : 'neutral'} />
-            <KpiCard
-              label="Replenishment signals"
-              value={result.replenishmentRecommendations.length}
-              tone="info"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              {
-                key: 'customers-directory' as NavigationKey,
-                title: 'Customer Directory',
-                desc: 'Browse and filter all authorized customer accounts.',
-                meta: `${profiles.length} accounts`,
-              },
-              {
-                key: 'customers-profile' as NavigationKey,
-                title: 'Customer Profile & Purchase History',
-                desc: 'View orders, notes, interactions, linked RFPs, and assets.',
-                meta: `${result.summary.customersWithOrderHistory} with orders`,
-              },
-              {
-                key: 'customers-intake' as NavigationKey,
-                title: 'New Customer Intake & Leads',
-                desc: 'Create pre-Odoo intakes with duplicate checking and handoff.',
-                meta: 'Pre-Odoo workflow',
-              },
-              {
-                key: 'customers-retention' as NavigationKey,
-                title: 'Customer Retention & At-Risk Accounts',
-                desc: 'Identify changes in customer purchasing activity and prepare follow-ups.',
-                meta: `${counts.declining + counts.inactive} need review`,
-              },
-              {
-                key: 'customers-replenishment' as NavigationKey,
-                title: 'Repeat Purchase Opportunities',
-                desc: 'Review observed consumable and hardware reorder intervals.',
-                meta: `${result.replenishmentRecommendations.length} opportunities`,
-              },
-            ].map((card) => (
-              <button
-                key={card.key}
-                type="button"
-                onClick={() => {
-                  if (card.key === 'customers-directory') setActiveTab('directory');
-                  else if (card.key === 'customers-profile') setActiveTab('customers');
-                  else if (card.key === 'customers-intake') setActiveTab('intakes');
-                  else if (card.key === 'customers-retention') setActiveTab('retention');
-                  else setActiveTab('replenishment');
-                  onSelectSection?.(card.key);
-                }}
-                className="flex flex-col justify-between gap-2 rounded-xl border border-[#c8d8ee] bg-white p-4 text-left transition-colors hover:border-[#8bb3e8] hover:bg-[#f6faff]"
-              >
-                <div>
-                  <div className="text-sm font-bold text-[#0f2544]">{card.title}</div>
-                  <p className="mt-0.5 text-xs text-slate-600">{card.desc}</p>
-                </div>
-                <div className="text-xs font-semibold text-[#173f7d] tabular-nums">{card.meta} →</div>
-              </button>
-            ))}
-          </div>
-          {profiles.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-                <h2 className="text-sm font-bold text-[#0f2544]">Recent Customer Activity</h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('directory');
-                    onSelectSection?.('customers-directory');
-                  }}
-                  className="text-xs font-semibold text-[#1d4ed8] hover:underline"
-                >
-                  Open Directory →
-                </button>
-              </div>
-              <ul className="divide-y divide-[#edf2f9]">
-                {profiles.slice(0, 6).map((c) => (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => openCustomer(c.id)}
-                      className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-xs hover:bg-[#f4f8fd]"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#0f2544]">{c.name}</div>
-                        <div className="truncate text-[11px] text-slate-500">
-                          {c.segment || 'Standard'} · {c.purchaseCount} order(s)
-                          {c.lastPurchaseDate ? ` · Last ${c.lastPurchaseDate}` : ''}
-                        </div>
-                      </div>
-                      <StatusBadge tone={retentionTone(c.retentionClassification)}>
-                        {retentionLabel(c.retentionClassification)}
-                      </StatusBadge>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
-
+      {/* LEADS & INTAKE */}
       {activeTab === 'intakes' ? (
         <CustomerIntakePanel
           branchFilter={branchFilter}
@@ -608,384 +472,362 @@ export const CustomersRetentionView: React.FC<Props> = ({
           onOpenAiWithPrompt={onOpenAiWithPrompt}
         />
       ) : activeTab === 'opportunities' ? (
+        /* SALES PIPELINE (moved from Opportunities) */
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#b7cef0] bg-[#edf3fb] p-2">
-            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Opportunities & Tenders views">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={opportunitiesSubView === 'external'}
-                onClick={() => setOpportunitiesSubView('external')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                  opportunitiesSubView === 'external'
-                    ? 'bg-[#1d4ed8] text-white shadow-xs'
-                    : 'bg-white/80 text-[#1e3e6b] hover:bg-white'
-                }`}
-              >
-                <Lightbulb className="h-3.5 w-3.5" />
-                External Tenders &amp; Discovery
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={opportunitiesSubView === 'account-signals'}
-                onClick={() => setOpportunitiesSubView('account-signals')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                  opportunitiesSubView === 'account-signals'
-                    ? 'bg-[#1d4ed8] text-white shadow-xs'
-                    : 'bg-white/80 text-[#1e3e6b] hover:bg-white'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5" />
-                Account Signals ({matchingOpportunities.length})
-              </button>
-            </div>
-            <span className="px-2 text-[11px] font-medium text-[#3b5b84]">
-              Public procurement portals &amp; internal saved tracking
-            </span>
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e5e7eb] bg-white p-3">
+            <SearchField
+              label="Search pipeline"
+              value={opportunitySearch}
+              onChange={setOpportunitySearch}
+              placeholder="Search customer, product, or action…"
+              className="min-w-48 flex-1"
+            />
+            <FilterSelect
+              label="Type"
+              value={opportunityType}
+              onChange={setOpportunityType}
+              options={[
+                { value: 'all', label: 'All types' },
+                ...OPPORTUNITY_TYPES.map((type) => ({
+                  value: type,
+                  label: type.replace('-', ' '),
+                })),
+              ]}
+            />
           </div>
 
-          {opportunitiesSubView === 'external' ? (
-            <OpportunityDiscoveryPanel
-              branchFilter={branchFilter}
-              canManageSaved={Boolean(
-                effectivePerms?.createQuotations ||
-                  effectivePerms?.approveQuotations ||
-                  effectivePerms?.manageUsersAndIntegrations,
-              )}
-              onOpenAiWithPrompt={
-                onOpenAiWithPrompt
-                  ? (prompt) => onOpenAiWithPrompt(prompt, { label: 'External Opportunity Evaluation' })
-                  : undefined
-              }
-            />
+          {copilotError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+              {copilotError}
+            </div>
+          )}
+
+          {copilotLoading ? (
+            <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-xs text-[#6b7280]">
+              Loading pipeline…
+            </div>
+          ) : matchingOpportunities.length === 0 ? (
+            <EmptyState title="No pipeline items found">
+              Try a different search or filter.
+            </EmptyState>
           ) : (
-            <div className="space-y-4">
-              <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-4 py-3 text-xs text-slate-700">
-                Advisory cross-sell, up-sell, and replacement suggestions derived from authorized purchase history and catalog relationships.
+            <>
+              <div className="grid gap-3 lg:grid-cols-2">
+                {opportunityPage.pageItems.map((opp) => (
+                  <OpportunityCard
+                    key={opp.id}
+                    opportunity={opp}
+                    onOpenCustomer={openCustomer}
+                    canDraftOutreach={canDraftOutreach}
+                    canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+                    onStartSolution={
+                      onStartRequirementsForCustomer
+                        ? () =>
+                            onStartRequirementsForCustomer({
+                              id: opp.customerId,
+                              name: opp.customerName,
+                            })
+                        : undefined
+                    }
+                    onDraftOutreach={() =>
+                      setOutreachTarget({
+                        customerId: opp.customerId,
+                        customerName: opp.customerName,
+                        sku: opp.relevantProductSku,
+                        contextLabel: `Pipeline · ${opp.relevantProductSku}`,
+                      })
+                    }
+                    onPrepareQuotation={onPrepareQuotationForCustomer}
+                  />
+                ))}
               </div>
-              {copilotError && (
-                <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800" role="alert">
-                  {copilotError}
-                </div>
-              )}
-              <FilterBar
-                search={opportunitySearch}
-                onSearch={setOpportunitySearch}
-                placeholder="Search customer, product, SKU, or recommended action"
-                filter={opportunityType}
-                onFilter={setOpportunityType}
-                filterLabel="Opportunity type"
-                options={OPPORTUNITY_TYPES.map((type) => [type, type.replace('-', ' ')])}
-              />
-              {copilotLoading ? (
-                <div className="amu-section-band rounded-xl p-6 text-center text-sm text-slate-500" role="status">
-                  Loading account opportunity signals…
-                </div>
-              ) : matchingOpportunities.length === 0 ? (
-                <EmptyState>No evidence-backed account opportunities match this scope.</EmptyState>
-              ) : (
-                <div className="grid gap-3 lg:grid-cols-2">
-                  {opportunityPage.pageItems.map((opportunity) => (
-                    <OpportunityCard
-                      key={opportunity.id}
-                      opportunity={opportunity}
-                      onOpenCustomer={openCustomer}
-                      canDraftOutreach={canDraftOutreach}
-                      canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
-                      onDraftOutreach={() =>
-                        setOutreachTarget({
-                          customerId: opportunity.customerId,
-                          customerName: opportunity.customerName,
-                          sku: opportunity.relevantProductSku,
-                          contextLabel: `Opportunity (${opportunity.opportunityType}) · ${opportunity.relevantProductSku}`,
-                        })
-                      }
-                      onPrepareQuotation={onPrepareQuotationForCustomer}
-                    />
-                  ))}
-                </div>
-              )}
               <PaginationControls
                 page={opportunityPage.page}
                 pageCount={opportunityPage.pageCount}
                 pageSize={opportunityPage.pageSize}
                 totalItems={opportunityPage.totalItems}
                 onPageChange={opportunityPage.setPage}
-                label="opportunities"
+                label="pipeline items"
               />
-            </div>
+            </>
           )}
         </section>
       ) : loading && !result ? (
-        <div className="amu-section-band rounded-xl p-8 text-center text-sm text-slate-600" role="status">
-          Loading server-verified customer intelligence…
+        <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-xs text-[#6b7280]">
+          Loading customers…
         </div>
       ) : !result ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-5 text-sm text-red-800" role="alert">
-          <p>{error || 'Unable to load customer intelligence.'}</p>
+        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-xs text-red-700">
+          <p>{error || 'Unable to load customers.'}</p>
           <button
             type="button"
             onClick={() => void loadIntelligence()}
-            className="mt-3 rounded-md border border-red-300 bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium hover:bg-red-100"
+            className="mt-3 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-100"
           >
             Retry
           </button>
         </div>
-      ) : noCustomers ? (
-        <div className="amu-section-band rounded-xl p-8 text-center text-sm text-slate-600">
-          No customers are available in the authorized branch scope.
-        </div>
+      ) : profiles.length === 0 ? (
+        <EmptyState title="No customers found">
+          No customer accounts are available in this branch view.
+        </EmptyState>
       ) : (
         <>
-          {(activeTab === 'customers' || activeTab === 'directory') && (
+          {/* CUSTOMER DIRECTORY */}
+          {(activeTab === 'directory' || activeTab === 'overview') && (
             <section className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                <KpiCard label="All authorized records" value={result.summary.customerCount} />
-                <KpiCard label="With purchasing history" value={result.summary.customersWithOrderHistory} tone="success" />
-                <KpiCard
-                  label="Without purchase history"
-                  value={Math.max(0, result.summary.customerCount - result.summary.customersWithOrderHistory)}
-                  tone="neutral"
-                />
-                <KpiCard
-                  label="Unassigned branch"
-                  value={profiles.filter((p) => !p.branchId || p.branchId === 'unassigned').length}
-                  tone="warning"
-                />
-                <KpiCard
-                  label="Observed revenue"
-                  value={
-                    result.redactions?.customerFinancialsRedacted
-                      ? 'Restricted'
-                      : formatCurrency(result.summary.totalObservedRevenue)
-                  }
-                />
-              </div>
-
-              <div
-                className={
-                  activeTab === 'directory'
-                    ? 'grid gap-4'
-                    : 'grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(340px,0.9fr)]'
-                }
-              >
-                <div className="overflow-hidden amu-section-band rounded-xl">
-                  <div className="flex flex-col flex-wrap gap-3 border-b border-[#bfd1ea] p-4 md:flex-row">
-                    <SearchField
-                      label="Search customers"
-                      value={customerSearch}
-                      onChange={setCustomerSearch}
-                      placeholder="Search name, segment, branch, or product"
-                      className="min-w-48 flex-1"
-                    />
-                    <select
-                      value={historyFilter}
-                      onChange={(event) => setHistoryFilter(event.target.value as typeof historyFilter)}
-                      aria-label="Filter by purchasing history"
-                      className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
-                    >
-                      <option value="all">All purchase states</option>
-                      <option value="with-history">With purchasing history</option>
-                      <option value="without-history">Without purchasing history</option>
-                    </select>
-                    <select
-                      value={branchAssignmentFilter}
-                      onChange={(event) => setBranchAssignmentFilter(event.target.value as typeof branchAssignmentFilter)}
-                      aria-label="Filter by branch assignment"
-                      className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
-                    >
-                      <option value="all">All branch assignments</option>
-                      <option value="assigned">Confirmed branch</option>
-                      <option value="unassigned">Unassigned branch</option>
-                    </select>
-                    <select
-                      value={relationshipFilter}
-                      onChange={(event) => setRelationshipFilter(event.target.value)}
-                      aria-label="Filter by relationship status"
-                      className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
-                    >
-                      <option value="all">All relationship statuses</option>
-                      <option value="new">New</option>
-                      <option value="repeat">Repeat</option>
-                      <option value="single-purchase">Single purchase</option>
-                      <option value="inactive">Inactive purchasing</option>
-                      <option value="insufficient-history">Insufficient history</option>
-                    </select>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[720px] text-left text-xs">
-                      <thead className="bg-[#dce8f8] text-slate-700">
-                        <tr>
-                          <th className="px-4 py-3 font-medium">Customer</th>
-                          <th className="px-3 py-3 font-medium">Segment / Branch</th>
-                          <th className="px-3 py-3 font-medium">Relationship</th>
-                          <th className="px-3 py-3 text-right font-medium">Orders</th>
-                          <th className="px-3 py-3 font-medium">Last purchase</th>
-                          <th className="px-4 py-3 text-right font-medium">Observed revenue</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#cad9ee]">
-                        {matchingCustomers.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                              No customers match these filters.
-                            </td>
-                          </tr>
-                        ) : (
-                          customerPage.pageItems.map((profile) => (
-                            <tr
-                              key={profile.id}
-                              className={selectedCustomerId === profile.id ? 'bg-blue-50/80' : 'hover:bg-blue-50'}
-                            >
-                              <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedCustomerId(profile.id);
-                                    if (activeTab === 'directory') {
-                                      openCustomer(profile.id);
-                                    }
-                                  }}
-                                  className="text-left font-semibold text-[#2563eb] hover:underline"
-                                >
-                                  {profile.name}
-                                </button>
-                              </td>
-                              <td className="px-3 py-3 text-slate-600">
-                                {profile.segment}
-                                <div className="mt-0.5 text-slate-400">
-                                  {profile.branchId === 'unassigned'
-                                    ? 'Unassigned branch (Odoo)'
-                                    : profile.branchName ?? profile.city}
-                                </div>
-                              </td>
-                              <td className="px-3 py-3">
-                                <StatusBadge tone={relationshipTone(profile.relationshipClassification)}>
-                                  {profile.relationshipClassification.replace('-', ' ')}
-                                </StatusBadge>
-                              </td>
-                              <td className="px-3 py-3 text-right tabular-nums">{profile.purchaseCount}</td>
-                              <td className="px-3 py-3 text-slate-600">
-                                {profile.lastPurchaseDate ?? 'No order history'}
-                              </td>
-                              <td className="px-4 py-3 text-right font-mono tabular-nums">
-                                {result.redactions?.customerFinancialsRedacted
-                                  ? 'Restricted'
-                                  : formatCurrency(profile.totalObservedRevenue)}
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <PaginationControls
-                    page={customerPage.page}
-                    pageCount={customerPage.pageCount}
-                    pageSize={customerPage.pageSize}
-                    totalItems={customerPage.totalItems}
-                    onPageChange={customerPage.setPage}
-                    label="customers"
+              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+                <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
+                  <SearchField
+                    label="Search customers"
+                    value={customerSearch}
+                    onChange={setCustomerSearch}
+                    placeholder="Search customer, segment, or branch…"
+                    className="min-w-48 flex-1"
                   />
+                  <select
+                    value={relationshipFilter}
+                    onChange={(e) => setRelationshipFilter(e.target.value)}
+                    aria-label="Filter status"
+                    className="rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827]"
+                  >
+                    <option value="all">All customers ({profiles.length})</option>
+                    <option value="repeat">Repeat</option>
+                    <option value="new">New</option>
+                    <option value="single-purchase">Single order</option>
+                    <option value="inactive">Quiet</option>
+                  </select>
                 </div>
 
-                {activeTab === 'customers' && (
-                  <CustomerDetail
-                    customer={selectedCustomer}
-                    knowledgeDocs={knowledgeDocs}
-                    financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
-                    piiRestricted={result.redactions?.customerPiiRedacted ?? false}
-                    canDraftOutreach={canDraftOutreach}
-                    canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
-                    onOpenDocument={onOpenDocument}
-                    onStartRequirementsForCustomer={onStartRequirementsForCustomer}
-                    onDraftOutreach={(customer) =>
-                      setOutreachTarget({
-                        customerId: customer.id,
-                        customerName: customer.name,
-                        contextLabel: `Customer Profile & Purchase History · ${retentionLabel(customer.retentionClassification)}`,
-                      })
-                    }
-                    onViewCustomerAssets={onViewCustomerAssets}
-                    onPrepareQuotationForCustomer={onPrepareQuotationForCustomer}
-                    onOpenAiWithPrompt={onOpenAiWithPrompt}
-                  />
-                )}
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-left text-xs">
+                    <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">Customer</th>
+                        <th className="px-3 py-2.5 font-medium">Segment</th>
+                        <th className="px-3 py-2.5 font-medium">Status</th>
+                        <th className="px-3 py-2.5 text-right font-medium">Orders</th>
+                        <th className="px-3 py-2.5 font-medium">Last Order</th>
+                        {!result.redactions?.customerFinancialsRedacted && (
+                          <th className="px-3 py-2.5 text-right font-medium">Revenue</th>
+                        )}
+                        <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f3f4f6]">
+                      {matchingCustomers.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-8 text-center text-[#6b7280]">
+                            No customers match your search.
+                          </td>
+                        </tr>
+                      ) : (
+                        customerPage.pageItems.map((profile) => (
+                          <tr key={profile.id} className="hover:bg-[#f9fafb]">
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => openCustomer(profile.id)}
+                                className="text-left font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                              >
+                                {profile.name}
+                              </button>
+                              <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                                {profile.branchId === 'unassigned'
+                                  ? profile.city || 'Unassigned'
+                                  : profile.branchName ?? profile.city}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 text-[#374151]">{profile.segment}</td>
+                            <td className="px-3 py-3">
+                              <StatusBadge tone={retentionTone(profile.retentionClassification)}>
+                                {retentionLabel(profile.retentionClassification)}
+                              </StatusBadge>
+                            </td>
+                            <td className="px-3 py-3 text-right tabular-nums text-[#374151]">
+                              {profile.purchaseCount}
+                            </td>
+                            <td className="px-3 py-3 whitespace-nowrap text-[#6b7280]">
+                              {profile.lastPurchaseDate ?? '—'}
+                            </td>
+                            {!result.redactions?.customerFinancialsRedacted && (
+                              <td className="px-3 py-3 text-right font-medium tabular-nums text-[#111827]">
+                                {formatCurrency(profile.totalObservedRevenue)}
+                              </td>
+                            )}
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openCustomer(profile.id)}
+                                  title="View customer"
+                                  aria-label={`View ${profile.name}`}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </button>
+                                {onStartRequirementsForCustomer && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onStartRequirementsForCustomer({
+                                        id: profile.id,
+                                        name: profile.name,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                                  >
+                                    Prepare Solution
+                                    <ArrowRight className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <PaginationControls
+                  page={customerPage.page}
+                  pageCount={customerPage.pageCount}
+                  pageSize={customerPage.pageSize}
+                  totalItems={customerPage.totalItems}
+                  onPageChange={customerPage.setPage}
+                  label="customers"
+                />
               </div>
             </section>
           )}
 
+          {/* CUSTOMER PROFILE */}
+          {activeTab === 'customers' && (
+            <CustomerDetail
+              customer={selectedCustomer}
+              knowledgeDocs={knowledgeDocs}
+              financialsRestricted={result.redactions?.customerFinancialsRedacted ?? false}
+              piiRestricted={result.redactions?.customerPiiRedacted ?? false}
+              canDraftOutreach={canDraftOutreach}
+              canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
+              onOpenDocument={onOpenDocument}
+              onStartRequirementsForCustomer={onStartRequirementsForCustomer}
+              onDraftOutreach={(customer) =>
+                setOutreachTarget({
+                  customerId: customer.id,
+                  customerName: customer.name,
+                  contextLabel: `Customer Follow-up · ${retentionLabel(customer.retentionClassification)}`,
+                })
+              }
+              onViewCustomerAssets={onViewCustomerAssets}
+              onPrepareQuotationForCustomer={onPrepareQuotationForCustomer}
+              onOpenAiWithPrompt={onOpenAiWithPrompt}
+            />
+          )}
+
+          {/* AT RISK / RETENTION */}
           {activeTab === 'retention' && (
             <section className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                {RETENTION_STATUSES.map((status) => (
-                  <KpiCard key={status} label={retentionLabel(status)} value={counts[status]} tone={retentionTone(status)} />
-                ))}
-              </div>
-              <div className="amu-section-band rounded-xl">
-                <div className="flex flex-col gap-3 border-b border-[#bfd1ea] p-4 sm:flex-row">
+              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+                <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
                   <SearchField
-                    label="Search retention list"
+                    label="Search customers"
                     value={customerSearch}
                     onChange={setCustomerSearch}
-                    placeholder="Search customers"
+                    placeholder="Search customers…"
                     className="flex-1"
                   />
                   <select
                     value={retentionFilter}
-                    onChange={(event) => setRetentionFilter(event.target.value)}
-                    aria-label="Filter retention classification"
-                    className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
+                    onChange={(e) => setRetentionFilter(e.target.value)}
+                    aria-label="Filter status"
+                    className="rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827]"
                   >
-                    <option value="all">All retention signals</option>
+                    <option value="all">Needs attention</option>
                     {RETENTION_STATUSES.map((status) => (
-                      <option key={status} value={status}>{retentionLabel(status)}</option>
+                      <option key={status} value={status}>
+                        {retentionLabel(status)}
+                      </option>
                     ))}
                   </select>
                 </div>
-                <div className="divide-y divide-[#cad9ee]">
-                  {retentionCustomers.length === 0 ? (
-                    <EmptyState>No non-healthy retention signals match the selected filters.</EmptyState>
-                  ) : (
-                    retentionPage.pageItems.map((profile) => (
-                        <div key={profile.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
-                          <div>
+
+                {retentionCustomers.length === 0 ? (
+                  <div className="p-8">
+                    <EmptyState title="All quiet accounts clear">
+                      No customers currently match this filter.
+                    </EmptyState>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#f3f4f6]">
+                    {retentionPage.pageItems.map((profile) => (
+                      <div
+                        key={profile.id}
+                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-[#f9fafb]"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => openCustomer(profile.id)}
-                              className="font-semibold text-[#2563eb] hover:underline"
+                              className="font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
                             >
                               {profile.name}
                             </button>
-                            <p className="mt-1 text-sm text-slate-700">{profile.retentionExplanation}</p>
-                            <p className="mt-1 text-xs text-slate-500">{profile.activityExplanation}</p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <StatusBadge tone={priorityTone(profile.followUpPriority)}>
-                              {profile.followUpPriority === 'none' ? 'No priority' : `${profile.followUpPriority} priority`}
+                            <StatusBadge tone={retentionTone(profile.retentionClassification)}>
+                              {retentionLabel(profile.retentionClassification)}
                             </StatusBadge>
-                            {canDraftOutreach && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOutreachTarget({
-                                    customerId: profile.id,
-                                    customerName: profile.name,
-                                    contextLabel: `Retention follow-up · ${retentionLabel(profile.retentionClassification)}`,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
-                              >
-                                <Mail className="h-3.5 w-3.5" />
-                                Prepare Customer Message
-                              </button>
-                            )}
                           </div>
+                          <p className="text-xs text-[#6b7280]">{profile.retentionExplanation}</p>
                         </div>
-                      ))
-                  )}
-                </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openCustomer(profile.id)}
+                            title="View customer"
+                            aria-label={`View ${profile.name}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                          {canDraftOutreach && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOutreachTarget({
+                                  customerId: profile.id,
+                                  customerName: profile.name,
+                                  contextLabel: `Follow-up · ${retentionLabel(profile.retentionClassification)}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                              Message
+                            </button>
+                          )}
+                          {onStartRequirementsForCustomer && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onStartRequirementsForCustomer({
+                                  id: profile.id,
+                                  name: profile.name,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                            >
+                              Prepare Solution
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <PaginationControls
                   page={retentionPage.page}
                   pageCount={retentionPage.pageCount}
@@ -995,69 +837,77 @@ export const CustomersRetentionView: React.FC<Props> = ({
                   label="customers"
                 />
               </div>
-              <p className="text-xs text-slate-500">
-                “Inactive” is a purchasing-activity signal, not a churn claim. Classifications require at least three distinct purchase dates; customers with less history remain unclassified.
-              </p>
             </section>
           )}
 
+          {/* REPEAT PURCHASES / REPLENISHMENT */}
           {activeTab === 'replenishment' && (
             <section className="space-y-4">
-              <div className="rounded-md border border-[#bfd1ea] bg-blue-50 px-4 py-3 text-xs text-[#1d4ed8]">
-                Recommendations require repeated observed purchases and active catalog products. No order quantities or expected revenue are inferred.
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e5e7eb] bg-white p-3">
+                <SearchField
+                  label="Search repeat purchases"
+                  value={replenishmentSearch}
+                  onChange={setReplenishmentSearch}
+                  placeholder="Search customer or product…"
+                  className="flex-1"
+                />
+                <FilterSelect
+                  label="Priority"
+                  value={replenishmentPriority}
+                  onChange={setReplenishmentPriority}
+                  options={[
+                    { value: 'all', label: 'All priorities' },
+                    { value: 'high', label: 'High priority' },
+                    { value: 'medium', label: 'Medium priority' },
+                    { value: 'low', label: 'Low priority' },
+                  ]}
+                />
               </div>
-              <FilterBar
-                search={replenishmentSearch}
-                onSearch={setReplenishmentSearch}
-                placeholder="Search customer, product, or SKU"
-                filter={replenishmentPriority}
-                onFilter={setReplenishmentPriority}
-                filterLabel="Priority"
-                options={[
-                  ['high', 'High priority'],
-                  ['medium', 'Medium priority'],
-                  ['low', 'Low priority'],
-                ]}
-              />
+
               {matchingReplenishments.length === 0 ? (
-                <EmptyState>No evidence-backed replenishment recommendations match this scope.</EmptyState>
+                <EmptyState title="No repeat orders due">
+                  No reorder reminders match your current filter.
+                </EmptyState>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  {replenishmentPage.pageItems.map((recommendation) => (
+                  {replenishmentPage.pageItems.map((rec) => (
                     <ReplenishmentCard
-                      key={recommendation.id}
-                      recommendation={recommendation}
+                      key={rec.id}
+                      recommendation={rec}
                       onOpenCustomer={openCustomer}
                       canDraftOutreach={canDraftOutreach}
+                      onStartSolution={
+                        onStartRequirementsForCustomer
+                          ? () =>
+                              onStartRequirementsForCustomer({
+                                id: rec.customerId,
+                                name: rec.customerName,
+                              })
+                          : undefined
+                      }
                       onDraftOutreach={() =>
                         setOutreachTarget({
-                          customerId: recommendation.customerId,
-                          customerName: recommendation.customerName,
-                          sku: recommendation.productSku,
-                          expectedDate: recommendation.expectedNextPurchaseDate,
-                          contextLabel: `Replenishment · ${recommendation.productSku}`,
+                          customerId: rec.customerId,
+                          customerName: rec.customerName,
+                          sku: rec.productSku,
+                          expectedDate: rec.expectedNextPurchaseDate,
+                          contextLabel: `Reorder · ${rec.productSku}`,
                         })
                       }
                     />
                   ))}
                 </div>
               )}
+
               <PaginationControls
                 page={replenishmentPage.page}
                 pageCount={replenishmentPage.pageCount}
                 pageSize={replenishmentPage.pageSize}
                 totalItems={replenishmentPage.totalItems}
                 onPageChange={replenishmentPage.setPage}
-                label="recommendations"
+                label="repeat purchases"
               />
             </section>
-          )}
-
-
-          {categories.length > 0 && activeTab === 'customers' && (
-            <p className="text-xs text-slate-500">
-              Categories present in observed customer history: {categories.join(' · ')}.
-            </p>
           )}
         </>
       )}
@@ -1077,52 +927,6 @@ export const CustomersRetentionView: React.FC<Props> = ({
     </div>
   );
 };
-
-function priorityOrder(priority: string): number {
-  if (priority === 'high') return 0;
-  if (priority === 'medium') return 1;
-  if (priority === 'low') return 2;
-  return 3;
-}
-
-function FilterBar({
-  search,
-  onSearch,
-  placeholder,
-  filter,
-  onFilter,
-  filterLabel,
-  options,
-}: {
-  search: string;
-  onSearch: (value: string) => void;
-  placeholder: string;
-  filter: string;
-  onFilter: (value: string) => void;
-  filterLabel: string;
-  options: Array<[string, string]>;
-}) {
-  return (
-    <div className="flex flex-col gap-3 amu-section-band rounded-xl p-4 sm:flex-row">
-      <SearchField
-        label={placeholder}
-        value={search}
-        onChange={onSearch}
-        placeholder={placeholder}
-        className="flex-1"
-      />
-      <FilterSelect
-        label={`Filter by ${filterLabel}`}
-        value={filter}
-        onChange={onFilter}
-        options={[
-          { value: 'all', label: `All ${filterLabel}` },
-          ...options.map(([value, label]) => ({ value, label })),
-        ]}
-      />
-    </div>
-  );
-}
 
 function CustomerDetail({
   customer,
@@ -1151,7 +955,7 @@ function CustomerDetail({
   onPrepareQuotationForCustomer?: (customerId: string) => void;
   onOpenAiWithPrompt?: (prompt: string, context?: AiWorkflowLaunchContext) => void;
 }) {
-  const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 5);
+  const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 6);
   const customerDocs = useMemo(() => {
     if (!customer) return [];
     const nameLower = customer.name.toLowerCase();
@@ -1165,100 +969,127 @@ function CustomerDetail({
 
   if (!customer) {
     return (
-      <div className="rounded-lg border border-dashed border-[#b0c6e3] bg-[#f4f8fd] p-8 text-center text-sm text-slate-500">
-        Select a customer to review purchase history, linked documents, and account signals.
+      <div className="rounded-xl border border-dashed border-[#d1d5db] bg-white p-10 text-center text-xs text-[#6b7280]">
+        Select a customer from the directory to view their profile.
       </div>
     );
   }
 
   return (
-    <article className="space-y-4 amu-section-band rounded-xl p-4">
-      <header className="space-y-3 border-b border-[#cad9ee] pb-3">
-        <div>
-          <h2 className="text-lg font-semibold text-[#0f2544]">{customer.name}</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            {customer.segment} · {customer.branchName ?? customer.city} · CRM tier: {customer.crmRetentionTier}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {onStartRequirementsForCustomer && (
-            <button
-              type="button"
-              onClick={() => onStartRequirementsForCustomer({ id: customer.id, name: customer.name })}
-              className="inline-flex items-center gap-1 rounded-md bg-[#0ca678] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Requirements &amp; Solution
-            </button>
-          )}
-          {canDraftOutreach && (
-            <button
-              type="button"
-              onClick={() => onDraftOutreach(customer)}
-              className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
-            >
-              <Mail className="h-3.5 w-3.5" />
-              Prepare Customer Message
-            </button>
-          )}
-          {onViewCustomerAssets && (
-            <button
-              type="button"
-              onClick={() => onViewCustomerAssets(customer.name)}
-              className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              Installed Assets
-            </button>
-          )}
-          {onPrepareQuotationForCustomer && canCreateQuotations && (
-            <button
-              type="button"
-              onClick={() => onPrepareQuotationForCustomer(customer.id)}
-              className="inline-flex items-center gap-1 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8]"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Prepare Quotation
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Contextual Customer Documents & RFPs */}
-      <div className="space-y-2 rounded-lg border border-[#d2e1f3] bg-[#f8fbff] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold text-[#0f2544]">
-            Documents &amp; RFPs ({customerDocs.length})
-          </h3>
-        </div>
-        {customerDocs.length === 0 ? (
-          <p className="text-[11px] text-slate-500">
-            No customer-linked RFPs, clarifications, or reference documents yet.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {customerDocs.map((doc) => (
-              <li
-                key={doc.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#dbe7f5] bg-white px-2.5 py-1.5 text-xs"
+    <div className="space-y-4">
+      <div className="space-y-4 rounded-xl border border-[#e5e7eb] bg-white p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold text-[#111827]">{customer.name}</h2>
+              <StatusBadge tone={retentionTone(customer.retentionClassification)}>
+                {retentionLabel(customer.retentionClassification)}
+              </StatusBadge>
+            </div>
+            <p className="mt-0.5 text-xs text-[#6b7280]">
+              {customer.segment} · {customer.branchName ?? customer.city}
+              {!piiRestricted && customer.contact?.email ? ` · ${customer.contact.email}` : ''}
+              {!piiRestricted && customer.contact?.phone ? ` · ${customer.contact.phone}` : ''}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onStartRequirementsForCustomer && (
+              <button
+                type="button"
+                onClick={() =>
+                  onStartRequirementsForCustomer({ id: customer.id, name: customer.name })
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
               >
+                Prepare Solution
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+            {onPrepareQuotationForCustomer && canCreateQuotations && (
+              <button
+                type="button"
+                onClick={() => onPrepareQuotationForCustomer(customer.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Create Quote
+              </button>
+            )}
+            {canDraftOutreach && (
+              <button
+                type="button"
+                onClick={() => onDraftOutreach(customer)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Message
+              </button>
+            )}
+            {onViewCustomerAssets && (
+              <button
+                type="button"
+                onClick={() => onViewCustomerAssets(customer.name)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                Equipment &amp; Service
+              </button>
+            )}
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-2 gap-3 border-t border-[#f3f4f6] pt-4 sm:grid-cols-4">
+          <div className="rounded-lg bg-[#f9fafb] p-3">
+            <dt className="text-[11px] text-[#6b7280]">Orders</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+              {customer.purchaseCount}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-[#f9fafb] p-3">
+            <dt className="text-[11px] text-[#6b7280]">Last Order</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-[#111827]">
+              {customer.lastPurchaseDate ?? '—'}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-[#f9fafb] p-3">
+            <dt className="text-[11px] text-[#6b7280]">Total Spent</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+              {financialsRestricted ? '—' : formatCurrency(customer.totalObservedRevenue)}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-[#f9fafb] p-3">
+            <dt className="text-[11px] text-[#6b7280]">Avg. Order</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+              {financialsRestricted ? '—' : formatCurrency(customer.averageOrderValue)}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {/* Documents */}
+      <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 space-y-3">
+        <h3 className="text-sm font-semibold text-[#111827]">
+          Documents &amp; RFPs ({customerDocs.length})
+        </h3>
+        {customerDocs.length === 0 ? (
+          <p className="text-xs text-[#6b7280]">No linked documents yet.</p>
+        ) : (
+          <ul className="divide-y divide-[#f3f4f6]">
+            {customerDocs.map((doc) => (
+              <li key={doc.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
-                  <div className="truncate font-semibold text-[#0f2544]">{doc.title}</div>
-                  <div className="text-[10px] text-slate-500">
-                    {doc.category}
-                    {doc.version ? ` · v${doc.version}` : ''}
-                    {doc.extractedRequirements?.length
-                      ? ` · ${doc.extractedRequirements.length} requirement(s)`
-                      : ''}
-                  </div>
+                  <div className="truncate font-medium text-[#111827]">{doc.title}</div>
+                  <div className="text-[11px] text-[#6b7280]">{doc.category}</div>
                 </div>
                 {onOpenDocument && (
                   <button
                     type="button"
                     onClick={() => onOpenDocument(doc)}
-                    className="shrink-0 text-[11px] font-semibold text-[#1d4ed8] hover:underline"
+                    title="View document"
+                    aria-label={`View ${doc.title}`}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
                   >
-                    Open →
+                    <Eye className="h-3.5 w-3.5" />
                   </button>
                 )}
               </li>
@@ -1267,88 +1098,48 @@ function CustomerDetail({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <DetailMetric label="First purchase" value={customer.firstPurchaseDate ?? 'Unknown'} />
-        <DetailMetric label="Most recent purchase" value={customer.lastPurchaseDate ?? 'Unknown'} />
-        <DetailMetric label="Recorded orders" value={customer.purchaseCount} />
-        <DetailMetric
-          label="Average order value"
-          value={financialsRestricted ? 'Restricted' : formatCurrency(customer.averageOrderValue)}
-        />
-        <DetailMetric
-          label="Historical interval"
-          value={customer.purchaseFrequencyDays === null ? 'Insufficient history' : `${customer.purchaseFrequencyDays} days`}
-        />
-        <DetailMetric
-          label="Last-purchase recency"
-          value={customer.recencyDays === null ? 'Unknown' : `${customer.recencyDays} days`}
-        />
-      </div>
-
-      <div>
-        <h3 className="text-sm font-semibold text-slate-800">Activity assessment</h3>
-        <StatusBadge className="mt-2" tone={retentionTone(customer.retentionClassification)}>
-          {retentionLabel(customer.retentionClassification)}
-        </StatusBadge>
-        <p className="mt-2 text-xs leading-relaxed text-slate-700">{customer.retentionExplanation}</p>
-        <p className="mt-1 text-xs text-slate-500">{customer.activityExplanation}</p>
-      </div>
-
-      <div>
-        <h3 className="text-sm font-semibold text-slate-800">Product interests</h3>
-        {customer.productInterests.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">No product history is available.</p>
-        ) : (
-          <ul className="mt-2 space-y-2">
-            {customer.productInterests.map((interest) => (
-              <li key={interest.productId} className="flex justify-between gap-3 text-xs">
-                <span className="min-w-0">
-                  <span className="font-medium text-slate-800">{interest.name}</span>
-                  <span className="ml-1 font-mono text-slate-500">{interest.sku}</span>
-                  <span className="block text-slate-500">{interest.category} · last {interest.lastPurchasedOn ?? 'date unknown'}</span>
-                </span>
-                <span className="shrink-0 text-right text-slate-600">
-                  {interest.orderCount} order(s)
-                  <span className="block">{interest.quantityPurchased} units</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div>
-        <h3 className="text-sm font-semibold text-slate-800">Purchase history</h3>
+      {/* Purchase History */}
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+        <div className="border-b border-[#f3f4f6] px-5 py-3">
+          <h3 className="text-sm font-semibold text-[#111827]">Order History</h3>
+        </div>
         {customer.purchaseHistory.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">No sales orders are available in this branch scope.</p>
+          <p className="p-5 text-xs text-[#6b7280]">No past orders recorded.</p>
         ) : (
           <>
-            <div className="mt-2 overflow-x-auto">
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[#dce8f8] text-slate-700">
-                <tr>
-                  <th className="px-2 py-2 font-medium">Date</th>
-                  <th className="px-2 py-2 font-medium">Products</th>
-                  <th className="px-2 py-2 text-right font-medium">Value</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#cad9ee]">
-                {purchaseHistoryPage.pageItems.map((purchase) => (
-                  <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
-                    <td className="px-2 py-2 align-top text-slate-600">{purchase.orderDate ?? 'Undated'}</td>
-                    <td className="px-2 py-2">
-                      {purchase.items.map((item) => (
-                        <div key={`${purchase.orderNumber}:${item.productId}`}>
-                          {item.productName} <span className="text-slate-500">× {item.quantity}</span>
-                        </div>
-                      ))}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tabular-nums">
-                      {financialsRestricted ? 'Restricted' : formatCurrency(purchase.observedRevenue)}
-                    </td>
+                <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                  <tr>
+                    <th className="px-5 py-2.5 font-medium">Date</th>
+                    <th className="px-3 py-2.5 font-medium">Products</th>
+                    {!financialsRestricted && (
+                      <th className="px-5 py-2.5 text-right font-medium">Total</th>
+                    )}
                   </tr>
-                ))}
-              </tbody>
+                </thead>
+                <tbody className="divide-y divide-[#f3f4f6]">
+                  {purchaseHistoryPage.pageItems.map((purchase) => (
+                    <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
+                      <td className="px-5 py-3 align-top whitespace-nowrap text-[#6b7280]">
+                        {purchase.orderDate ?? '—'}
+                      </td>
+                      <td className="px-3 py-3 text-[#111827]">
+                        {purchase.items.map((item) => (
+                          <div key={`${purchase.orderNumber}:${item.productId}`}>
+                            {item.productName}{' '}
+                            <span className="text-[#6b7280]">× {item.quantity}</span>
+                          </div>
+                        ))}
+                      </td>
+                      {!financialsRestricted && (
+                        <td className="px-5 py-3 text-right font-medium tabular-nums text-[#111827]">
+                          {formatCurrency(purchase.observedRevenue)}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
               </table>
             </div>
             <PaginationControls
@@ -1366,7 +1157,7 @@ function CustomerDetail({
       <CustomerInteractionsPanel
         customerId={customer.id}
         entityName={customer.name}
-        entityLabel="Linked Customer"
+        entityLabel="Customer"
         branchId={customer.branchId || 'branch_addis_hq'}
         onAnalyzeWithAi={onOpenAiWithPrompt}
         onOpenQuotation={
@@ -1375,26 +1166,6 @@ function CustomerDetail({
             : undefined
         }
       />
-
-      <div className="border-t border-[#cad9ee] pt-3 text-xs text-slate-500">
-        Observed customer revenue: {financialsRestricted ? 'Restricted by role permissions.' : formatCurrency(customer.totalObservedRevenue)}.
-        {' '}Contact details: {piiRestricted ? 'restricted by role permissions.' : customer.contact?.email || 'not recorded'}.
-        {!piiRestricted && customer.contact && (
-          <div className="mt-1 text-slate-600">
-            {customer.contact.name}{customer.contact.phone ? ` · ${customer.contact.phone}` : ''}
-            {' · Consent: '}{customer.contact.consentChannels.length ? customer.contact.consentChannels.join(', ') : 'none recorded'}
-          </div>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function DetailMetric({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="rounded-lg bg-[#e6eef8] p-2.5">
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="mt-0.5 text-sm font-medium text-slate-800">{value}</div>
     </div>
   );
 }
@@ -1403,51 +1174,72 @@ function ReplenishmentCard({
   recommendation,
   onOpenCustomer,
   canDraftOutreach,
+  onStartSolution,
   onDraftOutreach,
 }: {
   recommendation: ReplenishmentRecommendation;
   onOpenCustomer: (customerId: string) => void;
   canDraftOutreach: boolean;
+  onStartSolution?: () => void;
   onDraftOutreach: () => void;
 }) {
   return (
-    <article className="amu-section-band rounded-xl p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <button
-            type="button"
-            onClick={() => onOpenCustomer(recommendation.customerId)}
-            className="font-semibold text-[#2563eb] hover:underline"
-          >
-            {recommendation.customerName}
-          </button>
-          <h3 className="mt-1 text-sm font-semibold text-[#0f2544]">{recommendation.productName}</h3>
-          <p className="font-mono text-xs text-slate-500">{recommendation.productSku} · {recommendation.category}</p>
+    <article className="flex flex-col justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
+      <div className="space-y-2">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <button
+              type="button"
+              onClick={() => onOpenCustomer(recommendation.customerId)}
+              className="text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+            >
+              {recommendation.customerName}
+            </button>
+            <div className="mt-0.5 text-xs text-[#374151]">{recommendation.productName}</div>
+            <div className="font-mono text-[11px] text-[#6b7280]">{recommendation.productSku}</div>
+          </div>
+          <StatusBadge tone={priorityTone(recommendation.priority)}>
+            {recommendation.priority}
+          </StatusBadge>
         </div>
-        <StatusBadge tone={priorityTone(recommendation.priority)}>
-          {recommendation.priority} priority
-        </StatusBadge>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6b7280]">
+          <span>Last order: {recommendation.lastPurchaseDate}</span>
+          <span>Every ~{recommendation.historicalIntervalDays} days</span>
+          <span>Next due: <strong className="text-[#111827]">{recommendation.expectedNextPurchaseDate}</strong></span>
+        </div>
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-        <div><dt className="text-slate-500">Last purchase</dt><dd className="mt-0.5 font-medium">{recommendation.lastPurchaseDate}</dd></div>
-        <div><dt className="text-slate-500">Historical interval</dt><dd className="mt-0.5 font-medium">{recommendation.historicalIntervalDays} days</dd></div>
-        <div><dt className="text-slate-500">Expected repeat date</dt><dd className="mt-0.5 font-medium">{recommendation.expectedNextPurchaseDate}</dd></div>
-        <div><dt className="text-slate-500">Evidence strength</dt><dd className="mt-0.5 font-medium capitalize">{recommendation.evidenceStrength}</dd></div>
-      </dl>
-      <p className="mt-3 text-xs leading-relaxed text-slate-700">{recommendation.evidence}</p>
-      <p className="mt-1 text-xs text-slate-500">{recommendation.compatibilityEvidence}</p>
-      {canDraftOutreach && (
-        <div className="mt-3 border-t border-[#cad9ee] pt-3">
+
+      <div className="flex items-center justify-end gap-1.5 border-t border-[#f3f4f6] pt-3">
+        <button
+          type="button"
+          onClick={() => onOpenCustomer(recommendation.customerId)}
+          title="View customer"
+          aria-label={`View ${recommendation.customerName}`}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
+        {canDraftOutreach && (
           <button
             type="button"
             onClick={onDraftOutreach}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
           >
             <Mail className="h-3.5 w-3.5" />
-            Prepare Customer Message
+            Message
           </button>
-        </div>
-      )}
+        )}
+        {onStartSolution && (
+          <button
+            type="button"
+            onClick={onStartSolution}
+            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+          >
+            Prepare Solution
+            <ArrowRight className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </article>
   );
 }
@@ -1457,6 +1249,7 @@ function OpportunityCard({
   onOpenCustomer,
   canDraftOutreach,
   canCreateQuotations,
+  onStartSolution,
   onDraftOutreach,
   onPrepareQuotation,
 }: {
@@ -1464,68 +1257,72 @@ function OpportunityCard({
   onOpenCustomer: (customerId: string) => void;
   canDraftOutreach: boolean;
   canCreateQuotations: boolean;
+  onStartSolution?: () => void;
   onDraftOutreach: () => void;
   onPrepareQuotation?: (customerId: string) => void;
 }) {
   return (
-    <article className="amu-section-band rounded-xl p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <button
-            type="button"
-            onClick={() => onOpenCustomer(opportunity.customerId)}
-            className="font-semibold text-[#2563eb] hover:underline"
-          >
-            {opportunity.customerName}
-          </button>
-          <h3 className="mt-1 text-sm font-semibold text-[#0f2544]">{opportunity.relevantProductName}</h3>
-          <p className="font-mono text-xs text-slate-500">
-            {opportunity.relevantProductSku} · Branch: {opportunity.branchId}
-          </p>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <StatusBadge tone={priorityTone(opportunity.priority)}>
-            {`${opportunity.priority} priority`}
+    <article className="flex flex-col justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
+      <div className="space-y-1.5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <button
+              type="button"
+              onClick={() => onOpenCustomer(opportunity.customerId)}
+              className="text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+            >
+              {opportunity.customerName}
+            </button>
+            <div className="mt-0.5 text-xs font-medium text-[#374151]">
+              {opportunity.relevantProductName}{' '}
+              <span className="font-mono text-[#6b7280]">({opportunity.relevantProductSku})</span>
+            </div>
+          </div>
+          <StatusBadge tone="neutral">
+            {opportunity.opportunityType.replace('-', ' ')}
           </StatusBadge>
-          <StatusBadge tone="neutral">Advisory Only</StatusBadge>
         </div>
+        <p className="text-xs text-[#6b7280]">{opportunity.recommendedNextAction}</p>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-full bg-[#dce8f8] px-2 py-1 capitalize text-slate-700">
-          {opportunity.opportunityType.replace('-', ' ')}
-        </span>
-        <span className="text-slate-500">Evidence: {opportunity.evidenceQuality}</span>
-      </div>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-slate-700">
-        {opportunity.evidence.map((item) => <li key={item}>{item}</li>)}
-      </ul>
-      <p className="mt-3 text-xs leading-relaxed text-slate-700">
-        <strong className="font-semibold">Next action:</strong> {opportunity.recommendedNextAction}
-      </p>
-      {opportunity.missingInformation.length > 0 && (
-        <p className="mt-1.5 text-[11px] text-amber-800">
-          Missing information: {opportunity.missingInformation.join(' ')}
-        </p>
-      )}
-      <div className="mt-3 flex flex-wrap gap-2 border-t border-[#cad9ee] pt-3">
+
+      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[#f3f4f6] pt-3">
+        <button
+          type="button"
+          onClick={() => onOpenCustomer(opportunity.customerId)}
+          title="View customer"
+          aria-label={`View ${opportunity.customerName}`}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
         {canDraftOutreach && (
           <button
             type="button"
             onClick={onDraftOutreach}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
           >
             <Mail className="h-3.5 w-3.5" />
-            Prepare Customer Message
+            Message
           </button>
         )}
         {onPrepareQuotation && canCreateQuotations && (
           <button
             type="button"
             onClick={() => onPrepareQuotation(opportunity.customerId)}
-            className="inline-flex items-center gap-1 rounded-md border border-[#bfd1ea] bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-[#2563eb] hover:bg-slate-200/70"
+            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
           >
             <FileText className="h-3.5 w-3.5" />
-            Prepare Quotation Draft
+            Create Quote
+          </button>
+        )}
+        {onStartSolution && (
+          <button
+            type="button"
+            onClick={onStartSolution}
+            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+          >
+            Prepare Solution
+            <ArrowRight className="h-3 w-3" />
           </button>
         )}
       </div>

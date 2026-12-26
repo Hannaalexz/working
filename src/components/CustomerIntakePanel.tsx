@@ -6,11 +6,9 @@ import {
   FileText,
   Plus,
   Search,
-  ShieldAlert,
   UserPlus,
   X,
 } from 'lucide-react';
-import { ACTION_HINTS, ACTIONS, WORKFLOW_STEPS } from '../lib/terminology.ts';
 import type {
   AiWorkflowLaunchContext,
   CustomerDuplicateMatch,
@@ -49,15 +47,15 @@ function intakeStatusMeta(status: CustomerIntakeRecord['status']): {
 } {
   switch (status) {
     case 'qualified':
-      return { label: 'Qualified Intake', tone: 'info' };
+      return { label: 'Qualified', tone: 'info' };
     case 'handoff-queued':
-      return { label: 'Handoff Queued (Odoo Pending)', tone: 'warning' };
+      return { label: 'Pending Sync', tone: 'warning' };
     case 'odoo-linked':
-      return { label: 'Official Odoo Customer', tone: 'success' };
+      return { label: 'Active Customer', tone: 'success' };
     case 'archived':
       return { label: 'Archived', tone: 'neutral' };
     default:
-      return { label: 'AMU Intake Draft', tone: 'neutral' };
+      return { label: 'Draft', tone: 'neutral' };
   }
 }
 
@@ -88,7 +86,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
   const [duplicates, setDuplicates] = useState<CustomerDuplicateMatch[] | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Handoff confirmation modal
+  // Send to Odoo confirmation modal
   const [handoffTarget, setHandoffTarget] = useState<CustomerIntakeRecord | null>(null);
   const [handoffAck, setHandoffAck] = useState(false);
   const [submittingHandoff, setSubmittingHandoff] = useState(false);
@@ -103,7 +101,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setIntakes(list);
       setSelectedId((prev) => (prev && list.some((i) => i.id === prev) ? prev : list[0]?.id ?? null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load AMU customer intakes.');
+      setError(err instanceof Error ? err.message : 'Unable to load leads.');
     } finally {
       setLoading(false);
     }
@@ -113,11 +111,14 @@ export const CustomerIntakePanel: React.FC<Props> = ({
     void load();
   }, [load]);
 
+  const branchName = (id: string) =>
+    availableBranches.find((b) => b.id === id)?.name || id;
+
   const selectedIntake = intakes.find((i) => i.id === selectedId) ?? null;
 
   const handleCheckDuplicates = async () => {
     if (!companyName.trim()) {
-      setError('Enter a company name before checking for duplicates.');
+      setError('Enter a company name first.');
       return;
     }
     setCheckingDupes(true);
@@ -130,7 +131,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       });
       setDuplicates(res.matches ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Duplicate check failed.');
+      setError(err instanceof Error ? err.message : 'Could not check duplicates.');
     } finally {
       setCheckingDupes(false);
     }
@@ -165,7 +166,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setDuplicates(null);
       setShowCreateForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create AMU customer intake.');
+      setError(err instanceof Error ? err.message : 'Failed to save lead.');
     } finally {
       setSaving(false);
     }
@@ -182,7 +183,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setHandoffTarget(null);
       setHandoffAck(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to queue customer handoff.');
+      setError(err instanceof Error ? err.message : 'Could not send lead.');
     } finally {
       setSubmittingHandoff(false);
     }
@@ -190,14 +191,10 @@ export const CustomerIntakePanel: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 amu-section-band rounded-xl px-4 py-3">
-        <div>
-          <h3 className="text-sm font-semibold text-[#0f2544]">
-            AMU Customer Intakes & Pre-Odoo Leads
-          </h3>
-          <p className="text-xs text-slate-500">
-            Intakes are stored only in AMU with duplicate checking. They are <strong>not</strong> official Odoo 18 customers until explicitly handed off and created in Odoo.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white px-5 py-3.5">
+        <div className="text-xs text-[#6b7280]">
+          <strong className="font-semibold text-[#111827]">{intakes.length}</strong> saved lead
+          {intakes.length === 1 ? '' : 's'}
         </div>
         <button
           type="button"
@@ -205,21 +202,21 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             setShowCreateForm((v) => !v);
             setDuplicates(null);
           }}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b]"
         >
           {showCreateForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-          {showCreateForm ? 'Close Form' : 'New Customer Intake'}
+          {showCreateForm ? 'Close Form' : 'New Lead'}
         </button>
       </div>
 
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
           {error}
         </div>
       )}
 
       {handoffMessage && (
-        <div className="flex items-start justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <span>{handoffMessage}</span>
@@ -235,44 +232,43 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       )}
 
       {showCreateForm && (
-        <form onSubmit={handleCreate} className="space-y-4 amu-section-band rounded-xl p-4">
-          <div className="flex items-center gap-2 border-b border-[#cad9ee] pb-2">
-            <UserPlus className="h-4 w-4 text-[#2563eb]" />
-            <h4 className="text-sm font-semibold text-[#0f2544]">New AMU Customer Intake</h4>
-            <StatusBadge tone="neutral">Not an official Odoo customer</StatusBadge>
+        <form onSubmit={handleCreate} className="space-y-4 rounded-xl border border-[#e5e7eb] bg-white p-5">
+          <div className="flex items-center gap-2 border-b border-[#f3f4f6] pb-3">
+            <UserPlus className="h-4 w-4 text-[#0f766e]" />
+            <h4 className="text-sm font-semibold text-[#111827]">New Lead</h4>
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Company / Account Name *</label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Company Name *
               <input
                 type="text"
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
                 maxLength={200}
-                placeholder="e.g. Abyssinia Logistics PLC"
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                placeholder="e.g. Abyssinia Logistics"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827] focus:border-[#0f766e] focus:outline-none"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Segment</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Segment
               <select
                 value={segment}
                 onChange={(e) => setSegment(e.target.value as CustomerSegment)}
-                className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-normal text-[#111827]"
               >
                 {SEGMENTS.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Branch</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Branch
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
-                className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-normal text-[#111827]"
               >
                 {availableBranches.length > 0 ? (
                   availableBranches.map((b) => (
@@ -280,91 +276,87 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                   ))
                 ) : (
                   <option value={defaultBranchId || 'branch_addis_hq'}>
-                    {defaultBranchId || 'branch_addis_hq'}
+                    {defaultBranchId || 'Addis HQ'}
                   </option>
                 )}
               </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Contact Name</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Contact Name
               <input
                 type="text"
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
                 maxLength={140}
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Contact Email</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Email
               <input
                 type="email"
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
                 maxLength={160}
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Contact Phone</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              Phone
               <input
                 type="text"
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 maxLength={60}
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">City</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151]">
+              City
               <input
                 type="text"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 maxLength={100}
                 placeholder="Addis Ababa"
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
               />
-            </div>
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Initial Customer Requirements</label>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-[#374151] md:col-span-2">
+              Initial Notes / Needs
               <textarea
                 value={requirementsSummary}
                 onChange={(e) => setRequirementsSummary(e.target.value)}
                 rows={2}
                 maxLength={2000}
-                placeholder="Document hardware volumes, SLA expectations, power backup, compatibility constraints..."
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                placeholder="What is the customer looking for?"
+                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
               />
-            </div>
+            </label>
           </div>
 
           {duplicates !== null && (
             <div
-              className={`rounded-md border px-3 py-2.5 text-xs ${
+              className={`rounded-lg border px-3.5 py-2.5 text-xs ${
                 duplicates.length > 0
                   ? 'border-amber-200 bg-amber-50 text-amber-900'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-[#0f766e]/30 bg-[#f0fdfa] text-[#0f766e]'
               }`}
             >
               {duplicates.length === 0 ? (
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  No potential duplicate customers or AMU intakes detected.
+                  <CheckCircle2 className="h-4 w-4" />
+                  No matching existing customers found.
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <ShieldAlert className="h-4 w-4 text-amber-600" />
-                    {duplicates.length} possible match(es) found — verify before creating a duplicate account:
+                <div className="space-y-1">
+                  <div className="font-semibold">
+                    {duplicates.length} similar customer{duplicates.length === 1 ? '' : 's'} found:
                   </div>
-                  <ul className="space-y-1 pl-6 list-disc">
+                  <ul className="list-disc pl-5">
                     {duplicates.map((m) => (
                       <li key={`${m.source}-${m.id}`}>
-                        <span className="font-medium">{m.name}</span> ({m.source === 'amu-intake' ? 'AMU Intake' : 'Workspace Customer'} · {m.branchId}) — {m.matchReason} [{m.confidence}]
+                        {m.name} — {m.matchReason}
                       </li>
                     ))}
                   </ul>
@@ -373,53 +365,49 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-3">
             <button
               type="button"
               onClick={() => void handleCheckDuplicates()}
               disabled={checkingDupes}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
             >
               <Search className="h-3.5 w-3.5" />
-              {checkingDupes ? 'Checking...' : ACTIONS.checkForExistingCustomer}
+              {checkingDupes ? 'Checking…' : 'Check Duplicates'}
             </button>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
-                className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                title={ACTION_HINTS.saveCustomerLead}
-                className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                className="rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
               >
-                {saving ? 'Saving...' : ACTIONS.saveCustomerLead}
+                {saving ? 'Saving…' : 'Save Lead'}
               </button>
             </div>
           </div>
-          <p className="text-[11px] text-slate-500">
-            {ACTION_HINTS.saveCustomerLead} Steps: {WORKFLOW_STEPS.newCustomer.join(' → ')}.
-          </p>
         </form>
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="amu-section-band rounded-xl lg:col-span-4">
-          <div className="border-b border-[#bfd1ea] px-3 py-2.5 text-xs font-semibold text-slate-700">
-            Saved AMU Intakes ({intakes.length})
+        <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white lg:col-span-4">
+          <div className="border-b border-[#f3f4f6] bg-[#f9fafb] px-4 py-2.5 text-xs font-semibold text-[#374151]">
+            Leads ({intakes.length})
           </div>
           {loading ? (
-            <p className="p-4 text-xs text-slate-500">Loading intakes...</p>
+            <p className="p-4 text-xs text-[#6b7280]">Loading…</p>
           ) : intakes.length === 0 ? (
-            <p className="p-4 text-xs text-slate-500">
-              No AMU intakes yet. Create a New Customer Intake to capture prospects, run duplicate checks, and prepare advisory quotations before Odoo 18 creation.
+            <p className="p-5 text-xs text-[#6b7280]">
+              No leads yet. Click <strong>New Lead</strong> to add one.
             </p>
           ) : (
-            <div className="divide-y divide-[#cad9ee]">
+            <div className="divide-y divide-[#f3f4f6]">
               {intakes.map((intake) => {
                 const meta = intakeStatusMeta(intake.status);
                 const active = intake.id === selectedId;
@@ -428,19 +416,16 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                     key={intake.id}
                     type="button"
                     onClick={() => setSelectedId(intake.id)}
-                    className={`w-full px-3 py-3 text-left transition-colors ${
-                      active ? 'bg-[#dce8f8]' : 'hover:bg-blue-50'
+                    className={`w-full px-4 py-3 text-left transition-colors ${
+                      active ? 'bg-[#f0fdfa]' : 'hover:bg-[#f9fafb]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#0f2544]">{intake.companyName}</span>
+                      <span className="text-xs font-semibold text-[#111827]">{intake.companyName}</span>
                       <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      {intake.segment} · {intake.branchId}
-                      {intake.duplicateCheckSummary && intake.duplicateCheckSummary.matchCount > 0
-                        ? ` · ${intake.duplicateCheckSummary.matchCount} dupe match(es)`
-                        : ''}
+                    <p className="mt-0.5 text-[11px] text-[#6b7280]">
+                      {intake.segment} · {branchName(intake.branchId)}
                     </p>
                   </button>
                 );
@@ -452,23 +437,20 @@ export const CustomerIntakePanel: React.FC<Props> = ({
         <div className="space-y-4 lg:col-span-8">
           {selectedIntake ? (
             <>
-              <div className="amu-section-band rounded-xl p-4">
+              <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-base font-semibold text-[#0f2544]">
+                      <h4 className="text-base font-semibold text-[#111827]">
                         {selectedIntake.companyName}
                       </h4>
                       <StatusBadge tone={intakeStatusMeta(selectedIntake.status).tone}>
                         {intakeStatusMeta(selectedIntake.status).label}
                       </StatusBadge>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {selectedIntake.segment} · Branch: {selectedIntake.branchId}
-                      {selectedIntake.city ? ` · ${selectedIntake.city}` : ''} · Official Odoo ID:{' '}
-                      <span className="font-medium text-slate-700">
-                        {selectedIntake.officialOdooCustomerId || 'Not yet created in Odoo 18'}
-                      </span>
+                    <p className="mt-1 text-xs text-[#6b7280]">
+                      {selectedIntake.segment} · {branchName(selectedIntake.branchId)}
+                      {selectedIntake.city ? ` · ${selectedIntake.city}` : ''}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -480,56 +462,50 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                             const res = await updateCustomerIntakeApi(selectedIntake.id, { status: 'qualified' });
                             setIntakes((prev) => prev.map((i) => (i.id === res.intake.id ? res.intake : i)));
                           } catch (err) {
-                            setError(err instanceof Error ? err.message : 'Failed to update intake status.');
+                            setError(err instanceof Error ? err.message : 'Failed to update status.');
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        {ACTIONS.markAsQualifiedLead}
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#0f766e]" />
+                        Qualify
                       </button>
                     )}
                     {onPrepareQuotationForIntake && (
                       <button
                         type="button"
                         onClick={() => onPrepareQuotationForIntake(selectedIntake.id)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2563eb] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-[#2563eb] hover:bg-blue-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
                       >
                         <FileText className="h-3.5 w-3.5" />
-                        {ACTIONS.prepareQuotationDraft}
+                        Create Quote
                       </button>
                     )}
                     {selectedIntake.status !== 'odoo-linked' &&
                       selectedIntake.status !== 'handoff-queued' && (
                         <button
                           type="button"
-                          title={ACTION_HINTS.createCustomerInOdoo}
                           onClick={() => {
                             setHandoffTarget(selectedIntake);
                             setHandoffAck(false);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8]"
+                          className="inline-flex items-center gap-1 rounded-md bg-[#141923] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1f2937]"
                         >
-                          {ACTIONS.createCustomerInOdoo}
-                          <ArrowRight className="h-3.5 w-3.5" />
+                          Send to Odoo
+                          <ArrowRight className="h-3 w-3" />
                         </button>
                       )}
                   </div>
                 </div>
 
                 {selectedIntake.requirementsSummary && (
-                  <div className="mt-3 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Captured Requirements
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-800">
-                      {selectedIntake.requirementsSummary}
-                    </p>
+                  <div className="rounded-lg border border-[#f3f4f6] bg-[#f9fafb] px-3.5 py-2.5 text-xs text-[#374151]">
+                    {selectedIntake.requirementsSummary}
                   </div>
                 )}
 
                 {selectedIntake.handoffStatusMessage && (
-                  <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                     {selectedIntake.handoffStatusMessage}
                   </div>
                 )}
@@ -538,7 +514,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               <CustomerInteractionsPanel
                 intakeId={selectedIntake.id}
                 entityName={selectedIntake.companyName}
-                entityLabel="AMU Customer Intake"
+                entityLabel="Lead"
                 branchId={selectedIntake.branchId}
                 onAnalyzeWithAi={onOpenAiWithPrompt}
                 onOpenQuotation={
@@ -549,45 +525,46 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               />
             </>
           ) : (
-            <div className="rounded-lg border border-dashed border-[#b0c6e3] bg-[#f4f8fd] p-8 text-center text-xs text-slate-500">
-              Select an AMU customer intake or create a new one to record conversations, requirements, and prepare advisory quotations.
+            <div className="rounded-xl border border-dashed border-[#d1d5db] bg-white p-10 text-center text-xs text-[#6b7280]">
+              Select a lead to view details, notes, and quotes.
             </div>
           )}
         </div>
       </div>
 
       {handoffTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md amu-section-band rounded-xl p-5 shadow-lg">
-            <h4 className="text-sm font-semibold text-[#0f2544]">
-              Confirm Odoo 18 Customer Handoff
-            </h4>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              You are requesting official customer creation in <strong>Odoo 18</strong> for{' '}
-              <strong>{handoffTarget.companyName}</strong> ({handoffTarget.branchId}).
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            setHandoffTarget(null);
+            setHandoffAck(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[#e5e7eb] bg-white p-6 shadow-2xl"
+          >
+            <h4 className="text-sm font-semibold text-[#111827]">Send Lead to Odoo</h4>
+            <p className="text-xs text-[#4b5563]">
+              Send <strong>{handoffTarget.companyName}</strong> to be added as a customer record.
             </p>
-            <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              AMU never writes to Odoo 18 silently. If Odoo 18 is currently unreachable from this runtime, this record will be marked <strong>Handoff Queued (Odoo Pending)</strong> with no fabricated Odoo ID.
-            </p>
-            <label className="mt-3 flex items-start gap-2 text-xs text-slate-700">
+            <label className="flex items-start gap-2 text-xs text-[#374151]">
               <input
                 type="checkbox"
                 checked={handoffAck}
                 onChange={(e) => setHandoffAck(e.target.checked)}
-                className="mt-0.5"
+                className="mt-0.5 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
               />
-              <span>
-                I confirm I reviewed duplicate checks and authorize queuing this customer intake for official Odoo 18 creation.
-              </span>
+              <span>I confirmed this customer is not already in the directory.</span>
             </label>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setHandoffTarget(null);
                   setHandoffAck(false);
                 }}
-                className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
               >
                 Cancel
               </button>
@@ -595,9 +572,9 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 type="button"
                 disabled={!handoffAck || submittingHandoff}
                 onClick={() => void handleConfirmHandoff()}
-                className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                className="rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
               >
-                {submittingHandoff ? 'Sending...' : ACTIONS.confirmAndSendToOdoo}
+                {submittingHandoff ? 'Sending…' : 'Confirm'}
               </button>
             </div>
           </div>

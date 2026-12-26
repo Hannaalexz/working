@@ -6,25 +6,25 @@
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Vibrant Azure + Fresh Emerald + Aqua-Teal + Warm Amber Design System */
-    --amu-sidebar-top: #2673d9;
-    --amu-sidebar-bottom: #1953b8;
-    --amu-navy: #102a4e;
-    --amu-blue: #2563eb;
-    --amu-blue-hover: #1d4ed8;
-    --amu-coral: #0ca678;
-    --amu-coral-hover: #098c65;
-    --amu-teal: #0aa89e;
-    --amu-teal-dark: #077c75;
-    --amu-amber: #e69500;
+    /* Obsidian Graphite + Cool Alabaster + Deep Teal Design System */
+    --amu-sidebar-top: #141923;
+    --amu-sidebar-bottom: #11161f;
+    --amu-navy: #111827;
+    --amu-blue: #0f766e;
+    --amu-blue-hover: #0d625b;
+    --amu-coral: #0f766e;
+    --amu-coral-hover: #0d625b;
+    --amu-teal: #0f766e;
+    --amu-teal-dark: #115e59;
+    --amu-amber: #b45309;
 
-    /* Lighter airy cool-white workspace canvas with clean tinted cards */
-    --amu-canvas: #f5f8fc;
-    --amu-surface: #fafcff;
-    --amu-surface-alt: #f0f5fc;
-    --amu-table-head: #dce8f8;
-    --amu-border: #ccd9eb;
-    --amu-border-strong: #a7bfe0;
+    /* Calm neutral canvas with flat hairline surfaces */
+    --amu-canvas: #f6f7f9;
+    --amu-surface: #ffffff;
+    --amu-surface-alt: #f9fafb;
+    --amu-table-head: #f9fafb;
+    --amu-border: #e5e7eb;
+    --amu-border-strong: #d1d5db;
   }
 
   html {
@@ -39,7 +39,7 @@
     overflow: hidden;
     font-family: var(--font-sans);
     background-color: var(--amu-canvas);
-    color: #0f2544;
+    color: #111827;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -63,7 +63,7 @@
     font-family: var(--font-display);
     text-wrap: balance;
     letter-spacing: -0.02em;
-    color: #0f2544;
+    color: #111827;
   }
 
   .tabular-nums {
@@ -71,14 +71,14 @@
   }
 
   :focus-visible {
-    outline-color: var(--amu-blue);
+    outline-color: var(--amu-teal);
   }
 
-  /* Consistent modern styling for any native file input across all pages */
+  /* Consistent modern styling for native file inputs */
   input[type='file'] {
     font-size: 0.75rem;
     line-height: 1.25rem;
-    color: #3f5b80;
+    color: #4b5563;
     cursor: pointer;
   }
 
@@ -86,23 +86,22 @@
     margin-right: 0.75rem;
     padding: 0.4rem 0.85rem;
     border-radius: 0.5rem;
-    border: 1px solid #9ab9e6;
-    background: linear-gradient(180deg, #ffffff 0%, #edf4ff 100%);
-    color: #163a70;
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #111827;
     font-size: 0.75rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
-    box-shadow: 0 1px 2px rgba(16, 42, 78, 0.06);
+    transition: background-color 140ms ease, border-color 140ms ease;
   }
 
   input[type='file']::file-selector-button:hover {
-    background: linear-gradient(180deg, #eef5ff 0%, #dceaff 100%);
-    border-color: #2563eb;
+    background: #f3f4f6;
+    border-color: #9ca3af;
   }
 
   input[type='file']:focus-visible::file-selector-button {
-    outline: 2px solid var(--amu-blue);
+    outline: 2px solid var(--amu-teal);
     outline-offset: 2px;
   }
 
@@ -115,108 +114,72 @@
     cursor: not-allowed;
   }
 
-  /* Crisp structured tables with light alternating tints */
+  /* Crisp neutral data tables */
   table thead {
     background-color: var(--amu-table-head);
-    color: var(--amu-navy);
+    color: #374151;
   }
 
   table thead th {
-    color: var(--amu-navy);
-    font-weight: 700;
-    border-bottom: 1px solid #b4cae7;
+    color: #374151;
+    font-weight: 600;
+    border-bottom: 1px solid #e5e7eb;
   }
 
   table tbody tr {
-    background-color: #fbfdff;
-    transition: background-color 140ms ease;
+    background-color: #ffffff;
+    transition: background-color 120ms ease;
   }
 
   table tbody tr:nth-child(even) {
-    background-color: #f1f6fc;
+    background-color: #fcfcfd;
   }
 
   table tbody tr:hover {
-    background-color: #e4eefb;
+    background-color: #f3f4f6;
   }
 }
 
-/* Vibrant azure anchor sidebar */
+/* Obsidian graphite anchor sidebar */
 .amu-sidebar {
   background: linear-gradient(180deg, var(--amu-sidebar-top) 0%, var(--amu-sidebar-bottom) 100%);
 }
 
-/* Clean airy section & tinted card surfaces */
+/* Flat hairline section and card surfaces (single-elevation depth) */
 .amu-section-band {
-  background: linear-gradient(180deg, #fafcff 0%, #f1f5fc 100%);
-  border: 1px solid #cbd9ec;
-  box-shadow: 0 1px 3px rgba(16, 42, 78, 0.045);
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
 }
 
-.amu-card-sky {
-  background: linear-gradient(145deg, #edf4ff 0%, #dceaff 100%);
-  border: 1px solid #b4cff6;
-}
-
-/* Fresh emerald-mint accent (replaces peach/coral so neutral cards never look like errors) */
-.amu-card-coral {
-  background: linear-gradient(145deg, #eefbf5 0%, #d8f5e8 100%);
-  border: 1px solid #9be0c1;
-}
-
-.amu-card-teal {
-  background: linear-gradient(145deg, #ebfafa 0%, #d4f2ef 100%);
-  border: 1px solid #9adfd6;
-}
-
-.amu-card-amber {
-  background: linear-gradient(145deg, #fff9ea 0%, #fdedc2 100%);
-  border: 1px solid #f2d282;
-}
-
+.amu-card-sky,
+.amu-card-coral,
+.amu-card-teal,
+.amu-card-amber,
 .amu-card-slate {
-  background: linear-gradient(145deg, #f3f6fb 0%, #e4ebf5 100%);
-  border: 1px solid #c5d1e2;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
 }
 
-/* Signature bright multi-tone KPI gradient cards */
+/* Subtle KPI surfaces with single restrained accent option */
 .amu-kpi-primary {
-  background: linear-gradient(130deg, #2563eb 0%, #1d87d8 58%, #0aa89e 100%);
-  border: 1px solid #1b56be;
+  background: #141923;
+  border: 1px solid #141923;
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
 }
 
 .amu-kpi-coral {
-  background: linear-gradient(135deg, #10b981 0%, #0ca678 52%, #0891b2 100%);
-  border: 1px solid #098c65;
+  background: #0f766e;
+  border: 1px solid #0f766e;
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(12, 166, 120, 0.22);
 }
 
-.amu-kpi-info {
-  background: linear-gradient(145deg, #ebf3ff 0%, #d5e5fd 100%);
-  border: 1px solid #a8c6f4;
-}
-
-.amu-kpi-success {
-  background: linear-gradient(145deg, #eafaf3 0%, #c8f1df 100%);
-  border: 1px solid #8adab7;
-}
-
-.amu-kpi-warning {
-  background: linear-gradient(145deg, #fff7e0 0%, #fde6a8 100%);
-  border: 1px solid #f1cb72;
-}
-
-.amu-kpi-danger {
-  background: linear-gradient(145deg, #ffece7 0%, #fccbc0 100%);
-  border: 1px solid #f29d8b;
-}
-
+.amu-kpi-info,
+.amu-kpi-success,
+.amu-kpi-warning,
+.amu-kpi-danger,
 .amu-kpi-neutral {
-  background: linear-gradient(145deg, #f1f5fa 0%, #dde6f2 100%);
-  border: 1px solid #bcc9dc;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
 }
 
 .amu-panel {
@@ -227,9 +190,9 @@
 .amu-chart-backdrop {
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(37, 99, 235, 0.055),
-    rgba(37, 99, 235, 0.055) 3px,
-    rgba(255, 255, 255, 0) 3px,
-    rgba(255, 255, 255, 0) 9px
+    rgba(17, 24, 39, 0.03),
+    rgba(17, 24, 39, 0.03) 3px,
+    transparent 3px,
+    transparent 9px
   );
 }

@@ -1,57 +1,134 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Bookmark,
   BookmarkCheck,
   ExternalLink,
+  Eye,
   Filter,
   Globe,
-  Link2,
   RefreshCw,
   Search,
+  Settings,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
-import { ACTIONS, TERMS } from '../lib/terminology.ts';
+import {
+  WORKSPACE_SETTINGS_EVENT,
+  loadWorkspaceSettings,
+  type WorkspaceSettings,
+} from '../lib/workspaceSettings.ts';
 import {
   SAVED_OPPORTUNITY_STATUSES,
   type DiscoveredOpportunityRecord,
-  type ExternalOpportunitySourceType,
   type OpportunityAiAssessment,
   type OpportunityPriority,
-  type OpportunitySourceDefinition,
   type SavedOpportunityRecord,
   type SavedOpportunityStatus,
 } from '../types/enterprise.ts';
-import { EmptyState, StatusBadge, type BadgeTone } from './ui/WorkspacePrimitives.tsx';
+import {
+  EmptyState,
+  PaginationControls,
+  StatusBadge,
+  type BadgeTone,
+} from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   branchFilter: string;
   canManageSaved: boolean;
   initialSubTab?: 'discover' | 'saved';
+  defaultSavedFilter?: string;
   hideSubTabs?: boolean;
+  onOpenSettings?: () => void;
+  onSavedChanged?: () => void;
   onOpenAiWithPrompt?: (prompt: string) => void;
   onStartRequirements?: (payload: {
     title: string;
     organization: string;
     reference?: string;
+    deadline?: string;
+    category?: string;
     notes?: string;
+    productIds?: Array<{ productId: string; quantity?: number }>;
   }) => void;
 }
 
 interface DiscoverApiResponse {
   opportunities: DiscoveredOpportunityRecord[];
-  sourcesQueried: Array<{
-    sourceId: string;
-    sourceName: string;
-    status: 'live-ok' | 'unavailable' | 'demo-fixture' | 'manual-url-only';
-    resultCount: number;
-    message?: string;
-  }>;
   liveCount: number;
   demoCount: number;
   hasLiveData: boolean;
   notice: string;
+}
+
+const DOMAIN_KEYWORDS = [
+  'printer',
+  'printing',
+  'mfp',
+  'multifunction',
+  'scanner',
+  'scanning',
+  'photocopier',
+  'copier',
+  'toner',
+  'ink',
+  'cartridge',
+  'fuser',
+  'laptop',
+  'notebook',
+  'desktop',
+  'computer',
+  'workstation',
+  'server',
+  'rack',
+  'storage',
+  'nas',
+  'switch',
+  'poe',
+  'router',
+  'wifi',
+  'wi-fi',
+  'wireless',
+  'access point',
+  'network',
+  'networking',
+  'sfp',
+  'cabling',
+  'ups',
+  'power backup',
+  'data center',
+  'datacenter',
+  'it equipment',
+  'ict',
+  'hardware',
+  'office equipment',
+  'it infrastructure',
+  'digital',
+  'technology',
+];
+
+function computeRelevanceScore(opp: DiscoveredOpportunityRecord): number {
+  const haystack = `${opp.title} ${opp.description} ${opp.category} ${opp.procuringOrganization}`.toLowerCase();
+  let score = 0;
+  for (const kw of DOMAIN_KEYWORDS) {
+    if (haystack.includes(kw)) {
+      // Weight exact hardware/product matches higher than generic terms
+      score += ['digital', 'technology', 'hardware', 'office equipment'].includes(kw) ? 1 : 3;
+    }
+  }
+  if (opp.deadline) score += 1;
+  return score;
+}
+
+function cleanDisplayText(text: string): string {
+  return text
+    .replace(/^Synthetic demo (?:opportunity|RFQ|RFP|notice)\s*/i, '')
+    .replace(/\s*\(kb_[a-z0-9_]+\)/gi, '')
+    .replace(/^Sample:\s*/i, '')
+    .trim();
 }
 
 function safeHref(url: string | undefined): string | undefined {
@@ -69,10 +146,6 @@ function statusTone(status: SavedOpportunityStatus): BadgeTone {
       return 'info';
     case 'New':
       return 'warning';
-    case 'Not Suitable':
-    case 'Lost':
-    case 'Expired':
-      return 'neutral';
     default:
       return 'neutral';
   }
@@ -89,115 +162,195 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
   branchFilter,
   canManageSaved,
   initialSubTab = 'discover',
+  defaultSavedFilter = 'all',
   hideSubTabs = false,
+  onOpenSettings,
+  onSavedChanged,
   onOpenAiWithPrompt,
   onStartRequirements,
 }) => {
   const [subTab, setSubTab] = useState<'discover' | 'saved'>(initialSubTab);
+  const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettings>(() =>
+    loadWorkspaceSettings(),
+  );
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
-  const [sources, setSources] = useState<OpportunitySourceDefinition[]>([]);
-  const [discovered, setDiscovered] = useState<DiscoveredOpportunityRecord[]>([]);
+
+  useEffect(() => {
+    const sync = () => setWorkspaceSettings(loadWorkspaceSettings());
+    window.addEventListener(WORKSPACE_SETTINGS_EVENT, sync);
+    return () => window.removeEventListener(WORKSPACE_SETTINGS_EVENT, sync);
+  }, []);
+
+  const enabledWebsites = useMemo(
+    () => workspaceSettings.tenderWebsites.filter((w) => w.enabled),
+    [workspaceSettings.tenderWebsites],
+  );
+
+  const [allDiscovered, setAllDiscovered] = useState<DiscoveredOpportunityRecord[]>([]);
   const [saved, setSaved] = useState<SavedOpportunityRecord[]>([]);
-  const [sourcesQueried, setSourcesQueried] = useState<DiscoverApiResponse['sourcesQueried']>([]);
-  const [discoveryNotice, setDiscoveryNotice] = useState('');
   const [loadingDiscover, setLoadingDiscover] = useState(false);
   const [loadingSaved, setLoadingSaved] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  // Discovery search filters
+  // Search & optional filters
   const [q, setQ] = useState('');
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-  const [sourceId, setSourceId] = useState('all');
+  const [showFilters, setShowFilters] = useState(false);
+  const [websiteFilter, setWebsiteFilter] = useState('all');
   const [category, setCategory] = useState('all');
-  const [organization, setOrganization] = useState('');
-  const [country, setCountry] = useState('');
   const [opportunityType, setOpportunityType] = useState('all');
-  const [publishedAfter, setPublishedAfter] = useState('');
   const [deadlineBefore, setDeadlineBefore] = useState('');
-  const [includeDemo, setIncludeDemo] = useState(true);
+  const [relevantOnly, setRelevantOnly] = useState(true);
 
   const activeFilterCount =
-    (sourceId !== 'all' ? 1 : 0) +
+    (websiteFilter !== 'all' ? 1 : 0) +
     (category !== 'all' ? 1 : 0) +
-    (organization.trim() ? 1 : 0) +
-    (country.trim() ? 1 : 0) +
     (opportunityType !== 'all' ? 1 : 0) +
-    (publishedAfter ? 1 : 0) +
-    (deadlineBefore ? 1 : 0);
+    (deadlineBefore ? 1 : 0) +
+    (!relevantOnly ? 1 : 0);
 
-  // Public URL / Feed inspector
-  const [showUrlForm, setShowUrlForm] = useState(false);
-  const [inspectUrl, setInspectUrl] = useState('');
-  const [inspectSourceType, setInspectSourceType] =
-    useState<ExternalOpportunitySourceType>('public-portal');
-  const [inspectingUrl, setInspectingUrl] = useState(false);
-
-  // AI Opportunity Intelligence cache keyed by opportunity id
+  // Fit assessments cache
   const [assessments, setAssessments] = useState<Record<string, OpportunityAiAssessment>>({});
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  // Saved tracking filter
-  const [savedStatusFilter, setSavedStatusFilter] = useState('all');
+  // Modals
+  const [selectedDiscovered, setSelectedDiscovered] = useState<DiscoveredOpportunityRecord | null>(
+    null,
+  );
+  const [selectedSaved, setSelectedSaved] = useState<SavedOpportunityRecord | null>(null);
 
-  const loadSources = useCallback(async () => {
-    try {
-      const res = await apiRequestJson<{ sources: OpportunitySourceDefinition[] }>(
-        '/api/opportunities/sources',
-        { method: 'GET' },
-      );
-      setSources(Array.isArray(res.sources) ? res.sources : []);
-    } catch {
-      setSources([]);
-    }
-  }, []);
+  // Saved filter
+  const [savedSearch, setSavedSearch] = useState('');
+  const [savedStatusFilter, setSavedStatusFilter] = useState(defaultSavedFilter);
+
+  useEffect(() => {
+    setSavedStatusFilter(defaultSavedFilter);
+  }, [defaultSavedFilter]);
+
+  useEffect(() => {
+    if (!selectedDiscovered && !selectedSaved) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedDiscovered(null);
+        setSelectedSaved(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedDiscovered, selectedSaved]);
 
   const runDiscovery = useCallback(async () => {
     setLoadingDiscover(true);
     setError('');
+    setNotice('');
     try {
       const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
-      if (sourceId !== 'all') params.set('sourceId', sourceId);
       if (category !== 'all') params.set('category', category);
-      if (organization.trim()) params.set('organization', organization.trim());
-      if (country.trim()) params.set('country', country.trim());
       if (opportunityType !== 'all') params.set('opportunityType', opportunityType);
-      if (publishedAfter) params.set('publishedAfter', publishedAfter);
       if (deadlineBefore) params.set('deadlineBefore', deadlineBefore);
-      params.set('includeDemo', String(includeDemo));
+      params.set('includeDemo', String(workspaceSettings.includeDemoListings));
 
-      const res = await apiRequestJson<DiscoverApiResponse>(
-        `/api/opportunities/discover?${params.toString()}`,
-        { method: 'GET' },
+      const results: DiscoveredOpportunityRecord[] = [];
+      const seenLinks = new Set<string>();
+
+      const worldBankEnabled = enabledWebsites.some(
+        (site) => site.id === 'world-bank-proc' || site.url.includes('worldbank.org'),
       );
-      setDiscovered(Array.isArray(res.opportunities) ? res.opportunities : []);
-      setSourcesQueried(Array.isArray(res.sourcesQueried) ? res.sourcesQueried : []);
-      setDiscoveryNotice(res.notice || '');
+
+      if (worldBankEnabled || workspaceSettings.includeDemoListings) {
+        if (!worldBankEnabled) {
+          params.set('sourceId', 'demo-fixtures');
+        }
+        const res = await apiRequestJson<DiscoverApiResponse>(
+          `/api/opportunities/discover?${params.toString()}`,
+          { method: 'GET' },
+        );
+        for (const item of Array.isArray(res.opportunities) ? res.opportunities : []) {
+          const key = item.originalLink || item.id;
+          if (!seenLinks.has(key)) {
+            seenLinks.add(key);
+            results.push(item);
+          }
+        }
+      }
+
+      // Check additional enabled custom tender websites configured in Settings
+      const customSites = enabledWebsites.filter(
+        (site) => site.id !== 'world-bank-proc' && !site.url.includes('worldbank.org'),
+      );
+
+      if (customSites.length > 0) {
+        const extraResponses = await Promise.allSettled(
+          customSites.map((site) =>
+            apiRequestJson<{ opportunities: DiscoveredOpportunityRecord[] }>(
+              '/api/opportunities/discover-url',
+              {
+                method: 'POST',
+                body: JSON.stringify({ url: site.url, sourceType: site.sourceType }),
+              },
+            ).then((res) => ({ site, res })),
+          ),
+        );
+        let skippedSites = 0;
+        for (const settled of extraResponses) {
+          if (settled.status === 'fulfilled' && Array.isArray(settled.value.res.opportunities)) {
+            const { site, res } = settled.value;
+            for (const item of res.opportunities) {
+              const key = item.originalLink || item.id;
+              if (!seenLinks.has(key)) {
+                seenLinks.add(key);
+                results.push({
+                  ...item,
+                  sourceName: site.name || item.sourceName,
+                  sourceUrl: site.url,
+                });
+              }
+            }
+          } else {
+            skippedSites += 1;
+          }
+        }
+        if (skippedSites > 0) {
+          setNotice(
+            `${skippedSites} saved website${skippedSites === 1 ? '' : 's'} could not be read automatically.`,
+          );
+        }
+      }
+
+      setAllDiscovered(results);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to discover public opportunities.');
-      setDiscovered([]);
+      setError(err instanceof Error ? err.message : 'Could not load opportunities.');
+      setAllDiscovered([]);
     } finally {
       setLoadingDiscover(false);
     }
-  }, [category, country, deadlineBefore, includeDemo, opportunityType, organization, publishedAfter, q, sourceId]);
+  }, [
+    category,
+    deadlineBefore,
+    enabledWebsites,
+    opportunityType,
+    workspaceSettings.includeDemoListings,
+  ]);
 
   const loadSaved = useCallback(async () => {
     setLoadingSaved(true);
     try {
       const params = new URLSearchParams();
       if (branchFilter && branchFilter !== 'all') params.set('branchId', branchFilter);
-      if (savedStatusFilter !== 'all') params.set('status', savedStatusFilter);
+      if (savedStatusFilter !== 'all' && savedStatusFilter !== 'follow-up') {
+        params.set('status', savedStatusFilter);
+      }
       const res = await apiRequestJson<{ opportunities: SavedOpportunityRecord[] }>(
         `/api/opportunities/saved?${params.toString()}`,
         { method: 'GET' },
       );
       setSaved(Array.isArray(res.opportunities) ? res.opportunities : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load saved opportunities.');
+      setError(err instanceof Error ? err.message : 'Could not load saved opportunities.');
       setSaved([]);
     } finally {
       setLoadingSaved(false);
@@ -205,35 +358,91 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
   }, [branchFilter, savedStatusFilter]);
 
   useEffect(() => {
-    void loadSources();
     void runDiscovery();
     void loadSaved();
-  }, [loadSaved, loadSources, runDiscovery]);
+  }, [loadSaved, runDiscovery]);
 
-  async function handleInspectPublicUrl(e: React.FormEvent) {
-    e.preventDefault();
-    if (!inspectUrl.trim()) return;
-    setInspectingUrl(true);
-    setError('');
-    try {
-      const res = await apiRequestJson<{
-        opportunities: DiscoveredOpportunityRecord[];
-        notice: string;
-      }>('/api/opportunities/discover-url', {
-        method: 'POST',
-        body: JSON.stringify({ url: inspectUrl.trim(), sourceType: inspectSourceType }),
-      });
-      setDiscoveryNotice(res.notice);
-      if (res.opportunities.length > 0) {
-        setDiscovered((prev) => [...res.opportunities, ...prev]);
-        setInspectUrl('');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to read public URL.');
-    } finally {
-      setInspectingUrl(false);
+  // Available website names for filter dropdown
+  const websiteOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const s of enabledWebsites) names.add(s.name);
+    for (const item of allDiscovered) {
+      if (item.sourceName) names.add(item.sourceName);
     }
-  }
+    return Array.from(names).sort();
+  }, [enabledWebsites, allDiscovered]);
+
+  // Client-side search (including site name/URL!), website filter, relevance ranking & filtering
+  const filteredDiscovered = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    const scored = allDiscovered
+      .map((opp) => ({ opp, score: computeRelevanceScore(opp) }))
+      .filter(({ opp, score }) => {
+        if (websiteFilter !== 'all' && opp.sourceName !== websiteFilter) {
+          return false;
+        }
+        if (category !== 'all' && !opp.category.toLowerCase().includes(category.toLowerCase())) {
+          return false;
+        }
+        if (opportunityType !== 'all' && opp.opportunityType !== opportunityType) {
+          return false;
+        }
+        if (deadlineBefore && opp.deadline && opp.deadline > deadlineBefore) {
+          return false;
+        }
+        if (query) {
+          const haystack = [
+            opp.title,
+            opp.description,
+            opp.procuringOrganization,
+            opp.sourceName,
+            opp.sourceUrl,
+            opp.originalLink,
+            opp.country,
+            opp.referenceNumber,
+            opp.category,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(query)) return false;
+        } else if (relevantOnly && score === 0) {
+          // Automatically hide unrelated tenders when no explicit keyword search is entered
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.score - a.score);
+
+    return scored.map((entry) => entry.opp);
+  }, [allDiscovered, category, deadlineBefore, opportunityType, q, relevantOnly, websiteFilter]);
+
+  const hiddenByRelevanceCount = useMemo(() => {
+    if (!relevantOnly || q.trim()) return 0;
+    return Math.max(0, allDiscovered.length - filteredDiscovered.length);
+  }, [allDiscovered.length, filteredDiscovered.length, q, relevantOnly]);
+
+  const filteredSaved = useMemo(() => {
+    const query = savedSearch.trim().toLowerCase();
+    return saved.filter((item) => {
+      if (
+        savedStatusFilter === 'follow-up' &&
+        !item.followUpDate &&
+        !['New', 'Under Evaluation', 'Potential Fit', 'Preparing Response'].includes(
+          item.internalStatus,
+        )
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return `${item.title} ${item.procuringOrganization} ${item.description} ${item.assignedOwnerName || ''}`
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [saved, savedSearch, savedStatusFilter]);
+
+  const discoverPage = usePaginatedItems(filteredDiscovered, 6);
+  const savedPage = usePaginatedItems(filteredSaved, 8);
 
   async function handleAnalyze(opp: DiscoveredOpportunityRecord) {
     setAnalyzingId(opp.id);
@@ -248,7 +457,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
       );
       setAssessments((prev) => ({ ...prev, [opp.id]: res.assessment }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI opportunity analysis failed.');
+      setError(err instanceof Error ? err.message : 'Could not check fit right now.');
     } finally {
       setAnalyzingId(null);
     }
@@ -269,8 +478,9 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
           internalStatus: 'New',
         }),
       });
-      setDiscoveryNotice(`Saved "${opp.title}" to internal tracking (not an official tender submission).`);
+      setNotice(`Saved "${cleanDisplayText(opp.title)}".`);
       await loadSaved();
+      onSavedChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save opportunity.');
     } finally {
@@ -297,8 +507,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
         },
       );
       setSaved((prev) => prev.map((item) => (item.id === id ? res.opportunity : item)));
+      setSelectedSaved((prev) => (prev && prev.id === id ? res.opportunity : prev));
+      onSavedChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update tracking record.');
+      setError(err instanceof Error ? err.message : 'Could not update opportunity.');
     }
   }
 
@@ -308,93 +520,132 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
         method: 'DELETE',
       });
       setSaved((prev) => prev.filter((item) => item.id !== id));
+      setSelectedSaved((prev) => (prev && prev.id === id ? null : prev));
+      onSavedChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove saved opportunity.');
+      setError(err instanceof Error ? err.message : 'Could not remove opportunity.');
     }
+  }
+
+  function launchSolutionFromDiscovered(opp: DiscoveredOpportunityRecord) {
+    if (!onStartRequirements) return;
+    const assessment = assessments[opp.id];
+    const noteParts = [
+      opp.description,
+      opp.category ? `Category: ${opp.category}` : '',
+      opp.deadline ? `Deadline: ${opp.deadline}` : '',
+      assessment?.advisoryExplanation ? `Assessment: ${assessment.advisoryExplanation}` : '',
+      assessment?.requestedProductsAndServices?.length
+        ? `Requested items: ${assessment.requestedProductsAndServices.join(', ')}`
+        : '',
+    ].filter(Boolean);
+    setSelectedDiscovered(null);
+    onStartRequirements({
+      title: cleanDisplayText(opp.title),
+      organization: opp.procuringOrganization,
+      reference: opp.referenceNumber || opp.id,
+      deadline: opp.deadline,
+      category: opp.category,
+      notes: noteParts.join('\n\n'),
+      productIds: assessment?.productMatches?.slice(0, 6).map((m) => ({
+        productId: m.productId,
+        quantity: 1,
+      })),
+    });
+  }
+
+  function launchSolutionFromSaved(item: SavedOpportunityRecord) {
+    if (!onStartRequirements) return;
+    const noteParts = [
+      cleanDisplayText(item.description),
+      item.followUpNotes ? `Notes: ${item.followUpNotes}` : '',
+      item.category ? `Category: ${item.category}` : '',
+      item.deadline ? `Deadline: ${item.deadline}` : '',
+    ].filter(Boolean);
+    setSelectedSaved(null);
+    onStartRequirements({
+      title: cleanDisplayText(item.title),
+      organization: item.procuringOrganization,
+      reference: item.referenceNumber || item.id,
+      deadline: item.deadline,
+      category: item.category,
+      notes: noteParts.join('\n\n'),
+      productIds: item.relevantProductMatches?.slice(0, 6).map((m) => ({
+        productId: m.productId,
+        quantity: 1,
+      })),
+    });
   }
 
   const savedUrls = new Set(saved.map((s) => s.originalLink));
 
   return (
-    <div
-      className="amu-section-band space-y-4 rounded-xl p-4"
-      aria-label="External Tender and Opportunity Discovery"
-    >
-      {/* Header & Sub-tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#cad9ee] pb-3">
-        <div>
-          <h3 className="flex items-center gap-2 text-sm font-bold text-[#0e2647]">
-            <Globe className="h-4 w-4 text-[#1748a8]" />
-            External Tender &amp; Opportunity Discovery
-          </h3>
-          <p className="text-[11px] text-[#4a6588]">
-            Discover public procurement notices from permitted portals and feeds, evaluate fit with AMU AI, and track internally.
-            No separate tender management application connection is required.
-          </p>
+    <div className="space-y-4">
+      {!hideSubTabs && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('discover')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              subTab === 'discover'
+                ? 'bg-[#141923] text-white'
+                : 'border border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+            }`}
+          >
+            Discover ({filteredDiscovered.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSubTab('saved');
+              void loadSaved();
+            }}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              subTab === 'saved'
+                ? 'bg-[#0f766e] text-white'
+                : 'border border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+            }`}
+          >
+            Saved ({saved.length})
+          </button>
         </div>
-        {!hideSubTabs && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSubTab('discover')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                subTab === 'discover'
-                  ? 'bg-[#1d4ed8] text-white'
-                  : 'border border-[#c0d4ee] bg-white text-[#1e3a5f] hover:bg-[#edf4fc]'
-              }`}
-            >
-              Discover ({discovered.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSubTab('saved');
-                void loadSaved();
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                subTab === 'saved'
-                  ? 'bg-[#066862] text-white'
-                  : 'border border-[#b2dfd6] bg-white text-[#066862] hover:bg-[#eaf7f4]'
-              }`}
-            >
-              Saved &amp; Tracked ({saved.length})
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
           {error}
         </div>
       )}
 
+      {notice && (
+        <div className="rounded-lg border border-[#e5e7eb] bg-white px-3.5 py-2 text-xs text-[#374151]">
+          {notice}
+        </div>
+      )}
+
+      {/* DISCOVER TAB */}
       {subTab === 'discover' && (
-        <div className="space-y-3">
-          {/* Clean search bar + collapsible optional filters */}
-          <div className="rounded-xl border border-[#c5d7ee] bg-white p-3.5 space-y-3">
+        <div className="space-y-4">
+          <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative flex-1 min-w-0">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#476b99]" />
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9ca3af]" />
                 <input
                   type="text"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void runDiscovery();
-                  }}
-                  placeholder="Search tenders or opportunities (e.g. printer, laptop, server, UPS)…"
-                  className="w-full rounded-lg border border-[#b0c6e3] bg-[#f8fbff] py-2 pl-9 pr-3 text-xs text-[#0f2544] focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+                  placeholder="Search by tender, organization, or website (e.g. printer, world, UN)…"
+                  className="w-full rounded-lg border border-[#d1d5db] bg-white py-2 pl-9 pr-3 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAdvancedFilters((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                    showAdvancedFilters || activeFilterCount > 0
-                      ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
-                      : 'border-[#b4cae6] bg-[#f8fbff] text-[#1c3d69] hover:bg-[#edf4fc]'
+                  onClick={() => setShowFilters((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                    showFilters || activeFilterCount > 0
+                      ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                      : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
                   }`}
                 >
                   <Filter className="h-3.5 w-3.5" />
@@ -404,118 +655,85 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   type="button"
                   disabled={loadingDiscover}
                   onClick={() => void runDiscovery()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loadingDiscover ? 'animate-spin' : ''}`} />
-                  Search Opportunities
+                  Refresh
                 </button>
               </div>
             </div>
 
-            {showAdvancedFilters && (
-              <div className="space-y-2.5 border-t border-[#e1ebf7] pt-3">
-                <div className="grid gap-2 sm:grid-cols-3">
+            {showFilters && (
+              <div className="space-y-3 border-t border-[#f3f4f6] pt-3">
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                   <select
-                    aria-label="Source filter"
-                    value={sourceId}
-                    onChange={(e) => setSourceId(e.target.value)}
-                    className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs"
+                    aria-label="Website"
+                    value={websiteFilter}
+                    onChange={(e) => setWebsiteFilter(e.target.value)}
+                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
                   >
-                    <option value="all">All public sources</option>
-                    {sources.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
+                    <option value="all">All websites</option>
+                    {websiteOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
                       </option>
                     ))}
                   </select>
                   <select
-                    aria-label="Opportunity type filter"
-                    value={opportunityType}
-                    onChange={(e) => setOpportunityType(e.target.value)}
-                    className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="all">All opportunity types</option>
-                    <option value="Public Tender">Public Tender</option>
-                    <option value="RFP">RFP</option>
-                    <option value="RFQ">RFQ</option>
-                    <option value="Expression of Interest">Expression of Interest</option>
-                    <option value="Framework Agreement">Framework Agreement</option>
-                    <option value="Corporate Procurement">Corporate Procurement</option>
-                    <option value="Grant / Institutional">Grant / Institutional</option>
-                  </select>
-                  <select
-                    aria-label="Category filter"
+                    aria-label="Category"
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
                   >
                     <option value="all">All categories</option>
                     <option value="Printing">Printing &amp; Imaging</option>
                     <option value="Hardware">IT Hardware &amp; Power</option>
                     <option value="Infrastructure">Infrastructure &amp; Networking</option>
-                    <option value="Institutional">Institutional Procurement</option>
+                    <option value="Institutional">Institutional</option>
                   </select>
-                </div>
-
-                <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
+                  <select
+                    aria-label="Type"
+                    value={opportunityType}
+                    onChange={(e) => setOpportunityType(e.target.value)}
+                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                  >
+                    <option value="all">All types</option>
+                    <option value="Public Tender">Public Tender</option>
+                    <option value="RFP">RFP</option>
+                    <option value="RFQ">RFQ</option>
+                    <option value="Expression of Interest">Expression of Interest</option>
+                    <option value="Framework Agreement">Framework Agreement</option>
+                    <option value="Corporate Procurement">Corporate</option>
+                  </select>
                   <input
-                    type="text"
-                    value={organization}
-                    onChange={(e) => setOrganization(e.target.value)}
-                    placeholder="Organization…"
-                    className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs"
+                    type="date"
+                    aria-label="Deadline before"
+                    value={deadlineBefore}
+                    onChange={(e) => setDeadlineBefore(e.target.value)}
+                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
                   />
-                  <input
-                    type="text"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    placeholder="Country / region…"
-                    className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs"
-                  />
-                  <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600">
-                    Published after
-                    <input
-                      type="date"
-                      aria-label="Published after date"
-                      value={publishedAfter}
-                      onChange={(e) => setPublishedAfter(e.target.value)}
-                      className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600">
-                    Deadline before
-                    <input
-                      type="date"
-                      aria-label="Deadline before date"
-                      value={deadlineBefore}
-                      onChange={(e) => setDeadlineBefore(e.target.value)}
-                      className="rounded-lg border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                    />
-                  </label>
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 text-[#374151]">
                     <input
                       type="checkbox"
-                      checked={includeDemo}
-                      onChange={(e) => setIncludeDemo(e.target.checked)}
+                      checked={relevantOnly}
+                      onChange={(e) => setRelevantOnly(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
                     />
-                    Include clearly labeled demo sample listings
+                    Only show tenders relevant to our products
                   </label>
                   {activeFilterCount > 0 && (
                     <button
                       type="button"
                       onClick={() => {
-                        setSourceId('all');
+                        setWebsiteFilter('all');
                         setCategory('all');
-                        setOrganization('');
-                        setCountry('');
                         setOpportunityType('all');
-                        setPublishedAfter('');
                         setDeadlineBefore('');
+                        setRelevantOnly(true);
                       }}
-                      className="text-[11px] font-semibold text-[#1748a8] hover:underline"
+                      className="font-medium text-[#0f766e] hover:underline"
                     >
                       Clear filters
                     </button>
@@ -524,313 +742,194 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e8eff9] pt-2.5">
-              <button
-                type="button"
-                onClick={() => setShowUrlForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfd1ea] bg-[#f4f8fd] px-2.5 py-1.5 text-[11px] font-semibold text-[#1748a8] hover:bg-[#e5effc]"
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                {showUrlForm ? 'Hide Website Check' : ACTIONS.checkTenderWebsite}
-              </button>
-              <span className="text-[11px] text-slate-500">
-                {discovered.length} listing{discovered.length === 1 ? '' : 's'} shown
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-2.5 text-xs text-[#6b7280]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Globe className="h-3.5 w-3.5 text-[#9ca3af]" />
+                <span>
+                  {enabledWebsites.length === 0
+                    ? 'No tender websites enabled.'
+                    : enabledWebsites.map((w) => w.name).join(' · ')}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span>
+                  {filteredDiscovered.length} matching
+                  {hiddenByRelevanceCount > 0 ? ` (${hiddenByRelevanceCount} unrelated hidden)` : ''}
+                </span>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline"
+                  >
+                    <Settings className="h-3 w-3" />
+                    Manage websites
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Public URL / Feed Inspector (secondary collapsed panel) */}
-          {showUrlForm && (
-            <form
-              onSubmit={(e) => void handleInspectPublicUrl(e)}
-              className="rounded-xl border border-[#b7d6f2] bg-[#f0f7fe] p-3.5 space-y-2"
-            >
-              <div className="text-xs font-bold text-[#1748a8]">
-                {ACTIONS.checkTenderWebsite}
-              </div>
-              <p className="text-[11px] text-[#355175]">
-                Paste a public procurement webpage, RSS/Atom feed, or open JSON feed to check for new opportunities.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  required
-                  value={inspectUrl}
-                  onChange={(e) => setInspectUrl(e.target.value)}
-                  placeholder="https://example.org/procurement/rss.xml or public notice URL"
-                  className="min-w-[240px] flex-1 rounded-lg border border-[#a9c8e8] bg-white px-2.5 py-1.5 text-xs"
-                />
-                <select
-                  aria-label="Source type"
-                  value={inspectSourceType}
-                  onChange={(e) => setInspectSourceType(e.target.value as ExternalOpportunitySourceType)}
-                  className="rounded-lg border border-[#a9c8e8] bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="public-portal">Public Portal</option>
-                  <option value="government-tender">Government Tender</option>
-                  <option value="institutional-procurement">Institutional Notice</option>
-                  <option value="corporate-announcement">Corporate Announcement</option>
-                  <option value="public-feed">Public RSS / JSON Feed</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={inspectingUrl}
-                  className="rounded-lg bg-[#066862] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#05524d] disabled:opacity-50"
-                >
-                  {inspectingUrl ? 'Checking…' : ACTIONS.checkWebsite}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Source status & honest notice */}
-          {(discoveryNotice || sourcesQueried.length > 0) && (
-            <div className="rounded-lg border border-[#d6e3f3] bg-[#f4f8ff] px-3 py-2 text-[11px] text-[#2c4a73] space-y-1">
-              {discoveryNotice && <div>{discoveryNotice}</div>}
-              {sourcesQueried.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {sourcesQueried.map((sq) => (
-                    <span
-                      key={sq.sourceId}
-                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold ${
-                        sq.status === 'live-ok'
-                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          : sq.status === 'demo-fixture'
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'bg-slate-100 text-slate-700 border border-slate-200'
-                      }`}
-                    >
-                      {sq.sourceName}: {sq.status === 'live-ok' ? `${sq.resultCount} live` : sq.status === 'demo-fixture' ? `${sq.resultCount} demo` : 'unavailable'}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Discovered opportunities list */}
           {loadingDiscover ? (
-            <div className="py-6 text-center text-xs text-slate-500">Searching public procurement sources…</div>
-          ) : discovered.length === 0 ? (
-            <EmptyState>No opportunities matched your current filters. Adjust keywords or inspect a public procurement URL.</EmptyState>
+            <div className="rounded-xl border border-[#e5e7eb] bg-white py-10 text-center text-xs text-[#6b7280]">
+              Checking your saved websites…
+            </div>
+          ) : filteredDiscovered.length === 0 ? (
+            <EmptyState title="No matching tenders">
+              Try a different search, turn off “Only show tenders relevant to our products” in Filters, or enable more websites in Settings.
+            </EmptyState>
           ) : (
-            <div className="grid gap-3">
-              {discovered.map((opp) => {
-                const assessment = assessments[opp.id];
-                const isSaved = savedUrls.has(opp.originalLink);
-                const link = safeHref(opp.originalLink);
-                return (
-                  <article
-                    key={opp.id}
-                    className="rounded-xl border border-[#c5d7ee] bg-white p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge tone={opp.isDemoFixture ? 'warning' : 'success'}>
-                            {opp.isDemoFixture ? TERMS.demoDataNotice : 'Live Public Source'}
-                          </StatusBadge>
-                          <StatusBadge tone="info">{opp.opportunityType}</StatusBadge>
-                          {opp.referenceNumber && (
-                            <span className="font-mono text-[11px] font-semibold text-[#1748a8]">
-                              {opp.referenceNumber}
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-sm font-bold text-[#0e2647]">{opp.title}</h4>
-                        <p className="text-xs text-slate-600">
-                          {opp.procuringOrganization}
-                          {opp.country ? ` · ${opp.country}` : ''}
-                          {opp.region ? ` (${opp.region})` : ''}
-                          {opp.publicationDate ? ` · Published: ${opp.publicationDate}` : ''}
-                          {opp.deadline ? ` · Deadline: ${opp.deadline}` : ' · Deadline: Not stated'}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={analyzingId === opp.id}
-                          onClick={() => void handleAnalyze(opp)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#a9c8e8] bg-[#eef5fd] px-2.5 py-1.5 text-[11px] font-semibold text-[#1748a8] hover:bg-[#dfecfc] disabled:opacity-50"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          {analyzingId === opp.id ? 'Analyzing…' : assessment ? ACTIONS.analyzeAgain : ACTIONS.analyzeOpportunity}
-                        </button>
-                        {canManageSaved && (
+            <>
+              <div className="grid gap-3">
+                {discoverPage.pageItems.map((opp) => {
+                  const assessment = assessments[opp.id];
+                  const isSaved = savedUrls.has(opp.originalLink);
+                  const link = safeHref(opp.originalLink);
+                  return (
+                    <article
+                      key={opp.id}
+                      className="space-y-2.5 rounded-xl border border-[#e5e7eb] bg-white p-4 transition-colors hover:border-[#d1d5db]"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
+                            <span className="font-medium text-[#374151]">{opp.sourceName}</span>
+                            <span>·</span>
+                            <span>{opp.opportunityType}</span>
+                            {opp.deadline && (
+                              <>
+                                <span>·</span>
+                                <span>Due {opp.deadline}</span>
+                              </>
+                            )}
+                            {assessment && (
+                              <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
+                                {assessment.advisoryRelevance}
+                              </StatusBadge>
+                            )}
+                          </div>
                           <button
                             type="button"
-                            disabled={savingId === opp.id || isSaved}
-                            onClick={() => void handleSaveOpportunity(opp)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-60 ${
-                              isSaved
-                                ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
-                                : 'bg-[#066862] text-white hover:bg-[#05524d]'
-                            }`}
+                            onClick={() => setSelectedDiscovered(opp)}
+                            className="text-left text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
                           >
-                            {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
-                            {isSaved ? 'Saved' : savingId === opp.id ? 'Saving…' : ACTIONS.saveOpportunity}
+                            {cleanDisplayText(opp.title)}
                           </button>
-                        )}
-                      </div>
-                    </div>
+                          <p className="text-xs text-[#6b7280]">
+                            {opp.procuringOrganization}
+                            {opp.country ? ` · ${opp.country}` : ''}
+                          </p>
+                        </div>
 
-                    <p className="text-xs leading-relaxed text-[#2c4a73]">{opp.description}</p>
-
-                    {opp.extractionWarnings && opp.extractionWarnings.length > 0 && (
-                      <div className="text-[10px] text-amber-800">
-                        {opp.extractionWarnings.join(' · ')}
-                      </div>
-                    )}
-
-                    {/* Inline AI Opportunity Intelligence Panel */}
-                    {assessment && (
-                      <div className="rounded-xl border border-[#b4d6ce] bg-[#f1fbf9] p-3.5 space-y-2.5 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
-                              {assessment.advisoryRelevance}
-                            </StatusBadge>
-                            <span className="text-[10px] font-semibold text-[#066862]">
-                              {assessment.analysisMode === 'gemini-live'
-                                ? 'Gemini AI Analysis'
-                                : 'Deterministic Fallback Analysis (GEMINI_API_KEY not set)'}
-                            </span>
-                          </div>
-                          {onOpenAiWithPrompt && (
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDiscovered(opp)}
+                            title="View details"
+                            aria-label={`View ${cleanDisplayText(opp.title)}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={analyzingId === opp.id}
+                            onClick={() => void handleAnalyze(opp)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                            {analyzingId === opp.id ? 'Checking…' : 'Check Fit'}
+                          </button>
+                          {canManageSaved && (
                             <button
                               type="button"
-                              onClick={() =>
-                                onOpenAiWithPrompt(
-                                  `Help evaluate this external opportunity for AMU: "${opp.title}" (${opp.procuringOrganization}). Key products mentioned: ${assessment.requestedProductsAndServices.join(', ') || 'see description'}.`,
-                                )
-                              }
-                              className="text-[11px] font-semibold text-[#1748a8] hover:underline"
+                              disabled={savingId === opp.id || isSaved}
+                              onClick={() => void handleSaveOpportunity(opp)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-70 ${
+                                isSaved
+                                  ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e]'
+                                  : 'bg-[#141923] text-white hover:bg-[#1f2937]'
+                              }`}
                             >
-                              Discuss in Ask AMU →
+                              {isSaved ? (
+                                <BookmarkCheck className="h-3.5 w-3.5" />
+                              ) : (
+                                <Bookmark className="h-3.5 w-3.5" />
+                              )}
+                              {isSaved ? 'Saved' : 'Save'}
                             </button>
                           )}
                         </div>
+                      </div>
 
-                        <p className="text-[#1f4440]">{assessment.advisoryExplanation}</p>
-
-                        <div className="grid gap-2 md:grid-cols-2">
-                          <div className="rounded-lg border border-[#c8e3dc] bg-white p-2.5 space-y-1">
-                            <div className="text-[10px] font-bold uppercase tracking-wide text-[#066862]">
-                              Catalog Product Matches ({assessment.productMatches.length})
-                            </div>
-                            {assessment.productMatches.length === 0 ? (
-                              <p className="text-[11px] text-slate-500">No automatic SKU matches found.</p>
-                            ) : (
-                              <ul className="space-y-1 text-[11px]">
-                                {assessment.productMatches.map((m) => (
-                                  <li key={m.productId} className="flex flex-wrap items-start justify-between gap-1">
-                                    <span>
-                                      <span className="font-mono font-semibold text-[#1748a8]">{m.sku}</span>{' '}
-                                      {m.productName}{' '}
-                                      <span className="text-[10px] text-slate-500">({m.catalogSource === 'odoo-live' ? 'Odoo' : 'Demo'})</span>
-                                    </span>
-                                    <StatusBadge tone={m.fitLevel === 'Strong' ? 'success' : m.fitLevel === 'Partial' ? 'info' : 'warning'}>
-                                      {m.fitLevel}
-                                    </StatusBadge>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                            {assessment.complementarySolutions.length > 0 && (
-                              <div className="pt-1 text-[10px] text-slate-600">
-                                <strong>Complementary:</strong> {assessment.complementarySolutions.join(' · ')}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="rounded-lg border border-[#c8e3dc] bg-white p-2.5 space-y-1">
-                            <div className="text-[10px] font-bold uppercase tracking-wide text-[#1748a8]">
-                              Stated Eligibility, Docs &amp; Gaps
-                            </div>
-                            {assessment.eligibilityRequirements.length > 0 && (
-                              <div className="text-[11px] text-[#1e3a5f]">
-                                <strong>Eligibility stated:</strong> {assessment.eligibilityRequirements.join(' · ')}
-                              </div>
-                            )}
-                            {assessment.requiredDocuments.length > 0 && (
-                              <div className="text-[11px] text-[#1e3a5f]">
-                                <strong>Docs requested:</strong> {assessment.requiredDocuments.join(' · ')}
-                              </div>
-                            )}
-                            {assessment.missingProductInfo.length > 0 && (
-                              <div className="text-[11px] text-amber-800">
-                                <strong>Missing / verify:</strong> {assessment.missingProductInfo.join(' · ')}
-                              </div>
-                            )}
-                          </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-2 text-[11px]">
+                        <span className="line-clamp-1 max-w-2xl text-[#6b7280]">
+                          {cleanDisplayText(opp.description)}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-3">
+                          {link && (
+                            <a
+                              href={link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-[#374151] hover:text-[#111827] hover:underline"
+                            >
+                              Open Tender
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                          {onStartRequirements && (
+                            <button
+                              type="button"
+                              onClick={() => launchSolutionFromDiscovered(opp)}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                            >
+                              Prepare Solution
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          )}
                         </div>
-
-                        {assessment.evidenceSnippets.length > 0 && (
-                          <div className="rounded-lg border border-[#d6e7e3] bg-white/80 p-2 text-[10px] text-slate-600">
-                            <strong>Supporting source text:</strong>{' '}
-                            {assessment.evidenceSnippets.map((ev) => `"${ev.excerpt}"`).join(' · ')}
-                          </div>
-                        )}
-
-                        <p className="text-[10px] text-slate-500">{assessment.disclaimer}</p>
                       </div>
-                    )}
+                    </article>
+                  );
+                })}
+              </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e1ebf7] pt-2 text-[11px] text-slate-500">
-                      <span>
-                        Source: {opp.sourceName} · {opp.category}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-3">
-                        {onStartRequirements && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onStartRequirements({
-                                title: opp.title,
-                                organization: opp.procuringOrganization,
-                                reference: opp.referenceNumber || opp.id,
-                                notes: opp.description,
-                              })
-                            }
-                            className="font-semibold text-[#066862] hover:underline"
-                          >
-                            {ACTIONS.prepareSolution} →
-                          </button>
-                        )}
-                        {link && (
-                          <a
-                            href={link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-[#1d4ed8] hover:underline"
-                          >
-                            View Original Source
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+              <PaginationControls
+                page={discoverPage.page}
+                pageCount={discoverPage.pageCount}
+                pageSize={discoverPage.pageSize}
+                totalItems={discoverPage.totalItems}
+                onPageChange={discoverPage.setPage}
+                label="tenders"
+              />
+            </>
           )}
         </div>
       )}
 
+      {/* SAVED TAB — clean scannable list with View/Edit pop-up */}
       {subTab === 'saved' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-[#355175]">
-              Internal AMU tracking statuses only — these do not represent official tender registration or submission statuses.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e5e7eb] bg-white p-3">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#9ca3af]" />
+              <input
+                type="text"
+                value={savedSearch}
+                onChange={(e) => setSavedSearch(e.target.value)}
+                placeholder="Search saved opportunities…"
+                className="w-full rounded-lg border border-[#d1d5db] bg-white py-1.5 pl-8 pr-3 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+              />
+            </div>
             <select
-              aria-label="Filter saved status"
+              aria-label="Filter status"
               value={savedStatusFilter}
               onChange={(e) => setSavedStatusFilter(e.target.value)}
-              className="rounded-lg border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+              className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs text-[#111827]"
             >
-              <option value="all">All internal statuses</option>
+              <option value="all">All statuses</option>
+              <option value="follow-up">Needs follow-up</option>
               {SAVED_OPPORTUNITY_STATUSES.map((st) => (
                 <option key={st} value={st}>
                   {st}
@@ -840,185 +939,511 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
           </div>
 
           {loadingSaved ? (
-            <div className="py-6 text-center text-xs text-slate-500">Loading saved opportunities…</div>
-          ) : saved.length === 0 ? (
-            <EmptyState>
-              No opportunities saved yet. Switch to <strong>Discover</strong> to evaluate and save public tenders or opportunities.
+            <div className="rounded-xl border border-[#e5e7eb] bg-white py-10 text-center text-xs text-[#6b7280]">
+              Loading saved opportunities…
+            </div>
+          ) : filteredSaved.length === 0 ? (
+            <EmptyState title="No saved opportunities yet">
+              Save tenders from Discover to review and track them here.
             </EmptyState>
           ) : (
-            <div className="grid gap-3">
-              {saved.map((item) => {
-                const link = safeHref(item.originalLink);
-                return (
-                  <article
-                    key={item.id}
-                    className="rounded-xl border border-[#b8d8d0] bg-white p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <StatusBadge tone={statusTone(item.internalStatus)}>
-                            {item.internalStatus}
-                          </StatusBadge>
-                          <StatusBadge tone={item.isDemoFixture ? 'warning' : 'success'}>
-                            {item.isDemoFixture ? TERMS.demoDataNotice : 'Live Public Source'}
-                          </StatusBadge>
-                          <span className="text-[10px] font-semibold uppercase text-slate-500">
-                            Priority: {item.priority}
-                          </span>
-                          {item.referenceNumber && (
-                            <span className="font-mono text-[11px] font-semibold text-[#1748a8]">
-                              {item.referenceNumber}
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="mt-1 text-sm font-bold text-[#0e2647]">{item.title}</h4>
-                        <p className="text-xs text-slate-600">
-                          {item.procuringOrganization}
-                          {item.deadline ? ` · Due: ${item.deadline}` : ' · Deadline: Not stated'}
-                          {item.assignedOwnerName ? ` · Owner: ${item.assignedOwnerName}` : ''}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {link && (
-                          <a
-                            href={link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1d4ed8] hover:underline"
-                          >
-                            Source <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                        {canManageSaved && (
-                          <button
-                            type="button"
-                            aria-label={`Remove ${item.title}`}
-                            onClick={() => void handleDeleteSaved(item.id)}
-                            className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+            <>
+              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[660px] text-left text-xs">
+                    <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-medium">Opportunity</th>
+                        <th className="px-3 py-2.5 font-medium">Due</th>
+                        <th className="px-3 py-2.5 font-medium">Status</th>
+                        <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f3f4f6]">
+                      {savedPage.pageItems.map((item) => {
+                        const link = safeHref(item.originalLink);
+                        return (
+                          <tr key={item.id} className="hover:bg-[#f9fafb]">
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSaved(item)}
+                                className="text-left font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                              >
+                                {cleanDisplayText(item.title)}
+                              </button>
+                              <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                                {item.procuringOrganization}
+                                {item.assignedOwnerName ? ` · ${item.assignedOwnerName}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 whitespace-nowrap text-[#6b7280]">
+                              {item.deadline || item.followUpDate || '—'}
+                            </td>
+                            <td className="px-3 py-3 whitespace-nowrap">
+                              <StatusBadge tone={statusTone(item.internalStatus)}>
+                                {item.internalStatus}
+                              </StatusBadge>
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedSaved(item)}
+                                  title="View / Edit"
+                                  aria-label={`View ${cleanDisplayText(item.title)}`}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </button>
+                                {onStartRequirements && (
+                                  <button
+                                    type="button"
+                                    onClick={() => launchSolutionFromSaved(item)}
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                                  >
+                                    Prepare Solution
+                                    <ArrowRight className="h-3 w-3" />
+                                  </button>
+                                )}
+                                {link && (
+                                  <a
+                                    href={link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label="Open original tender"
+                                    title="Open original tender"
+                                    className="rounded-md border border-[#d1d5db] bg-white p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                )}
+                                {canManageSaved && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${item.title}`}
+                                    title="Remove"
+                                    onClick={() => void handleDeleteSaved(item.id)}
+                                    className="rounded-md p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
-                    <p className="text-xs text-[#2c4a73]">{item.description}</p>
-
-                    {item.relevantProductMatches.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 text-[10px]">
-                        {item.relevantProductMatches.slice(0, 5).map((m) => (
-                          <span
-                            key={m.productId}
-                            className="rounded bg-[#eef5fd] border border-[#c5d7ee] px-2 py-0.5 font-mono text-[#173f7d]"
-                          >
-                            {m.sku} ({m.fitLevel})
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {canManageSaved && (
-                      <div className="grid gap-2 border-t border-[#e1ebf7] pt-3 sm:grid-cols-2 md:grid-cols-4">
-                        <label className="space-y-0.5 text-[10px] font-semibold text-slate-600">
-                          Internal Status
-                          <select
-                            value={item.internalStatus}
-                            onChange={(e) =>
-                              void handleUpdateSaved(item.id, {
-                                internalStatus: e.target.value as SavedOpportunityStatus,
-                              })
-                            }
-                            className="w-full rounded border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                          >
-                            {SAVED_OPPORTUNITY_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="space-y-0.5 text-[10px] font-semibold text-slate-600">
-                          Priority
-                          <select
-                            value={item.priority}
-                            onChange={(e) =>
-                              void handleUpdateSaved(item.id, {
-                                priority: e.target.value as OpportunityPriority,
-                              })
-                            }
-                            className="w-full rounded border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                          >
-                            <option value="High">High</option>
-                            <option value="Medium">Medium</option>
-                            <option value="Low">Low</option>
-                          </select>
-                        </label>
-                        <label className="space-y-0.5 text-[10px] font-semibold text-slate-600">
-                          Follow-Up Date
-                          <input
-                            type="date"
-                            value={item.followUpDate || ''}
-                            onChange={(e) =>
-                              void handleUpdateSaved(item.id, { followUpDate: e.target.value })
-                            }
-                            className="w-full rounded border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                          />
-                        </label>
-                        <label className="space-y-0.5 text-[10px] font-semibold text-slate-600">
-                          Owner
-                          <input
-                            type="text"
-                            defaultValue={item.assignedOwnerName || ''}
-                            onBlur={(e) => {
-                              if (e.target.value.trim() !== (item.assignedOwnerName || '')) {
-                                void handleUpdateSaved(item.id, { assignedOwnerName: e.target.value });
-                              }
-                            }}
-                            className="w-full rounded border border-[#b0c6e3] bg-[#f8fbff] px-2 py-1 text-xs font-normal"
-                          />
-                        </label>
-                        <label className="space-y-0.5 text-[10px] font-semibold text-slate-600 sm:col-span-2 md:col-span-4">
-                          Internal Notes
-                          <input
-                            type="text"
-                            defaultValue={item.followUpNotes || ''}
-                            placeholder="Add evaluation notes, next steps, or linked RFP/solution references…"
-                            onBlur={(e) => {
-                              if (e.target.value !== (item.followUpNotes || '')) {
-                                void handleUpdateSaved(item.id, { followUpNotes: e.target.value });
-                              }
-                            }}
-                            className="w-full rounded border border-[#b0c6e3] bg-[#f8fbff] px-2.5 py-1.5 text-xs font-normal"
-                          />
-                        </label>
-                      </div>
-                    )}
-                    {onStartRequirements && (
-                      <div className="flex justify-end border-t border-[#e1ebf7] pt-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onStartRequirements({
-                              title: item.title,
-                              organization: item.procuringOrganization,
-                              reference: item.referenceNumber || item.id,
-                              notes: [item.description, item.followUpNotes].filter(Boolean).join('\n\n'),
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-md bg-[#0ca678] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
-                        >
-                          {ACTIONS.startSolution} →
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+              <PaginationControls
+                page={savedPage.page}
+                pageCount={savedPage.pageCount}
+                pageSize={savedPage.pageSize}
+                totalItems={savedPage.totalItems}
+                onPageChange={savedPage.setPage}
+                label="saved opportunities"
+              />
+            </>
           )}
         </div>
       )}
+
+      {/* DISCOVER TENDER DETAIL POP-UP */}
+      {selectedDiscovered && (() => {
+        const opp = selectedDiscovered;
+        const assessment = assessments[opp.id];
+        const isSaved = savedUrls.has(opp.originalLink);
+        const link = safeHref(opp.originalLink);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+            onClick={() => setSelectedDiscovered(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Tender details"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-[#e5e7eb] bg-[#f9fafb] px-6 py-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
+                    <span className="font-medium text-[#374151]">{opp.sourceName}</span>
+                    <span>·</span>
+                    <span>{opp.opportunityType}</span>
+                    {opp.referenceNumber && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono">{opp.referenceNumber}</span>
+                      </>
+                    )}
+                  </div>
+                  <h3 className="text-base font-semibold text-[#111827]">
+                    {cleanDisplayText(opp.title)}
+                  </h3>
+                  <p className="text-xs text-[#6b7280]">
+                    {opp.procuringOrganization}
+                    {opp.country ? ` · ${opp.country}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setSelectedDiscovered(null)}
+                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#e5e7eb]/60 hover:text-[#111827]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
+                <dl className="grid grid-cols-2 gap-3 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] p-4 sm:grid-cols-3">
+                  <div>
+                    <dt className="text-[11px] text-[#6b7280]">Published</dt>
+                    <dd className="mt-0.5 font-medium text-[#111827]">
+                      {opp.publicationDate || 'Not stated'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#6b7280]">Deadline</dt>
+                    <dd className="mt-0.5 font-medium text-[#111827]">
+                      {opp.deadline || 'Not stated'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#6b7280]">Category</dt>
+                    <dd className="mt-0.5 font-medium text-[#111827]">{opp.category}</dd>
+                  </div>
+                </dl>
+
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold text-[#111827]">Summary</h4>
+                  <p className="leading-relaxed text-[#374151]">
+                    {cleanDisplayText(opp.description)}
+                  </p>
+                </div>
+
+                {assessment ? (
+                  <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[#111827]">Fit Assessment</span>
+                        <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
+                          {assessment.advisoryRelevance}
+                        </StatusBadge>
+                      </div>
+                      {onOpenAiWithPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDiscovered(null);
+                            onOpenAiWithPrompt(
+                              `Help evaluate this opportunity: "${opp.title}" (${opp.procuringOrganization}). Key items: ${assessment.requestedProductsAndServices.join(', ') || 'see description'}.`,
+                            );
+                          }}
+                          className="font-medium text-[#0f766e] hover:underline"
+                        >
+                          Ask AMU →
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[#374151]">{assessment.advisoryExplanation}</p>
+                    {assessment.productMatches.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-[#6b7280]">
+                          Matching products
+                        </div>
+                        <ul className="space-y-1">
+                          {assessment.productMatches.map((m) => (
+                            <li
+                              key={m.productId}
+                              className="flex items-center justify-between rounded-lg border border-[#e5e7eb] bg-white px-3 py-1.5"
+                            >
+                              <span className="text-[#111827]">
+                                {m.productName}{' '}
+                                <span className="font-mono text-[11px] text-[#6b7280]">
+                                  ({m.sku})
+                                </span>
+                              </span>
+                              <StatusBadge tone={m.fitLevel === 'Strong' ? 'success' : 'neutral'}>
+                                {m.fitLevel}
+                              </StatusBadge>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {assessment.missingProductInfo.length > 0 && (
+                      <p className="text-[11px] text-amber-800">
+                        To verify: {assessment.missingProductInfo.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#d1d5db] px-4 py-3">
+                    <span className="text-[#6b7280]">
+                      Check how well this tender matches your product catalogue.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={analyzingId === opp.id}
+                      onClick={() => void handleAnalyze(opp)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#f3f4f6] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      {analyzingId === opp.id ? 'Checking…' : 'Check Fit'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-6 py-3">
+                <div>
+                  {link && (
+                    <a
+                      href={link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    >
+                      Open Original Tender
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManageSaved && (
+                    <button
+                      type="button"
+                      disabled={savingId === opp.id || isSaved}
+                      onClick={() => void handleSaveOpportunity(opp)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-70 ${
+                        isSaved
+                          ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e]'
+                          : 'bg-[#141923] text-white hover:bg-[#1f2937]'
+                      }`}
+                    >
+                      {isSaved ? (
+                        <BookmarkCheck className="h-3.5 w-3.5" />
+                      ) : (
+                        <Bookmark className="h-3.5 w-3.5" />
+                      )}
+                      {isSaved ? 'Saved' : 'Save'}
+                    </button>
+                  )}
+                  {onStartRequirements && (
+                    <button
+                      type="button"
+                      onClick={() => launchSolutionFromDiscovered(opp)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                    >
+                      Prepare Solution
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* SAVED OPPORTUNITY VIEW / EDIT POP-UP */}
+      {selectedSaved && (() => {
+        const item = selectedSaved;
+        const link = safeHref(item.originalLink);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+            onClick={() => setSelectedSaved(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Saved opportunity details"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-[#e5e7eb] bg-[#f9fafb] px-6 py-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
+                    <StatusBadge tone={statusTone(item.internalStatus)}>
+                      {item.internalStatus}
+                    </StatusBadge>
+                    {item.deadline && <span>Due {item.deadline}</span>}
+                  </div>
+                  <h3 className="text-base font-semibold text-[#111827]">
+                    {cleanDisplayText(item.title)}
+                  </h3>
+                  <p className="text-xs text-[#6b7280]">{item.procuringOrganization}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setSelectedSaved(null)}
+                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#e5e7eb]/60 hover:text-[#111827]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
+                <div className="space-y-1.5">
+                  <h4 className="font-semibold text-[#111827]">Summary</h4>
+                  <p className="leading-relaxed text-[#374151]">
+                    {cleanDisplayText(item.description)}
+                  </p>
+                </div>
+
+                {item.relevantProductMatches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="font-semibold text-[#111827]">Matched Products</h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.relevantProductMatches.map((m) => (
+                        <span
+                          key={m.productId}
+                          className="rounded-md border border-[#e5e7eb] bg-[#f9fafb] px-2.5 py-1 text-[11px] text-[#374151]"
+                        >
+                          {m.productName}{' '}
+                          <span className="font-mono text-[#6b7280]">({m.sku})</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {canManageSaved && (
+                  <div className="grid gap-3 border-t border-[#f3f4f6] pt-4 sm:grid-cols-2">
+                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                      Status
+                      <select
+                        value={item.internalStatus}
+                        onChange={(e) =>
+                          void handleUpdateSaved(item.id, {
+                            internalStatus: e.target.value as SavedOpportunityStatus,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                      >
+                        {SAVED_OPPORTUNITY_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                      Priority
+                      <select
+                        value={item.priority}
+                        onChange={(e) =>
+                          void handleUpdateSaved(item.id, {
+                            priority: e.target.value as OpportunityPriority,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                      >
+                        <option value="High">High</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Low">Low</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                      Follow-up Date
+                      <input
+                        type="date"
+                        value={item.followUpDate || ''}
+                        onChange={(e) =>
+                          void handleUpdateSaved(item.id, { followUpDate: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                      Owner
+                      <input
+                        type="text"
+                        defaultValue={item.assignedOwnerName || ''}
+                        placeholder="Assign owner…"
+                        onBlur={(e) => {
+                          if (e.target.value.trim() !== (item.assignedOwnerName || '')) {
+                            void handleUpdateSaved(item.id, { assignedOwnerName: e.target.value });
+                          }
+                        }}
+                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280] sm:col-span-2">
+                      Notes
+                      <textarea
+                        rows={3}
+                        defaultValue={item.followUpNotes || ''}
+                        placeholder="Add notes or next steps…"
+                        onBlur={(e) => {
+                          if (e.target.value !== (item.followUpNotes || '')) {
+                            void handleUpdateSaved(item.id, { followUpNotes: e.target.value });
+                          }
+                        }}
+                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-6 py-3">
+                <div className="flex items-center gap-2">
+                  {link && (
+                    <a
+                      href={link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    >
+                      Open Tender
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                  {canManageSaved && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSaved(item.id)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSaved(null)}
+                    className="rounded-lg border border-[#d1d5db] bg-white px-3.5 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                  >
+                    Done
+                  </button>
+                  {onStartRequirements && (
+                    <button
+                      type="button"
+                      onClick={() => launchSolutionFromSaved(item)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                    >
+                      Prepare Solution
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

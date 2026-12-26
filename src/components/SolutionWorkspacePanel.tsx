@@ -1448,15 +1448,33 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <div className="space-y-3 border-b border-[#e3ebf6] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="flex items-center gap-2 text-xs font-bold text-[#102a4e]">
-                      <Sparkles className="h-3.5 w-3.5 text-[#5b3b9c]" />
-                      Suggested items to review ({suggestions.length})
+                    <h4 className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      Proposed products ({suggestions.length})
                     </h4>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Based on current compatibility checks and requirement keywords. Always verify suitability before adding.
+                    <p className="mt-0.5 text-[11px] text-[#6b7280]">
+                      Suggested automatically from your requirements and compatibility checks. Add them all or edit individually.
                     </p>
                   </div>
-                  <ProvenanceLabel kind="ai-suggestion" detail="Recommendation — needs review" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        suggestions.forEach((rec) => {
+                          onAddProduct(rec.product, rec.suggestedQty, rec.suggestedGroup, {
+                            origin: 'ai-suggestion',
+                            recommendationReason: rec.why,
+                            addressedRequirementCode: rec.requirementCode,
+                          });
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Use all suggested ({suggestions.length})
+                    </button>
+                    <ProvenanceLabel kind="ai-suggestion" detail="AI proposal — editable" />
+                  </div>
                 </div>
 
                 <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
@@ -1498,10 +1516,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               addressedRequirementCode: rec.requirementCode,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#163a70] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          Add to solution
+                          Collect
                         </button>
                         <button
                           type="button"
@@ -1545,10 +1563,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onAddProduct(detailProduct, 1, inferBusinessGroup(detailProduct), { origin: 'user' })}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Add to solution
+                    Collect
                   </button>
                 </div>
 
@@ -1631,9 +1649,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onAddProduct(rel, 1, inferBusinessGroup(rel), { origin: 'user' })}
-                              className="shrink-0 font-semibold text-[#163a70] hover:underline"
+                              className="shrink-0 font-semibold text-[#0f766e] hover:underline"
                             >
-                              + Add
+                              + Collect
                             </button>
                           </div>
                         ))}
@@ -1769,19 +1787,33 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   onClick={() => toggleCompareId(p.id)}
                                   className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
                                     inCompare
-                                      ? 'border-[#163a70] bg-[#edf3fb] text-[#163a70]'
-                                      : 'border-[#d6e2f2] bg-white text-slate-600 hover:bg-slate-50'
+                                      ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
+                                      : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
                                   }`}
                                 >
                                   {inCompare ? 'Comparing' : 'Compare'}
                                 </button>
                                 <button
                                   type="button"
+                                  title={inSolutionQty > 0 ? 'Add another to solution' : 'Collect for solution'}
                                   onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
-                                  className="inline-flex items-center gap-1 rounded-md bg-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#102a52]"
+                                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                                    inSolutionQty > 0
+                                      ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e] hover:bg-[#ccfbf1]'
+                                      : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                                  }`}
                                 >
-                                  <Plus className="h-3 w-3" />
-                                  Add
+                                  {inSolutionQty > 0 ? (
+                                    <>
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Collected ({inSolutionQty})
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Plus className="h-3 w-3" />
+                                      Collect
+                                    </>
+                                  )}
                                 </button>
                               </td>
                             </tr>

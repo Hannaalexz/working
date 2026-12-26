@@ -230,6 +230,19 @@ export function sanitizeExternalLink(raw: unknown): string | undefined {
   }
 }
 
+function resolveExternalLink(raw: unknown, baseUrl: string): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (/^(?:javascript|mailto|tel|data):/i.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed, baseUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 async function waitForHostRateLimit(host: string): Promise<void> {
   const prev = lastHostFetchAt.get(host) ?? 0;
   const elapsed = Date.now() - prev;
@@ -532,7 +545,7 @@ function parseRssOrAtomFeed(
     const desc = extractTag(block, 'description') || extractTag(block, 'summary') || extractTag(block, 'content');
     const linkMatch = block.match(/<link[^>]+href=["']([^"']+)["']/i);
     const linkRaw = linkMatch?.[1] || extractTag(block, 'link');
-    const safeLink = sanitizeExternalLink(linkRaw) || sourceUrl;
+    const safeLink = resolveExternalLink(linkRaw, sourceUrl) || sourceUrl;
     const pubDate = extractExplicitIsoDate(extractTag(block, 'pubDate') || extractTag(block, 'updated') || extractTag(block, 'published'));
     const combinedText = `${title}\n${desc}`;
     const deadline = extractStatedDeadlineFromText(combinedText);
@@ -621,7 +634,7 @@ export async function discoverOpportunitiesFromPublicUrl(
           discoveryMode: 'live-public-feed',
           isDemoFixture: false,
           sourceUrl: finalUrl,
-          originalLink: sanitizeExternalLink(item.url ?? item.link ?? item.originalLink) || finalUrl,
+          originalLink: resolveExternalLink(item.url ?? item.link ?? item.originalLink, finalUrl) || finalUrl,
           referenceNumber: typeof item.referenceNumber === 'string' ? item.referenceNumber : typeof item.reference === 'string' ? item.reference : undefined,
           title: title.slice(0, 180),
           procuringOrganization: String(item.organization ?? item.procuringOrganization ?? item.buyer ?? host),
@@ -664,6 +677,49 @@ export async function discoverOpportunitiesFromPublicUrl(
     return {
       opportunities: [],
       notice: `Page ${host} returned minimal readable text (it may require JavaScript rendering or login).`,
+    };
+  }
+
+  // Extract individual tender notice links from HTML listing pages so users go straight to each exact tender
+  const tenderLinks: DiscoveredOpportunityRecord[] = [];
+  const seenHref = new Set<string>();
+  const anchorRegex = /<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const noticeKeywords = /\b(tender|rfp|rfq|bid|procurement|solicitation|notice|eoi|expression of interest|supply of|purchase of|laptop|printer|server|network|switch|scanner|ups|it equipment|hardware|software|ict)\b/i;
+  let match: RegExpExecArray | null;
+  while ((match = anchorRegex.exec(text)) !== null && tenderLinks.length < 20) {
+    const rawHref = match[1];
+    const label = stripHtmlToText(match[2]).replace(/\s+/g, ' ').trim();
+    if (label.length < 18 || label.length > 220) continue;
+    if (/^(home|about|contact|login|sign in|register|privacy|terms|cookies|faq|read more|view all|next|previous|download)$/i.test(label)) {
+      continue;
+    }
+    const resolved = resolveExternalLink(rawHref, finalUrl);
+    if (!resolved || resolved === finalUrl || seenHref.has(resolved)) continue;
+    if (!noticeKeywords.test(`${label} ${rawHref}`)) continue;
+    seenHref.add(resolved);
+    tenderLinks.push({
+      id: `link_${host.replace(/[^a-z0-9]/gi, '_')}_${tenderLinks.length}_${Date.now().toString(36)}`,
+      sourceId: 'public-page-url',
+      sourceName: host,
+      sourceType,
+      discoveryMode: 'live-public-page',
+      isDemoFixture: false,
+      sourceUrl: finalUrl,
+      originalLink: resolved,
+      title: label.slice(0, 180),
+      procuringOrganization: host,
+      category: 'Public Web Notice',
+      opportunityType: inferOpportunityType(label),
+      description: label,
+      rawSourceText: label,
+      discoveredAt: new Date().toISOString(),
+    });
+  }
+
+  if (tenderLinks.length >= 2) {
+    return {
+      opportunities: tenderLinks,
+      notice: `Found ${tenderLinks.length} tender link(s) on ${host}.`,
     };
   }
 

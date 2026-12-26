@@ -4,8 +4,6 @@ import {
   ClipboardCheck,
   FileSearch,
   FileText,
-  Layers,
-  Search,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { ACTIONS, TERMS, WORKFLOW_STEPS } from '../lib/terminology.ts';
@@ -21,6 +19,7 @@ import type {
   RolePermissions,
   SolutionQuotationHandoff,
 } from '../types/enterprise.ts';
+import type { SolutionRequirementEntry } from '../engines/productIntelligence.ts';
 import { CustomerIntakePanel } from './CustomerIntakePanel.tsx';
 import { ProductIntelligenceView } from './ProductIntelligenceView.tsx';
 import {
@@ -48,12 +47,19 @@ export type RequirementsSection =
   | 'intakes';
 
 export interface SolutionPrefillPayload {
+  sourceType?: 'opportunity' | 'rfp' | 'product' | 'customer' | 'compatibility' | 'cart';
   title?: string;
   organization?: string;
   customerId?: string;
   reference?: string;
+  deadline?: string;
+  category?: string;
   notes?: string;
   productId?: string;
+  productSku?: string;
+  productIds?: Array<{ productId: string; quantity?: number }>;
+  sourceDocumentIds?: string[];
+  requirements?: SolutionRequirementEntry[];
 }
 
 interface RequirementsSolutionsWorkspaceProps {
@@ -69,6 +75,7 @@ interface RequirementsSolutionsWorkspaceProps {
   initialStep?: 'requirements' | 'intakes' | 'solution';
   solutionPrefill?: SolutionPrefillPayload | null;
   onClearSolutionPrefill?: () => void;
+  onLaunchSolutionWithPrefill?: (payload: SolutionPrefillPayload) => void;
   onOpenDocument: (doc: KnowledgeDoc, page?: number) => void;
   onSendSolutionToQuotation: (handoff: SolutionQuotationHandoff) => void;
   onPrepareQuotationForIntake: (intakeId: string) => void;
@@ -101,6 +108,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   initialStep = 'solution',
   solutionPrefill,
   onClearSolutionPrefill,
+  onLaunchSolutionWithPrefill,
   onOpenDocument,
   onSendSolutionToQuotation,
   onPrepareQuotationForIntake,
@@ -113,9 +121,6 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
   const [rfpTab, setRfpTab] = useState<'documents' | 'extracted'>(
     section === 'extracted' ? 'extracted' : 'documents',
-  );
-  const [designTab, setDesignTab] = useState<'design' | 'matching'>(
-    section === 'matching' ? 'matching' : 'design',
   );
   const [kbData, setKbData] = useState<KnowledgeApiPayload | null>(null);
   const [kbLoading, setKbLoading] = useState(false);
@@ -130,13 +135,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   useEffect(() => {
     if (section === 'extracted') setRfpTab('extracted');
     else if (section === 'rfps') setRfpTab('documents');
-    else if (section === 'matching') setDesignTab('matching');
-    else if (section === 'solution-builder' || section === 'compliance') setDesignTab('design');
   }, [section]);
-
-  useEffect(() => {
-    if (solutionPrefill) setDesignTab('design');
-  }, [solutionPrefill]);
 
   const fetchRfpDocs = useCallback(
     async (params?: Partial<ResourceSearchParams>) => {
@@ -199,13 +198,13 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
   const extractedRows = useMemo(() => {
     const rows: Array<{ doc: KnowledgeDoc; req: ExtractedRequirementItem }> = [];
-    for (const doc of docsSource) {
+    for (const doc of rfpDocs) {
       for (const req of doc.extractedRequirements ?? []) {
         rows.push({ doc, req });
       }
     }
     return rows;
-  }, [docsSource]);
+  }, [rfpDocs]);
 
   const pendingReviewCount = useMemo(
     () => extractedRows.filter((r) => r.req.reviewStatus === 'pending-review').length,
@@ -233,13 +232,54 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
 
+  function buildPrefillFromRfp(doc: KnowledgeDoc): SolutionPrefillPayload {
+    const matchedCustomer = doc.linkedCustomerId
+      ? data.customers.find((c) => c.id === doc.linkedCustomerId)
+      : undefined;
+    const mappedReqs: SolutionRequirementEntry[] = (doc.extractedRequirements ?? []).map((r) => ({
+      id: r.id,
+      requirementCode: r.requirementCode,
+      title: r.title,
+      specification: r.specification,
+      category: r.category,
+      mandatory: r.mandatory,
+      source: 'extracted-document',
+      reviewStatus: r.reviewStatus === 'approved' ? 'confirmed' : 'needs-review',
+      sourceDocumentId: doc.id,
+      sourceDocumentTitle: doc.title,
+      sourcePage: r.sourcePage,
+    }));
+    const fallbackNote =
+      mappedReqs.length === 0 && doc.contentText
+        ? doc.contentText.replace(/\s+/g, ' ').trim().slice(0, 600)
+        : undefined;
+    return {
+      sourceType: 'rfp',
+      title: doc.title,
+      customerId: doc.linkedCustomerId,
+      organization: matchedCustomer?.name,
+      reference: doc.linkedOpportunityRef,
+      sourceDocumentIds: [doc.id],
+      requirements: mappedReqs,
+      notes: fallbackNote,
+    };
+  }
+
+  function handleUseRfpInSolution(doc: KnowledgeDoc) {
+    const payload = buildPrefillFromRfp(doc);
+    if (onLaunchSolutionWithPrefill) {
+      onLaunchSolutionWithPrefill(payload);
+    } else {
+      onSelectSection?.('requirements-solution-design');
+    }
+  }
+
   if (isIntakeMode) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader
           title="New Customer Intake & Leads"
-          subtitle="Pre-Odoo customer intakes with server-side duplicate checks and explicit confirmation handoffs."
-          badge={<StatusBadge tone="info">Advisory workflow · Odoo 18 authoritative</StatusBadge>}
+          subtitle="Track incoming customer leads, check for duplicates, and prepare them for quotation."
         />
         <CustomerIntakePanel
           branchFilter={branchFilter}
@@ -253,30 +293,29 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title={isRfpWorkspace ? `${TERMS.customerRequestRfp}s` : `${TERMS.buildSolution} & Compliance`}
         subtitle={
           isRfpWorkspace
-            ? 'Upload a Customer Request (RFP), review the requirements found, and confirm them before matching products. AI-extracted requirements are never auto-approved.'
-            : 'Match products, build compatible multi-product solutions, run a Solution Compliance Check with supporting documents, and complete Technical Reviewer sign-off.'
+            ? 'Upload customer RFP documents to automatically carry their requirements into Solution Design.'
+            : 'Review requirements, add compatible products, run compliance checks, and prepare a quotation draft.'
         }
-        badge={<StatusBadge tone="info">Draft workspace · Official quotes stay in Odoo 18</StatusBadge>}
         actions={
           isRfpWorkspace ? (
             <button
               type="button"
               onClick={() => onSelectSection?.('requirements-solution-design')}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#098c65]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
             >
               <ClipboardCheck className="h-3.5 w-3.5" />
-              {ACTIONS.openSolutionBuilder} →
+              {ACTIONS.openSolutionBuilder}
             </button>
           ) : (
             <button
               type="button"
               onClick={() => onSelectSection?.('requirements-rfps')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#b4cae6] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
             >
               <FileText className="h-3.5 w-3.5" />
               {TERMS.customerRequestRfp}s ({rfpDocs.length})
@@ -285,24 +324,24 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         }
       />
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-[#d6e2f2] py-2 text-[11px] text-slate-600">
-        <span className="font-semibold text-[#102a4e]">Solution workflow:</span>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-[#e5e7eb] py-2 text-[11px] text-[#6b7280]">
+        <span className="font-semibold text-[#111827]">Solution workflow:</span>
         {WORKFLOW_STEPS.customerRfp.map((step, idx) => (
           <span key={step} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span>
               {idx + 1}. {step}
             </span>
             {idx < WORKFLOW_STEPS.customerRfp.length - 1 && (
-              <span className="text-slate-300" aria-hidden="true">→</span>
+              <span className="text-[#d1d5db]" aria-hidden="true">→</span>
             )}
           </span>
         ))}
       </div>
 
       {solutionPrefill && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#a2dfc3] bg-[#eafaf3] px-4 py-2.5 text-xs text-[#06574c]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#b7e4dc] bg-[#f0fdfa] px-4 py-2.5 text-xs text-[#115e59]">
           <span className="inline-flex items-center gap-1.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0ca678]" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0f766e]" />
             Working from: <strong>{solutionPrefill.title || solutionPrefill.organization}</strong>
             {solutionPrefill.reference && (
               <span className="font-mono text-[11px]">({solutionPrefill.reference})</span>
@@ -312,7 +351,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             <button
               type="button"
               onClick={onClearSolutionPrefill}
-              className="text-[11px] font-semibold text-[#06574c] hover:underline"
+              className="text-[11px] font-semibold text-[#0f766e] hover:underline"
             >
               Dismiss
             </button>
@@ -322,8 +361,8 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
       {isRfpWorkspace ? (
         <div className="space-y-4">
-          <div className="grid gap-3.5 sm:grid-cols-3">
-            <KpiCard label="RFP & requirement docs" value={rfpDocs.length} variant="blue-teal" />
+          <div className="grid gap-4 sm:grid-cols-3">
+            <KpiCard label="RFP & requirement docs" value={rfpDocs.length} />
             <KpiCard
               label="Pending review"
               value={pendingReviewCount}
@@ -361,6 +400,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
           {rfpTab === 'documents' ? (
             <ResourceIntelligenceWorkspace
               initialTab="customer-requirements"
+              allowedTabs={['customer-requirements']}
               products={data.products}
               customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
               branchFilter={branchFilter}
@@ -390,12 +430,15 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                     body: JSON.stringify(body),
                   });
                   setKbNotice(
-                    `Uploaded "${res.document.title}" (${res.chunksCreated} chunk(s)).${
+                    `Uploaded "${res.document.title}".${
                       res.warnings?.length ? ` ${res.warnings[0]}` : ''
                     }`,
                   );
                   await fetchRfpDocs();
                   await onRefreshData();
+                  if (onLaunchSolutionWithPrefill) {
+                    onLaunchSolutionWithPrefill(buildPrefillFromRfp(res.document));
+                  }
                   return true;
                 } catch (err) {
                   setKbError(err instanceof Error ? err.message : 'Upload failed.');
@@ -436,21 +479,22 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                   await apiRequestJson('/api/knowledge/reindex', { method: 'POST' });
                   await fetchRfpDocs();
                 } catch (err) {
-                  setKbError(err instanceof Error ? err.message : 'Reindex failed.');
+                  setKbError(err instanceof Error ? err.message : 'Could not update search.');
                 } finally {
                   setReindexing(false);
                 }
               }}
               onRefresh={() => fetchRfpDocs()}
               onAskWithResults={(promptText) =>
-                onOpenAiWithPrompt(promptText, { label: 'RFP Requirement Analysis' })
+                onOpenAiWithPrompt(promptText, { label: 'RFP Analysis' })
               }
+              onBuildSolutionFromRfp={handleUseRfpInSolution}
               onSetNotice={setKbNotice}
               onSetError={setKbError}
             />
           ) : (
-            <div className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-              <div className="flex flex-wrap items-center gap-3 border-b border-[#e1ebf7] p-4">
+            <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
                 <SearchField
                   label="Search extracted requirements"
                   value={reqSearch}
@@ -462,7 +506,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                   value={reqStatusFilter}
                   onChange={(e) => setReqStatusFilter(e.target.value)}
                   aria-label="Filter by review status"
-                  className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-xs font-medium text-[#0f2544]"
+                  className="rounded-md border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
                 >
                   <option value="all">All review statuses</option>
                   <option value="pending-review">Pending review</option>
@@ -473,7 +517,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
               </div>
 
               {kbLoading && extractedRows.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
+                <div className="p-8 text-center text-xs text-[#6b7280]">
                   Loading extracted requirements…
                 </div>
               ) : filteredExtractedRows.length === 0 ? (
@@ -487,7 +531,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[720px] text-left text-xs">
-                    <thead className="bg-[#dce8f8] text-slate-700">
+                    <thead className="bg-[#f9fafb] text-[#4b5563]">
                       <tr>
                         <th className="px-4 py-3 font-medium">Code</th>
                         <th className="px-3 py-3 font-medium">Requirement</th>
@@ -496,19 +540,19 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                         <th className="px-4 py-3 font-medium">Review Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#edf2f9]">
+                    <tbody className="divide-y divide-[#f3f4f6]">
                       {filteredExtractedRows.map(({ doc, req }) => (
-                        <tr key={`${doc.id}:${req.id}`} className="hover:bg-[#f4f8fd]">
-                          <td className="px-4 py-3 font-mono text-[11px] font-semibold text-[#173f7d]">
+                        <tr key={`${doc.id}:${req.id}`} className="hover:bg-[#f9fafb]">
+                          <td className="px-4 py-3 font-mono text-[11px] font-semibold text-[#111827]">
                             {req.requirementCode}
                           </td>
                           <td className="px-3 py-3">
-                            <div className="font-semibold text-[#0f2544]">{req.title}</div>
-                            <div className="mt-0.5 line-clamp-2 text-[11px] text-slate-600">
+                            <div className="font-semibold text-[#111827]">{req.title}</div>
+                            <div className="mt-0.5 line-clamp-2 text-[11px] text-[#6b7280]">
                               {req.specification}
                             </div>
                           </td>
-                          <td className="px-3 py-3 capitalize text-slate-600">
+                          <td className="px-3 py-3 capitalize text-[#4b5563]">
                             {req.category}
                             {req.mandatory && (
                               <span className="ml-1.5 text-[10px] font-semibold text-red-700">
@@ -520,7 +564,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                             <button
                               type="button"
                               onClick={() => onOpenDocument(doc, req.sourcePage)}
-                              className="text-left font-medium text-[#1d4ed8] hover:underline"
+                              className="text-left font-medium text-[#0f766e] hover:underline"
                             >
                               {doc.title}
                               {req.sourcePage ? ` · p.${req.sourcePage}` : ''}
@@ -541,69 +585,23 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
           )}
         </div>
       ) : (
-        <div className="space-y-4">
-          <ViewTabs
-            label="Solution Design & Compliance tabs"
-            activeId={designTab}
-            onChange={setDesignTab}
-            items={[
-              {
-                id: 'design',
-                label: (
-                  <>
-                    <Layers className="h-3.5 w-3.5" />
-                    {TERMS.buildSolution} &amp; {TERMS.solutionComplianceCheck}
-                  </>
-                ),
-              },
-              {
-                id: 'matching',
-                label: (
-                  <>
-                    <Search className="h-3.5 w-3.5" />
-                    Product Matching ({data.products.length})
-                  </>
-                ),
-              },
-            ]}
-          />
-
-          {designTab === 'matching' ? (
-            <ProductIntelligenceView
-              mode="catalog"
-              hideHeader={true}
-              data={data}
-              role={role}
-              permissions={permissions}
-              authUid={authUid}
-              authContext={authContext}
-              branchFilter={branchFilter}
-              onOpenDocument={onOpenDocument}
-              onStartSolutionWithProduct={() => setDesignTab('design')}
-              onOpenAiWithPrompt={(prompt) =>
-                onOpenAiWithPrompt(prompt, { label: 'Product Matching & Fit' })
-              }
-            />
-          ) : (
-            <ProductIntelligenceView
-              mode="solutions"
-              hideHeader={true}
-              data={data}
-              role={role}
-              permissions={permissions}
-              authUid={authUid}
-              authContext={authContext}
-              branchFilter={branchFilter}
-              solutionPrefill={solutionPrefill}
-              onClearSolutionPrefill={onClearSolutionPrefill}
-              onOpenDocument={onOpenDocument}
-              onSendSolutionToQuotation={onSendSolutionToQuotation}
-              onOpenAiWithPrompt={(prompt) =>
-                onOpenAiWithPrompt(prompt, { label: 'Solution & Compliance Review' })
-              }
-            />
-          )}
-        </div>
+        <ProductIntelligenceView
+          mode="solutions"
+          hideHeader={true}
+          data={data}
+          role={role}
+          permissions={permissions}
+          authUid={authUid}
+          authContext={authContext}
+          branchFilter={branchFilter}
+          solutionPrefill={solutionPrefill}
+          onClearSolutionPrefill={onClearSolutionPrefill}
+          onOpenDocument={onOpenDocument}
+          onSendSolutionToQuotation={onSendSolutionToQuotation}
+          onOpenAiWithPrompt={(prompt) =>
+            onOpenAiWithPrompt(prompt, { label: 'Solution & Compliance Review' })
+          }
+        />
       )}
     </div>
   );
