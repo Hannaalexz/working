@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Download,
   Plus,
@@ -29,8 +30,8 @@ import {
 } from '../services/salesWorkflowApi.ts';
 import { exportQuotationPdf } from '../utils/exportReports.ts';
 import { CustomerInteractionsPanel } from './CustomerInteractionsPanel.tsx';
-import { ProvenanceLabel, QuotationStageIndicator } from './ui/ProvenanceLabel.tsx';
-import { StatusBadge, type BadgeTone } from './ui/WorkspacePrimitives.tsx';
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls, SearchField, StatusBadge, type BadgeTone } from './ui/WorkspacePrimitives.tsx';
 
 interface Props {
   customers: FilteredCustomer[];
@@ -39,6 +40,7 @@ interface Props {
   defaultBranchId: string;
   isSynthetic: boolean;
   canCreate: boolean;
+  startNew?: boolean;
   focusedCustomerId?: string;
   focusedIntakeId?: string;
   handoff?: SolutionQuotationHandoff | null;
@@ -74,6 +76,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   defaultBranchId,
   isSynthetic,
   canCreate,
+  startNew,
   focusedCustomerId,
   focusedIntakeId,
   handoff,
@@ -89,6 +92,12 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [query, setQuery] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const filteredDrafts = useMemo(() => drafts.filter((draft) =>
+    [draft.customerName, draft.draftNumber, draft.title].some((text) =>
+      text?.toLowerCase().includes(query.trim().toLowerCase()))), [drafts, query]);
+  const page = usePaginatedItems(filteredDrafts, 6);
 
   // Builder state
   const [linkType, setLinkType] = useState<'customer' | 'intake'>('customer');
@@ -136,9 +145,9 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       const dList = dRes.drafts ?? [];
       setDrafts(dList);
       setIntakes(iRes.intakes ?? []);
-      setSelectedDraftId((prev) => (prev && dList.some((d) => d.id === prev) ? prev : dList[0]?.id ?? null));
+      setSelectedDraftId((prev) => (prev && dList.some((d) => d.id === prev) ? prev : null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load server quotation drafts.');
+      setError(err instanceof Error ? err.message : 'Could not load your drafts.');
     } finally {
       setLoading(false);
     }
@@ -148,15 +157,20 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!canCreate) setShowBuilder(false);
+    else if (startNew) setShowBuilder(true);
+  }, [canCreate, startNew]);
+
   // Apply incoming focused customer/intake or Product Solution handoff
   useEffect(() => {
     if (focusedCustomerId) {
       setLinkType('customer');
       setSelectedCustomerId(focusedCustomerId);
-      setShowBuilder(true);
+      setShowBuilder(canCreate);
       onClearFocusedCustomer?.();
     }
-  }, [focusedCustomerId, onClearFocusedCustomer]);
+  }, [focusedCustomerId, onClearFocusedCustomer, canCreate]);
 
   useEffect(() => {
     if (focusedIntakeId) {
@@ -166,10 +180,10 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       if (found?.requirementsSummary) {
         setRequirementsSnapshot(found.requirementsSummary);
       }
-      setShowBuilder(true);
+      setShowBuilder(canCreate);
       onClearFocusedIntake?.();
     }
-  }, [focusedIntakeId, intakes, onClearFocusedIntake]);
+  }, [focusedIntakeId, intakes, onClearFocusedIntake, canCreate]);
 
   useEffect(() => {
     if (handoff) {
@@ -190,14 +204,21 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
           compatibilityNote: handoff.compatibilityStatus,
         })),
       );
-      setShowBuilder(true);
+      setShowBuilder(canCreate);
       onClearHandoff?.();
     }
-  }, [handoff, onClearHandoff]);
+  }, [handoff, onClearHandoff, canCreate]);
+
+  useEffect(() => {
+    if (linkType !== 'intake' || !selectedIntakeId) return;
+    const intake = intakes.find((item) => item.id === selectedIntakeId);
+    if (intake?.requirementsSummary) setRequirementsSnapshot((prev) => prev || intake.requirementsSummary || '');
+  }, [intakes, selectedIntakeId, linkType]);
 
   const activeDraft = drafts.find((d) => d.id === selectedDraftId) ?? null;
 
   useEffect(() => {
+    setShowHistory(false);
     if (activeDraft) {
       const qMap: Record<string, number> = {};
       for (const line of activeDraft.lines) {
@@ -224,7 +245,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   }, [linkType, selectedCustomerId, selectedIntakeId, customers, intakes]);
 
   const handleAddBuilderLine = () => {
-    const pid = pickProductId || products[0]?.id;
+    const pid = pickProductId;
     if (!pid) return;
     setBuilderLines((prev) => {
       const existing = prev.find((l) => l.productId === pid);
@@ -236,6 +257,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       return [...prev, { productId: pid, quantity: Math.max(1, pickQty) }];
     });
     setPickQty(1);
+    setPickProductId('');
   };
 
   const handleSaveNewDraft = async (e: React.FormEvent) => {
@@ -245,11 +267,11 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       return;
     }
     if (linkType === 'intake' && !selectedIntakeId) {
-      setError('Select an AMU customer intake to link this draft.');
+      setError('Select a new customer request.');
       return;
     }
     if (builderLines.length === 0) {
-      setError('Add at least one catalog product line item.');
+      setError('Add a product before saving.');
       return;
     }
     setSaving(true);
@@ -274,7 +296,15 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       setBuilderLines([]);
       setTitle('');
       setNotes('');
-      setInfoMsg(`Saved persistent draft ${res.draft.draftNumber} (${res.draft.status}).`);
+      setSelectedCustomerId('');
+      setSelectedIntakeId('');
+      setRequirementsSnapshot('');
+      setDiscountPct(0);
+      setDeliveryFee(0);
+      setPaymentTerms('Review required');
+      setPickProductId('');
+      setPickQty(1);
+      setInfoMsg(`Draft ${res.draft.draftNumber} saved.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save quotation draft.');
     } finally {
@@ -321,10 +351,10 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       await deleteQuotationDraftApi(draftId);
       setDrafts((prev) => {
         const next = prev.filter((d) => d.id !== draftId);
-        if (selectedDraftId === draftId) setSelectedDraftId(next[0]?.id ?? null);
+        if (selectedDraftId === draftId) setSelectedDraftId(null);
         return next;
       });
-      setInfoMsg('Removed AMU advisory draft.');
+      setInfoMsg('Draft deleted.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete draft.');
     }
@@ -380,48 +410,48 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
     });
   };
 
-  const mapDraftToStage = (
-    status: QuotationWorkflowStatus,
-  ): 'draft' | 'approved-handoff' | 'official-odoo' => {
-    if (status === 'Official Odoo Quotation') return 'official-odoo';
-    if (status === 'Pending Review' || status === 'Handoff Queued (Odoo Pending)') {
-      return 'approved-handoff';
-    }
-    return 'draft';
+  const hasLocalProducts = activeDraft?.lines.some(line => line.priceProvenance === 'amu-local');
+  const hasUnsavedEdits = activeDraft !== null && (showCommercialEditor || activeDraft.lines.some((line) =>
+    (editingQty[line.productId] ?? line.quantity) !== line.quantity));
+
+  const statusLabel = (status: QuotationWorkflowStatus) => {
+    if (status === 'AMU Advisory Draft') return 'Draft';
+    if (status === 'Handoff Queued (Odoo Pending)') return 'Waiting for Odoo';
+    if (status === 'Official Odoo Quotation') return 'Official';
+    return status;
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d6e2f2] bg-white px-4 py-3.5">
-        <div>
-          <h3 className="text-sm font-semibold text-[#102a4e]">
-            Saved Quotation Drafts
-          </h3>
-          <p className="text-xs text-slate-500">
-            Track drafts linked to existing customers or new customer requests. Prices clearly show{' '}
-            {isSynthetic ? 'sample demo pricing' : 'Odoo 18 pricing'} or Unavailable — never guessed.
-          </p>
+    <div className="space-y-3">
+      {!showBuilder && !activeDraft && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SearchField label="Search drafts" value={query} onChange={setQuery}
+            placeholder="Customer, title or draft number" className="w-full sm:w-80" />
+          {canCreate && (
+            <button type="button" onClick={() => { setShowBuilder(true); setInfoMsg(null); setError(null); }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs text-white">
+              <Plus size={15} /> New quotation
+            </button>
+          )}
         </div>
-        {canCreate && (
-          <button
-            type="button"
-            onClick={() => setShowBuilder((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#163a70] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#102c56]"
-          >
-            {showBuilder ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {showBuilder ? 'Close Form' : 'New Quotation Draft'}
-          </button>
-        )}
-      </div>
-
+      )}
+      {!showBuilder && activeDraft && (
+        <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-brand"
+          onClick={() => {
+            if (hasUnsavedEdits && !window.confirm('Leave without saving your changes?')) return;
+            setSelectedDraftId(null); setInfoMsg(null); setError(null);
+          }}>
+          <ArrowLeft size={14} /> Back to drafts
+        </button>
+      )}
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="rounded-md border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
           {error}
         </div>
       )}
 
       {infoMsg && (
-        <div className="flex items-start justify-between gap-2 rounded-lg border border-[#c5d6ea] bg-[#f8fbff] px-3 py-2 text-xs text-[#102a4e]">
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-line bg-wash px-3 py-2 text-xs text-ink">
           <span>{infoMsg}</span>
           <button type="button" onClick={() => setInfoMsg(null)} className="text-slate-500 hover:text-slate-800">
             <X className="h-3.5 w-3.5" />
@@ -430,39 +460,30 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       )}
 
       {showBuilder && canCreate && (
-        <form onSubmit={handleSaveNewDraft} className="space-y-4 rounded-xl border border-[#d6e2f2] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3ebf6] pb-3">
-            <div>
-              <h4 className="text-sm font-semibold text-[#102a4e]">New Quotation Draft</h4>
-              <p className="text-[11px] text-slate-500">
-                Internal AMU draft only. Official quotations are issued after review in Odoo 18.
-              </p>
-            </div>
-            <ProvenanceLabel kind="needs-review" detail="Not an official Odoo quotation" />
-          </div>
-
+        <form onSubmit={handleSaveNewDraft} className="space-y-4 rounded-xl border border-line bg-surface p-5">
+          <h2 className="text-sm font-semibold text-ink">New quotation</h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Link Record Type</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Customer type</label>
               <select
                 value={linkType}
                 onChange={(e) => setLinkType(e.target.value as 'customer' | 'intake')}
-                className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
               >
-                <option value="customer">Existing Customer ({isSynthetic ? 'Demo' : 'Odoo 18'})</option>
-                <option value="intake">AMU Customer Intake (Pre-Odoo)</option>
+                <option value="customer">Existing customer</option>
+                <option value="intake">New customer request</option>
               </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                {linkType === 'customer' ? 'Select Customer *' : 'Select AMU Intake *'}
+                {linkType === 'customer' ? 'Customer' : 'Customer request'}
               </label>
               {linkType === 'customer' ? (
                 <select
                   value={selectedCustomerId}
                   onChange={(e) => setSelectedCustomerId(e.target.value)}
                   required
-                  className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                 >
                   <option value="">Select a customer...</option>
                   {customers.map((c) => (
@@ -482,9 +503,9 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     }
                   }}
                   required
-                  className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                 >
-                  <option value="">Select an AMU intake...</option>
+                  <option value="">Choose a request...</option>
                   {intakes.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.companyName} ({i.branchId})
@@ -494,73 +515,28 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
               )}
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Draft Title</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Title (optional)</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Branch Print & UPS Refresh"
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                placeholder="e.g. Office printers"
+                className="w-full rounded-md border border-edge px-2.5 py-1.5 text-xs text-ink"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">Customer Requirements Snapshot</label>
-              <textarea
-                value={requirementsSnapshot}
-                onChange={(e) => setRequirementsSnapshot(e.target.value)}
-                rows={2}
-                placeholder="Summarize key requirements or pull from saved customer notes..."
-                className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs text-[#0f2544]"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Discount %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  step="0.5"
-                  value={discountPct}
-                  onChange={(e) => setDiscountPct(Number(e.target.value))}
-                  className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Delivery Fee</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="1"
-                  value={deliveryFee}
-                  onChange={(e) => setDeliveryFee(Number(e.target.value))}
-                  className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs tabular-nums"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">Payment Terms</label>
-                <input
-                  type="text"
-                  value={paymentTerms}
-                  onChange={(e) => setPaymentTerms(e.target.value)}
-                  className="w-full rounded-md border border-[#b0c6e3] px-2.5 py-1.5 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3">
+          <div className="rounded-lg border border-edge bg-wash p-3">
             <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[240px] flex-1">
-                <label className="mb-1 block text-xs font-medium text-slate-700">Add Product from Catalog</label>
+              <div className="min-w-0 basis-full sm:flex-1">
+                <label className="mb-1 block text-xs font-medium text-slate-700">Product</label>
                 <select
+                  aria-label="Product"
                   value={pickProductId}
                   onChange={(e) => setPickProductId(e.target.value)}
-                  className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                 >
+                  <option value="">Choose a product...</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.sku} — {p.name} ({typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? `${isSynthetic ? '$' : 'ETB '}${p.sellingPrice.toLocaleString()}` : 'Price Unavailable'})
@@ -569,33 +545,33 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                 </select>
               </div>
               <div className="w-24">
-                <label className="mb-1 block text-xs font-medium text-slate-700">Qty</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Quantity</label>
                 <input
                   type="number"
                   min={1}
                   max={5000}
                   value={pickQty}
                   onChange={(e) => setPickQty(Number(e.target.value) || 1)}
-                  className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs tabular-nums"
+                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs tabular-nums"
                 />
               </div>
               <button
                 type="button"
-                onClick={handleAddBuilderLine}
-                className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-[#dce8f8]"
+                disabled={!pickProductId} onClick={handleAddBuilderLine}
+                className="inline-flex items-center gap-1 rounded-md border border-edge bg-wash px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-brand-soft"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Line
+                Add product
               </button>
             </div>
 
             {builderLines.length > 0 && (
-              <div className="mt-3 divide-y divide-[#bfd1ea] rounded-lg border border-[#bfd1ea] bg-[#e6eef8]">
+              <div className="mt-3 divide-y divide-edge rounded-lg border border-edge bg-line">
                 {builderLines.map((line) => {
                   const prod = products.find((p) => p.id === line.productId);
                   return (
                     <div key={line.productId} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                      <span className="font-medium text-slate-800">
+                      <span className="min-w-0 break-words font-medium text-slate-800">
                         {prod?.sku || line.productId} — {prod?.name || 'Product'}
                       </span>
                       <div className="flex items-center gap-2">
@@ -610,12 +586,13 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                               prev.map((l) => (l.productId === line.productId ? { ...l, quantity: val } : l)),
                             );
                           }}
-                          className="w-16 rounded border border-[#b0c6e3] px-2 py-1 text-right text-xs tabular-nums"
+                          className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
                         />
                         <button
                           type="button"
+                          aria-label="Remove product"
                           onClick={() => setBuilderLines((prev) => prev.filter((l) => l.productId !== line.productId))}
-                          className="text-slate-400 hover:text-red-600"
+                          className="text-slate-400 hover:text-danger"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -627,112 +604,141 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="flex justify-end gap-2">
+          <details className="amu-options">
+            <summary>Discount, delivery, payment and notes</summary>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="md:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-slate-700">Customer requirements</label>
+              <textarea
+                value={requirementsSnapshot}
+                onChange={(e) => setRequirementsSnapshot(e.target.value)}
+                rows={2}
+                placeholder="What does the customer need?"
+                className="w-full rounded-md border border-edge px-2.5 py-1.5 text-xs text-ink"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Discount %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step="0.5"
+                  value={discountPct}
+                  onChange={(e) => setDiscountPct(Number(e.target.value))}
+                  className="w-full rounded-md border border-edge px-2.5 py-1.5 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Delivery Fee</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={deliveryFee}
+                  onChange={(e) => setDeliveryFee(Number(e.target.value))}
+                  className="w-full rounded-md border border-edge px-2.5 py-1.5 text-xs tabular-nums"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="mb-1 block text-xs font-medium text-slate-700">Payment Terms</label>
+                <input
+                  type="text"
+                  value={paymentTerms}
+                  onChange={(e) => setPaymentTerms(e.target.value)}
+                  className="w-full rounded-md border border-edge px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+            <label className="block text-xs text-copy">Notes
+              <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-line p-2" />
+            </label>
+          </details>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className="mr-auto w-full text-xs text-muted sm:w-auto">Saving a draft does not send it to the customer.</span>
             <button
               type="button"
-              onClick={() => setShowBuilder(false)}
-              className="rounded-md border border-[#c5d6ea] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc]"
+              onClick={() => { setShowBuilder(false); setError(null); }}
+              className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-mist"
             >
-              Cancel
+              Back to drafts
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#163a70] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102c56] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              {saving ? 'Saving Draft...' : 'Save Quotation Draft'}
+              {saving ? 'Saving Draft...' : 'Save draft'}
             </button>
           </div>
         </form>
       )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#d6e2f2] bg-white lg:col-span-4">
-          <div className="border-b border-[#e3ebf6] bg-[#f8fbff] px-3.5 py-2.5 text-xs font-semibold text-[#102a4e]">
-            Drafts ({drafts.length})
-          </div>
+      {!showBuilder && !activeDraft && (
+        <section className="overflow-hidden rounded-xl border border-line bg-surface">
           {loading ? (
-            <p className="p-4 text-xs text-slate-500">Loading drafts...</p>
-          ) : drafts.length === 0 ? (
-            <p className="p-4 text-xs text-slate-500">
-              No saved quotation drafts yet. Start from a customer, new customer request, Solution Workspace, or click New Quotation Draft.
+            <p className="p-5 text-sm text-muted">Loading drafts...</p>
+          ) : filteredDrafts.length === 0 ? (
+            <p className="p-7 text-center text-sm text-muted">
+              {query ? 'No matching drafts.' : 'No saved drafts yet.'}
             </p>
           ) : (
-            <div className="divide-y divide-[#cad9ee]">
-              {drafts.map((d) => {
-                const active = d.id === selectedDraftId;
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => setSelectedDraftId(d.id)}
-                    className={`w-full px-3 py-3 text-left transition-colors ${active ? 'bg-[#dce8f8]' : 'hover:bg-blue-50'}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#0f2544]">{d.draftNumber}</span>
-                      <StatusBadge tone={statusBadgeTone(d.status)}>{d.status}</StatusBadge>
-                    </div>
-                    <p className="mt-1 truncate text-xs font-medium text-slate-800">{d.customerName}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                      {d.lines.length} line(s) · {formatMoney(d.estimatedTotal, d.isSynthetic ? 'USD' : 'ETB')}
-                      {!d.pricingComplete ? ' (Partial price)' : ''}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-4 lg:col-span-8">
-          {activeDraft ? (
             <>
-              <div className="rounded-xl border border-[#d6e2f2] bg-white p-5">
+              <div className="divide-y divide-line">
+                {page.pageItems.map((draft) => (
+                  <button type="button" key={draft.id} onClick={() => setSelectedDraftId(draft.id)}
+                    className="grid w-full grid-cols-[1fr_auto] items-center gap-2 px-4 py-3 text-left text-xs hover:bg-wash sm:grid-cols-[2fr_1fr_1fr_auto]">
+                    <span className="min-w-0">
+                      <strong className="block truncate text-sm text-ink">{draft.customerName}</strong>
+                      <span className="block truncate text-muted">{draft.draftNumber} &middot; {draft.title}</span>
+                    </span>
+                    <span><StatusBadge tone={statusBadgeTone(draft.status)}>{statusLabel(draft.status)}</StatusBadge></span>
+                    <span className="font-semibold tabular-nums sm:text-right">
+                      {formatMoney(draft.estimatedTotal, draft.isSynthetic ? 'USD' : 'ETB')}
+                      {!draft.pricingComplete && <span className="ml-1 text-warning">(Partial)</span>}
+                    </span>
+                    <ArrowRight size={15} className="justify-self-end text-brand" />
+                  </button>
+                ))}
+              </div>
+              <PaginationControls page={page.page} pageCount={page.pageCount} pageSize={page.pageSize}
+                totalItems={page.totalItems} onPageChange={page.setPage} label="drafts" />
+            </>
+          )}
+        </section>
+      )}
+
+      {!showBuilder && activeDraft && (
+        <div key={activeDraft.id} className="space-y-3">
+              <div className="rounded-xl border border-line bg-surface p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-base font-semibold text-[#102a4e]">
+                      <h4 className="text-base font-semibold text-ink">
                         {activeDraft.draftNumber} — {activeDraft.title}
                       </h4>
                       <StatusBadge tone={statusBadgeTone(activeDraft.status)}>
-                        {activeDraft.status}
+                        {statusLabel(activeDraft.status)}
                       </StatusBadge>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                       <span>
-                        Customer: <strong className="text-[#102a4e]">{activeDraft.customerName}</strong>
+                        Customer: <strong className="text-ink">{activeDraft.customerName}</strong>
                       </span>
-                      <ProvenanceLabel
-                        kind={
-                          activeDraft.customerSource === 'amu-intake'
-                            ? 'needs-review'
-                            : activeDraft.isSynthetic
-                              ? 'demo-data'
-                              : 'odoo-data'
-                        }
-                        detail={
-                          activeDraft.customerSource === 'amu-intake'
-                            ? 'Pre-Odoo customer request'
-                            : activeDraft.isSynthetic
-                              ? 'Sample demo customer'
-                              : 'Odoo customer'
-                        }
-                      />
-                      <span className="text-slate-300">·</span>
-                      <span>
-                        Odoo Ref:{' '}
-                        <strong className="text-[#102a4e]">
-                          {activeDraft.officialOdooQuoteRef || 'Not created in Odoo yet'}
-                        </strong>
-                      </span>
+                      {activeDraft.officialOdooQuoteRef && <span>Odoo #{activeDraft.officialOdooQuoteRef}</span>}
+                      {activeDraft.isSynthetic && <StatusBadge tone="warning">Sample data</StatusBadge>}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleExportPdf(activeDraft)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                     >
                       <Download className="h-3.5 w-3.5" />
                       PDF
@@ -751,9 +757,9 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             },
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-[#2563eb]" />
+                        <Sparkles className="h-3.5 w-3.5 text-brand" />
                         Review with AMU
                       </button>
                     )}
@@ -772,9 +778,10 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                   compatibilityNote: l.compatibilityNote,
                                 })),
                                 'Pending Review',
+                                showCommercialEditor,
                               )
                             }
-                            className="rounded-md border border-[#2563eb] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-[#2563eb] hover:bg-blue-50"
+                            className="rounded-md border border-brand bg-wash px-2.5 py-1.5 text-xs font-medium text-brand hover:bg-brand-soft"
                           >
                             {ACTIONS.submitForReview}
                           </button>
@@ -782,22 +789,23 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         {activeDraft.status !== 'Handoff Queued (Odoo Pending)' && (
                           <button
                             type="button"
-                            title={ACTION_HINTS.confirmAndSendToOdoo}
+                            disabled={updatingDraft || hasUnsavedEdits || hasLocalProducts}
+                            title={hasUnsavedEdits ? 'Save changes first' : ACTION_HINTS.confirmAndSendToOdoo}
                             onClick={() => {
                               setHandoffDraft(activeDraft);
                               setHandoffAck(false);
                               setCustomerPrereqAck(false);
                             }}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#163a70] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102c56]"
+                            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                           >
-                            Send to Odoo 18
+                            Send to Odoo
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
                         )}
                         <button
                           type="button"
-                          onClick={() => void handleDeleteDraft(activeDraft.id)}
-                          className="rounded-md border border-[#d6e2f2] p-1.5 text-slate-400 hover:border-red-200 hover:text-red-600"
+                          onClick={() => { if (window.confirm('Delete this draft?')) void handleDeleteDraft(activeDraft.id); }}
+                          className="rounded-md border border-line p-1.5 text-slate-400 hover:border-danger/25 hover:text-danger"
                           title="Delete draft"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -807,78 +815,75 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <QuotationStageIndicator
-                  stage={mapDraftToStage(activeDraft.status)}
-                  odooRef={activeDraft.officialOdooQuoteRef}
-                  odooStatus={activeDraft.status === 'Official Odoo Quotation' ? 'Active in Odoo' : undefined}
-                  className="mt-4"
-                />
-
-                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-b border-[#e3ebf6] pb-3 text-[11px] sm:grid-cols-5">
+                {hasLocalProducts && <p className="mt-2 text-xs text-warning">Choose matching Odoo products before sending this draft. Local products are available in AMU only.</p>}
+                {hasUnsavedEdits && <p className="mt-2 text-xs text-warning">Save your changes before sending to Odoo.</p>}
+                <details className="amu-options mt-3">
+                  <summary>Addresses, dates and notes</summary>
+                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-b border-line pb-3 text-[11px] sm:grid-cols-3">
+                  <div><strong>Payment terms</strong><div>{activeDraft.paymentTerms}</div></div>
                   <div>
-                    <div className="font-semibold text-[#102a4e]">Invoice Address</div>
+                    <div className="font-semibold text-ink">Invoice Address</div>
                     <div className={activeDraft.invoiceAddressName ? 'text-slate-700' : 'text-slate-500'}>
-                      {activeDraft.invoiceAddressName || 'Not set — confirm in Odoo'}
+                      {activeDraft.invoiceAddressName || 'Confirm in Odoo'}
                     </div>
                   </div>
                   <div>
-                    <div className="font-semibold text-[#102a4e]">Delivery Address</div>
+                    <div className="font-semibold text-ink">Delivery Address</div>
                     <div className={activeDraft.deliveryAddressName ? 'text-slate-700' : 'text-slate-500'}>
-                      {activeDraft.deliveryAddressName || 'Not set — confirm in Odoo'}
+                      {activeDraft.deliveryAddressName || 'Confirm in Odoo'}
                     </div>
                   </div>
                   <div>
-                    <div className="font-semibold text-[#102a4e]">Quotation Date</div>
+                    <div className="font-semibold text-ink">Quotation Date</div>
                     <div className="text-slate-600 tabular-nums">
                       {activeDraft.quotationDate ||
                         (activeDraft.createdAt ? new Date(activeDraft.createdAt).toLocaleDateString() : 'Draft')}
                     </div>
                   </div>
                   <div>
-                    <div className="font-semibold text-[#102a4e]">Expiration Date</div>
+                    <div className="font-semibold text-ink">Expiration Date</div>
                     <div className={activeDraft.validityDate ? 'text-slate-700 tabular-nums' : 'text-slate-500'}>
-                      {activeDraft.validityDate || 'Not set — confirm in Odoo'}
+                      {activeDraft.validityDate || 'Confirm in Odoo'}
                     </div>
                   </div>
                   <div>
-                    <div className="font-semibold text-[#102a4e]">Pricelist</div>
+                    <div className="font-semibold text-ink">Pricelist</div>
                     <div className={activeDraft.pricelistName ? 'text-slate-700' : 'text-slate-500'}>
-                      {activeDraft.pricelistName || 'Not set — confirm in Odoo'}
+                      {activeDraft.pricelistName || 'Confirm in Odoo'}
                     </div>
                   </div>
                 </div>
 
                 {activeDraft.requirementsSnapshot && (
-                  <div className="mt-3 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-2 text-xs text-slate-700">
-                    <span className="font-semibold text-[#0f2544]">Requirements Snapshot:</span>{' '}
+                  <div className="mt-3 rounded-lg border border-edge bg-line px-3 py-2 text-xs text-slate-700">
+                    <span className="font-semibold text-ink">Requirements:</span>{' '}
                     {activeDraft.requirementsSnapshot}
                   </div>
                 )}
 
+                  {activeDraft.notes && <p className="text-xs text-copy">{activeDraft.notes}</p>}
+                </details>
+
                 {activeDraft.compatibilitySummary && (
-                  <div className="mt-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-2 text-xs text-slate-700">
-                    <span className="font-semibold text-[#0f2544]">Compatibility Check:</span>{' '}
+                  <div className="mt-2 rounded-lg border border-edge bg-line px-3 py-2 text-xs text-slate-700">
+                    <span className="font-semibold text-ink">Compatibility Check:</span>{' '}
                     {activeDraft.compatibilitySummary}
                   </div>
                 )}
 
-                {activeDraft.notes && !showCommercialEditor && (
-                  <div className="mt-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-2 text-xs text-slate-700">
-                    <span className="font-semibold text-[#0f2544]">Notes:</span> {activeDraft.notes}
-                  </div>
-                )}
+
 
                 {activeDraft.handoffStatusMessage && (
-                  <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="mt-3 flex items-start gap-2 rounded-md border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-warning">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                     <span>{activeDraft.handoffStatusMessage}</span>
                   </div>
                 )}
 
                 {canCreate && activeDraft.status !== 'Official Odoo Quotation' && showCommercialEditor && (
-                  <div className="mt-3 space-y-3 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3">
+                  <div className="mt-3 space-y-3 rounded-lg border border-line bg-wash p-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#0f2544]">Edit Draft Commercial Details</span>
+                      <span className="text-xs font-semibold text-ink">Edit details</span>
                       <button
                         type="button"
                         onClick={() => setShowCommercialEditor(false)}
@@ -894,7 +899,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           type="text"
                           value={editTitle}
                           onChange={(e) => setEditTitle(e.target.value)}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                         />
                       </div>
                       <div>
@@ -903,7 +908,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           type="text"
                           value={editPaymentTerms}
                           onChange={(e) => setEditPaymentTerms(e.target.value)}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                         />
                       </div>
                       <div>
@@ -915,7 +920,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           step="0.5"
                           value={editDiscountPct}
                           onChange={(e) => setEditDiscountPct(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs tabular-nums"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs tabular-nums"
                         />
                       </div>
                       <div>
@@ -926,16 +931,16 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           step="1"
                           value={editDeliveryFee}
                           onChange={(e) => setEditDeliveryFee(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs tabular-nums"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs tabular-nums"
                         />
                       </div>
                       <div className="md:col-span-2">
-                        <label className="mb-1 block text-[11px] font-medium text-slate-700">Requirements Snapshot</label>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-700">Requirements</label>
                         <textarea
                           rows={2}
                           value={editRequirements}
                           onChange={(e) => setEditRequirements(e.target.value)}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                         />
                       </div>
                       <div className="md:col-span-2">
@@ -944,7 +949,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           rows={2}
                           value={editNotes}
                           onChange={(e) => setEditNotes(e.target.value)}
-                          className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs text-[#0f2544]"
+                          className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
                         />
                       </div>
                     </div>
@@ -954,24 +959,24 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                 <div className="mt-4 overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[#d6e2f2] text-slate-600">
+                      <tr className="border-b border-line text-slate-600">
                         <th className="py-2 pr-3 font-semibold">Products</th>
                         <th className="py-2 pr-3 text-right font-semibold">Quantity</th>
-                        <th className="py-2 pr-3 font-semibold whitespace-nowrap">Unit of Measure</th>
                         <th className="py-2 pr-3 text-right font-semibold whitespace-nowrap">Unit Price</th>
-                        <th className="py-2 pr-3 font-semibold whitespace-nowrap">Price Source</th>
-                        <th className="py-2 pr-3 font-semibold">Taxes</th>
                         <th className="py-2 pr-3 font-semibold">Stock</th>
                         <th className="py-2 text-right font-semibold">Subtotal</th>
-                        {canCreate && <th className="py-2 pl-2" />}
+                        {canCreate && activeDraft.status !== 'Official Odoo Quotation' && <th className="py-2 pl-2" />}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#e3ebf6]">
+                    <tbody className="divide-y divide-line">
                       {activeDraft.lines.map((line) => (
                         <tr key={line.id}>
                           <td className="py-2.5 pr-3">
-                            <div className="font-medium text-[#102a4e]">{line.productName}</div>
-                            <div className="font-mono text-[11px] text-slate-500">{line.sku}</div>
+                            <div className="font-medium text-ink">{line.productName}</div>
+                            <div className="text-[11px] text-muted">{line.sku} &middot; {line.uomName || 'Unit'}</div>
+                            {line.priceProvenance === 'amu-local' && <span className="text-xs text-warning">AMU local price</span>}
+                            {line.priceProvenance === 'synthetic-demo' && !activeDraft.isSynthetic && <span className="text-xs text-warning">Sample price</span>}
+                            {line.taxLabel && <div className="text-[11px] text-muted">{line.taxLabel}</div>}
                           </td>
                           <td className="py-2.5 pr-3 text-right tabular-nums">
                             {canCreate && activeDraft.status !== 'Official Odoo Quotation' ? (
@@ -986,46 +991,22 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                     [line.productId]: Math.max(1, Number(e.target.value) || 1),
                                   }))
                                 }
-                                className="w-16 rounded border border-[#c5d6ea] px-1.5 py-0.5 text-right text-xs tabular-nums"
+                                className="w-16 rounded border border-line px-1.5 py-0.5 text-right text-xs tabular-nums"
                               />
                             ) : (
                               line.quantity
                             )}
                           </td>
-                          <td className="py-2.5 pr-3 text-[11px] text-slate-600 whitespace-nowrap">
-                            {line.uomName || 'Unit'}
-                          </td>
                           <td className="py-2.5 pr-3 text-right tabular-nums">
                             {formatMoney(line.unitPrice, activeDraft.isSynthetic ? 'USD' : 'ETB')}
-                          </td>
-                          <td className="py-2.5 pr-3">
-                            <ProvenanceLabel
-                              kind={
-                                line.priceProvenance === 'official-odoo'
-                                  ? 'odoo-data'
-                                  : line.priceProvenance === 'synthetic-demo'
-                                    ? 'demo-data'
-                                    : 'needs-review'
-                              }
-                              detail={
-                                line.priceProvenance === 'official-odoo'
-                                  ? 'Odoo 18'
-                                  : line.priceProvenance === 'synthetic-demo'
-                                    ? 'Sample demo'
-                                    : 'Unavailable'
-                              }
-                            />
-                          </td>
-                          <td className="py-2.5 pr-3 text-[11px] text-slate-500 whitespace-nowrap">
-                            {line.taxLabel || (line.taxIds && line.taxIds.length > 0 ? `${line.taxIds.length} Odoo tax(es)` : 'Confirm in Odoo')}
                           </td>
                           <td className="py-2.5 pr-3 text-[11px] text-slate-600">
                             {line.stockStatus || 'Unknown'}
                           </td>
-                          <td className="py-2.5 text-right font-semibold tabular-nums text-[#102a4e]">
+                          <td className="py-2.5 text-right font-semibold tabular-nums text-ink">
                             {formatMoney(line.lineTotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                           </td>
-                          {canCreate && (
+                          {canCreate && activeDraft.status !== 'Official Odoo Quotation' && (
                             <td className="py-2.5 pl-2 text-right">
                               {activeDraft.lines.length > 1 && (
                                 <button
@@ -1042,8 +1023,8 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                         })),
                                     )
                                   }
-                                  className="text-slate-400 hover:text-red-600"
-                                  title="Remove line"
+                                  className="text-slate-400 hover:text-danger"
+                                  title="Remove product"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -1057,14 +1038,14 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                 </div>
 
                 {canCreate && activeDraft.status !== 'Official Odoo Quotation' && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#cad9ee] pt-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <select
                         value={addExistingProductId}
                         onChange={(e) => setAddExistingProductId(e.target.value)}
-                        className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2 py-1 text-xs"
+                        className="rounded-md border border-edge bg-wash px-2 py-1 text-xs"
                       >
-                        <option value="">Add product line...</option>
+                        <option value="">Choose a product...</option>
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.sku} — {p.name}
@@ -1087,7 +1068,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           setAddExistingProductId('');
                           void handlePersistLineEdits(merged);
                         }}
-                        className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+                        className="rounded-md border border-edge bg-wash px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
                       >
                         Add
                       </button>
@@ -1096,9 +1077,9 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => setShowCommercialEditor((v) => !v)}
-                        className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                        className="rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                       >
-                        {showCommercialEditor ? 'Hide Commercial Details' : 'Edit Commercial Details'}
+                        {showCommercialEditor ? 'Hide details' : 'Edit details'}
                       </button>
                       <button
                         type="button"
@@ -1114,19 +1095,19 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             showCommercialEditor,
                           )
                         }
-                        className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                        className="rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-dark disabled:opacity-50"
                       >
-                        {updatingDraft ? 'Saving...' : showCommercialEditor ? 'Save Draft Changes' : 'Save Line Changes'}
+                        {updatingDraft ? 'Saving...' : 'Save changes'}
                       </button>
                     </div>
                   </div>
                 )}
 
-                <div className="mt-4 flex flex-wrap justify-between gap-4 border-t border-[#bfd1ea] pt-3 text-xs">
+                <div className="mt-4 flex flex-wrap justify-between gap-4 border-t border-edge pt-3 text-xs">
                   <div className="max-w-md text-[11px] text-slate-500">
                     {activeDraft.taxNote}
                     {activeDraft.unavailablePriceCount > 0 && (
-                      <div className="mt-1 font-medium text-amber-800">
+                      <div className="mt-1 font-medium text-warning">
                         {activeDraft.unavailablePriceCount} line item(s) have no verified price; totals exclude unavailable items.
                       </div>
                     )}
@@ -1134,14 +1115,14 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   <div className="space-y-1 text-right tabular-nums">
                     <div className="text-slate-600">
                       Subtotal:{' '}
-                      <span className="font-medium text-[#0f2544]">
+                      <span className="font-medium text-ink">
                         {formatMoney(activeDraft.subtotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                       </span>
                     </div>
                     {activeDraft.discountPct > 0 && (
                       <div className="text-slate-600">
                         Discount ({activeDraft.discountPct}%):{' '}
-                        <span className="font-medium text-[#0f2544]">
+                        <span className="font-medium text-ink">
                           -{formatMoney(activeDraft.discountAmount, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                         </span>
                       </div>
@@ -1149,7 +1130,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     {typeof activeDraft.estimatedTaxAmount === 'number' && (
                       <div className="text-slate-600">
                         Taxes (Odoo):{' '}
-                        <span className="font-medium text-[#0f2544]">
+                        <span className="font-medium text-ink">
                           {formatMoney(activeDraft.estimatedTaxAmount, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                         </span>
                       </div>
@@ -1157,53 +1138,50 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     {activeDraft.deliveryFee > 0 && (
                       <div className="text-slate-600">
                         Delivery:{' '}
-                        <span className="font-medium text-[#0f2544]">
+                        <span className="font-medium text-ink">
                           {formatMoney(activeDraft.deliveryFee, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                         </span>
                       </div>
                     )}
-                    <div className="text-sm font-bold text-[#102a4e]">
-                      {activeDraft.officialOdooQuoteRef ? 'Total (Odoo Authoritative): ' : 'Total (Estimated): '}
+                    <div className="text-sm font-bold text-ink">
+                      {activeDraft.officialOdooQuoteRef ? 'Official total: ' : 'Estimated total: '}
                       {formatMoney(activeDraft.estimatedTotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
                     </div>
                   </div>
                 </div>
               </div>
 
-              <CustomerInteractionsPanel
-                customerId={activeDraft.customerId}
-                intakeId={activeDraft.intakeId}
-                entityName={activeDraft.customerName}
-                entityLabel={activeDraft.customerSource === 'amu-intake' ? 'AMU Customer Intake' : 'Linked Customer'}
-                branchId={activeDraft.branchId}
-                compact
-                onAnalyzeWithAi={onOpenAiWithPrompt}
-              />
-            </>
-          ) : (
-            <div className="rounded-xl border border-dashed border-[#c5d6ea] bg-[#f8fbff] p-8 text-center text-xs text-slate-500">
-              Select a saved quotation draft or click <strong>New Quotation Draft</strong> to prepare a draft linked to a customer or new customer request.
-            </div>
-          )}
+          <details className="amu-options" onToggle={(event) => setShowHistory(event.currentTarget.open)}>
+            <summary>Customer activity</summary>
+            {showHistory && <CustomerInteractionsPanel
+              customerId={activeDraft.customerId}
+              intakeId={activeDraft.intakeId}
+              entityName={activeDraft.customerName}
+              entityLabel={activeDraft.customerSource === 'amu-intake' ? 'Customer request' : 'Customer'}
+              branchId={activeDraft.branchId}
+              compact
+              onAnalyzeWithAi={onOpenAiWithPrompt}
+            />}
+          </details>
         </div>
-      </div>
+      )}
 
       {handoffDraft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md amu-section-band rounded-xl p-5 shadow-lg">
-            <h4 className="text-sm font-semibold text-[#0f2544]">
-              Confirm Handoff to Odoo 18
+        <div className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-label="Send to Odoo" className="w-full max-w-md amu-section-band rounded-xl p-5 shadow-lg">
+            <h4 className="text-sm font-semibold text-ink">
+              Send to Odoo?
             </h4>
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              Confirm sending advisory draft <strong>{handoffDraft.draftNumber}</strong> for{' '}
-              <strong>{handoffDraft.customerName}</strong> ({handoffDraft.lines.length} line item(s)) to Odoo 18.
+              Send draft <strong>{handoffDraft.draftNumber}</strong> for{' '}
+              <strong>{handoffDraft.customerName}</strong> ({handoffDraft.lines.length} products) to Odoo.
             </p>
-            <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              If Odoo 18 is currently unreachable from this runtime, the draft will move to <strong>Handoff Queued (Odoo Pending)</strong> with no fabricated official quote number, tax, or approval.
+            <p className="mt-2 rounded-md border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-warning">
+              If Odoo is offline, the draft will wait in the queue. It becomes official only after Odoo issues a quote number.
             </p>
 
             {handoffDraft.customerSource === 'amu-intake' && !handoffDraft.officialOdooCustomerId && (
-              <label className="mt-3 flex items-start gap-2 text-xs text-amber-900">
+              <label className="mt-3 flex items-start gap-2 text-xs text-warning">
                 <input
                   type="checkbox"
                   checked={customerPrereqAck}
@@ -1211,7 +1189,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   className="mt-0.5"
                 />
                 <span>
-                  I understand this draft is linked to an AMU Customer Intake and the official Odoo customer must be created first before Odoo generates the quotation.
+                  I understand this customer must be created in Odoo first.
                 </span>
               </label>
             )}
@@ -1224,11 +1202,11 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                 className="mt-0.5"
               />
               <span>
-                I confirm this Quotation Draft is ready to submit to Odoo. {ACTION_HINTS.confirmAndSendToOdoo}
+                I have checked the details and understand this may create an official quote in Odoo.
               </span>
             </label>
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1236,7 +1214,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   setHandoffAck(false);
                   setCustomerPrereqAck(false);
                 }}
-                className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                className="rounded-md border border-edge bg-wash px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
               >
                 Cancel
               </button>
@@ -1250,7 +1228,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     !customerPrereqAck)
                 }
                 onClick={() => void handleConfirmHandoff()}
-                className="rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                className="rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-dark disabled:opacity-50"
               >
                 {submittingHandoff ? 'Sending...' : ACTIONS.confirmAndSendToOdoo}
               </button>

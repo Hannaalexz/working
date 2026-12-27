@@ -118,18 +118,18 @@ export const OutreachDraftModal: React.FC<Props> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4">
+    <div className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="outreach-draft-modal-title"
         className="w-full max-w-xl amu-section-band rounded-xl shadow-xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[#bfd1ea] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-edge px-5 py-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <Mail className="h-4 w-4 text-[#2563eb]" />
-              <h2 id="outreach-draft-modal-title" className="text-base font-semibold text-[#0f2544]">
+              <Mail className="h-4 w-4 text-brand" />
+              <h2 id="outreach-draft-modal-title" className="text-base font-semibold text-ink">
                 Draft Customer Outreach
               </h2>
               <StatusBadge tone="warning">Draft Only — Not Sent</StatusBadge>
@@ -143,7 +143,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
             type="button"
             aria-label="Close outreach draft modal"
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-[#dce8f8] hover:text-slate-700"
+            className="rounded p-1 text-slate-400 hover:bg-brand-soft hover:text-slate-700"
           >
             <X className="h-4 w-4" />
           </button>
@@ -164,7 +164,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                 id="outreach-channel"
                 value={channel}
                 onChange={(e) => setChannel(e.target.value as OutreachChannel)}
-                className="w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
+                className="w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               >
                 {CHANNELS.map((option) => (
                   <option key={option} value={option}>
@@ -183,7 +183,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
                 placeholder="e.g. HP-89X-BLK"
-                className="w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-sm font-mono focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
+                className="w-full rounded-md border border-edge px-3 py-2 text-sm font-mono focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
             </div>
             <div>
@@ -198,7 +198,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 placeholder="Leave blank if unspecified"
-                className="w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-sm font-mono tabular-nums focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
+                className="w-full rounded-md border border-edge px-3 py-2 text-sm font-mono tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
             </div>
             <div>
@@ -210,7 +210,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                 type="date"
                 value={expectedDate}
                 onChange={(e) => setExpectedDate(e.target.value)}
-                className="w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-sm focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
+                className="w-full rounded-md border border-edge px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
             </div>
           </div>
@@ -218,7 +218,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
           {error && <SystemNotice tone="error" title="Could not generate draft">{error}</SystemNotice>}
 
           {result && (
-            <div className="space-y-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-3.5">
+            <div className="space-y-2 rounded-lg border border-edge bg-line p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge tone="warning">{result.status}</StatusBadge>
@@ -232,19 +232,19 @@ export const OutreachDraftModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopy()}
-                  className="inline-flex items-center gap-1 rounded border border-[#b0c6e3] bg-[#f4f8fd] px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-[#dce8f8]"
+                  className="inline-flex items-center gap-1 rounded border border-edge bg-wash px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                 >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? <Check className="h-3.5 w-3.5 text-success-dark" /> : <Copy className="h-3.5 w-3.5" />}
                   {copied ? 'Copied' : 'Copy Draft'}
                 </button>
               </div>
-              <pre className="whitespace-pre-wrap rounded border border-[#bfd1ea] bg-[#f1f5fb] p-3 font-sans text-xs leading-relaxed text-slate-800">
+              <pre className="whitespace-pre-wrap rounded border border-edge bg-wash p-3 font-sans text-xs leading-relaxed text-slate-800">
                 {result.message}
               </pre>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#cad9ee] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
             <div>
               {onOpenAiWithPrompt && (
                 <button
@@ -255,7 +255,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                       `Help refine a polite, evidence-based ${channel} outreach draft for ${customerName}${sku ? ` regarding SKU ${sku}` : ''}${contextLabel ? ` (${contextLabel})` : ''}. Do not claim it will be sent automatically.`,
                     );
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563eb] hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-brand hover:underline"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Refine in Ask AMU
@@ -266,14 +266,14 @@ export const OutreachDraftModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-xs font-medium text-slate-700 hover:bg-blue-50"
+                className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft"
               >
                 Close
               </button>
               <button
                 type="submit"
                 disabled={loading}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-dark disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {loading ? 'Generating…' : 'Generate Draft'}

@@ -1,3 +1,6 @@
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
+import { ClipboardList } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -6,7 +9,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
-import { ACTIONS, TERMS, WORKFLOW_STEPS } from '../lib/terminology.ts';
+import { ACTIONS, TERMS } from '../lib/terminology.ts';
 import type { NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
@@ -29,7 +32,6 @@ import {
 } from './ResourceIntelligenceWorkspace.tsx';
 import {
   EmptyState,
-  KpiCard,
   PageHeader,
   SearchField,
   StatusBadge,
@@ -206,19 +208,6 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
     return rows;
   }, [rfpDocs]);
 
-  const pendingReviewCount = useMemo(
-    () => extractedRows.filter((r) => r.req.reviewStatus === 'pending-review').length,
-    [extractedRows],
-  );
-
-  const approvedCount = useMemo(
-    () =>
-      extractedRows.filter(
-        (r) => r.req.reviewStatus === 'approved' || r.req.reviewStatus === 'edited',
-      ).length,
-    [extractedRows],
-  );
-
   const filteredExtractedRows = useMemo(() => {
     const q = reqSearch.trim().toLowerCase();
     return extractedRows.filter(({ doc, req }) => {
@@ -230,6 +219,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
     });
   }, [extractedRows, reqSearch, reqStatusFilter]);
 
+  const reviewPage = usePaginatedItems(filteredExtractedRows, 6);
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
 
   function buildPrefillFromRfp(doc: KnowledgeDoc): SolutionPrefillPayload {
@@ -276,8 +266,9 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
   if (isIntakeMode) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-4">
         <PageHeader
+          icon={<ClipboardList />}
           title="New Customer Intake & Leads"
           subtitle="Track incoming customer leads, check for duplicates, and prepare them for quotation."
         />
@@ -293,20 +284,16 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title={isRfpWorkspace ? `${TERMS.customerRequestRfp}s` : `${TERMS.buildSolution} & Compliance`}
-        subtitle={
-          isRfpWorkspace
-            ? 'Upload customer RFP documents to automatically carry their requirements into Solution Design.'
-            : 'Review requirements, add compatible products, run compliance checks, and prepare a quotation draft.'
-        }
+        icon={<ClipboardList />}
+        title={isRfpWorkspace ? `${TERMS.customerRequestRfp}s` : 'Solution Design & Compliance'}
         actions={
           isRfpWorkspace ? (
             <button
               type="button"
               onClick={() => onSelectSection?.('requirements-solution-design')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               <ClipboardCheck className="h-3.5 w-3.5" />
               {ACTIONS.openSolutionBuilder}
@@ -315,7 +302,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             <button
               type="button"
               onClick={() => onSelectSection?.('requirements-rfps')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-copy hover:bg-mist"
             >
               <FileText className="h-3.5 w-3.5" />
               {TERMS.customerRequestRfp}s ({rfpDocs.length})
@@ -324,24 +311,10 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         }
       />
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-y border-[#e5e7eb] py-2 text-[11px] text-[#6b7280]">
-        <span className="font-semibold text-[#111827]">Solution workflow:</span>
-        {WORKFLOW_STEPS.customerRfp.map((step, idx) => (
-          <span key={step} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span>
-              {idx + 1}. {step}
-            </span>
-            {idx < WORKFLOW_STEPS.customerRfp.length - 1 && (
-              <span className="text-[#d1d5db]" aria-hidden="true">→</span>
-            )}
-          </span>
-        ))}
-      </div>
-
       {solutionPrefill && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#b7e4dc] bg-[#f0fdfa] px-4 py-2.5 text-xs text-[#115e59]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge bg-brand-soft px-4 py-2.5 text-xs text-brand-dark">
           <span className="inline-flex items-center gap-1.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0f766e]" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-brand" />
             Working from: <strong>{solutionPrefill.title || solutionPrefill.organization}</strong>
             {solutionPrefill.reference && (
               <span className="font-mono text-[11px]">({solutionPrefill.reference})</span>
@@ -351,7 +324,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             <button
               type="button"
               onClick={onClearSolutionPrefill}
-              className="text-[11px] font-semibold text-[#0f766e] hover:underline"
+              className="text-[11px] font-semibold text-brand hover:underline"
             >
               Dismiss
             </button>
@@ -361,16 +334,6 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
       {isRfpWorkspace ? (
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <KpiCard label="RFP & requirement docs" value={rfpDocs.length} />
-            <KpiCard
-              label="Pending review"
-              value={pendingReviewCount}
-              tone={pendingReviewCount > 0 ? 'warning' : 'neutral'}
-            />
-            <KpiCard label="Approved / edited" value={approvedCount} tone="success" />
-          </div>
-
           <ViewTabs
             label="RFPs & Customer Requirements tabs"
             activeId={rfpTab}
@@ -493,8 +456,8 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
               onSetError={setKbError}
             />
           ) : (
-            <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-              <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
+              <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
                 <SearchField
                   label="Search extracted requirements"
                   value={reqSearch}
@@ -506,7 +469,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                   value={reqStatusFilter}
                   onChange={(e) => setReqStatusFilter(e.target.value)}
                   aria-label="Filter by review status"
-                  className="rounded-md border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
+                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink"
                 >
                   <option value="all">All review statuses</option>
                   <option value="pending-review">Pending review</option>
@@ -517,21 +480,21 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
               </div>
 
               {kbLoading && extractedRows.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#6b7280]">
+                <div className="p-8 text-center text-xs text-muted">
                   Loading extracted requirements…
                 </div>
               ) : filteredExtractedRows.length === 0 ? (
                 <div className="p-6">
                   <EmptyState>
                     {extractedRows.length === 0
-                      ? 'No extracted requirements found yet. Upload a customer RFP or RFQ in the RFP Documents tab.'
+                      ? 'No extracted requirements found yet. Upload a customer document first.'
                       : 'No extracted requirements match the current search or filter.'}
                   </EmptyState>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[720px] text-left text-xs">
-                    <thead className="bg-[#f9fafb] text-[#4b5563]">
+                  <table className="solution-table w-full min-w-[720px] text-left text-xs">
+                    <thead className="bg-wash text-copy">
                       <tr>
                         <th className="px-4 py-3 font-medium">Code</th>
                         <th className="px-3 py-3 font-medium">Requirement</th>
@@ -540,37 +503,37 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                         <th className="px-4 py-3 font-medium">Review Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f3f4f6]">
-                      {filteredExtractedRows.map(({ doc, req }) => (
-                        <tr key={`${doc.id}:${req.id}`} className="hover:bg-[#f9fafb]">
-                          <td className="px-4 py-3 font-mono text-[11px] font-semibold text-[#111827]">
+                    <tbody className="divide-y divide-mist">
+                      {reviewPage.pageItems.map(({ doc, req }) => (
+                        <tr key={`${doc.id}:${req.id}`} className="hover:bg-wash">
+                          <td data-label="Code" className="px-4 py-3 font-mono text-[11px] font-semibold text-ink">
                             {req.requirementCode}
                           </td>
                           <td className="px-3 py-3">
-                            <div className="font-semibold text-[#111827]">{req.title}</div>
-                            <div className="mt-0.5 line-clamp-2 text-[11px] text-[#6b7280]">
+                            <div className="font-semibold text-ink">{req.title}</div>
+                            <div className="mt-0.5 line-clamp-2 text-[11px] text-muted">
                               {req.specification}
                             </div>
                           </td>
-                          <td className="px-3 py-3 capitalize text-[#4b5563]">
+                          <td data-label="Category" className="px-3 py-3 capitalize text-copy">
                             {req.category}
                             {req.mandatory && (
-                              <span className="ml-1.5 text-[10px] font-semibold text-red-700">
+                              <span className="ml-1.5 text-[10px] font-semibold text-danger">
                                 Mandatory
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-3">
+                          <td data-label="Document" className="px-3 py-3">
                             <button
                               type="button"
                               onClick={() => onOpenDocument(doc, req.sourcePage)}
-                              className="text-left font-medium text-[#0f766e] hover:underline"
+                              className="text-left font-medium text-brand hover:underline"
                             >
                               {doc.title}
                               {req.sourcePage ? ` · p.${req.sourcePage}` : ''}
                             </button>
                           </td>
-                          <td className="px-4 py-3">
+                          <td data-label="Status" className="px-4 py-3">
                             <StatusBadge tone={reviewStatusTone(req.reviewStatus)}>
                               {req.reviewStatus.replace('-', ' ')}
                             </StatusBadge>
@@ -579,6 +542,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                       ))}
                     </tbody>
                   </table>
+                  {reviewPage.pageCount > 1 && <PaginationControls {...reviewPage} onPageChange={reviewPage.setPage} label="requirements" />}
                 </div>
               )}
             </div>

@@ -1142,7 +1142,7 @@ export function filterProductForPermissions(
   perms: RolePermissions,
 ): FilteredProduct {
   const { costPrice, ...publicFields } = product;
-  if (!perms.viewCostsAndMargins) {
+  if (product.costUnknown || !perms.viewCostsAndMargins) {
     return publicFields;
   }
   const grossMarginPct =
@@ -1397,7 +1397,7 @@ export function filterDatasetByBranchScope(
   return {
     provenance: { ...dataset.provenance },
     branches: dataset.branches.filter((b) => allowedSet.has(b.id)).map((b) => ({ ...b })),
-    products: dataset.products.map(cloneProduct),
+    products: dataset.products.filter(p => !p.localBranchId || allowedSet.has(p.localBranchId)).map(cloneProduct),
     inventory: dataset.inventory.filter((i) => allowedSet.has(i.branchId)).map((i) => ({ ...i })),
     purchaseOrders: dataset.purchaseOrders
       .filter((po) => allowedSet.has(po.branchId))
@@ -1450,6 +1450,7 @@ export function filterWorkspaceDataset(
   const allowSales = !agentSet || agentSet.has('sales');
   const allowCustomer = !agentSet || agentSet.has('customer');
   const allowInventory = !agentSet || agentSet.has('inventory');
+  const stockProducts = new Map(scoped.products.map(product => [product.id, product]));
   const allowAssets = !agentSet || agentSet.has('assets');
 
   return {
@@ -1474,7 +1475,10 @@ export function filterWorkspaceDataset(
     },
     branches: scoped.branches.map((b) => ({ ...b })),
     products: allowProduct ? scoped.products.map((p) => filterProductForPermissions(p, perms)) : [],
-    inventory: allowInventory || allowSales ? scoped.inventory.map((i) => ({ ...i })) : [],
+    inventory: allowInventory || allowSales ? scoped.inventory.map(i => ({
+      ...i, productName: stockProducts.get(i.productId)?.name,
+      warrantyMonths: stockProducts.get(i.productId)?.warrantyMonths,
+    })) : [],
     purchaseOrders: allowInventory
       ? scoped.purchaseOrders.map((po) => filterPurchaseOrderForPermissions(po, perms))
       : [],

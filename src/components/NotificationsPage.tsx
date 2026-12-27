@@ -1,3 +1,4 @@
+import { BellRing } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -155,19 +156,19 @@ function formatBranchLabel(
 function categoryIcon(category: WorkspaceNotification['category'], size = 'h-4 w-4') {
   switch (category) {
     case 'stock':
-      return <Boxes className={`${size} text-amber-700`} />;
+      return <Boxes className={`${size} text-warning`} />;
     case 'customer':
-      return <Users className={`${size} text-[#1748a8]`} />;
+      return <Users className={`${size} text-brand-dark`} />;
     case 'warranty':
-      return <Wrench className={`${size} text-[#066862]`} />;
+      return <Wrench className={`${size} text-brand-dark`} />;
     case 'quotation':
-      return <FileSpreadsheet className={`${size} text-[#1d4ed8]`} />;
+      return <FileSpreadsheet className={`${size} text-brand-dark`} />;
     case 'requirement':
-      return <FileText className={`${size} text-[#1d4ed8]`} />;
+      return <FileText className={`${size} text-brand-dark`} />;
     case 'opportunity':
-      return <Lightbulb className={`${size} text-amber-700`} />;
+      return <Lightbulb className={`${size} text-warning`} />;
     case 'tender':
-      return <Clock className={`${size} text-amber-700`} />;
+      return <Clock className={`${size} text-warning`} />;
     default:
       return <AlertTriangle className={`${size} text-slate-600`} />;
   }
@@ -196,8 +197,8 @@ function severityAccent(severity: WorkspaceNotification['severity']): {
     };
   }
   return {
-    borderLeft: 'border-l-[#2563eb]',
-    dot: 'bg-[#2563eb]',
+    borderLeft: 'border-l-brand',
+    dot: 'bg-brand',
     tone: 'info',
     label: 'Info',
   };
@@ -291,9 +292,9 @@ interface DetailFieldProps {
 }
 
 const DetailField: React.FC<DetailFieldProps> = ({ label, value }) => (
-  <div className="rounded-lg border border-[#e3ecf7] bg-[#f8fbff] px-3 py-2">
+  <div className="rounded-lg border border-line bg-wash px-3 py-2">
     <div className="text-[11px] font-medium text-slate-500">{label}</div>
-    <div className="mt-0.5 text-xs font-semibold text-[#0f2544] break-words">{value}</div>
+    <div className="mt-0.5 text-xs font-semibold text-ink break-words">{value}</div>
   </div>
 );
 
@@ -589,7 +590,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
               Linked Inventory Record
             </h3>
-            <span className="font-mono text-[11px] font-semibold text-[#1748a8]">{inv.sku}</span>
+            <span className="font-mono text-[11px] font-semibold text-brand-dark">{inv.sku}</span>
           </div>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             <DetailField label="Product" value={product?.name || inv.sku} />
@@ -600,7 +601,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             <DetailField
               label="Net Available"
               value={
-                <span className={net <= (inv.safetyStock ?? 0) ? 'text-red-700' : 'text-amber-800'}>
+                <span className={net <= (inv.safetyStock ?? 0) ? 'text-danger' : 'text-warning'}>
                   {net}
                 </span>
               }
@@ -656,7 +657,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             )}
           </div>
           {permissions.viewCustomerPii && (customer.contactName || customer.contactEmail || customer.contactPhone) && (
-            <div className="flex flex-wrap gap-x-5 gap-y-1.5 rounded-lg border border-[#e3ecf7] bg-[#f8fbff] px-3.5 py-2.5 text-xs text-slate-700">
+            <div className="flex flex-wrap gap-x-5 gap-y-1.5 rounded-lg border border-line bg-wash px-3.5 py-2.5 text-xs text-slate-700">
               {customer.contactName && (
                 <span className="inline-flex items-center gap-1.5">
                   <User className="h-3.5 w-3.5 text-slate-400" />
@@ -691,7 +692,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
               Linked Equipment &amp; Warranty Record
             </h3>
-            <span className="font-mono text-[11px] font-semibold text-[#066862]">
+            <span className="font-mono text-[11px] font-semibold text-brand-dark">
               {asset.serialNumber}
             </span>
           </div>
@@ -710,9 +711,9 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                 days === null ? (
                   '—'
                 ) : days < 0 ? (
-                  <span className="text-red-700">Expired {Math.abs(days)}d ago</span>
+                  <span className="text-danger">Expired {Math.abs(days)}d ago</span>
                 ) : (
-                  <span className={days <= 30 ? 'text-amber-800' : 'text-[#066862]'}>
+                  <span className={days <= 30 ? 'text-warning' : 'text-brand-dark'}>
                     {days} day{days === 1 ? '' : 's'}
                   </span>
                 )
@@ -753,9 +754,9 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             {q.paymentTerms && <DetailField label="Payment Terms" value={q.paymentTerms} />}
           </div>
           {q.items && q.items.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-[#dce6f4]">
+            <div className="overflow-x-auto rounded-lg border border-line">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#f1f6fd] text-[11px] font-semibold text-slate-600">
+                <thead className="bg-wash text-[11px] font-semibold text-slate-600">
                   <tr>
                     <th className="px-3 py-2">Product / Code (SKU)</th>
                     <th className="px-3 py-2 text-right">Qty</th>
@@ -764,18 +765,18 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#edf2f9] bg-white">
+                <tbody className="divide-y divide-mist bg-surface">
                   {q.items.map((line, idx) => (
                     <tr key={`${line.sku}-${idx}`}>
                       <td className="px-3 py-2">
-                        <div className="font-semibold text-[#0f2544]">{line.name}</div>
+                        <div className="font-semibold text-ink">{line.name}</div>
                         <div className="font-mono text-[10px] text-slate-500">{line.sku}</div>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-slate-700">
                         {line.quantity}
                       </td>
                       {permissions.viewCostsAndMargins && (
-                        <td className="px-3 py-2 text-right font-medium tabular-nums text-[#0f2544]">
+                        <td className="px-3 py-2 text-right font-medium tabular-nums text-ink">
                           {formatCurrency(line.lineTotal)}
                         </td>
                       )}
@@ -786,8 +787,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             </div>
           )}
           {q.notes && (
-            <div className="rounded-lg border border-[#e3ecf7] bg-[#f8fbff] px-3.5 py-2.5 text-xs text-slate-700">
-              <span className="font-semibold text-[#0f2544]">Notes: </span>
+            <div className="rounded-lg border border-line bg-wash px-3.5 py-2.5 text-xs text-slate-700">
+              <span className="font-semibold text-ink">Notes: </span>
               {q.notes}
             </div>
           )}
@@ -823,15 +824,15 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               <div className="text-[11px] font-semibold text-slate-600">
                 Sample pending requirements ({Math.min(5, pendingReqs.length)} of {pendingReqs.length})
               </div>
-              <ul className="divide-y divide-[#edf2f9] rounded-lg border border-[#dce6f4] bg-white">
+              <ul className="divide-y divide-mist rounded-lg border border-line bg-surface">
                 {pendingReqs.slice(0, 5).map((req) => (
                   <li key={req.id} className="px-3 py-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#0f2544]">
+                      <span className="font-semibold text-ink">
                         {req.requirementCode ? `${req.requirementCode} — ` : ''}
                         {req.title}
                       </span>
-                      <span className="shrink-0 rounded bg-[#eef4fc] px-1.5 py-0.5 text-[10px] font-medium capitalize text-[#1748a8]">
+                      <span className="shrink-0 rounded bg-mist px-1.5 py-0.5 text-[10px] font-medium capitalize text-brand-dark">
                         {req.mandatory ? 'Mandatory' : req.category}
                       </span>
                     </div>
@@ -876,12 +877,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             <DetailField label="Source" value={opp.sourceName} />
           </div>
           {opp.description && (
-            <div className="rounded-lg border border-[#e3ecf7] bg-[#f8fbff] px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+            <div className="rounded-lg border border-line bg-wash px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
               {opp.description}
             </div>
           )}
           {opp.followUpNotes && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
+            <div className="rounded-lg border border-warning/25 bg-warning-soft/70 px-3.5 py-2.5 text-xs text-amber-950">
               <span className="font-semibold">Follow-up notes: </span>
               {opp.followUpNotes}
             </div>
@@ -891,7 +892,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               href={extUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8] hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-dark hover:underline"
             >
               Open external source page
               <ExternalLink className="h-3.5 w-3.5" />
@@ -907,6 +908,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={<BellRing />}
         title="Notifications"
         subtitle="Full alert inbox with record details, root-cause context, and direct actions for your authorized branch and role scope."
         badge={
@@ -920,7 +922,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               <button
                 type="button"
                 onClick={handleMarkAllRead}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8cde8] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#edf4fc]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand-dark transition-colors hover:bg-mist"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 Mark all read
@@ -930,7 +932,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               type="button"
               onClick={() => void loadNotifications()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8cde8] bg-[#e4edf9] px-3 py-2 text-xs font-semibold text-[#173f78] transition-colors hover:bg-[#d4e3f7] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-brand-soft px-3 py-2 text-xs font-semibold text-brand-dark transition-colors hover:bg-brand-soft disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -940,12 +942,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
       />
 
       {isDemoData && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/25 bg-warning-soft px-4 py-2.5 text-xs text-warning">
           <span>
             Notifications are computed from <strong>synthetic demo records</strong> in this environment (not live Odoo 18).
           </span>
           {generatedAt && (
-            <span className="font-mono text-[11px] text-amber-800">
+            <span className="font-mono text-[11px] text-warning">
               Checked {formatDateTime(generatedAt)}
             </span>
           )}
@@ -962,12 +964,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           }}
           className={`rounded-xl border px-4 py-3 text-left transition-colors ${
             severityFilter === 'all' && readFilter === 'all'
-              ? 'border-[#1d4ed8] bg-[#eef4fc]'
-              : 'border-[#c8d8ee] bg-white hover:bg-[#f4f8fd]'
+              ? 'border-brand-dark bg-mist'
+              : 'border-line bg-surface hover:bg-wash'
           }`}
         >
           <div className="text-[11px] font-medium text-slate-500">All alerts</div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-[#0f2544]">{counts.total}</div>
+          <div className="mt-1 text-xl font-bold tabular-nums text-ink">{counts.total}</div>
           <div className="mt-0.5 text-[11px] text-slate-500">In current scope</div>
         </button>
         <button
@@ -978,12 +980,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           }}
           className={`rounded-xl border px-4 py-3 text-left transition-colors ${
             readFilter === 'unread'
-              ? 'border-[#1d4ed8] bg-[#eef4fc]'
-              : 'border-[#c8d8ee] bg-white hover:bg-[#f4f8fd]'
+              ? 'border-brand-dark bg-mist'
+              : 'border-line bg-surface hover:bg-wash'
           }`}
         >
           <div className="text-[11px] font-medium text-slate-500">Unread</div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-[#1d4ed8]">{counts.unread}</div>
+          <div className="mt-1 text-xl font-bold tabular-nums text-brand-dark">{counts.unread}</div>
           <div className="mt-0.5 text-[11px] text-slate-500">Needs review</div>
         </button>
         <button
@@ -994,12 +996,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           }}
           className={`rounded-xl border px-4 py-3 text-left transition-colors ${
             severityFilter === 'critical'
-              ? 'border-red-500 bg-red-50'
-              : 'border-[#c8d8ee] bg-white hover:bg-[#f4f8fd]'
+              ? 'border-red-500 bg-danger-soft'
+              : 'border-line bg-surface hover:bg-wash'
           }`}
         >
           <div className="text-[11px] font-medium text-slate-500">Critical</div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-red-700">{counts.critical}</div>
+          <div className="mt-1 text-xl font-bold tabular-nums text-danger">{counts.critical}</div>
           <div className="mt-0.5 text-[11px] text-slate-500">Urgent attention</div>
         </button>
         <button
@@ -1010,18 +1012,18 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           }}
           className={`rounded-xl border px-4 py-3 text-left transition-colors ${
             severityFilter === 'warning'
-              ? 'border-amber-500 bg-amber-50'
-              : 'border-[#c8d8ee] bg-white hover:bg-[#f4f8fd]'
+              ? 'border-amber-500 bg-warning-soft'
+              : 'border-line bg-surface hover:bg-wash'
           }`}
         >
           <div className="text-[11px] font-medium text-slate-500">Warning</div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-amber-800">{counts.warning}</div>
+          <div className="mt-1 text-xl font-bold tabular-nums text-warning">{counts.warning}</div>
           <div className="mt-0.5 text-[11px] text-slate-500">Action recommended</div>
         </button>
       </div>
 
       {/* Filter & search toolbar */}
-      <section className="space-y-3 rounded-xl border border-[#c8d8ee] bg-white p-4">
+      <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="relative flex-1 md:max-w-md">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -1030,12 +1032,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search title, summary, branch, or category…"
-              className="w-full rounded-lg border border-[#c5d6ec] bg-[#f8fbff] py-2 pl-9 pr-3 text-xs text-[#0f2544] placeholder:text-slate-400 focus:border-[#1d4ed8] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#1d4ed8]"
+              className="w-full rounded-lg border border-line bg-wash py-2 pl-9 pr-3 text-xs text-ink placeholder:text-slate-400 focus:border-brand-dark focus:bg-surface focus:outline-none focus:ring-1 focus:ring-brand-dark"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg bg-[#e8eff8] p-0.5">
+            <div className="inline-flex rounded-lg bg-wash p-0.5">
               {(['all', 'unread', 'read'] as ReadFilter[]).map((status) => (
                 <button
                   key={status}
@@ -1043,8 +1045,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                   onClick={() => setReadFilter(status)}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors ${
                     readFilter === status
-                      ? 'bg-white text-[#0f2544] shadow-xs'
-                      : 'text-slate-600 hover:text-[#0f2544]'
+                      ? 'bg-surface text-ink shadow-xs'
+                      : 'text-slate-600 hover:text-ink'
                   }`}
                 >
                   {status}
@@ -1052,7 +1054,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               ))}
             </div>
 
-            <div className="inline-flex rounded-lg bg-[#e8eff8] p-0.5">
+            <div className="inline-flex rounded-lg bg-wash p-0.5">
               {(['all', 'critical', 'warning', 'info'] as SeverityFilter[]).map((level) => (
                 <button
                   key={level}
@@ -1060,8 +1062,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                   onClick={() => setSeverityFilter(level)}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors ${
                     severityFilter === level
-                      ? 'bg-white text-[#0f2544] shadow-xs'
-                      : 'text-slate-600 hover:text-[#0f2544]'
+                      ? 'bg-surface text-ink shadow-xs'
+                      : 'text-slate-600 hover:text-ink'
                   }`}
                 >
                   {level}
@@ -1073,7 +1075,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="text-xs font-semibold text-[#1d4ed8] hover:underline"
+                className="text-xs font-semibold text-brand-dark hover:underline"
               >
                 Clear filters
               </button>
@@ -1081,7 +1083,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 border-t border-[#edf2f9] pt-3">
+        <div className="flex flex-wrap gap-1.5 border-t border-mist pt-3">
           {CATEGORY_FILTER_ORDER.map((chip) => {
             const count =
               chip.id === 'all'
@@ -1096,8 +1098,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                 onClick={() => setCategoryFilter(chip.id)}
                 className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   active
-                    ? 'bg-[#1d4ed8] text-white'
-                    : 'bg-[#edf3fb] text-[#2c4a73] hover:bg-[#dce8f8]'
+                    ? 'bg-brand-dark text-white'
+                    : 'bg-mist text-copy hover:bg-brand-soft'
                 }`}
               >
                 {chip.label} ({count})
@@ -1110,14 +1112,14 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+          className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-3 text-xs text-danger"
         >
           {error}
         </div>
       )}
 
       {loading && notifications.length === 0 ? (
-        <div className="rounded-xl border border-[#c8d8ee] bg-white px-5 py-12 text-center text-xs text-slate-500">
+        <div className="rounded-xl border border-line bg-surface px-5 py-12 text-center text-xs text-slate-500">
           Loading notifications and checking authorized records…
         </div>
       ) : filteredNotifications.length === 0 ? (
@@ -1131,17 +1133,17 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           {/* Left: Notification list */}
           <section
             aria-label="Notification list"
-            className={`overflow-hidden rounded-xl border border-[#c8d8ee] bg-white lg:col-span-5 ${
+            className={`overflow-hidden rounded-xl border border-line bg-surface lg:col-span-5 ${
               mobileShowDetail ? 'hidden lg:block' : 'block'
             }`}
           >
-            <div className="flex items-center justify-between border-b border-[#e1ebf7] bg-[#f4f8fd] px-4 py-2.5 text-xs">
-              <span className="font-bold text-[#0f2544]">
+            <div className="flex items-center justify-between border-b border-line bg-wash px-4 py-2.5 text-xs">
+              <span className="font-bold text-ink">
                 Showing {filteredNotifications.length} of {notifications.length}
               </span>
               <span className="text-[11px] text-slate-500">Select an item for full detail</span>
             </div>
-            <ul className="max-h-[42rem] divide-y divide-[#edf2f9] overflow-y-auto">
+            <ul className="max-h-[42rem] divide-y divide-mist overflow-y-auto">
               {filteredNotifications.map((item) => {
                 const isRead = readIds.has(item.id);
                 const isSelected = activeNotification?.id === item.id;
@@ -1154,10 +1156,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                       aria-current={isSelected ? 'true' : undefined}
                       className={`w-full border-l-4 px-4 py-3.5 text-left transition-colors ${accent.borderLeft} ${
                         isSelected
-                          ? 'bg-[#e8f1fd]'
+                          ? 'bg-wash'
                           : isRead
-                            ? 'bg-white hover:bg-[#f6f9fe]'
-                            : 'bg-[#f8fbff] hover:bg-[#eef5fd]'
+                            ? 'bg-surface hover:bg-wash'
+                            : 'bg-wash hover:bg-wash'
                       }`}
                     >
                       <div className="flex items-start gap-2.5">
@@ -1175,7 +1177,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                                 className={`truncate text-xs ${
                                   isRead && !isSelected
                                     ? 'font-medium text-slate-700'
-                                    : 'font-bold text-[#0f2544]'
+                                    : 'font-bold text-ink'
                                 }`}
                               >
                                 {item.title}
@@ -1190,7 +1192,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                           </p>
                           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                             <StatusBadge tone={accent.tone}>{accent.label}</StatusBadge>
-                            <span className="rounded bg-[#edf3fb] px-1.5 py-0.5 font-medium text-[#2c4a73]">
+                            <span className="rounded bg-mist px-1.5 py-0.5 font-medium text-copy">
                               {CATEGORY_LABELS[item.category]}
                             </span>
                             {item.branchId && (
@@ -1212,7 +1214,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           {/* Right: Notification Detail Panel */}
           <section
             aria-label="Notification detail"
-            className={`overflow-hidden rounded-xl border border-[#c8d8ee] bg-white lg:col-span-7 ${
+            className={`overflow-hidden rounded-xl border border-line bg-surface lg:col-span-7 ${
               mobileShowDetail ? 'block' : 'hidden lg:block'
             }`}
           >
@@ -1233,19 +1235,19 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                 return (
                   <div className="flex h-full flex-col">
                     {/* Detail header */}
-                    <div className="border-b border-[#e1ebf7] bg-[#f4f8fd] px-5 py-4">
+                    <div className="border-b border-line bg-wash px-5 py-4">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => setMobileShowDetail(false)}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#1d4ed8] lg:hidden"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-dark lg:hidden"
                         >
                           <ArrowLeft className="h-3.5 w-3.5" />
                           Back to list
                         </button>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge tone={accent.tone}>{accent.label}</StatusBadge>
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#c9daf0] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#234876]">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-semibold text-copy">
                             {categoryIcon(activeNotification.category, 'h-3 w-3')}
                             {CATEGORY_LABELS[activeNotification.category]}
                           </span>
@@ -1256,7 +1258,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                               </>
                             ) : (
                               <>
-                                <CircleDot className="h-3 w-3 text-[#1d4ed8]" /> Unread
+                                <CircleDot className="h-3 w-3 text-brand-dark" /> Unread
                               </>
                             )}
                           </span>
@@ -1269,7 +1271,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                               hasPrev && handleSelectNotification(filteredNotifications[activeIndex - 1])
                             }
                             title="Previous notification"
-                            className="rounded-md border border-[#c5d6ec] bg-white p-1 text-slate-600 hover:bg-[#edf4fc] disabled:opacity-40"
+                            className="rounded-md border border-line bg-surface p-1 text-slate-600 hover:bg-mist disabled:opacity-40"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                           </button>
@@ -1280,14 +1282,14 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                               hasNext && handleSelectNotification(filteredNotifications[activeIndex + 1])
                             }
                             title="Next notification"
-                            className="rounded-md border border-[#c5d6ec] bg-white p-1 text-slate-600 hover:bg-[#edf4fc] disabled:opacity-40"
+                            className="rounded-md border border-line bg-surface p-1 text-slate-600 hover:bg-mist disabled:opacity-40"
                           >
                             <ChevronRight className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
 
-                      <h2 className="text-base font-bold leading-snug text-[#0f2544]">
+                      <h2 className="text-base font-bold leading-snug text-ink">
                         {activeNotification.title}
                       </h2>
                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
@@ -1300,7 +1302,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                           {formatDateTime(activeNotification.createdAt)}
                         </span>
                         {isDemoData && (
-                          <span className="font-semibold text-amber-800">Sample demo data</span>
+                          <span className="font-semibold text-warning">Sample demo data</span>
                         )}
                       </div>
                     </div>
@@ -1311,15 +1313,15 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
                           Summary
                         </h3>
-                        <p className="mt-1.5 text-sm leading-relaxed text-[#142c4f]">
+                        <p className="mt-1.5 text-sm leading-relaxed text-brand-dark">
                           {activeNotification.summary}
                         </p>
                       </div>
 
-                      <div className="flex items-start gap-2.5 rounded-lg border border-[#d6e4f6] bg-[#f4f8fd] px-3.5 py-3 text-xs text-[#23426b]">
-                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#1d4ed8]" />
+                      <div className="flex items-start gap-2.5 rounded-lg border border-line bg-wash px-3.5 py-3 text-xs text-copy">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-dark" />
                         <div>
-                          <div className="font-bold text-[#0f2544]">Why this alert appeared</div>
+                          <div className="font-bold text-ink">Why this alert appeared</div>
                           <p className="mt-0.5 leading-relaxed">
                             {whyTriggeredText(activeNotification)}
                           </p>
@@ -1332,10 +1334,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
                           Recommended Next Steps
                         </h3>
-                        <ul className="space-y-1.5 rounded-lg border border-[#e3ecf7] bg-[#f8fbff] px-4 py-3 text-xs text-slate-700">
+                        <ul className="space-y-1.5 rounded-lg border border-line bg-wash px-4 py-3 text-xs text-slate-700">
                           {nextSteps.map((step, idx) => (
                             <li key={idx} className="flex items-start gap-2">
-                              <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#e2ecfa] text-[10px] font-bold text-[#1748a8]">
+                              <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[10px] font-bold text-brand-dark">
                                 {idx + 1}
                               </span>
                               <span>{step}</span>
@@ -1346,12 +1348,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                     </div>
 
                     {/* Action bar */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e1ebf7] bg-[#f8fbff] px-5 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-wash px-5 py-3.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleOpenInWorkspace(activeNotification)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d4ed8] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1e40af]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-dark px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1e40af]"
                         >
                           Open in Workspace
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -1359,7 +1361,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                         <button
                           type="button"
                           onClick={() => handleAskAmu(activeNotification)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#098c65]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-success-dark"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
                           Ask AMU
@@ -1368,7 +1370,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleRead(activeNotification.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8cde8] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#edf4fc]"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand-dark transition-colors hover:bg-mist"
                       >
                         {isRead ? (
                           <>

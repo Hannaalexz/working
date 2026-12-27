@@ -19,7 +19,7 @@ function visibleAdminKeys(role: EnterpriseRole): Set<string> {
   return new Set(getVisibleAdminNavigation(ROLE_PERMISSIONS[role], role).map((item) => item.key));
 }
 
-test('primary navigation contains the exact 11 simplified business menus with only Customers, Requirements & Solutions, and Administration expandable', () => {
+test('primary navigation contains the exact 12 simplified business menus with only Customers, Requirements & Solutions, and Administration expandable', () => {
   assert.deepEqual(
     PRIMARY_NAVIGATION.map((item) => item.key),
     [
@@ -33,6 +33,7 @@ test('primary navigation contains the exact 11 simplified business menus with on
       'inventory',
       'insights',
       'assistant',
+      'settings',
       'administration',
     ],
   );
@@ -49,6 +50,7 @@ test('primary navigation contains the exact 11 simplified business menus with on
       'Inventory & Availability',
       'Insights & Reports',
       'Ask AMU',
+      'Settings',
       'Administration',
     ],
   );
@@ -66,7 +68,7 @@ test('primary navigation contains the exact 11 simplified business menus with on
   assert.equal(byKey.get('home-activities')?.children, undefined);
   assert.deepEqual(
     byKey.get('customers')?.children?.map((c) => c.title),
-    ['Customer Directory', 'New Customer Intake & Leads', 'Retention & Replenishment'],
+    ['Customer Directory', 'Leads & Intake', 'Retention & Pipeline', 'Equipment & Service'],
   );
   assert.equal(byKey.get('products')?.children, undefined);
   assert.equal(byKey.get('opportunities')?.children, undefined);
@@ -78,6 +80,7 @@ test('primary navigation contains the exact 11 simplified business menus with on
   assert.equal(byKey.get('inventory')?.children, undefined);
   assert.equal(byKey.get('insights')?.children, undefined);
   assert.equal(byKey.get('assistant')?.children, undefined);
+  assert.equal(byKey.get('settings')?.children, undefined);
 });
 
 test('workspace, submenu, and administration navigation follows existing role permissions', () => {
@@ -173,7 +176,7 @@ test('AMU group allowedAgents overrides role defaults and isolates AMU Administr
   const adminVisible = new Set(
     getVisibleNavigation(adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []).map((item) => item.key),
   );
-  assert.deepEqual(adminVisible, new Set(['home', 'home-activities', 'assistant', 'administration']));
+  assert.deepEqual(adminVisible, new Set(['home', 'home-activities', 'assistant', 'settings', 'administration']));
   assert.equal(canNavigateTo('sales', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
   assert.equal(canNavigateTo('customers', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);
   assert.equal(canNavigateTo('customers-directory', adminPermissions, EnterpriseRole.SYSTEM_ADMIN, []), false);

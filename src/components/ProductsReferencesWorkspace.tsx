@@ -1,3 +1,5 @@
+import { AddProductForm } from './AddProductForm.tsx';
+import { PackageSearch } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, FileText, Package } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -73,6 +75,10 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
   onRefreshData,
   onOpenAiWithPrompt,
 }) => {
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState('');
+  const access = authContext?.allowedAgents;
+  const canAdd = permissions.manageInventory && (!access || (access.includes('product') && access.includes('inventory')));
   const [panelMode, setPanelMode] = useState<'catalogue' | 'documents'>(
     section === 'documents' || initialSubView === 'references' ? 'documents' : 'catalogue',
   );
@@ -233,11 +239,20 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       ).length,
     [allDocs],
   );
+  if (adding && canAdd) return <AddProductForm branches={data.branches} branch={branchFilter}
+    currency={data.provenance?.isSynthetic === false ? 'ETB' : 'USD'} canSeeCost={permissions.viewCostsAndMargins} onCancel={() => setAdding(false)}
+    onSaved={async sku => {
+      setAdded(sku);
+      setAdding(false);
+      await onRefreshData();
+    }} />;
+
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
 
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<PackageSearch />}
         title="Product Catalogue"
         subtitle="Track products, compare specs side by side, and manage product datasheets."
         actions={
@@ -248,14 +263,17 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
                 setDocContextSku('');
                 setPanelMode('catalogue');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-copy hover:bg-mist"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back to Products
             </button>
+          ) : canAdd ? (
+            <button type="button" onClick={() => setAdding(true)} className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white">+ Add product</button>
           ) : undefined
         }
       />
+      {added && <p role="status" className="text-xs font-semibold text-success-dark">{added} added to the catalogue and inventory.</p>}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard label="Products" value={data.products.length} />
@@ -332,9 +350,9 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       {panelMode === 'documents' && (
         <div className="space-y-3">
           {docContextSku && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-white px-4 py-2.5 text-xs text-[#374151]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-xs text-copy">
               <span>
-                Filtered by SKU <strong className="font-mono text-[#111827]">{docContextSku}</strong>
+                Filtered by SKU <strong className="font-mono text-ink">{docContextSku}</strong>
               </span>
               <button
                 type="button"
@@ -342,7 +360,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
                   setDocContextSku('');
                   void fetchKnowledgeBase();
                 }}
-                className="font-medium text-[#0f766e] hover:underline"
+                className="font-medium text-brand hover:underline"
               >
                 Show all documents
               </button>

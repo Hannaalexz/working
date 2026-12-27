@@ -48,7 +48,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/40 p-4 backdrop-blur-[2px]"
+      className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="amu-doc-preview-title"
@@ -56,15 +56,15 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[#b9cde8] bg-white shadow-2xl">
+      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-edge bg-surface shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#d4e2f3] bg-[#f4f8fd] px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-5 py-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <FileText className="h-4 w-4 shrink-0 text-[#1d4ed8]" />
+              <FileText className="h-4 w-4 shrink-0 text-brand-dark" />
               <h2
                 id="amu-doc-preview-title"
-                className="text-base font-bold leading-snug text-[#0f2544]"
+                className="text-base font-bold leading-snug text-ink"
               >
                 {doc.title}
               </h2>
@@ -92,7 +92,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               {highlightPage && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-[#1d4ed8]">Cited page {highlightPage}</span>
+                  <span className="font-semibold text-brand-dark">Cited page {highlightPage}</span>
                 </>
               )}
             </div>
@@ -101,7 +101,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close document preview"
-            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-[#e1ebf8] hover:text-[#0f2544]"
+            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-brand-soft hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -130,7 +130,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                       : doc.status || 'Available'}
               </StatusBadge>
               {doc.productSku && (
-                <span className="font-mono text-[11px] text-[#173f7d]">
+                <span className="font-mono text-[11px] text-brand-dark">
                   SKU: {doc.productSku}
                 </span>
               )}
@@ -138,7 +138,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                 <span className="text-[11px] text-slate-600">Model: {doc.model}</span>
               )}
               {doc.linkedOpportunityRef && (
-                <span className="font-mono text-[11px] text-amber-800">
+                <span className="font-mono text-[11px] text-warning">
                   Ref: {doc.linkedOpportunityRef}
                 </span>
               )}
@@ -150,14 +150,14 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
           {doc.linkedSkus && doc.linkedSkus.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-[#1e3e6b]">
+              <div className="text-[11px] font-semibold text-copy">
                 Linked product SKUs
               </div>
-              <div className="flex flex-wrap gap-1.5 text-[11px] font-mono text-[#173f7d]">
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-mono text-brand-dark">
                 {doc.linkedSkus.map((sku) => (
                   <span
                     key={sku}
-                    className="inline-flex items-center gap-1 rounded border border-[#d2e1f3] bg-[#f4f8fd] px-2 py-0.5"
+                    className="inline-flex items-center gap-1 rounded border border-line bg-wash px-2 py-0.5"
                   >
                     <Link2 className="h-2.5 w-2.5" />
                     {sku}
@@ -170,10 +170,10 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
           {/* Extracted Technical Specifications */}
           {extractedSpecs.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-xs font-bold text-[#0f2544]">
+              <h3 className="text-xs font-bold text-ink">
                 Extracted technical specifications ({extractedSpecs.length})
               </h3>
-              <div className="overflow-hidden rounded-lg border border-[#d2e1f3]">
+              <div className="overflow-hidden rounded-lg border border-line">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr>
@@ -182,14 +182,14 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                       <th className="px-3 py-2 text-right font-semibold">Source page</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e3ecf7]">
+                  <tbody className="divide-y divide-line">
                     {extractedSpecs.map((spec, idx) => {
                       const highlighted = highlightPage && spec.pageNumber === highlightPage;
                       return (
-                        <tr key={idx} className={highlighted ? 'bg-[#e8f0fe]' : undefined}>
-                          <td className="px-3 py-2 font-medium text-[#0f2544]">{spec.key}</td>
+                        <tr key={idx} className={highlighted ? 'bg-wash' : undefined}>
+                          <td className="px-3 py-2 font-medium text-ink">{spec.key}</td>
                           <td className="px-3 py-2 text-slate-700">{spec.value}</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-[#1d4ed8]">
+                          <td className="px-3 py-2 text-right tabular-nums text-brand-dark">
                             p.{spec.pageNumber}
                           </td>
                         </tr>
@@ -204,10 +204,10 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
           {/* Extracted Customer Requirements (for RFPs/RFQs) */}
           {extractedReqs.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-xs font-bold text-[#0f2544]">
+              <h3 className="text-xs font-bold text-ink">
                 Extracted requirements ({extractedReqs.length})
               </h3>
-              <div className="overflow-hidden rounded-lg border border-[#d2e1f3]">
+              <div className="overflow-hidden rounded-lg border border-line">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr>
@@ -217,10 +217,10 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                       <th className="px-3 py-2 text-right font-semibold">Page</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e3ecf7]">
+                  <tbody className="divide-y divide-line">
                     {extractedReqs.map((req) => (
                       <tr key={req.id}>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-[#1748a8]">
+                        <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-brand-dark">
                           {req.requirementCode}
                         </td>
                         <td className="px-3 py-2 text-slate-700">{req.specification}</td>
@@ -233,7 +233,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                                 ? 'Rejected'
                                 : 'Pending review'}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-[#1d4ed8]">
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-brand-dark">
                           p.{req.sourcePage}
                         </td>
                       </tr>
@@ -246,13 +246,13 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
           {/* Document content */}
           <section className="space-y-2">
-            <h3 className="text-xs font-bold text-[#0f2544]">Document excerpt &amp; notes</h3>
+            <h3 className="text-xs font-bold text-ink">Document excerpt &amp; notes</h3>
             {doc.contentText ? (
-              <div className="whitespace-pre-line rounded-lg border border-[#d2e1f3] bg-[#f8fbff] p-4 text-xs leading-relaxed text-slate-700">
+              <div className="whitespace-pre-line rounded-lg border border-line bg-wash p-4 text-xs leading-relaxed text-slate-700">
                 {doc.contentText}
               </div>
             ) : (
-              <p className="rounded-lg border border-dashed border-[#c7d7eb] bg-[#f8fbff] p-4 text-slate-500">
+              <p className="rounded-lg border border-dashed border-line bg-wash p-4 text-slate-500">
                 No inline text preview is stored for this document.
                 {externalUrl ? ' Open the original source link below.' : ' Use "Extract Document Information Again" or upload text to inspect its contents.'}
               </p>
@@ -265,14 +265,14 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         </div>
 
         {/* Footer actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#d4e2f3] bg-[#f4f8fd] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-wash px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             {externalUrl && (
               <a
                 href={externalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Open source URL
@@ -285,7 +285,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                   onClose();
                   onOpenInReferences(doc);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf3fb]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 Manage in References
@@ -300,7 +300,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                   onClose();
                   onAskAboutDoc(doc);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#098c65]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 text-xs font-semibold text-white hover:bg-success-dark"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Ask AMU about this document
@@ -309,7 +309,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[#bfd1ea] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Close
             </button>

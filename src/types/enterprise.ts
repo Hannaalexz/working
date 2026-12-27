@@ -412,7 +412,7 @@ export interface RetentionPolicyConfig {
 }
 
 export interface ProductRecordProvenance {
-  source: 'synthetic-demo' | 'odoo-live';
+  source: 'synthetic-demo' | 'odoo-live' | 'amu-local';
   isSynthetic: boolean;
   authoritativeForBusinessOps: boolean;
   label: string;
@@ -473,6 +473,8 @@ export interface Branch {
 }
 
 export interface Product {
+  localBranchId?: string;
+  costUnknown?: boolean;
   id: string;
   sku: string;
   name: string;
@@ -504,6 +506,8 @@ export interface Product {
 }
 
 export interface InventoryItem {
+  warrantyMonths?: number;
+  productName?: string;
   id: string;
   productId: string;
   sku: string;
@@ -1246,7 +1250,7 @@ export interface AdvisoryDraftRecord {
 export interface UserWorkspacePreferences {
   ownerUid: string;
   preferredBranchId?: string;
-  theme?: 'light' | 'system';
+  theme?: 'light' | 'dark' | 'system';
   defaultHorizonDays?: 7 | 30 | 60 | 90 | 180;
   updatedAt?: unknown;
 }
@@ -1349,7 +1353,7 @@ export type QuotationWorkflowStatus =
   | 'Handoff Queued (Odoo Pending)'
   | 'Official Odoo Quotation';
 
-export type QuotationPriceProvenance = 'official-odoo' | 'synthetic-demo' | 'unavailable';
+export type QuotationPriceProvenance = 'amu-local' | 'official-odoo' | 'synthetic-demo' | 'unavailable';
 
 export interface AmuQuotationDraftLine {
   id: string;

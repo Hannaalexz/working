@@ -1,10 +1,11 @@
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -55,7 +56,6 @@ import { MultiProductCompliancePanel } from './MultiProductCompliancePanel.tsx';
 import { SavedSolutionsList, type SavedSolutionTargetStage } from './SavedSolutionsList.tsx';
 import {
   ProvenanceLabel,
-  QuotationStageIndicator,
   complianceLabelTone,
   toPlainComplianceLabel,
 } from './ui/ProvenanceLabel.tsx';
@@ -79,19 +79,13 @@ export const BUSINESS_GROUP_PRESETS = [
 ] as const;
 
 const WORKFLOW_TABS: Array<{ id: SolutionWorkflowStep; num: number; shortLabel: string; title: string }> = [
-  { id: 'start', num: 1, shortLabel: 'Start', title: 'Start a solution' },
+  { id: 'start', num: 1, shortLabel: 'Details', title: 'Solution details' },
   { id: 'requirements', num: 2, shortLabel: 'Requirements', title: 'Add customer requirements' },
   { id: 'products', num: 3, shortLabel: 'Products', title: 'Find suitable products' },
-  { id: 'groups', num: 4, shortLabel: 'Groups', title: 'Product groups (optional)' },
-  { id: 'compliance', num: 5, shortLabel: 'Compliance', title: 'Technical compliance review' },
+  { id: 'groups', num: 4, shortLabel: 'Quantities', title: 'Quantities and groups' },
+  { id: 'compliance', num: 5, shortLabel: 'Compliance', title: 'Compliance' },
   { id: 'review', num: 6, shortLabel: 'Review', title: 'Review the solution' },
-  { id: 'quotation', num: 7, shortLabel: 'Quotation', title: 'Prepare quotation draft' },
-];
-
-const SOLUTION_NAME_EXAMPLES = [
-  'Head Office Printer Solution',
-  'Network Infrastructure Upgrade',
-  'Enterprise Laptop Procurement',
+  { id: 'quotation', num: 7, shortLabel: 'Quotation', title: 'Quotation' },
 ];
 
 function formatDependencyPlain(cls: DependencyClassification): string {
@@ -128,17 +122,6 @@ function formatPowerBasisPlain(powerType: string): string {
     default:
       return 'Check datasheet';
   }
-}
-
-function formatShortDate(iso?: string): string {
-  if (!iso) return 'Not saved yet';
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return 'Not saved yet';
-  return dt.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
 }
 
 function inferBusinessGroup(product: FilteredProduct): string {
@@ -651,7 +634,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     setRfpUploadText('');
   }
 
-  const compatibilityPlain = toPlainComplianceLabel(solutionValidation.overallStatus);
+  const compatibilityPlain = draft.items.length ? toPlainComplianceLabel(solutionValidation.overallStatus) : 'Not checked';
   const complianceRaw = latestCompliance?.overallStatus ?? draft.lastComplianceSummary?.overallStatus;
   const compliancePlain = complianceRaw ? toPlainComplianceLabel(complianceRaw) : 'Not checked';
   const activeGroupsList = useMemo(() => {
@@ -678,19 +661,23 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     solutionValidation.checks.filter((c) => c.status !== 'Compatible').length +
     solutionValidation.missingComponents.length;
 
+  const catalogPage = usePaginatedItems(filteredCatalog, 6);
+  const needsPage = usePaginatedItems(requirements, 6);
+
   return (
-    <div className="space-y-5">
-      {/* Calm, single-level summary header */}
-      <div className="rounded-xl border border-[#cbd9ec] bg-white px-4 py-4 sm:px-5 space-y-4">
+    <div className="min-w-0 space-y-3">
+      <div className="rounded-xl border border-line bg-surface px-4 py-4 sm:px-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h2 className="text-base font-bold text-[#102a4e] truncate">
-                {draft.title || 'Untitled Solution'}
+              <h2 className="text-base font-bold text-ink truncate">
+                {draft.title || 'New solution'}
               </h2>
-              <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
-                {compatibilityPlain}
-              </StatusBadge>
+              {draft.items.length > 0 && !isSolutionOutdated && (
+                <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                  {compatibilityPlain}
+                </StatusBadge>
+              )}
               {isSolutionOutdated && (
                 <StatusBadge tone="warning">Changed — re-check compliance</StatusBadge>
               )}
@@ -698,43 +685,33 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 <StatusBadge tone="neutral">Archived</StatusBadge>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 tabular-nums">
-              <span>
-                Customer: <strong className="text-[#102a4e]">{draft.customerName || 'Not selected yet'}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span>
-                {draft.items.length} product(s), {totalUnits} unit(s)
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span>Updated {formatShortDate(draft.updatedAt)}</span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="text-slate-500">Draft only (not an official Odoo quotation)</span>
-            </div>
+            {step !== 'start' && draft.customerName && (
+              <p className="text-xs text-muted">{draft.customerName}</p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowSavedSolutions((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist whitespace-nowrap"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              Saved ({savedSolutions.length})
+              {showSavedSolutions ? 'Back to editor' : 'Saved (' + savedSolutions.length + ')'}
             </button>
             <button
               type="button"
               disabled={savingSolution}
               onClick={onSaveDraft}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50 whitespace-nowrap"
             >
               <Save className="h-3.5 w-3.5" />
               {savingSolution ? 'Saving…' : 'Save solution'}
             </button>
             <button
+              onClick={() => { setShowSavedSolutions(false); onNewDraft(); }}
               type="button"
-              onClick={onNewDraft}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-mist whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               New
@@ -742,10 +719,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
         </div>
 
-        {/* Clean 7-step horizontal progress tabs */}
+        {!showSavedSolutions && <>
+        <select
+          aria-label="Solution step"
+          className="w-full rounded-lg border border-edge bg-surface p-2 text-sm text-ink xl:hidden"
+          value={step}
+          onChange={(e) => setStep(e.target.value as SolutionWorkflowStep)}
+        >
+          {WORKFLOW_TABS.map(tab => (
+            <option key={tab.id} value={tab.id}>{tab.num} of {WORKFLOW_TABS.length} - {tab.title}</option>
+          ))}
+        </select>
         <nav
           aria-label="Solution workspace steps"
-          className="flex gap-1 overflow-x-auto border-t border-[#e3ebf6] pt-3 pb-0.5"
+          className="hidden flex-wrap gap-1 border-t border-line pt-3 xl:flex"
         >
           {WORKFLOW_TABS.map((tab) => {
             const active = tab.id === step;
@@ -765,8 +752,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 onClick={() => setStep(tab.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   active
-                    ? 'bg-[#163a70] text-white'
-                    : 'text-[#314c70] hover:bg-[#eef4fc] hover:text-[#102a4e]'
+                    ? 'bg-brand text-white'
+                    : 'text-copy hover:bg-mist hover:text-ink'
                 }`}
               >
                 <span className={`tabular-nums text-[11px] ${active ? 'text-white/80' : 'text-slate-400'}`}>
@@ -786,26 +773,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             );
           })}
         </nav>
-      </div>
-
-      {/* Inline Legend: Manual vs AI vs Document vs Odoo */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-slate-500">
-        <span className="font-medium text-slate-600">Labels:</span>
-        <ProvenanceLabel kind="user-input" />
-        <ProvenanceLabel kind="ai-suggestion" />
-        <ProvenanceLabel kind="document" />
-        <ProvenanceLabel kind={isSynthetic ? 'demo-data' : 'odoo-data'} />
-        <ProvenanceLabel kind="verified" />
-        <ProvenanceLabel kind="needs-review" />
+        </>}
       </div>
 
       {solutionDraftError && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+        <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-2.5 text-xs text-danger">
           {solutionDraftError}
         </div>
       )}
       {solutionDraftNotice && (
-        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
+        <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-4 py-2.5 text-xs text-success-dark">
           {solutionDraftNotice}
         </div>
       )}
@@ -824,54 +801,18 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           onDelete={onDeleteDraft}
         />
       )}
-
-      {/* Main single-surface step container */}
-      <div className="rounded-xl border border-[#cbd9ec] bg-white px-5 py-6 sm:px-6 space-y-6">
-        {/* Step Heading */}
-        <div className="flex flex-col gap-2 border-b border-[#e3ebf6] pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-base font-bold text-[#102a4e]">
-              Step {activeStepMeta.num} — {activeStepMeta.title}
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-600">
-              {step === 'start' &&
-                'Pick the customer and give this solution a clear business name so your team can find it later.'}
-              {step === 'requirements' &&
-                'Record what the customer needs. Anything extracted from a document stays marked Needs review until you confirm it.'}
-              {step === 'products' &&
-                'Search the catalog, inspect product details and documents, compare alternatives, and add suitable items.'}
-              {step === 'groups' &&
-                'A group organizes products into logical parts of one customer solution. It is not a separate quotation, warehouse, or product category.'}
-              {step === 'compliance' &&
-                'Review how your selected products cover each customer requirement, with supporting evidence where available.'}
-              {step === 'review' &&
-                'Check the full solution summary, warnings, and missing information before preparing a quotation draft.'}
-              {step === 'quotation' &&
-                'Review what will be sent to your AMU quotation draft. Creating a draft here does not create an official Odoo quotation.'}
-            </p>
-          </div>
-          {nextStep && (
-            <button
-              type="button"
-              onClick={() => setStep(nextStep.id)}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
-            >
-              Next: {nextStep.shortLabel}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+      <div hidden={showSavedSolutions} className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5 space-y-4">
+        <h3 className="hidden text-sm font-bold text-ink xl:block">{activeStepMeta.title}</h3>
 
         {/* STEP 1: START A SOLUTION */}
         {step === 'start' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <div className="space-y-1.5 md:col-span-2">
+              <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="solution-title-input" className="text-xs font-semibold text-[#102a4e]">
+                  <label htmlFor="solution-title-input" className="text-xs font-semibold text-ink">
                     Solution name
                   </label>
-                  <ProvenanceLabel kind="user-input" />
                 </div>
                 <input
                   id="solution-title-input"
@@ -885,35 +826,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       updatedAt: new Date().toISOString(),
                     }))
                   }
-                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="w-full rounded-lg border border-edge bg-surface px-3.5 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[11px] text-slate-500">
-                  <span>Examples:</span>
-                  {SOLUTION_NAME_EXAMPLES.map((example) => (
-                    <button
-                      key={example}
-                      type="button"
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          title: example,
-                          updatedAt: new Date().toISOString(),
-                        }))
-                      }
-                      className="text-[#163a70] underline decoration-[#b7c9e2] underline-offset-2 hover:decoration-[#163a70]"
-                    >
-                      {example}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="solution-customer-link" className="text-xs font-semibold text-[#102a4e]">
+                  <label htmlFor="solution-customer-link" className="text-xs font-semibold text-ink">
                     Select customer or lead
                   </label>
-                  <ProvenanceLabel kind={isSynthetic ? 'demo-data' : 'odoo-data'} />
                 </div>
                 <select
                   id="solution-customer-link"
@@ -960,7 +881,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       }
                     }
                   }}
-                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 >
                   <option value="">Choose an existing customer or lead…</option>
                   {customers.length > 0 && (
@@ -973,7 +894,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     </optgroup>
                   )}
                   {availableIntakes.length > 0 && (
-                    <optgroup label="New Customer Leads (Pre-Odoo)">
+                    <optgroup label="Leads">
                       {availableIntakes.map((i) => (
                         <option key={i.id} value={`intake:${i.id}`}>
                           {i.companyName}
@@ -986,16 +907,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="solution-customer-name" className="text-xs font-semibold text-[#102a4e]">
+                  <label htmlFor="solution-customer-name" className="text-xs font-semibold text-ink">
                     Or type customer name
                   </label>
-                  <ProvenanceLabel kind="user-input" />
                 </div>
                 <input
                   id="solution-customer-name"
                   type="text"
                   value={draft.customerName}
-                  placeholder="Leave blank if customer is not confirmed yet"
+                  placeholder="Customer name (optional)"
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -1003,12 +923,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       updatedAt: new Date().toISOString(),
                     }))
                   }
-                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="solution-branch-select" className="text-xs font-semibold text-[#102a4e]">
+                <label htmlFor="solution-branch-select" className="text-xs font-semibold text-ink">
                   Delivery branch
                 </label>
                 <select
@@ -1021,7 +941,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       updatedAt: new Date().toISOString(),
                     }))
                   }
-                  className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 >
                   <option value="">Use active branch</option>
                   {branches.map((b) => (
@@ -1032,35 +952,36 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 </select>
               </div>
 
-              <div className="space-y-2 pt-1">
-                <div className="text-xs font-semibold text-[#102a4e]">Site check options</div>
+            </div>
+            <details className="rounded-lg border border-line p-3 text-xs">
+              <summary className="cursor-pointer font-semibold text-brand">Power and rack checks</summary>
+              <div className="mt-3 space-y-2">
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                   <input
                     type="checkbox"
                     checked={requireBackupPower}
                     onChange={(e) => setRequireBackupPower(e.target.checked)}
-                    className="rounded border-[#b7c9e2] text-[#163a70]"
+                    className="rounded border-edge text-brand"
                   />
-                  Check if backup power protection is needed
+                  Check backup power
                 </label>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                   <input
                     type="checkbox"
                     checked={requireRackEnclosure}
                     onChange={(e) => setRequireRackEnclosure(e.target.checked)}
-                    className="rounded border-[#b7c9e2] text-[#163a70]"
+                    className="rounded border-edge text-brand"
                   />
-                  Check rack cabinet fit (only applies to rack-mounted items)
+                  Check rack fit
                 </label>
               </div>
-            </div>
+            </details>
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="solution-notes" className="text-xs font-semibold text-[#102a4e]">
-                  Customer situation and delivery notes (optional)
+                <label htmlFor="solution-notes" className="text-xs font-semibold text-ink">
+                  Delivery notes (optional)
                 </label>
-                <ProvenanceLabel kind="user-input" />
               </div>
               <textarea
                 id="solution-notes"
@@ -1074,47 +995,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     updatedAt: new Date().toISOString(),
                   }))
                 }
-                className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                className="w-full rounded-lg border border-edge bg-surface px-3.5 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
             </div>
 
-            {/* Quiet status row */}
-            <dl className="grid grid-cols-2 gap-4 border-t border-[#e3ebf6] pt-4 text-xs sm:grid-cols-4">
-              <div>
-                <dt className="text-slate-500">Customer</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
-                  {draft.customerName || 'Not set'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Status</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
-                  {draft.lifecycleState === 'archived' ? 'Archived' : 'Active draft'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Last updated</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e] tabular-nums">
-                  {formatShortDate(draft.updatedAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Owner</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
-                  {draft.ownerName || currentUserLabel}
-                </dd>
-              </div>
-            </dl>
           </div>
         )}
 
         {/* STEP 2: CUSTOMER REQUIREMENTS */}
         {step === 'requirements' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Add manually */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="step2-req-input" className="text-xs font-semibold text-[#102a4e]">
+                <label htmlFor="step2-req-input" className="text-xs font-semibold text-ink">
                   Add a requirement manually
                 </label>
                 <ProvenanceLabel kind="user-input" />
@@ -1132,7 +1026,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     }
                   }}
                   placeholder="e.g. 12 network laser printers with duplex printing and 2-year warranty"
-                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="flex-1 rounded-lg border border-edge bg-surface px-3.5 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
                 <div className="flex items-center gap-3">
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap">
@@ -1140,14 +1034,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       type="checkbox"
                       checked={newReqMandatory}
                       onChange={(e) => setNewReqMandatory(e.target.checked)}
-                      className="rounded border-[#b7c9e2] text-[#163a70]"
+                      className="rounded border-edge text-brand"
                     />
                     Required
                   </label>
                   <button
                     type="button"
                     onClick={addManualRequirement}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52] whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add requirement
@@ -1157,23 +1051,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             </div>
 
             {/* Import or upload customer RFP document */}
-            <div className="border-t border-[#e3ebf6] pt-5 space-y-3">
+            <details className="space-y-3 rounded-lg border border-line p-3">
+              <summary className="cursor-pointer text-xs font-semibold text-brand">Import from a document</summary>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-xs font-semibold text-[#102a4e]">
-                      Import or upload a customer RFP / requirements document
-                    </h4>
-                    <ProvenanceLabel kind="document" />
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Anything extracted automatically stays marked <strong>Needs review</strong> until you confirm it.
-                  </p>
-                </div>
+                <p className="text-xs text-muted">Review imported requirements before confirming them.</p>
                 <button
                   type="button"
                   onClick={() => setShowRfpUploadForm((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   {showRfpUploadForm ? 'Close upload form' : 'Upload document'}
@@ -1185,7 +1070,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   aria-label="Choose an uploaded RFP document"
                   value={selectedRfpImportId}
                   onChange={(e) => importRequirementsFromDoc(e.target.value)}
-                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e]"
+                  className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
                 >
                   <option value="">Import requirements from an existing document…</option>
                   {rfpDocs.map((d) => (
@@ -1199,11 +1084,11 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               {showRfpUploadForm && (
                 <form
                   onSubmit={(e) => void handleUploadRfpFile(e)}
-                  className="space-y-3 rounded-lg bg-[#f4f7fc] p-4"
+                  className="space-y-3 rounded-lg bg-canvas p-4"
                 >
                   <div className="space-y-3">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                      <label className="mb-1 block text-xs font-medium text-ink">
                         Document title
                       </label>
                       <input
@@ -1211,11 +1096,11 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                         value={rfpUploadTitle}
                         onChange={(e) => setRfpUploadTitle(e.target.value)}
                         placeholder="e.g. Head Office Print RFP 2026"
-                        className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                      <label className="mb-1 block text-xs font-medium text-ink">
                         Load requirements file
                       </label>
                       <FilePickerField
@@ -1229,7 +1114,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[#102a4e]">
+                    <label className="mb-1 block text-xs font-medium text-ink">
                       Requirements text
                     </label>
                     <textarea
@@ -1237,21 +1122,21 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       value={rfpUploadText}
                       onChange={(e) => setRfpUploadText(e.target.value)}
                       placeholder="Paste customer RFP clauses or requirement bullet points here…"
-                      className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs"
                     />
                   </div>
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowRfpUploadForm(false)}
-                      className="rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+                      className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-slate-700"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={rfpUploading}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#102a52] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {rfpUploading ? 'Uploading…' : 'Save & extract requirements'}
@@ -1261,21 +1146,21 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               )}
 
               {rfpUploadError && (
-                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
                   {rfpUploadError}
                 </div>
               )}
               {rfpUploadNotice && (
-                <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-3 py-2 text-xs text-success-dark">
                   {rfpUploadNotice}
                 </div>
               )}
-            </div>
+            </details>
 
             {/* Requirements Review List */}
-            <div className="border-t border-[#e3ebf6] pt-5 space-y-3">
+            <div className="border-t border-line pt-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-semibold text-[#102a4e]">
+                <h4 className="text-xs font-semibold text-ink">
                   Customer requirements ({activeRequirements.length})
                 </h4>
                 {needsReviewReqCount > 0 && (
@@ -1287,22 +1172,22 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               </div>
 
               {requirements.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
-                  No customer requirements added yet. Add one manually above or import an uploaded RFP document.
+                <div className="rounded-lg border border-dashed border-edge px-4 py-8 text-center text-xs text-slate-500">
+                  No requirements added yet.
                 </div>
               ) : (
-                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
-                  {requirements.map((req) => {
+                <div className="divide-y divide-line border-y border-line">
+                  {needsPage.pageItems.map((req) => {
                     const isEditing = editingReqId === req.id;
                     return (
                       <div key={req.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                            <span className="font-mono text-[11px] font-semibold text-[#163a70]">
+                            <span className="font-mono text-[11px] font-semibold text-brand">
                               {req.requirementCode}
                             </span>
                             {req.mandatory && (
-                              <span className="text-[11px] font-medium text-red-700">Required</span>
+                              <span className="text-[11px] font-medium text-danger">Required</span>
                             )}
                             <span aria-hidden="true" className="text-slate-300">·</span>
                             <ProvenanceLabel
@@ -1330,7 +1215,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 type="text"
                                 value={editingReqText}
                                 onChange={(e) => setEditingReqText(e.target.value)}
-                                className="flex-1 min-w-[220px] rounded-md border border-[#b7c9e2] px-2.5 py-1.5 text-xs"
+                                className="flex-1 min-w-[220px] rounded-md border border-edge px-2.5 py-1.5 text-xs"
                               />
                               <button
                                 type="button"
@@ -1354,14 +1239,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   }
                                   setEditingReqId(null);
                                 }}
-                                className="rounded-md bg-[#163a70] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                                className="rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white"
                               >
                                 Save &amp; confirm
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingReqId(null)}
-                                className="rounded-md border border-[#b7c9e2] px-2.5 py-1.5 text-[11px] text-slate-600"
+                                className="rounded-md border border-edge px-2.5 py-1.5 text-[11px] text-slate-600"
                               >
                                 Cancel
                               </button>
@@ -1371,7 +1256,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               className={`text-sm ${
                                 req.reviewStatus === 'rejected'
                                   ? 'text-slate-400 line-through'
-                                  : 'text-[#102a4e]'
+                                  : 'text-ink'
                               }`}
                             >
                               {req.specification}
@@ -1399,7 +1284,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   updatedAt: new Date().toISOString(),
                                 }))
                               }
-                              className="inline-flex items-center gap-1 rounded-md border border-[#8cdbd0] bg-[#eefaf8] px-2.5 py-1 text-[11px] font-semibold text-[#066862] hover:bg-[#d8f3ee]"
+                              className="inline-flex items-center gap-1 rounded-md border border-edge bg-success-soft px-2.5 py-1 text-[11px] font-semibold text-brand-dark hover:bg-success-soft"
                             >
                               <Check className="h-3 w-3" />
                               Confirm
@@ -1412,7 +1297,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               setEditingReqText(req.specification);
                             }}
                             aria-label={`Edit ${req.requirementCode}`}
-                            className="rounded-md border border-[#d6e2f2] p-1.5 text-slate-600 hover:bg-[#f0f5fc]"
+                            className="rounded-md border border-line p-1.5 text-slate-600 hover:bg-mist"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -1426,7 +1311,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               }))
                             }
                             aria-label={`Remove ${req.requirementCode}`}
-                            className="rounded-md border border-[#d6e2f2] p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            className="rounded-md border border-line p-1.5 text-slate-500 hover:bg-danger-soft hover:text-danger"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1436,27 +1321,19 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   })}
                 </div>
               )}
+              {needsPage.pageCount > 1 && <PaginationControls {...needsPage} onPageChange={needsPage.setPage} label="requirements" />}
             </div>
           </div>
         )}
 
         {/* STEP 3: FIND SUITABLE PRODUCTS */}
         {step === 'products' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Recommendations section */}
             {suggestions.length > 0 && (
-              <div className="space-y-3 border-b border-[#e3ebf6] pb-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
-                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
-                      Proposed products ({suggestions.length})
-                    </h4>
-                    <p className="mt-0.5 text-[11px] text-[#6b7280]">
-                      Suggested automatically from your requirements and compatibility checks. Add them all or edit individually.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+              <details className="space-y-3 rounded-lg border border-line p-3">
+                <summary className="cursor-pointer text-xs font-semibold text-brand">Suggested products ({suggestions.length})</summary>
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -1468,16 +1345,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                           });
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       Use all suggested ({suggestions.length})
                     </button>
                     <ProvenanceLabel kind="ai-suggestion" detail="AI proposal — editable" />
-                  </div>
                 </div>
 
-                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+                <div className="divide-y divide-line border-y border-line">
                   {suggestions.map((rec) => (
                     <div
                       key={rec.id}
@@ -1485,12 +1361,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     >
                       <div className="min-w-0 flex-1 space-y-1 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#102a4e]">{rec.product.name}</span>
+                          <span className="font-semibold text-ink">{rec.product.name}</span>
                           <span className="font-mono text-[11px] text-slate-500">
                             {rec.product.sku}
                           </span>
                           {rec.requirementCode && (
-                            <span className="text-[11px] font-medium text-[#163a70]">
+                            <span className="text-[11px] font-medium text-brand">
                               · Addresses {rec.requirementCode}
                             </span>
                           )}
@@ -1501,7 +1377,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                         <p className="text-[11px] text-slate-600">
                           <strong>Supporting source:</strong> {rec.evidence}
                         </p>
-                        <p className="text-[11px] text-amber-800">
+                        <p className="text-[11px] text-warning">
                           <strong>Missing or to check:</strong> {rec.missingInfo}{' '}
                           {rec.needsHumanReview ? '· Human review needed.' : ''}
                         </p>
@@ -1516,15 +1392,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               addressedRequirementCode: rec.requirementCode,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          Collect
+                          Add
                         </button>
                         <button
                           type="button"
                           onClick={() => setDismissedRecSkus((prev) => [...prev, rec.product.sku])}
-                          className="rounded-lg border border-[#d6e2f2] px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                          className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
                         >
                           Dismiss
                         </button>
@@ -1532,7 +1408,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     </div>
                   ))}
                 </div>
-              </div>
+              </details>
             )}
 
             {/* Inline product detail view if opened */}
@@ -1541,15 +1417,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setDetailProductId(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#163a70] hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand hover:underline"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   Back to catalog results
                 </button>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[#e3ebf6] pb-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-line pb-4">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-base font-bold text-[#102a4e]">{detailProduct.name}</h4>
+                      <h4 className="text-base font-bold text-ink">{detailProduct.name}</h4>
                       <span className="font-mono text-xs text-slate-500">{detailProduct.sku}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
@@ -1563,20 +1439,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onAddProduct(detailProduct, 1, inferBusinessGroup(detailProduct), { origin: 'user' })}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Collect
+                    Add
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 gap-6 md:grid-cols-2 text-xs">
                   <div className="space-y-2">
-                    <h5 className="font-semibold text-[#102a4e]">Specifications (only verified catalog fields shown)</h5>
-                    <dl className="divide-y divide-[#edf2f9] border-y border-[#e3ebf6]">
+                    <h5 className="font-semibold text-ink">Specifications</h5>
+                    <dl className="divide-y divide-mist border-y border-line">
                       <div className="flex justify-between py-2 gap-4">
                         <dt className="text-slate-500">Reference unit price</dt>
-                        <dd className="font-semibold tabular-nums text-[#102a4e]">
+                        <dd className="font-semibold tabular-nums text-ink">
                           {typeof detailProduct.sellingPrice === 'number' && detailProduct.sellingPrice > 0
                             ? `${currencyPrefix}${detailProduct.sellingPrice.toLocaleString()}`
                             : 'Not available'}
@@ -1584,7 +1460,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       </div>
                       <div className="flex justify-between py-2 gap-4">
                         <dt className="text-slate-500">Warranty</dt>
-                        <dd className="text-[#102a4e]">
+                        <dd className="text-ink">
                           {detailProduct.warrantyMonths
                             ? `${detailProduct.warrantyMonths} months`
                             : 'Not specified'}
@@ -1592,7 +1468,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       </div>
                       <div className="flex justify-between py-2 gap-4">
                         <dt className="text-slate-500">Power draw</dt>
-                        <dd className="text-[#102a4e]">
+                        <dd className="text-ink">
                           {(() => {
                             const watts =
                               detailProduct.specifications?.maxPowerWatts ??
@@ -1606,7 +1482,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       </div>
                       <div className="flex justify-between py-2 gap-4">
                         <dt className="text-slate-500">Form factor</dt>
-                        <dd className="text-[#102a4e]">
+                        <dd className="text-ink">
                           {detailProduct.specifications?.formFactor || 'Not specified'}
                         </dd>
                       </div>
@@ -1615,19 +1491,19 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <h5 className="font-semibold text-[#102a4e]">Linked documents ({detailDocs.length})</h5>
+                      <h5 className="font-semibold text-ink">Linked documents ({detailDocs.length})</h5>
                       {detailDocs.length === 0 ? (
                         <p className="text-slate-500">No linked datasheets or guides found for this product.</p>
                       ) : (
                         <ul className="space-y-1.5">
                           {detailDocs.map(({ doc }) => (
                             <li key={doc.id} className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[#102a4e]">{doc.title}</span>
+                              <span className="truncate text-ink">{doc.title}</span>
                               {onOpenDocument && (
                                 <button
                                   type="button"
                                   onClick={() => onOpenDocument(doc)}
-                                  className="shrink-0 font-semibold text-[#1d4ed8] hover:underline"
+                                  className="shrink-0 font-semibold text-brand-dark hover:underline"
                                 >
                                   Open
                                 </button>
@@ -1640,7 +1516,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
                     {detailRelated.length > 0 && (
                       <div className="space-y-1.5">
-                        <h5 className="font-semibold text-[#102a4e]">Compatible accessories &amp; related items</h5>
+                        <h5 className="font-semibold text-ink">Compatible accessories &amp; related items</h5>
                         {detailRelated.map((rel) => (
                           <div key={rel.id} className="flex items-center justify-between gap-2 py-1">
                             <span className="truncate text-slate-700">
@@ -1649,9 +1525,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onAddProduct(rel, 1, inferBusinessGroup(rel), { origin: 'user' })}
-                              className="shrink-0 font-semibold text-[#0f766e] hover:underline"
+                              className="shrink-0 font-semibold text-brand hover:underline"
                             >
-                              + Collect
+                              + Add
                             </button>
                           </div>
                         ))}
@@ -1660,7 +1536,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
                     {detailAlternatives.length > 0 && (
                       <div className="space-y-1.5">
-                        <h5 className="font-semibold text-[#102a4e]">Similar alternatives</h5>
+                        <h5 className="font-semibold text-ink">Similar alternatives</h5>
                         {detailAlternatives.map((alt) => (
                           <div key={alt.id} className="flex items-center justify-between gap-2 py-1">
                             <span className="truncate text-slate-700">
@@ -1669,7 +1545,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             <button
                               type="button"
                               onClick={() => toggleCompareId(alt.id)}
-                              className="shrink-0 text-[#1d4ed8] hover:underline"
+                              className="shrink-0 text-brand-dark hover:underline"
                             >
                               Compare
                             </button>
@@ -1691,14 +1567,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       value={productSearch}
                       onChange={(e) => setProductSearch(e.target.value)}
                       placeholder="Search by product name, brand, or code (SKU)…"
-                      className="w-full rounded-lg border border-[#b7c9e2] bg-white py-2 pl-9 pr-3 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                      className="w-full rounded-lg border border-edge bg-surface py-2 pl-9 pr-3 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                     />
                   </div>
                   <select
                     aria-label="Filter by product category"
                     value={productCategory}
                     onChange={(e) => setProductCategory(e.target.value as ProductCategory | 'ALL')}
-                    className="rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-[#102a4e]"
+                    className="rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink"
                   >
                     <option value="ALL">All categories ({products.length})</option>
                     {PRODUCT_CATEGORIES.map((cat) => (
@@ -1710,14 +1586,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 </div>
 
                 {filteredCatalog.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
+                  <div className="rounded-lg border border-dashed border-edge px-4 py-8 text-center text-xs text-slate-500">
                     No products matched your search. Try a broader term or switch category back to All.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto border-y border-[#d6e2f2]">
-                    <table className="w-full min-w-[680px] text-left text-xs">
+                  <div className="overflow-x-auto border-y border-line">
+                    <table className="solution-table w-full min-w-[680px] text-left text-xs">
                       <thead>
-                        <tr className="bg-[#edf3fb] text-[#102a4e]">
+                        <tr className="bg-mist text-ink">
                           <th className="px-3 py-2.5 font-semibold">Product</th>
                           <th className="px-3 py-2.5 font-semibold">Category</th>
                           <th className="px-3 py-2.5 font-semibold">Stock</th>
@@ -1727,20 +1603,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                           <th className="px-3 py-2.5 font-semibold text-right">Actions</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#e3ebf6] bg-white">
-                        {filteredCatalog.slice(0, 12).map((p) => {
+                      <tbody className="divide-y divide-line bg-surface">
+                        {catalogPage.pageItems.map((p) => {
                           const stock = getProductStockSummary(p, inventory, draft.targetBranchId || branchFilter);
                           const inSolutionQty = draft.items
                             .filter((i) => i.productId === p.id)
                             .reduce((s, i) => s + i.quantity, 0);
                           const inCompare = compareIds.includes(p.id);
                           return (
-                            <tr key={p.id} className="hover:bg-[#f8fbff]">
+                            <tr key={p.id} className="hover:bg-wash">
                               <td className="px-3 py-2.5">
                                 <button
                                   type="button"
                                   onClick={() => setDetailProductId(p.id)}
-                                  className="text-left font-semibold text-[#102a4e] hover:text-[#1d4ed8] hover:underline"
+                                  className="text-left font-semibold text-ink hover:text-brand-dark hover:underline"
                                 >
                                   {p.name}
                                 </button>
@@ -1751,21 +1627,21 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   {inSolutionQty > 0 && (
                                     <>
                                       <span aria-hidden="true">·</span>
-                                      <span className="font-semibold text-[#066862]">
+                                      <span className="font-semibold text-brand-dark">
                                         In solution ({inSolutionQty})
                                       </span>
                                     </>
                                   )}
                                 </div>
                               </td>
-                              <td className="px-3 py-2.5 text-slate-600">{p.category}</td>
-                              <td className="px-3 py-2.5 whitespace-nowrap">
+                              <td data-label="Category" className="px-3 py-2.5 text-slate-600">{p.category}</td>
+                              <td data-label="Stock" className="px-3 py-2.5 whitespace-nowrap">
                                 <span
                                   className={`font-medium ${
                                     stock.stockStatus === 'In Stock'
-                                      ? 'text-[#065f46]'
+                                      ? 'text-success-dark'
                                       : stock.stockStatus === 'Low Stock'
-                                        ? 'text-amber-800'
+                                        ? 'text-warning'
                                         : 'text-slate-500'
                                   }`}
                                 >
@@ -1775,7 +1651,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 </span>
                               </td>
                               {canShowPrices && (
-                                <td className="px-3 py-2.5 text-right tabular-nums font-medium text-[#102a4e]">
+                                <td data-label="Price" className="px-3 py-2.5 text-right tabular-nums font-medium text-ink">
                                   {typeof p.sellingPrice === 'number' && p.sellingPrice > 0
                                     ? `${currencyPrefix}${p.sellingPrice.toLocaleString()}`
                                     : 'Unavailable'}
@@ -1787,31 +1663,31 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   onClick={() => toggleCompareId(p.id)}
                                   className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
                                     inCompare
-                                      ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                                      : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                                      ? 'border-brand bg-brand-soft text-brand'
+                                      : 'border-edge bg-surface text-copy hover:bg-mist'
                                   }`}
                                 >
                                   {inCompare ? 'Comparing' : 'Compare'}
                                 </button>
                                 <button
                                   type="button"
-                                  title={inSolutionQty > 0 ? 'Add another to solution' : 'Collect for solution'}
+                                  title={inSolutionQty > 0 ? 'Add another to solution' : 'Add to solution'}
                                   onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
                                   className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
                                     inSolutionQty > 0
-                                      ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e] hover:bg-[#ccfbf1]'
-                                      : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                                      ? 'border border-brand/40 bg-brand-soft text-brand hover:bg-brand-line'
+                                      : 'bg-brand text-white hover:bg-brand-dark'
                                   }`}
                                 >
                                   {inSolutionQty > 0 ? (
                                     <>
                                       <CheckCircle2 className="h-3 w-3" />
-                                      Collected ({inSolutionQty})
+                                      Add another
                                     </>
                                   ) : (
                                     <>
                                       <Plus className="h-3 w-3" />
-                                      Collect
+                                      Add
                                     </>
                                   )}
                                 </button>
@@ -1824,20 +1700,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   </div>
                 )}
 
-                {filteredCatalog.length > 12 && (
-                  <p className="text-[11px] text-slate-500">
-                    Showing first 12 of {filteredCatalog.length} products. Use search or category filter to narrow results.
-                  </p>
-                )}
+                {catalogPage.pageCount > 1 && <PaginationControls {...catalogPage} onPageChange={catalogPage.setPage} label="products" />}
               </div>
             )}
 
             {/* Inline Comparison Table */}
             {compareProducts.length >= 2 && (
-              <div className="space-y-2 border-t border-[#e3ebf6] pt-4">
+              <div className="space-y-2 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#102a4e]">
-                    <ArrowLeftRight className="h-3.5 w-3.5 text-[#163a70]" />
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-brand" />
                     Side-by-side comparison ({compareProducts.length})
                   </h4>
                   <button
@@ -1848,26 +1720,26 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     Clear comparison
                   </button>
                 </div>
-                <div className="overflow-x-auto border-y border-[#d6e2f2]">
+                <div className="overflow-x-auto border-y border-line">
                   <table className="w-full min-w-[540px] text-left text-xs">
                     <thead>
-                      <tr className="bg-[#edf3fb]">
-                        <th className="px-3 py-2 font-semibold text-[#102a4e]">Feature</th>
+                      <tr className="bg-mist">
+                        <th className="px-3 py-2 font-semibold text-ink">Feature</th>
                         {compareProducts.map((cp) => (
-                          <th key={cp.id} className="px-3 py-2 font-semibold text-[#102a4e]">
+                          <th key={cp.id} className="px-3 py-2 font-semibold text-ink">
                             {cp.name}
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#e3ebf6] bg-white">
+                    <tbody className="divide-y divide-line bg-surface">
                       {compareResult.rows.map((row) => (
-                        <tr key={row.attribute} className={row.differs ? 'bg-[#fdfbf4]' : ''}>
+                        <tr key={row.attribute} className={row.differs ? 'bg-danger-soft' : ''}>
                           <td className="px-3 py-2 font-medium text-slate-600">{row.attribute}</td>
                           {row.values.map((val) => (
                             <td
                               key={`${row.attribute}_${val.sku}`}
-                              className={`px-3 py-2 ${val.available ? 'text-[#102a4e]' : 'italic text-slate-400'}`}
+                              className={`px-3 py-2 ${val.available ? 'text-ink' : 'italic text-slate-400'}`}
                             >
                               {val.available ? val.value : 'Not listed'}
                             </td>
@@ -1886,17 +1758,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {step === 'groups' && (
           <div className="space-y-5">
             {/* Simple toggle: flat list vs grouped */}
-            <div className="flex flex-col gap-3 rounded-lg bg-[#f4f7fc] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-lg bg-canvas px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-xs text-slate-700">
-                <strong className="text-[#102a4e]">How do you want to organize products?</strong>{' '}
-                For a simple order, keep a single flat list. Use product groups only when it helps explain a larger solution.
+                Product layout
               </div>
-              <div className="inline-flex shrink-0 rounded-lg border border-[#c3d3e8] bg-white p-0.5 text-xs">
+              <div className="inline-flex shrink-0 rounded-lg border border-edge bg-surface p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setDraft((prev) => ({ ...prev, useProductGroups: false }))}
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
-                    !useGroups ? 'bg-[#163a70] text-white' : 'text-slate-600 hover:text-[#102a4e]'
+                    !useGroups ? 'bg-brand text-white' : 'text-slate-600 hover:text-ink'
                   }`}
                 >
                   <List className="h-3.5 w-3.5" />
@@ -1912,7 +1783,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     }))
                   }
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
-                    useGroups ? 'bg-[#163a70] text-white' : 'text-slate-600 hover:text-[#102a4e]'
+                    useGroups ? 'bg-brand text-white' : 'text-slate-600 hover:text-ink'
                   }`}
                 >
                   <Layers className="h-3.5 w-3.5" />
@@ -1941,7 +1812,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     }
                   }}
                   placeholder="Add a custom group (e.g. Branch Office Rollout, Training Room)"
-                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e]"
+                  className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
                 />
                 <button
                   type="button"
@@ -1956,7 +1827,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     }));
                     setNewGroupName('');
                   }}
-                  className="rounded-lg border border-[#163a70] bg-white px-3.5 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#edf3fb] whitespace-nowrap"
+                  className="rounded-lg border border-brand bg-surface px-3.5 py-2 text-xs font-semibold text-brand hover:bg-mist whitespace-nowrap"
                 >
                   + Add group
                 </button>
@@ -1964,23 +1835,23 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             )}
 
             {draft.items.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-8 text-center text-xs text-slate-500">
+              <div className="rounded-lg border border-dashed border-edge px-4 py-8 text-center text-xs text-slate-500">
                 No products selected yet.{' '}
                 <button
                   type="button"
                   onClick={() => setStep('products')}
-                  className="font-semibold text-[#163a70] underline"
+                  className="font-semibold text-brand underline"
                 >
-                  Go to Step 3 to add products
+                  Add products
                 </button>
                 .
               </div>
             ) : !useGroups ? (
               /* Flat Product List */
-              <div className="overflow-x-auto border-y border-[#d6e2f2]">
-                <table className="w-full min-w-[680px] text-left text-xs">
+              <div className="overflow-x-auto border-y border-line">
+                <table className="solution-table w-full min-w-[680px] text-left text-xs">
                   <thead>
-                    <tr className="bg-[#edf3fb] text-[#102a4e]">
+                    <tr className="bg-mist text-ink">
                       <th className="px-3 py-2.5 font-semibold">Product</th>
                       <th className="px-3 py-2.5 font-semibold">Added by</th>
                       <th className="px-3 py-2.5 font-semibold">Type</th>
@@ -1989,7 +1860,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       <th className="px-3 py-2.5 text-right" />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e3ebf6] bg-white">
+                  <tbody className="divide-y divide-line bg-surface">
                     {draft.items.map((item, idx) => {
                       const p = productById.get(item.productId);
                       if (!p) return null;
@@ -1997,7 +1868,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       return (
                         <tr key={`${item.productId}_${idx}`} className="align-top">
                           <td className="px-3 py-3">
-                            <div className="font-semibold text-[#102a4e]">{p.name}</div>
+                            <div className="font-semibold text-ink">{p.name}</div>
                             <div className="font-mono text-[11px] text-slate-500">{p.sku}</div>
                             <input
                               type="text"
@@ -2011,15 +1882,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 }));
                               }}
                               placeholder="Optional note (e.g. Floor 2 reception)"
-                              className="mt-1.5 w-full max-w-sm rounded border border-[#e3ebf6] bg-[#f8fbff] px-2 py-1 text-[11px] text-slate-700"
+                              className="mt-1.5 w-full max-w-sm rounded border border-line bg-wash px-2 py-1 text-[11px] text-slate-700"
                             />
                           </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
+                          <td data-label="Added by" className="px-3 py-3 whitespace-nowrap">
                             <ProvenanceLabel
                               kind={item.origin === 'ai-suggestion' ? 'ai-suggestion' : 'user-input'}
                             />
                           </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
+                          <td data-label="Type" className="px-3 py-3 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() =>
@@ -2031,12 +1902,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   updatedAt: new Date().toISOString(),
                                 }))
                               }
-                              className="text-xs font-medium text-[#163a70] underline decoration-[#b7c9e2] underline-offset-2"
+                              className="text-xs font-medium text-brand underline decoration-[#b7c9e2] underline-offset-2"
                             >
                               {item.isOptional ? 'Optional' : 'Required'}
                             </button>
                           </td>
-                          <td className="px-3 py-3 text-right">
+                          <td data-label="Quantity" className="px-3 py-3 text-right">
                             <input
                               type="number"
                               min={1}
@@ -2051,10 +1922,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   updatedAt: new Date().toISOString(),
                                 }));
                               }}
-                              className="w-16 rounded border border-[#b7c9e2] px-2 py-1 text-right text-xs tabular-nums"
+                              className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
                             />
                           </td>
-                          <td className="px-3 py-3 text-right font-medium tabular-nums text-[#102a4e]">
+                          <td data-label="Subtotal" className="px-3 py-3 text-right font-medium tabular-nums text-ink">
                             {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : 'Unavailable'}
                           </td>
                           <td className="px-3 py-3 text-right">
@@ -2068,7 +1939,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   updatedAt: new Date().toISOString(),
                                 }))
                               }
-                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                              className="rounded p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -2096,8 +1967,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   const origin = groupOrigins[group] || 'user-defined';
 
                   return (
-                    <div key={group} className="overflow-hidden rounded-lg border border-[#d6e2f2]">
-                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#f4f7fc] px-4 py-2.5 border-b border-[#e3ebf6]">
+                    <div key={group} className="overflow-hidden rounded-lg border border-line">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas px-4 py-2.5 border-b border-line">
                         {editingGroupName === group ? (
                           <div className="flex flex-1 items-center gap-2">
                             <input
@@ -2111,7 +1982,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 }
                                 if (e.key === 'Escape') setEditingGroupName(null);
                               }}
-                              className="max-w-xs flex-1 rounded border border-[#b7c9e2] bg-white px-2.5 py-1 text-xs"
+                              className="max-w-xs flex-1 rounded border border-edge bg-surface px-2.5 py-1 text-xs"
                               autoFocus
                             />
                             <button
@@ -2120,21 +1991,21 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 onRenameGroup(group, editingGroupDraft);
                                 setEditingGroupName(null);
                               }}
-                              className="rounded bg-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-white"
+                              className="rounded bg-brand px-2.5 py-1 text-[11px] font-semibold text-white"
                             >
                               Save
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingGroupName(null)}
-                              className="rounded border border-[#d6e2f2] bg-white px-2.5 py-1 text-[11px] text-slate-600"
+                              className="rounded border border-line bg-surface px-2.5 py-1 text-[11px] text-slate-600"
                             >
                               Cancel
                             </button>
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-bold text-[#102a4e]">{group}</span>
+                            <span className="font-bold text-ink">{group}</span>
                             <ProvenanceLabel
                               kind={origin === 'ai-suggested' ? 'ai-suggestion' : 'user-input'}
                               detail={origin === 'ai-suggested' ? 'AI-suggested' : 'User-defined'}
@@ -2145,7 +2016,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 setEditingGroupName(group);
                                 setEditingGroupDraft(group);
                               }}
-                              className="inline-flex items-center gap-1 text-[11px] text-[#163a70] hover:underline"
+                              className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline"
                             >
                               <Pencil className="h-3 w-3" />
                               Rename
@@ -2158,7 +2029,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             <>
                               {' '}
                               · Est. subtotal{' '}
-                              <strong className="text-[#102a4e]">
+                              <strong className="text-ink">
                                 {currencyPrefix}
                                 {groupSubtotal.toLocaleString()}
                               </strong>
@@ -2167,7 +2038,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="divide-y divide-[#edf2f9] bg-white">
+                      <div className="divide-y divide-mist bg-surface">
                         {groupItems.map(({ item, idx }) => {
                           const p = productById.get(item.productId);
                           if (!p) return null;
@@ -2179,10 +2050,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             >
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex flex-wrap items-center gap-x-2">
-                                  <span className="font-semibold text-[#102a4e]">{p.name}</span>
+                                  <span className="font-semibold text-ink">{p.name}</span>
                                   <span className="font-mono text-[11px] text-slate-500">{p.sku}</span>
                                   {item.isOptional && (
-                                    <span className="text-[11px] font-medium text-amber-800">· Optional</span>
+                                    <span className="text-[11px] font-medium text-warning">· Optional</span>
                                   )}
                                 </div>
                                 <input
@@ -2197,7 +2068,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                     }));
                                   }}
                                   placeholder="Optional configuration note for this item…"
-                                  className="w-full max-w-md rounded border border-[#e3ebf6] bg-[#f8fbff] px-2 py-1 text-[11px]"
+                                  className="w-full max-w-md rounded border border-line bg-wash px-2 py-1 text-[11px]"
                                 />
                               </div>
 
@@ -2206,7 +2077,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   aria-label={`Move ${p.sku} to group`}
                                   value={item.groupName || 'Main Equipment'}
                                   onChange={(e) => onMoveItemGroup(idx, e.target.value)}
-                                  className="rounded-md border border-[#b7c9e2] bg-white px-2 py-1 text-[11px]"
+                                  className="rounded-md border border-edge bg-surface px-2 py-1 text-[11px]"
                                 >
                                   {Array.from(
                                     new Set([...BUSINESS_GROUP_PRESETS, ...draft.groups, item.groupName || 'Main Equipment']),
@@ -2227,7 +2098,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                       updatedAt: new Date().toISOString(),
                                     }))
                                   }
-                                  className="rounded-md border border-[#d6e2f2] px-2 py-1 text-[11px] font-medium text-[#163a70] hover:bg-[#f0f5fc]"
+                                  className="rounded-md border border-line px-2 py-1 text-[11px] font-medium text-brand hover:bg-mist"
                                 >
                                   {item.isOptional ? 'Optional' : 'Required'}
                                 </button>
@@ -2245,9 +2116,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                       updatedAt: new Date().toISOString(),
                                     }));
                                   }}
-                                  className="w-16 rounded border border-[#b7c9e2] px-2 py-1 text-right text-xs tabular-nums"
+                                  className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
                                 />
-                                <span className="min-w-[72px] text-right font-medium tabular-nums text-[#102a4e]">
+                                <span className="min-w-[72px] text-right font-medium tabular-nums text-ink">
                                   {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : '—'}
                                 </span>
                                 <button
@@ -2260,7 +2131,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                       updatedAt: new Date().toISOString(),
                                     }))
                                   }
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                                  className="rounded p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -2276,13 +2147,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             )}
 
             {draft.items.length > 0 && (
-              <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 border-t border-[#e3ebf6] pt-3 text-xs tabular-nums">
+              <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 border-t border-line pt-3 text-xs tabular-nums">
                 <span className="text-slate-600">
-                  Required total: <strong className="text-[#102a4e]">{currencyPrefix}{estimatedSubtotal.toLocaleString()}</strong>
+                  Required total: <strong className="text-ink">{currencyPrefix}{estimatedSubtotal.toLocaleString()}</strong>
                 </span>
                 {optionalSubtotal > 0 && (
                   <span className="text-slate-600">
-                    Optional items: <strong className="text-[#102a4e]">{currencyPrefix}{optionalSubtotal.toLocaleString()}</strong>
+                    Optional items: <strong className="text-ink">{currencyPrefix}{optionalSubtotal.toLocaleString()}</strong>
                   </span>
                 )}
               </div>
@@ -2292,7 +2163,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
         {/* STEP 5: TECHNICAL COMPLIANCE REVIEW */}
         {step === 'compliance' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <MultiProductCompliancePanel
               solutionId={draft.id}
               solutionTitle={draft.title}
@@ -2315,15 +2186,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             />
 
             {/* Progressive disclosure for detailed compatibility, power, rack & dependencies */}
-            <div className="border-t border-[#d6e2f2] pt-4 space-y-4">
+            {draft.items.length > 0 ? (
+            <div className="border-t border-line pt-4 space-y-4">
               <button
                 type="button"
                 onClick={() => setShowTechnicalDetails((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#163a70] hover:underline"
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-brand hover:underline"
               >
                 <span>
                   Product compatibility check: <strong>{compatibilityPlain}</strong> —{' '}
-                  {showTechnicalDetails ? 'Hide technical details' : 'Show power, rack & dependency details'}
+                  {showTechnicalDetails ? 'Hide technical details' : 'Show details'}
                 </span>
                 {showTechnicalDetails ? (
                   <ChevronUp className="h-4 w-4 shrink-0" />
@@ -2334,9 +2206,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
               {showTechnicalDetails && (
                 <div className="space-y-5 pt-1 text-xs">
-                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-[#f4f7fc] px-4 py-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-canvas px-4 py-3">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2 font-semibold text-[#102a4e]">
+                      <div className="flex items-center gap-2 font-semibold text-ink">
                         <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
                           {compatibilityPlain}
                         </StatusBadge>
@@ -2348,7 +2220,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       type="button"
                       disabled={draft.items.length === 0}
                       onClick={onExplainValidationWithAi}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#edf3fb] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       Explain with AMU
@@ -2357,12 +2229,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
                   {/* Power summary */}
                   <div className="space-y-2">
-                    <h4 className="font-bold text-[#102a4e]">Electrical power &amp; backup summary</h4>
+                    <h4 className="font-bold text-ink">Electrical power &amp; backup summary</h4>
                     <p className="text-slate-600">{solutionValidation.powerSummary.backupPowerAssessment}</p>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 tabular-nums border-y border-[#e3ebf6] py-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 tabular-nums border-y border-line py-3">
                       <div>
                         <div className="text-[11px] text-slate-500">Known power total</div>
-                        <div className="font-semibold text-[#102a4e]">
+                        <div className="font-semibold text-ink">
                           {solutionValidation.powerSummary.totalLoadWatts === null
                             ? 'Not available'
                             : `${solutionValidation.powerSummary.totalLoadWatts.toLocaleString()} W`}
@@ -2370,7 +2242,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-500">Selected backup UPS capacity</div>
-                        <div className="font-semibold text-[#102a4e]">
+                        <div className="font-semibold text-ink">
                           {solutionValidation.powerSummary.upsCapacityWatts > 0
                             ? `${solutionValidation.powerSummary.upsCapacityWatts.toLocaleString()} W`
                             : 'No UPS selected'}
@@ -2378,7 +2250,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-500">Spare capacity</div>
-                        <div className="font-semibold text-[#102a4e]">
+                        <div className="font-semibold text-ink">
                           {solutionValidation.powerSummary.upsHeadroomWatts === null
                             ? 'Not calculated'
                             : `${solutionValidation.powerSummary.upsHeadroomWatts.toLocaleString()} W`}
@@ -2390,17 +2262,17 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       <div className="overflow-x-auto">
                         <table className="w-full min-w-[560px] text-left text-[11px]">
                           <thead>
-                            <tr className="border-b border-[#d6e2f2] text-slate-600">
+                            <tr className="border-b border-line text-slate-600">
                               <th className="py-2 pr-3 font-semibold">Product</th>
                               <th className="py-2 pr-3 font-semibold">Calculation</th>
                               <th className="py-2 pr-3 font-semibold">Total</th>
                               <th className="py-2 font-semibold">Source</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#edf2f9]">
+                          <tbody className="divide-y divide-mist">
                             {solutionValidation.powerSummary.perProductBreakdown.map((row) => (
                               <tr key={row.sku}>
-                                <td className="py-2 pr-3 font-medium text-[#102a4e]">
+                                <td className="py-2 pr-3 font-medium text-ink">
                                   {row.name} ({row.sku})
                                 </td>
                                 <td className="py-2 pr-3 tabular-nums">
@@ -2424,7 +2296,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
                   {/* Rack fit */}
                   <div className="space-y-1">
-                    <h4 className="font-bold text-[#102a4e]">Rack cabinet fit</h4>
+                    <h4 className="font-bold text-ink">Rack cabinet fit</h4>
                     <p className="text-slate-600">
                       {!solutionValidation.rackSummary.applicable
                         ? 'Not applicable — none of the selected products need rack mounting.'
@@ -2439,10 +2311,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   {/* Missing dependencies */}
                   {solutionValidation.missingComponents.length > 0 && (
                     <div className="space-y-2">
-                      <h4 className="font-bold text-[#102a4e]">
+                      <h4 className="font-bold text-ink">
                         Related accessories &amp; consumables to check ({solutionValidation.missingComponents.length})
                       </h4>
-                      <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+                      <div className="divide-y divide-line border-y border-line">
                         {solutionValidation.missingComponents.map((miss, idx) => {
                           const matched = miss.sku ? products.find((p) => p.sku === miss.sku) : undefined;
                           return (
@@ -2451,7 +2323,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                             >
                               <div className="space-y-0.5">
-                                <div className="font-semibold text-[#102a4e]">
+                                <div className="font-semibold text-ink">
                                   {miss.sku ? `${miss.sku} — ` : ''}{miss.name}{' '}
                                   <span className="font-normal text-slate-500">
                                     · {formatDependencyPlain(miss.classification)}
@@ -2463,7 +2335,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onAddProduct(matched, 1, inferBusinessGroup(matched), { origin: 'user' })}
-                                  className="shrink-0 rounded-md border border-[#163a70] px-2.5 py-1 text-[11px] font-semibold text-[#163a70] hover:bg-[#edf3fb]"
+                                  className="shrink-0 rounded-md border border-brand px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-mist"
                                 >
                                   + Add
                                 </button>
@@ -2478,7 +2350,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   {/* Swap alternatives */}
                   {solutionValidation.suggestedAlternatives.length > 0 && (
                     <div className="space-y-2">
-                      <h4 className="font-bold text-[#102a4e]">Alternative products</h4>
+                      <h4 className="font-bold text-ink">Alternative products</h4>
                       {solutionValidation.suggestedAlternatives.map((grp) => (
                         <div key={grp.forSku} className="space-y-1">
                           <div className="text-slate-600">
@@ -2492,7 +2364,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onSwapProduct(grp.forSku, alt)}
-                                className="font-semibold text-[#1d4ed8] hover:underline"
+                                className="font-semibold text-brand-dark hover:underline"
                               >
                                 Replace
                               </button>
@@ -2506,7 +2378,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   {/* 4 clarifying questions */}
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-bold text-[#102a4e]">
+                      <h4 className="font-bold text-ink">
                         Questions to clarify with the customer
                       </h4>
                       <ProvenanceLabel kind="ai-suggestion" />
@@ -2520,33 +2392,38 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 </div>
               )}
             </div>
+            ) : (
+              <button type="button" className="text-xs font-semibold text-brand hover:underline" onClick={() => setStep('products')}>
+                Choose products
+              </button>
+            )}
           </div>
         )}
 
         {/* STEP 6: REVIEW THE SOLUTION */}
         {step === 'review' && (
-          <div className="space-y-6">
-            <dl className="grid grid-cols-2 gap-4 border-b border-[#e3ebf6] pb-5 text-xs sm:grid-cols-4 tabular-nums">
+          <div className="space-y-4">
+            <dl className="grid grid-cols-2 gap-4 border-b border-line pb-5 text-xs sm:grid-cols-4 tabular-nums">
               <div>
                 <dt className="text-slate-500">Customer requirements</dt>
-                <dd className="mt-1 text-lg font-bold text-[#102a4e]">{activeRequirements.length}</dd>
+                <dd className="mt-1 text-lg font-bold text-ink">{activeRequirements.length}</dd>
                 {needsReviewReqCount > 0 && (
-                  <dd className="text-[11px] text-amber-800">{needsReviewReqCount} needs review</dd>
+                  <dd className="text-[11px] text-warning">{needsReviewReqCount} needs review</dd>
                 )}
               </div>
               <div>
                 <dt className="text-slate-500">Selected products</dt>
-                <dd className="mt-1 text-lg font-bold text-[#102a4e]">{draft.items.length}</dd>
+                <dd className="mt-1 text-lg font-bold text-ink">{draft.items.length}</dd>
                 <dd className="text-[11px] text-slate-500">{totalUnits} total unit(s)</dd>
               </div>
               <div>
                 <dt className="text-slate-500">Compliance status</dt>
-                <dd className="mt-1 text-sm font-bold text-[#102a4e]">{compliancePlain}</dd>
+                <dd className="mt-1 text-sm font-bold text-ink">{compliancePlain}</dd>
                 <dd className="text-[11px] text-slate-500">Compatibility: {compatibilityPlain}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Estimated total (req.)</dt>
-                <dd className="mt-1 text-lg font-bold text-[#102a4e]">
+                <dt className="text-slate-500">Estimated total</dt>
+                <dd className="mt-1 text-lg font-bold text-ink">
                   {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Not available'}
                 </dd>
                 <dd className="text-[11px] text-slate-500">
@@ -2557,7 +2434,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
             {/* Warnings & missing information */}
             {(isSolutionOutdated || solutionValidation.overallStatus !== 'Compatible' || needsReviewReqCount > 0) && (
-              <div className="space-y-1.5 rounded-lg bg-[#fff8e6] px-4 py-3 text-xs text-[#7a4607]">
+              <div className="space-y-1.5 rounded-lg bg-danger-soft px-4 py-3 text-xs text-warning">
                 <div className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Items to check before preparing a quotation
@@ -2578,20 +2455,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
             {/* Selected products summary */}
             <div className="space-y-2">
-              <h4 className="text-xs font-bold text-[#102a4e]">
+              <h4 className="text-xs font-bold text-ink">
                 Selected products {useGroups ? `(organized into ${activeGroupsList.length} group(s))` : ''}
               </h4>
               {draft.items.length === 0 ? (
                 <p className="text-xs text-slate-500">No products selected yet.</p>
               ) : (
-                <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2] text-xs">
+                <div className="divide-y divide-line border-y border-line text-xs">
                   {draft.items.map((item, idx) => {
                     const p = productById.get(item.productId);
                     if (!p) return null;
                     return (
                       <div key={`${item.productId}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                         <div>
-                          <span className="font-semibold text-[#102a4e]">{p.name}</span>{' '}
+                          <span className="font-semibold text-ink">{p.name}</span>{' '}
                           <span className="font-mono text-[11px] text-slate-500">({p.sku})</span>
                           {useGroups && (
                             <span className="ml-2 text-[11px] text-slate-500">
@@ -2599,13 +2476,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             </span>
                           )}
                           {item.isOptional && (
-                            <span className="ml-2 text-[11px] font-medium text-amber-800">· Optional</span>
+                            <span className="ml-2 text-[11px] font-medium text-warning">· Optional</span>
                           )}
                         </div>
                         <div className="tabular-nums text-slate-700">
                           <strong>{item.quantity}</strong> unit(s)
                           {typeof p.sellingPrice === 'number' && p.sellingPrice > 0 && (
-                            <span className="ml-3 font-semibold text-[#102a4e]">
+                            <span className="ml-3 font-semibold text-ink">
                               {currencyPrefix}
                               {(p.sellingPrice * item.quantity).toLocaleString()}
                             </span>
@@ -2619,21 +2496,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             </div>
 
             {/* Supporting Documents */}
-            <div className="space-y-2">
-              <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#102a4e]">
-                <BookOpen className="h-3.5 w-3.5 text-[#163a70]" />
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-xs font-semibold text-brand">
                 Supporting documents ({solutionSupportingDocs.length})
-              </h4>
+              </summary>
               {solutionSupportingDocs.length === 0 ? (
                 <p className="text-xs text-slate-500">
                   No indexed datasheets match the selected products yet. Verify specifications manually.
                 </p>
               ) : (
-                <ul className="divide-y divide-[#edf2f9] border-y border-[#e3ebf6] text-xs">
+                <ul className="divide-y divide-mist border-y border-line text-xs">
                   {solutionSupportingDocs.map(({ doc, matchReason }) => (
                     <li key={doc.id} className="flex items-center justify-between gap-2 py-2">
                       <div>
-                        <span className="font-medium text-[#102a4e]">{doc.title}</span>
+                        <span className="font-medium text-ink">{doc.title}</span>
                         <span className="ml-2 text-[11px] text-slate-500">
                           {doc.category} · {matchReason}
                         </span>
@@ -2642,7 +2518,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenDocument(doc)}
-                          className="font-semibold text-[#1d4ed8] hover:underline"
+                          className="font-semibold text-brand-dark hover:underline"
                         >
                           Open
                         </button>
@@ -2651,14 +2527,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   ))}
                 </ul>
               )}
-            </div>
+            </details>
 
             {/* Export Actions */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#e3ebf6] pt-4">
+            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
               <button
                 type="button"
                 onClick={onDownloadMarkdown}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist"
               >
                 <Download className="h-3.5 w-3.5" />
                 {ACTIONS.exportSolutionReport}
@@ -2666,7 +2542,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <button
                 type="button"
                 onClick={onCopyMarkdown}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-slate-700 hover:bg-mist"
               >
                 <ClipboardCopy className="h-3.5 w-3.5" />
                 Copy summary
@@ -2674,18 +2550,18 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMarkdownPreview((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#f0f5fc]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-slate-700 hover:bg-mist"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 {showMarkdownPreview ? 'Hide text preview' : 'Preview summary text'}
               </button>
               {copyFeedback && (
-                <span className="text-xs font-medium text-[#066862]">{copyFeedback}</span>
+                <span className="text-xs font-medium text-brand-dark">{copyFeedback}</span>
               )}
             </div>
 
             {showMarkdownPreview && (
-              <pre className="max-h-72 overflow-x-auto whitespace-pre-wrap rounded-lg border border-[#d6e2f2] bg-[#f4f7fc] p-3 text-[11px] text-slate-800">
+              <pre className="max-h-72 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-[11px] text-slate-800">
                 {advisoryMarkdown}
               </pre>
             )}
@@ -2695,28 +2571,24 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 7: PREPARE QUOTATION */}
         {step === 'quotation' && (
           <div className="space-y-5">
-            <QuotationStageIndicator stage="draft" />
+            <p className="text-xs text-muted">Your selections will open in Quotations. Nothing is sent to the customer.</p>
 
-            <div className="rounded-lg bg-[#f4f7fc] px-4 py-3 text-xs text-slate-700 leading-relaxed">
-              <strong className="text-[#102a4e]">What happens next:</strong> Clicking the button below opens your AMU Quotation Draft pre-filled with the selected products, quantities, customer, and compliance notes. It does <strong>not</strong> create an official quotation in Odoo 18.
-            </div>
-
-            <dl className="grid grid-cols-1 gap-4 border-y border-[#e3ebf6] py-4 text-xs sm:grid-cols-3 tabular-nums">
+            <dl className="grid grid-cols-1 gap-4 border-y border-line py-4 text-xs sm:grid-cols-3 tabular-nums">
               <div>
                 <dt className="text-slate-500">Customer</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                <dd className="mt-0.5 font-semibold text-ink">
                   {draft.customerName || 'Choose in quotation form'}
                 </dd>
               </div>
               <div>
                 <dt className="text-slate-500">Products to carry over</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                <dd className="mt-0.5 font-semibold text-ink">
                   {draft.items.length} line(s) · {totalUnits} unit(s)
                 </dd>
               </div>
               <div>
                 <dt className="text-slate-500">Estimated total (required items)</dt>
-                <dd className="mt-0.5 font-semibold text-[#102a4e]">
+                <dd className="mt-0.5 font-semibold text-ink">
                   {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Confirm in quotation'}
                 </dd>
               </div>
@@ -2728,13 +2600,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   type="button"
                   disabled={draft.items.length === 0}
                   onClick={onPrepareQuotation}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#163a70] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#102a52] disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                 >
-                  Prepare AMU Quotation Draft
+                  Continue to quotations
                   <ArrowRight className="h-4 w-4" />
                 </button>
               ) : (
-                <p className="text-xs text-amber-800">
+                <p className="text-xs text-warning">
                   Your current role does not have permission to prepare quotation drafts.
                 </p>
               )}
@@ -2742,14 +2614,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 type="button"
                 onClick={onSaveDraft}
                 disabled={savingSolution}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-4 py-2.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-4 py-2.5 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                Save solution first
+                Save solution
               </button>
             </div>
             {draft.items.length === 0 && (
-              <p className="text-xs text-amber-800">
+              <p className="text-xs text-warning">
                 Add at least one product in Step 3 before preparing a quotation draft.
               </p>
             )}
@@ -2757,15 +2629,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         )}
 
         {/* Footer step navigation */}
-        <div className="flex items-center justify-between border-t border-[#e3ebf6] pt-4">
+        <div className="flex items-center justify-between border-t border-line pt-4">
           {prevStep ? (
             <button
               type="button"
               onClick={() => setStep(prevStep.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b7c9e2] bg-white px-3.5 py-2 text-xs font-medium text-[#163a70] hover:bg-[#f0f5fc]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-medium text-brand hover:bg-mist"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back: {prevStep.shortLabel}
+              Back
             </button>
           ) : (
             <span />
@@ -2774,17 +2646,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             <button
               type="button"
               onClick={() => setStep(nextStep.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white hover:bg-[#102a52]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
-              Next: {nextStep.shortLabel}
+              Next &middot; {nextStep.shortLabel}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#066862]">
-              <CheckCircle2 className="h-4 w-4" />
-              Ready for quotation draft
-            </span>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

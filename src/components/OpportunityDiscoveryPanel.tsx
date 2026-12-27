@@ -588,8 +588,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
             onClick={() => setSubTab('discover')}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
               subTab === 'discover'
-                ? 'bg-[#141923] text-white'
-                : 'border border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                ? 'bg-ink text-white'
+                : 'border border-edge bg-surface text-copy hover:bg-mist'
             }`}
           >
             Discover ({filteredDiscovered.length})
@@ -602,8 +602,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
               subTab === 'saved'
-                ? 'bg-[#0f766e] text-white'
-                : 'border border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                ? 'bg-brand text-white'
+                : 'border border-edge bg-surface text-copy hover:bg-mist'
             }`}
           >
             Saved ({saved.length})
@@ -612,13 +612,13 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
       )}
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        <div className="rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           {error}
         </div>
       )}
 
       {notice && (
-        <div className="rounded-lg border border-[#e5e7eb] bg-white px-3.5 py-2 text-xs text-[#374151]">
+        <div className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs text-copy">
           {notice}
         </div>
       )}
@@ -626,16 +626,16 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
       {/* DISCOVER TAB */}
       {subTab === 'discover' && (
         <div className="space-y-4">
-          <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
+          <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <div className="relative min-w-0 flex-1">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9ca3af]" />
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-quiet" />
                 <input
                   type="text"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                   placeholder="Search by tender, organization, or website (e.g. printer, world, UN)…"
-                  className="w-full rounded-lg border border-[#d1d5db] bg-white py-2 pl-9 pr-3 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
+                  className="w-full rounded-lg border border-edge bg-surface py-2 pl-9 pr-3 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -644,8 +644,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   onClick={() => setShowFilters((v) => !v)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                     showFilters || activeFilterCount > 0
-                      ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                      : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                      ? 'border-brand bg-brand-soft text-brand'
+                      : 'border-edge bg-surface text-copy hover:bg-mist'
                   }`}
                 >
                   <Filter className="h-3.5 w-3.5" />
@@ -655,7 +655,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   type="button"
                   disabled={loadingDiscover}
                   onClick={() => void runDiscovery()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loadingDiscover ? 'animate-spin' : ''}`} />
                   Refresh
@@ -664,13 +664,13 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
             </div>
 
             {showFilters && (
-              <div className="space-y-3 border-t border-[#f3f4f6] pt-3">
+              <div className="space-y-3 border-t border-mist pt-3">
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                   <select
                     aria-label="Website"
                     value={websiteFilter}
                     onChange={(e) => setWebsiteFilter(e.target.value)}
-                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                    className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink"
                   >
                     <option value="all">All websites</option>
                     {websiteOptions.map((name) => (
@@ -683,7 +683,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     aria-label="Category"
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                    className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink"
                   >
                     <option value="all">All categories</option>
                     <option value="Printing">Printing &amp; Imaging</option>
@@ -695,7 +695,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     aria-label="Type"
                     value={opportunityType}
                     onChange={(e) => setOpportunityType(e.target.value)}
-                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                    className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink"
                   >
                     <option value="all">All types</option>
                     <option value="Public Tender">Public Tender</option>
@@ -710,16 +710,16 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     aria-label="Deadline before"
                     value={deadlineBefore}
                     onChange={(e) => setDeadlineBefore(e.target.value)}
-                    className="rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                    className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <label className="inline-flex items-center gap-2 text-[#374151]">
+                  <label className="inline-flex items-center gap-2 text-copy">
                     <input
                       type="checkbox"
                       checked={relevantOnly}
                       onChange={(e) => setRelevantOnly(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+                      className="h-3.5 w-3.5 rounded border-edge text-brand focus:ring-brand"
                     />
                     Only show tenders relevant to our products
                   </label>
@@ -733,7 +733,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         setDeadlineBefore('');
                         setRelevantOnly(true);
                       }}
-                      className="font-medium text-[#0f766e] hover:underline"
+                      className="font-medium text-brand hover:underline"
                     >
                       Clear filters
                     </button>
@@ -742,9 +742,9 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-2.5 text-xs text-[#6b7280]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mist pt-2.5 text-xs text-muted">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Globe className="h-3.5 w-3.5 text-[#9ca3af]" />
+                <Globe className="h-3.5 w-3.5 text-quiet" />
                 <span>
                   {enabledWebsites.length === 0
                     ? 'No tender websites enabled.'
@@ -760,7 +760,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline"
+                    className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
                   >
                     <Settings className="h-3 w-3" />
                     Manage websites
@@ -771,7 +771,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
           </div>
 
           {loadingDiscover ? (
-            <div className="rounded-xl border border-[#e5e7eb] bg-white py-10 text-center text-xs text-[#6b7280]">
+            <div className="rounded-xl border border-line bg-surface py-10 text-center text-xs text-muted">
               Checking your saved websites…
             </div>
           ) : filteredDiscovered.length === 0 ? (
@@ -788,12 +788,12 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   return (
                     <article
                       key={opp.id}
-                      className="space-y-2.5 rounded-xl border border-[#e5e7eb] bg-white p-4 transition-colors hover:border-[#d1d5db]"
+                      className="space-y-2.5 rounded-xl border border-line bg-surface p-4 transition-colors hover:border-edge"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
-                            <span className="font-medium text-[#374151]">{opp.sourceName}</span>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                            <span className="font-medium text-copy">{opp.sourceName}</span>
                             <span>·</span>
                             <span>{opp.opportunityType}</span>
                             {opp.deadline && (
@@ -811,11 +811,11 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => setSelectedDiscovered(opp)}
-                            className="text-left text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                            className="text-left text-sm font-semibold text-ink hover:text-brand hover:underline"
                           >
                             {cleanDisplayText(opp.title)}
                           </button>
-                          <p className="text-xs text-[#6b7280]">
+                          <p className="text-xs text-muted">
                             {opp.procuringOrganization}
                             {opp.country ? ` · ${opp.country}` : ''}
                           </p>
@@ -827,7 +827,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             onClick={() => setSelectedDiscovered(opp)}
                             title="View details"
                             aria-label={`View ${cleanDisplayText(opp.title)}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -835,9 +835,9 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             type="button"
                             disabled={analyzingId === opp.id}
                             onClick={() => void handleAnalyze(opp)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist disabled:opacity-50"
                           >
-                            <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                            <Sparkles className="h-3.5 w-3.5 text-brand" />
                             {analyzingId === opp.id ? 'Checking…' : 'Check Fit'}
                           </button>
                           {canManageSaved && (
@@ -847,8 +847,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               onClick={() => void handleSaveOpportunity(opp)}
                               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-70 ${
                                 isSaved
-                                  ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e]'
-                                  : 'bg-[#141923] text-white hover:bg-[#1f2937]'
+                                  ? 'border border-brand/40 bg-brand-soft text-brand'
+                                  : 'bg-ink text-white hover:bg-ink'
                               }`}
                             >
                               {isSaved ? (
@@ -862,8 +862,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-2 text-[11px]">
-                        <span className="line-clamp-1 max-w-2xl text-[#6b7280]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mist pt-2 text-[11px]">
+                        <span className="line-clamp-1 max-w-2xl text-muted">
                           {cleanDisplayText(opp.description)}
                         </span>
                         <div className="flex shrink-0 items-center gap-3">
@@ -872,7 +872,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               href={link}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-[#374151] hover:text-[#111827] hover:underline"
+                              className="inline-flex items-center gap-1 font-medium text-copy hover:text-ink hover:underline"
                             >
                               Open Tender
                               <ExternalLink className="h-3 w-3" />
@@ -882,7 +882,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => launchSolutionFromDiscovered(opp)}
-                              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                              className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
                             >
                               Prepare Solution
                               <ArrowRight className="h-3 w-3" />
@@ -911,22 +911,22 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
       {/* SAVED TAB — clean scannable list with View/Edit pop-up */}
       {subTab === 'saved' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e5e7eb] bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-3">
             <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#9ca3af]" />
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-quiet" />
               <input
                 type="text"
                 value={savedSearch}
                 onChange={(e) => setSavedSearch(e.target.value)}
                 placeholder="Search saved opportunities…"
-                className="w-full rounded-lg border border-[#d1d5db] bg-white py-1.5 pl-8 pr-3 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-lg border border-edge bg-surface py-1.5 pl-8 pr-3 text-xs text-ink focus:border-brand focus:outline-none"
               />
             </div>
             <select
               aria-label="Filter status"
               value={savedStatusFilter}
               onChange={(e) => setSavedStatusFilter(e.target.value)}
-              className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs text-[#111827]"
+              className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs text-ink"
             >
               <option value="all">All statuses</option>
               <option value="follow-up">Needs follow-up</option>
@@ -939,7 +939,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
           </div>
 
           {loadingSaved ? (
-            <div className="rounded-xl border border-[#e5e7eb] bg-white py-10 text-center text-xs text-[#6b7280]">
+            <div className="rounded-xl border border-line bg-surface py-10 text-center text-xs text-muted">
               Loading saved opportunities…
             </div>
           ) : filteredSaved.length === 0 ? (
@@ -948,10 +948,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
             </EmptyState>
           ) : (
             <>
-              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[660px] text-left text-xs">
-                    <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                    <thead className="border-b border-line bg-wash text-muted">
                       <tr>
                         <th className="px-4 py-2.5 font-medium">Opportunity</th>
                         <th className="px-3 py-2.5 font-medium">Due</th>
@@ -959,25 +959,25 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f3f4f6]">
+                    <tbody className="divide-y divide-mist">
                       {savedPage.pageItems.map((item) => {
                         const link = safeHref(item.originalLink);
                         return (
-                          <tr key={item.id} className="hover:bg-[#f9fafb]">
+                          <tr key={item.id} className="hover:bg-wash">
                             <td className="px-4 py-3">
                               <button
                                 type="button"
                                 onClick={() => setSelectedSaved(item)}
-                                className="text-left font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                                className="text-left font-semibold text-ink hover:text-brand hover:underline"
                               >
                                 {cleanDisplayText(item.title)}
                               </button>
-                              <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                              <div className="mt-0.5 text-[11px] text-muted">
                                 {item.procuringOrganization}
                                 {item.assignedOwnerName ? ` · ${item.assignedOwnerName}` : ''}
                               </div>
                             </td>
-                            <td className="px-3 py-3 whitespace-nowrap text-[#6b7280]">
+                            <td className="px-3 py-3 whitespace-nowrap text-muted">
                               {item.deadline || item.followUpDate || '—'}
                             </td>
                             <td className="px-3 py-3 whitespace-nowrap">
@@ -992,7 +992,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                   onClick={() => setSelectedSaved(item)}
                                   title="View / Edit"
                                   aria-label={`View ${cleanDisplayText(item.title)}`}
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                 </button>
@@ -1000,7 +1000,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                   <button
                                     type="button"
                                     onClick={() => launchSolutionFromSaved(item)}
-                                    className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                                    className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
                                   >
                                     Prepare Solution
                                     <ArrowRight className="h-3 w-3" />
@@ -1013,7 +1013,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                     rel="noopener noreferrer"
                                     aria-label="Open original tender"
                                     title="Open original tender"
-                                    className="rounded-md border border-[#d1d5db] bg-white p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                    className="rounded-md border border-edge bg-surface p-1.5 text-muted hover:bg-mist hover:text-ink"
                                   >
                                     <ExternalLink className="h-3 w-3" />
                                   </a>
@@ -1024,7 +1024,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                     aria-label={`Remove ${item.title}`}
                                     title="Remove"
                                     onClick={() => void handleDeleteSaved(item.id)}
-                                    className="rounded-md p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600"
+                                    className="rounded-md p-1.5 text-quiet hover:bg-danger-soft hover:text-danger"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1060,7 +1060,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
         const link = safeHref(opp.originalLink);
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+            className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
             onClick={() => setSelectedDiscovered(null)}
           >
             <div
@@ -1068,12 +1068,12 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               aria-modal="true"
               aria-label="Tender details"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-2xl"
+              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
             >
-              <div className="flex items-start justify-between gap-4 border-b border-[#e5e7eb] bg-[#f9fafb] px-6 py-4">
+              <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-6 py-4">
                 <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
-                    <span className="font-medium text-[#374151]">{opp.sourceName}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                    <span className="font-medium text-copy">{opp.sourceName}</span>
                     <span>·</span>
                     <span>{opp.opportunityType}</span>
                     {opp.referenceNumber && (
@@ -1083,10 +1083,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                       </>
                     )}
                   </div>
-                  <h3 className="text-base font-semibold text-[#111827]">
+                  <h3 className="text-base font-semibold text-ink">
                     {cleanDisplayText(opp.title)}
                   </h3>
-                  <p className="text-xs text-[#6b7280]">
+                  <p className="text-xs text-muted">
                     {opp.procuringOrganization}
                     {opp.country ? ` · ${opp.country}` : ''}
                   </p>
@@ -1095,44 +1095,44 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   type="button"
                   aria-label="Close"
                   onClick={() => setSelectedDiscovered(null)}
-                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#e5e7eb]/60 hover:text-[#111827]"
+                  className="rounded-lg p-1.5 text-muted hover:bg-line/60 hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
               <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
-                <dl className="grid grid-cols-2 gap-3 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] p-4 sm:grid-cols-3">
+                <dl className="grid grid-cols-2 gap-3 rounded-xl border border-line bg-wash p-4 sm:grid-cols-3">
                   <div>
-                    <dt className="text-[11px] text-[#6b7280]">Published</dt>
-                    <dd className="mt-0.5 font-medium text-[#111827]">
+                    <dt className="text-[11px] text-muted">Published</dt>
+                    <dd className="mt-0.5 font-medium text-ink">
                       {opp.publicationDate || 'Not stated'}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] text-[#6b7280]">Deadline</dt>
-                    <dd className="mt-0.5 font-medium text-[#111827]">
+                    <dt className="text-[11px] text-muted">Deadline</dt>
+                    <dd className="mt-0.5 font-medium text-ink">
                       {opp.deadline || 'Not stated'}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] text-[#6b7280]">Category</dt>
-                    <dd className="mt-0.5 font-medium text-[#111827]">{opp.category}</dd>
+                    <dt className="text-[11px] text-muted">Category</dt>
+                    <dd className="mt-0.5 font-medium text-ink">{opp.category}</dd>
                   </div>
                 </dl>
 
                 <div className="space-y-1.5">
-                  <h4 className="text-xs font-semibold text-[#111827]">Summary</h4>
-                  <p className="leading-relaxed text-[#374151]">
+                  <h4 className="text-xs font-semibold text-ink">Summary</h4>
+                  <p className="leading-relaxed text-copy">
                     {cleanDisplayText(opp.description)}
                   </p>
                 </div>
 
                 {assessment ? (
-                  <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-[#f9fafb] p-4">
+                  <div className="space-y-3 rounded-xl border border-line bg-wash p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#111827]">Fit Assessment</span>
+                        <span className="font-semibold text-ink">Fit Assessment</span>
                         <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
                           {assessment.advisoryRelevance}
                         </StatusBadge>
@@ -1146,27 +1146,27 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               `Help evaluate this opportunity: "${opp.title}" (${opp.procuringOrganization}). Key items: ${assessment.requestedProductsAndServices.join(', ') || 'see description'}.`,
                             );
                           }}
-                          className="font-medium text-[#0f766e] hover:underline"
+                          className="font-medium text-brand hover:underline"
                         >
                           Ask AMU →
                         </button>
                       )}
                     </div>
-                    <p className="text-[#374151]">{assessment.advisoryExplanation}</p>
+                    <p className="text-copy">{assessment.advisoryExplanation}</p>
                     {assessment.productMatches.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-medium text-[#6b7280]">
+                        <div className="text-[11px] font-medium text-muted">
                           Matching products
                         </div>
                         <ul className="space-y-1">
                           {assessment.productMatches.map((m) => (
                             <li
                               key={m.productId}
-                              className="flex items-center justify-between rounded-lg border border-[#e5e7eb] bg-white px-3 py-1.5"
+                              className="flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-1.5"
                             >
-                              <span className="text-[#111827]">
+                              <span className="text-ink">
                                 {m.productName}{' '}
-                                <span className="font-mono text-[11px] text-[#6b7280]">
+                                <span className="font-mono text-[11px] text-muted">
                                   ({m.sku})
                                 </span>
                               </span>
@@ -1179,37 +1179,37 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                       </div>
                     )}
                     {assessment.missingProductInfo.length > 0 && (
-                      <p className="text-[11px] text-amber-800">
+                      <p className="text-[11px] text-warning">
                         To verify: {assessment.missingProductInfo.join(' · ')}
                       </p>
                     )}
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#d1d5db] px-4 py-3">
-                    <span className="text-[#6b7280]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-edge px-4 py-3">
+                    <span className="text-muted">
                       Check how well this tender matches your product catalogue.
                     </span>
                     <button
                       type="button"
                       disabled={analyzingId === opp.id}
                       onClick={() => void handleAnalyze(opp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#f3f4f6] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 font-medium text-ink hover:bg-mist disabled:opacity-50"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      <Sparkles className="h-3.5 w-3.5 text-brand" />
                       {analyzingId === opp.id ? 'Checking…' : 'Check Fit'}
                     </button>
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-wash px-6 py-3">
                 <div>
                   {link && (
                     <a
                       href={link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                     >
                       Open Original Tender
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1224,8 +1224,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                       onClick={() => void handleSaveOpportunity(opp)}
                       className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-70 ${
                         isSaved
-                          ? 'border border-[#0f766e]/40 bg-[#f0fdfa] text-[#0f766e]'
-                          : 'bg-[#141923] text-white hover:bg-[#1f2937]'
+                          ? 'border border-brand/40 bg-brand-soft text-brand'
+                          : 'bg-ink text-white hover:bg-ink'
                       }`}
                     >
                       {isSaved ? (
@@ -1240,7 +1240,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => launchSolutionFromDiscovered(opp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                     >
                       Prepare Solution
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -1259,7 +1259,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
         const link = safeHref(item.originalLink);
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+            className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
             onClick={() => setSelectedSaved(null)}
           >
             <div
@@ -1267,26 +1267,26 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               aria-modal="true"
               aria-label="Saved opportunity details"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-2xl"
+              className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
             >
-              <div className="flex items-start justify-between gap-4 border-b border-[#e5e7eb] bg-[#f9fafb] px-6 py-4">
+              <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-6 py-4">
                 <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6b7280]">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
                     <StatusBadge tone={statusTone(item.internalStatus)}>
                       {item.internalStatus}
                     </StatusBadge>
                     {item.deadline && <span>Due {item.deadline}</span>}
                   </div>
-                  <h3 className="text-base font-semibold text-[#111827]">
+                  <h3 className="text-base font-semibold text-ink">
                     {cleanDisplayText(item.title)}
                   </h3>
-                  <p className="text-xs text-[#6b7280]">{item.procuringOrganization}</p>
+                  <p className="text-xs text-muted">{item.procuringOrganization}</p>
                 </div>
                 <button
                   type="button"
                   aria-label="Close"
                   onClick={() => setSelectedSaved(null)}
-                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#e5e7eb]/60 hover:text-[#111827]"
+                  className="rounded-lg p-1.5 text-muted hover:bg-line/60 hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1294,23 +1294,23 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
 
               <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
                 <div className="space-y-1.5">
-                  <h4 className="font-semibold text-[#111827]">Summary</h4>
-                  <p className="leading-relaxed text-[#374151]">
+                  <h4 className="font-semibold text-ink">Summary</h4>
+                  <p className="leading-relaxed text-copy">
                     {cleanDisplayText(item.description)}
                   </p>
                 </div>
 
                 {item.relevantProductMatches.length > 0 && (
                   <div className="space-y-1.5">
-                    <h4 className="font-semibold text-[#111827]">Matched Products</h4>
+                    <h4 className="font-semibold text-ink">Matched Products</h4>
                     <div className="flex flex-wrap gap-1.5">
                       {item.relevantProductMatches.map((m) => (
                         <span
                           key={m.productId}
-                          className="rounded-md border border-[#e5e7eb] bg-[#f9fafb] px-2.5 py-1 text-[11px] text-[#374151]"
+                          className="rounded-md border border-line bg-wash px-2.5 py-1 text-[11px] text-copy"
                         >
                           {m.productName}{' '}
-                          <span className="font-mono text-[#6b7280]">({m.sku})</span>
+                          <span className="font-mono text-muted">({m.sku})</span>
                         </span>
                       ))}
                     </div>
@@ -1318,8 +1318,8 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                 )}
 
                 {canManageSaved && (
-                  <div className="grid gap-3 border-t border-[#f3f4f6] pt-4 sm:grid-cols-2">
-                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                  <div className="grid gap-3 border-t border-mist pt-4 sm:grid-cols-2">
+                    <label className="space-y-1 text-[11px] font-medium text-muted">
                       Status
                       <select
                         value={item.internalStatus}
@@ -1328,7 +1328,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             internalStatus: e.target.value as SavedOpportunityStatus,
                           })
                         }
-                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                       >
                         {SAVED_OPPORTUNITY_STATUSES.map((st) => (
                           <option key={st} value={st}>
@@ -1337,7 +1337,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         ))}
                       </select>
                     </label>
-                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                    <label className="space-y-1 text-[11px] font-medium text-muted">
                       Priority
                       <select
                         value={item.priority}
@@ -1346,14 +1346,14 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             priority: e.target.value as OpportunityPriority,
                           })
                         }
-                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                       >
                         <option value="High">High</option>
                         <option value="Medium">Medium</option>
                         <option value="Low">Low</option>
                       </select>
                     </label>
-                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                    <label className="space-y-1 text-[11px] font-medium text-muted">
                       Follow-up Date
                       <input
                         type="date"
@@ -1361,10 +1361,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         onChange={(e) =>
                           void handleUpdateSaved(item.id, { followUpDate: e.target.value })
                         }
-                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                       />
                     </label>
-                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280]">
+                    <label className="space-y-1 text-[11px] font-medium text-muted">
                       Owner
                       <input
                         type="text"
@@ -1375,10 +1375,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             void handleUpdateSaved(item.id, { assignedOwnerName: e.target.value });
                           }
                         }}
-                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                       />
                     </label>
-                    <label className="space-y-1 text-[11px] font-medium text-[#6b7280] sm:col-span-2">
+                    <label className="space-y-1 text-[11px] font-medium text-muted sm:col-span-2">
                       Notes
                       <textarea
                         rows={3}
@@ -1389,21 +1389,21 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             void handleUpdateSaved(item.id, { followUpNotes: e.target.value });
                           }
                         }}
-                        className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs font-normal text-[#111827]"
+                        className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                       />
                     </label>
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-wash px-6 py-3">
                 <div className="flex items-center gap-2">
                   {link && (
                     <a
                       href={link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                     >
                       Open Tender
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1413,7 +1413,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => void handleDeleteSaved(item.id)}
-                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-danger-soft"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Remove
@@ -1424,7 +1424,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedSaved(null)}
-                    className="rounded-lg border border-[#d1d5db] bg-white px-3.5 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                    className="rounded-lg border border-edge bg-surface px-3.5 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                   >
                     Done
                   </button>
@@ -1432,7 +1432,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => launchSolutionFromSaved(item)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                     >
                       Prepare Solution
                       <ArrowRight className="h-3.5 w-3.5" />

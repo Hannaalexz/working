@@ -1,5 +1,7 @@
+import { Blocks } from 'lucide-react';
 import {
   Activity,
+  ShieldCheck,
   ArrowRight,
   BarChart3,
   Boxes,
@@ -316,6 +318,7 @@ export function CommandCenterView({
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={<Blocks />}
         title="AMU Workspace"
         subtitle="Select a business agent or open Ask AMU to analyze records within your authorized scope."
         badge={<StatusBadge tone="neutral">{accessLabel}</StatusBadge>}
@@ -323,7 +326,7 @@ export function CommandCenterView({
           <button
             type="button"
             onClick={() => onAsk('Help me find the right AMU business agent for my question, then answer using only authorized evidence.')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-success-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ask AMU
@@ -418,9 +421,9 @@ export function CommandCenterView({
       )}
 
       <section aria-labelledby="agents-heading" className="amu-section-band overflow-hidden rounded-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-brand-soft px-5 py-3.5">
           <div>
-            <h2 id="agents-heading" className="text-sm font-bold text-[#0f2544]">
+            <h2 id="agents-heading" className="text-sm font-bold text-ink">
               Business agents
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
@@ -431,7 +434,7 @@ export function CommandCenterView({
             <button
               type="button"
               onClick={() => onOpen('administration')}
-              className="rounded-lg border border-[#b6cef0] bg-[#f4f8fd] px-3 py-1.5 text-xs font-semibold text-[#1e4fa3] transition hover:bg-white"
+              className="rounded-lg border border-edge bg-wash px-3 py-1.5 text-xs font-semibold text-brand-dark transition hover:bg-surface"
             >
               Open Administration →
             </button>
@@ -447,15 +450,15 @@ export function CommandCenterView({
               return (
                 <div
                   key={key}
-                  className="flex min-h-32 flex-col rounded-xl border border-dashed border-[#a9bdd8] bg-[#e4ecf7] p-4 text-left"
+                  className="flex min-h-32 flex-col rounded-xl border border-dashed border-edge bg-brand-soft p-4 text-left"
                 >
                   <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d3dfef] text-slate-500">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-slate-500">
                       <Icon className="h-4 w-4" />
                     </span>
                     <StatusBadge tone="neutral">Restricted</StatusBadge>
                   </div>
-                  <span className="text-sm font-semibold text-[#1d3354]">{definition.title}</span>
+                  <span className="text-sm font-semibold text-copy">{definition.title}</span>
                   <span className="mt-1 text-xs leading-relaxed text-slate-600">
                     Not assigned to {accessLabel}.
                   </span>
@@ -463,7 +466,7 @@ export function CommandCenterView({
                     <button
                       type="button"
                       onClick={() => onOpen('admin-roles')}
-                      className="mt-auto pt-3 text-left text-[11px] font-semibold text-[#087a58] hover:underline"
+                      className="mt-auto pt-3 text-left text-[11px] font-semibold text-success-dark hover:underline"
                     >
                       Configure group access →
                     </button>
@@ -478,7 +481,7 @@ export function CommandCenterView({
                 key={key}
                 type="button"
                 onClick={() => onOpen(key)}
-                className={`group flex min-h-32 flex-col rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${accent.card}`}
+                className={`group flex min-h-32 flex-col rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${accent.card}`}
               >
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${accent.iconBg}`}>
@@ -486,7 +489,7 @@ export function CommandCenterView({
                   </span>
                   <ArrowRight className={`h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 ${accent.arrow}`} />
                 </div>
-                <span className="text-sm font-bold text-[#0f2544]">{definition.title}</span>
+                <span className="text-sm font-bold text-ink">{definition.title}</span>
                 <span className="mt-1 text-xs leading-relaxed text-slate-700">{definition.purpose}</span>
               </button>
             );
@@ -533,6 +536,7 @@ export function AgentLandingView({
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={<Blocks />}
         title={definition.title}
         subtitle={definition.purpose}
         badge={<StatusBadge tone={isSynthetic ? 'warning' : 'success'}>{data.provenance?.label ?? 'Authorized data'}</StatusBadge>}
@@ -540,7 +544,7 @@ export function AgentLandingView({
           <button
             type="button"
             onClick={() => onAsk(definition.questions[0])}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-success-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ask AMU
@@ -564,12 +568,12 @@ export function AgentLandingView({
       )}
 
       <section aria-labelledby="agent-solutions-heading" className="amu-section-band overflow-hidden rounded-xl">
-        <div className={`flex items-center gap-2.5 border-b border-[#b9cde8] px-5 py-3.5 ${AGENT_ACCENT_STYLES[agent].header}`}>
+        <div className={`flex items-center gap-2.5 border-b border-edge px-5 py-3.5 ${AGENT_ACCENT_STYLES[agent].header}`}>
           <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${AGENT_ACCENT_STYLES[agent].iconBg}`}>
             <Icon className="h-4 w-4" />
           </span>
           <div>
-            <h2 id="agent-solutions-heading" className="text-sm font-bold text-[#0f2544]">Workflows</h2>
+            <h2 id="agent-solutions-heading" className="text-sm font-bold text-ink">Workflows</h2>
             <p className="text-xs text-slate-600">Choose a task to open its detailed view.</p>
           </div>
         </div>
@@ -582,13 +586,13 @@ export function AgentLandingView({
                 key={task.destination}
                 type="button"
                 onClick={() => onOpenDetail(task.destination)}
-                className={`group flex min-h-24 items-start justify-between gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${tile}`}
+                className={`group flex min-h-24 items-start justify-between gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${tile}`}
               >
                 <span>
-                  <span className="block text-sm font-bold text-[#0f2544]">{task.title}</span>
+                  <span className="block text-sm font-bold text-ink">{task.title}</span>
                   <span className="mt-1 block text-xs leading-relaxed text-slate-700">{task.description}</span>
                 </span>
-                <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-[#0f2544]" />
+                <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-ink" />
               </button>
             );
           })}
@@ -596,23 +600,23 @@ export function AgentLandingView({
       </section>
 
       <section className="amu-section-band overflow-hidden rounded-xl">
-        <div className="border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
-          <h2 className="text-sm font-bold text-[#0a4d3c]">Suggested questions</h2>
-          <p className="text-xs text-[#1c6351]">Click any prompt to ask AMU with your authorized data scope.</p>
+        <div className="border-b border-edge bg-success-soft px-5 py-3">
+          <h2 className="text-sm font-bold text-success-dark">Suggested questions</h2>
+          <p className="text-xs text-success-dark">Click any prompt to ask AMU with your authorized data scope.</p>
         </div>
         <div className="flex flex-wrap gap-2.5 p-4">
           {definition.questions.map((question, idx) => {
             const pillStyles = [
-              'border-[#b6cef0] bg-[#e6f0fd] text-[#153e80] hover:bg-[#d6e7fc]',
-              'border-[#9dd9d2] bg-[#e0f5f2] text-[#095c56] hover:bg-[#cceee9]',
-              'border-[#a2dfc3] bg-[#e6f9f0] text-[#0b5340] hover:bg-[#ccefe0]',
+              'border-edge bg-brand-soft text-brand-dark hover:bg-brand-soft',
+              'border-edge bg-success-soft text-success-dark hover:bg-success-soft',
+              'border-edge bg-success-soft text-success-dark hover:bg-success-soft',
             ];
             return (
               <button
                 key={question}
                 type="button"
                 onClick={() => onAsk(question)}
-                className={`rounded-lg border px-3.5 py-2 text-left text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${pillStyles[idx % pillStyles.length]}`}
+                className={`rounded-lg border px-3.5 py-2 text-left text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${pillStyles[idx % pillStyles.length]}`}
               >
                 {question}
               </button>
@@ -630,8 +634,8 @@ export function AgentLandingView({
 
       {readiness.length > 0 && (
         <section aria-label="Domain data readiness" className="amu-section-band overflow-hidden rounded-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-[#085c56]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-success-soft px-5 py-3">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-success-dark">
               {isSynthetic ? 'Domain data readiness (synthetic)' : 'Odoo 18 data readiness'}
             </h2>
             {limitedReadiness.length > 0 ? (
@@ -644,7 +648,7 @@ export function AgentLandingView({
             {readiness.map((entry) => (
               <div key={entry.domain} className="amu-card-slate rounded-xl p-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-[#0f2544]">{entry.model}</span>
+                  <span className="font-mono font-semibold text-ink">{entry.model}</span>
                   <StatusBadge tone={readinessTone(entry.status)}>{entry.status}</StatusBadge>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-700">{entry.detail}</p>
@@ -670,26 +674,27 @@ export function AdministrationLandingView({
 }) {
   const items = getVisibleAdminNavigation(permissions, role);
   return (
-    <div className="space-y-5">
+    <div className="amu-admin space-y-4">
       <PageHeader
+        icon={<ShieldCheck />}
         title="Administration"
         subtitle="Manage AMU users, application groups, effective permissions, integrations, and security audit logs."
         badge={<StatusBadge tone="neutral">{role}</StatusBadge>}
       />
-      <SystemNotice tone="info" title="Platform administration vs. business agent access">
-        Users, AMU groups, agent entitlements, and permission policies are enforced by the AMU backend. Platform administration does not automatically grant confidential business-agent access — assign business groups in{' '}
+      <SystemNotice tone="info" title="Business access">
+        Business data requires a separate group assignment. Manage membership in{' '}
         <button
           type="button"
           onClick={() => onOpen('admin-users')}
-          className="font-semibold underline hover:text-[#1d4ed8]"
+          className="font-semibold underline hover:text-brand-dark"
         >
           Users &amp; Access
         </button>{' '}
-        or configure them in{' '}
+        or configure groups in{' '}
         <button
           type="button"
           onClick={() => onOpen('admin-roles')}
-          className="font-semibold underline hover:text-[#1d4ed8]"
+          className="font-semibold underline hover:text-brand-dark"
         >
           Roles &amp; Permissions
         </button>
@@ -699,11 +704,11 @@ export function AdministrationLandingView({
           : 'Current data source: live read-only Odoo 18.'}
       </SystemNotice>
       <section className="amu-section-band overflow-hidden rounded-xl">
-        <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
-          <h2 className="text-sm font-bold text-[#0f2544]">Administration modules</h2>
+        <div className="border-b border-edge bg-brand-soft px-5 py-3.5">
+          <h2 className="text-sm font-bold text-ink">Administration modules</h2>
           <p className="text-xs text-slate-600">Select a control panel to manage AMU access, audits, or diagnostics.</p>
         </div>
-        <div className="grid gap-3.5 p-5 md:grid-cols-2 xl:grid-cols-3">
+        <div className="amu-admin-modules grid gap-4 p-4 md:grid-cols-2">
           {items.map((item) => {
             const Icon = item.icon;
             const accent = ADMIN_ACCENT_STYLES[item.key] ?? ADMIN_ACCENT_STYLES['admin-settings'];
@@ -712,13 +717,13 @@ export function AdministrationLandingView({
                 key={item.key}
                 type="button"
                 onClick={() => onOpen(item.key)}
-                className={`group flex min-h-28 items-start gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${accent.card}`}
+                className={`group flex min-h-28 items-start gap-3 rounded-xl p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${accent.card}`}
               >
                 <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${accent.iconBg}`}>
                   <Icon className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-2 text-sm font-bold text-[#0f2544]">
+                  <span className="flex items-center justify-between gap-2 text-sm font-bold text-ink">
                     {item.title}
                     <ArrowRight className={`h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 ${accent.arrow}`} />
                   </span>
@@ -727,7 +732,7 @@ export function AdministrationLandingView({
                     {item.key === 'admin-roles' && 'Create AMU groups, configure agent entitlements, and inspect effective group permissions.'}
                     {item.key === 'admin-audit' && 'Review server-generated audit events within your permitted scope.'}
                     {item.key === 'admin-integrations' && 'Inspect supported integration diagnostics without exposing credentials.'}
-                    {item.key === 'admin-settings' && 'View available system information; persistent settings are not exposed.'}
+                    {item.key === 'admin-settings' && 'Manage workspace defaults, draft retention and archiving, and review system health.'}
                   </span>
                 </span>
               </button>
@@ -740,20 +745,20 @@ export function AdministrationLandingView({
 }
 
 const AGENT_ACCENT_STYLES: Record<AgentKey, { card: string; header: string; iconBg: string; arrow: string }> = {
-  sales: { card: 'amu-card-sky', header: 'bg-[#e3edfc]', iconBg: 'bg-[#2563eb] text-white', arrow: 'group-hover:text-[#1d4ed8]' },
-  customer: { card: 'amu-card-teal', header: 'bg-[#dcf3ef]', iconBg: 'bg-[#0aa89e] text-white', arrow: 'group-hover:text-[#087a72]' },
-  product: { card: 'amu-card-coral', header: 'bg-[#dcf6ea]', iconBg: 'bg-[#0ca678] text-white', arrow: 'group-hover:text-[#087a58]' },
-  inventory: { card: 'amu-card-amber', header: 'bg-[#fdefc7]', iconBg: 'bg-[#e08a00] text-white', arrow: 'group-hover:text-[#9c5700]' },
-  assets: { card: 'amu-card-teal', header: 'bg-[#dcf3ef]', iconBg: 'bg-[#0d9488] text-white', arrow: 'group-hover:text-[#0f766e]' },
-  executive: { card: 'amu-card-slate', header: 'bg-[#e2e9f4]', iconBg: 'bg-[#1a3358] text-white', arrow: 'group-hover:text-[#0f2544]' },
+  sales: { card: 'amu-card-sky', header: 'bg-brand-soft', iconBg: 'bg-brand text-white', arrow: 'group-hover:text-brand-dark' },
+  customer: { card: 'amu-card-teal', header: 'bg-success-soft', iconBg: 'bg-success text-white', arrow: 'group-hover:text-success-dark' },
+  product: { card: 'amu-card-coral', header: 'bg-success-soft', iconBg: 'bg-success text-white', arrow: 'group-hover:text-success-dark' },
+  inventory: { card: 'amu-card-amber', header: 'bg-warning-soft', iconBg: 'bg-warning text-white', arrow: 'group-hover:text-warning' },
+  assets: { card: 'amu-card-teal', header: 'bg-success-soft', iconBg: 'bg-success text-white', arrow: 'group-hover:text-brand' },
+  executive: { card: 'amu-card-slate', header: 'bg-line', iconBg: 'bg-ink text-white', arrow: 'group-hover:text-ink' },
 };
 
 const ADMIN_ACCENT_STYLES: Record<string, { card: string; iconBg: string; arrow: string }> = {
-  'admin-users': { card: 'amu-card-sky', iconBg: 'bg-[#2563eb] text-white', arrow: 'group-hover:text-[#1d4ed8]' },
-  'admin-roles': { card: 'amu-card-coral', iconBg: 'bg-[#0ca678] text-white', arrow: 'group-hover:text-[#087a58]' },
-  'admin-audit': { card: 'amu-card-amber', iconBg: 'bg-[#e08a00] text-white', arrow: 'group-hover:text-[#9c5700]' },
-  'admin-integrations': { card: 'amu-card-teal', iconBg: 'bg-[#0aa89e] text-white', arrow: 'group-hover:text-[#087a72]' },
-  'admin-settings': { card: 'amu-card-slate', iconBg: 'bg-[#1a3358] text-white', arrow: 'group-hover:text-[#0f2544]' },
+  'admin-users': { card: 'amu-card-sky', iconBg: 'bg-brand text-white', arrow: 'group-hover:text-brand-dark' },
+  'admin-roles': { card: 'amu-card-coral', iconBg: 'bg-success text-white', arrow: 'group-hover:text-success-dark' },
+  'admin-audit': { card: 'amu-card-amber', iconBg: 'bg-warning text-white', arrow: 'group-hover:text-warning' },
+  'admin-integrations': { card: 'amu-card-teal', iconBg: 'bg-success text-white', arrow: 'group-hover:text-success-dark' },
+  'admin-settings': { card: 'amu-card-slate', iconBg: 'bg-ink text-white', arrow: 'group-hover:text-ink' },
 };
 
 const PRIMARY_AGENT_TITLES: Record<AgentKey, { title: string; icon: LucideIcon }> = {

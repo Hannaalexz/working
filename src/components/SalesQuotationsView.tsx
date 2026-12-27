@@ -1,24 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
-  ArrowUpRight,
-  Clock,
   Download,
-  FileSpreadsheet,
   FileText,
-  Plus,
-  PlusCircle,
   RefreshCw,
   Save,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { calculateQuotationDeterministic } from '../engines/pricingAndAssets.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
-import { ACTION_HINTS, ACTIONS, TERMS } from '../lib/terminology.ts';
+
 import type { NavigationKey } from '../navigation.ts';
 import {
   deleteAdvisoryDraft,
@@ -40,13 +33,12 @@ import {
 } from '../types/enterprise.ts';
 import { exportQuotationPdf } from '../utils/exportReports.ts';
 import { QuotationDraftsPanel } from './QuotationDraftsPanel.tsx';
-import { ProvenanceLabel, QuotationStageIndicator } from './ui/ProvenanceLabel.tsx';
+import { ProvenanceLabel } from './ui/ProvenanceLabel.tsx';
 import {
   EmptyState,
-  KpiCard,
+  SearchField,
   PageHeader,
   PaginationControls,
-  StatusBadge,
   SystemNotice,
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
@@ -148,71 +140,35 @@ export const SalesQuotationsView: React.FC<Props> = ({
   onOpenDocument,
   onOpenAiWithPrompt,
 }) => {
-  const [listTab, setListTab] = useState<'all' | 'drafts' | 'official'>(() =>
-    section === 'drafts' ? 'drafts' : section === 'official' ? 'official' : 'all',
-  );
-  const [showBuilder, setShowBuilder] = useState<boolean>(
-    Boolean(section === 'prepare' || handoff || focusedCustomerId || focusedIntakeId),
-  );
-  const [internalSection, setInternalSection] = useState<QuotationsSection>(
-    section ?? 'overview',
-  );
-  const activeSection: QuotationsSection = showBuilder
-    ? 'prepare'
-    : listTab === 'drafts'
-      ? 'drafts'
-      : listTab === 'official'
-        ? 'official'
-        : 'overview';
-  const setTab = (next: 'amu-drafts' | 'quotations' | 'builder') => {
-    if (next === 'builder') {
-      setShowBuilder(true);
-      setInternalSection('prepare');
-    } else if (next === 'quotations') {
-      setShowBuilder(false);
-      setListTab('official');
-      setInternalSection('official');
-    } else {
-      setShowBuilder(false);
-      setListTab('drafts');
-      setInternalSection('drafts');
-    }
-  };
-  void onSelectSection;
-  void hideTabs;
-  void internalSection;
+  type ListTab = 'drafts' | 'followups' | 'official' | 'estimates';
+  const [listTab, setListTab] = useState<ListTab>('drafts');
+  const [startNew, setStartNew] = useState(false);
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [search, setSearch] = useState('');
+  const draftRequested = Boolean(focusedIntakeId || focusedCustomerId || handoff?.intakeId);
 
   useEffect(() => {
-    if (section === 'prepare') {
-      setShowBuilder(true);
-    } else if (section === 'drafts') {
-      setShowBuilder(false);
-      setListTab('drafts');
-    } else if (section === 'official') {
-      setShowBuilder(false);
-      setListTab('official');
-    } else if (section === 'overview' || section === 'followups') {
-      setShowBuilder(false);
-      setListTab('all');
-    }
+    setStartNew(section === 'prepare' && !handoff);
+    setSearch('');
+    setListTab(section === 'official' || section === 'followups' ? section : 'drafts');
+    setShowBuilder(false);
   }, [section]);
 
   useEffect(() => {
-    if (focusedIntakeId || focusedCustomerId || handoff) {
-      setShowBuilder(true);
+    if (draftRequested && (!handoff || handoff.intakeId)) {
+      setShowBuilder(false);
+      setListTab('drafts');
     }
-  }, [focusedIntakeId, focusedCustomerId, handoff]);
+  }, [draftRequested, handoff]);
 
   // Advisory Draft Builder state (persisted via AdvisoryDraftRepository, never written to Odoo)
-  const [customerId, setCustomerId] = useState(() => data.customers[0]?.id || '');
+  const [customerId, setCustomerId] = useState('');
   const [quoteBranchId, setQuoteBranchId] = useState(() => branchFilter || data.branches[0]?.id || '');
-  const [discountPct, setDiscountPct] = useState<number>(5);
+  const [discountPct, setDiscountPct] = useState<number>(0);
   const [deliveryFee, setDeliveryFee] = useState<number>(0);
   const [paymentTerms, setPaymentTerms] = useState('Net 30 Corporate PO');
   const [notes, setNotes] = useState('');
-  const [lineItems, setLineItems] = useState<Array<{ productId: string; quantity: number }>>(() =>
-    data.products[0] ? [{ productId: data.products[0].id, quantity: 2 }] : [],
-  );
+  const [lineItems, setLineItems] = useState<Array<{ productId: string; quantity: number }>>([]);
   const [savedDrafts, setSavedDrafts] = useState<FilteredQuotation[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [draftsError, setDraftsError] = useState('');
@@ -232,6 +188,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
     ok?: boolean;
     message?: string;
   }>({ loading: false });
+  useEffect(() => {
+    setServerDraftWarnings(null);
+    setServerPolicyState({ loading: false });
+  }, [customerId, quoteBranchId, lineItems, discountPct, deliveryFee]);
+
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
@@ -239,7 +200,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
   const effectiveUid = authUid || authContext?.uid || '';
   const effectiveCustomerId = data.customers.some((c) => c.id === customerId)
     ? customerId
-    : (data.customers[0]?.id || '');
+    : '';
   const effectiveBranchId = data.branches.some((b) => b.id === quoteBranchId)
     ? quoteBranchId
     : branchFilter && data.branches.some((b) => b.id === branchFilter)
@@ -285,7 +246,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
   // Apply validated Solution Builder -> Quotation Draft handoff
   useEffect(() => {
-    if (!handoff) return;
+    if (!handoff || handoff.intakeId) return;
     const validItems = handoff.items
       .map((item) => {
         const match =
@@ -295,10 +256,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
       })
       .filter((entry): entry is { productId: string; quantity: number } => Boolean(entry));
 
-    if (validItems.length > 0) {
-      setLineItems(validItems);
-    }
-    if (handoff.customerName) {
+    setLineItems(validItems);
+    setDiscountPct(0);
+    setDeliveryFee(0);
+    setCustomerId(handoff.customerId ?? '');
+    if (!handoff.customerId && handoff.customerName) {
       const normalized = handoff.customerName.trim().toLowerCase();
       const matchedCustomer = data.customers.find(
         (c) => c.name.toLowerCase() === normalized || c.name.toLowerCase().includes(normalized),
@@ -323,22 +285,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setEditingDraftNumber(null);
     setEditingDraftVersion(1);
     setServerDraftWarnings(null);
-    setTab('builder');
+    setStartNew(false);
+    setShowBuilder(true);
+    if (focusedCustomerId) onClearFocusedCustomer?.();
     onClearHandoff?.();
   }, [handoff, data.products, data.customers, data.branches, onClearHandoff]);
-
-  // Apply Customer 360° -> Quotation Draft focus
-  useEffect(() => {
-    if (!focusedCustomerId) return;
-    if (data.customers.some((c) => c.id === focusedCustomerId)) {
-      setCustomerId(focusedCustomerId);
-      setTab('builder');
-    }
-    onClearFocusedCustomer?.();
-  }, [focusedCustomerId, data.customers, onClearFocusedCustomer]);
-
-  const draftPage = usePaginatedItems(savedDrafts, 5);
-  const quotationPage = usePaginatedItems(data.quotations, 10);
 
   const calc = useMemo(
     () =>
@@ -354,18 +305,10 @@ export const SalesQuotationsView: React.FC<Props> = ({
   );
 
   function addLineItem(prod?: FilteredProduct) {
-    const target = prod ?? data.products[0];
-    if (!target) return;
-    setLineItems((prev) => {
-      const existing = prev.find((l) => l.productId === target.id);
-      if (existing) {
-        return prev.map((l) =>
-          l.productId === target.id ? { ...l, quantity: Math.min(500, l.quantity + 1) } : l,
-        );
-      }
-      return [...prev, { productId: target.id, quantity: 1 }];
-    });
-    setTab('builder');
+    if (!prod) return;
+    setLineItems((prev) => prev.some((line) => line.productId === prod.id)
+      ? prev.map((line) => line.productId === prod.id ? { ...line, quantity: Math.min(500, line.quantity + 1) } : line)
+      : [...prev, { productId: prod.id, quantity: 1 }]);
   }
 
   function buildDraftPreview(): FilteredQuotation | null {
@@ -373,7 +316,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       setError(`Role ${role} is not permitted to prepare quotation drafts.`);
       return null;
     }
-    const cust = data.customers.find((c) => c.id === effectiveCustomerId) ?? data.customers[0];
+    const cust = data.customers.find((c) => c.id === effectiveCustomerId);
     if (!cust || calc.items.length === 0) {
       setError('Select a customer and at least one product line item.');
       return null;
@@ -481,7 +424,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       if (!effectiveUid) {
         setSavedDrafts((prev) => [draftRecord, ...prev.filter((d) => d.id !== draftRecord.id)]);
         setDraftsError('Signed-in user ID unavailable — draft could not be persisted across reloads.');
-        setFeedback(`Server-validated draft ${draftRecord.quoteNumber} created for this session only.`);
+        setFeedback(`Estimate ${draftRecord.quoteNumber} created for this session only.`);
         return;
       }
 
@@ -497,21 +440,31 @@ export const SalesQuotationsView: React.FC<Props> = ({
           const rest = prev.filter((item) => item.id !== draftRecord.id);
           return [draftRecord, ...rest];
         });
-        setEditingDraftId(null);
-        setEditingDraftNumber(null);
-        setEditingDraftVersion(1);
+        // Keep warnings visible and update the same estimate on the next save.
+        if (serverDraft.requiresApproval || serverDraft.stockWarnings?.length) {
+          setEditingDraftId(draftId);
+          setEditingDraftNumber(draftNumber);
+          setEditingDraftVersion(nextVersion);
+        } else {
+          setEditingDraftId(null);
+          setEditingDraftNumber(null);
+          setEditingDraftVersion(1);
+          setShowBuilder(false);
+        }
+        setListTab('estimates');
+        setSearch('');
         setFeedback(
-          `Saved server-validated Advisory Draft ${draftRecord.quoteNumber} (v${draftRecord.version}). This is not an official Odoo 18 quotation.`,
+          `Estimate ${draftRecord.quoteNumber} saved.`,
         );
       } catch (persistErr) {
         setDraftsError(
           persistErr instanceof Error
-            ? `Draft validated on server, but failed to persist: ${persistErr.message}`
-            : 'Draft validated on server, but failed to persist to repository.',
+            ? `Could not save this estimate: ${persistErr.message}`
+            : 'Could not save this estimate. Please try again.',
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create server-validated quotation draft.');
+      setError(err instanceof Error ? err.message : 'Could not save the estimate.');
     } finally {
       setSavingDraft(false);
     }
@@ -533,8 +486,10 @@ export const SalesQuotationsView: React.FC<Props> = ({
         quantity: item.quantity,
       })),
     );
-    setTab('builder');
-    setFeedback(`Editing ${draft.quoteNumber} (v${draft.version}). Save to validate and update the persisted advisory draft.`);
+    setShowBuilder(true);
+    setError('');
+    setHandoffBanner('');
+    setFeedback('');
   }
 
   async function handleDeleteSavedDraft(draft: FilteredQuotation) {
@@ -552,7 +507,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
         setEditingDraftNumber(null);
         setEditingDraftVersion(1);
       }
-      setFeedback(`Deleted advisory draft ${draft.quoteNumber}.`);
+      setFeedback(`Deleted estimate ${draft.quoteNumber}.`);
     } catch (deleteErr) {
       setDraftsError(
         deleteErr instanceof Error
@@ -595,7 +550,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       setServerPolicyState({
         loading: false,
         ok: true,
-        message: `Server pricing verified ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
+        message: `Price checked ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
       });
     } catch (err) {
       setServerPolicyState({
@@ -613,223 +568,70 @@ export const SalesQuotationsView: React.FC<Props> = ({
       ),
     [data.quotations],
   );
-  const selectedCustomer = data.customers.find((c) => c.id === effectiveCustomerId) ?? data.customers[0];
-  const selectedBranch = data.branches.find((b) => b.id === effectiveBranchId) ?? data.branches[0];
-  const todayDisplay = new Date().toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  const matches = (quote: FilteredQuotation) =>
+    [quote.customerName, quote.quoteNumber].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()));
+  const visibleEstimates = useMemo(() => savedDrafts.filter(matches), [savedDrafts, search]);
+  const visibleQuotes = useMemo(() =>
+    (listTab === 'followups' ? followUpQuotes : data.quotations).filter(matches),
+    [listTab, followUpQuotes, data.quotations, search]);
+  const draftPage = usePaginatedItems(visibleEstimates, 6);
+  const quotationPage = usePaginatedItems(visibleQuotes, 6);
+  const references = data.knowledgeDocs.filter((doc) =>
+    ['Pricing Policy', 'Sales Playbook', 'Warranty Policy', 'Product Datasheet'].includes(doc.category));
   const isSyntheticData = Boolean(data.provenance?.isSynthetic);
 
   const pageTitle = showBuilder
-    ? editingDraftNumber
-      ? `Edit Quotation Draft · ${editingDraftNumber}`
-      : 'Prepare Quotation Draft'
+    ? editingDraftNumber ? `Edit estimate ${editingDraftNumber}` : 'New estimate'
     : 'Quotations';
-  const pageSubtitle = showBuilder
-    ? 'Build an internal AMU quotation draft with estimated pricing and policy checks. Official quotations are issued in Odoo 18.'
-    : 'Review AMU quotation drafts, check approval readiness, and inspect official Odoo quotations in one workspace.';
 
   return (
-    <div className="space-y-6">
+    <div className="amu-quotes space-y-4">
       <PageHeader
+        icon={<FileText />}
         title={pageTitle}
-        subtitle={pageSubtitle}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {showBuilder ? (
-              <button
-                type="button"
-                onClick={() => setShowBuilder(false)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#c5d6ea] bg-white px-3 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
-              >
-                <X className="h-3.5 w-3.5" />
-                Back to Quotations
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowBuilder(true)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#163a70] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#102c56]"
-              >
-                <PlusCircle className="h-3.5 w-3.5" />
-                Prepare Quotation
-              </button>
-            )}
-            {onOpenProductCatalog && (
-              <button
-                type="button"
-                onClick={onOpenProductCatalog}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#edf3fb]"
-              >
-                Product Catalogue
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                onOpenAiWithPrompt(
-                  'Help review commercial policy, product fit, and pricing guidelines for preparing an advisory customer quotation.',
-                  { activeCustomerId: customerId || undefined, label: 'Quotation Preparation' },
-                )
-              }
-              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#0ca678] px-3 py-2 text-xs font-semibold text-white hover:bg-[#098c65]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Ask AMU
-            </button>
-          </div>
-        }
+        subtitle={showBuilder ? 'Check prices before preparing a formal quotation.' : undefined}
+        actions={showBuilder ? (
+          <button type="button" onClick={() => { setShowBuilder(false); setListTab('estimates'); setFeedback(''); setError(''); }}
+            className="rounded-lg border bg-surface px-3 py-2 text-xs">Back to estimates</button>
+        ) : undefined}
       />
-
       {!showBuilder && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <ViewTabs
-            label="Quotation Workspace filters"
+          <ViewTabs<ListTab>
+            label="Quotations"
+            className="w-full sm:w-auto"
             activeId={listTab}
-            onChange={(next) => setListTab(next)}
+            onChange={(next) => { setSearch(''); setListTab(next); setFeedback(''); }}
             items={[
-              {
-                id: 'all',
-                label: `All Quotations (${savedDrafts.length + data.quotations.length})`,
-              },
-              {
-                id: 'drafts',
-                label: `${TERMS.quotationDraft}s (${savedDrafts.length})`,
-              },
-              {
-                id: 'official',
-                label: `Official Odoo Quotations (${data.quotations.length})`,
-              },
+              { id: 'drafts', label: 'Drafts' },
+              { id: 'followups', label: 'Follow-ups', badge: followUpQuotes.length },
+              { id: 'official', label: 'Official quotes', badge: data.quotations.length },
+              { id: 'estimates', label: 'Estimates', badge: savedDrafts.length },
             ]}
           />
+          {listTab !== 'drafts' && (
+            <SearchField label="Search quotations" value={search} onChange={setSearch}
+              placeholder="Customer or quote number" className="w-full sm:w-64" />
+          )}
         </div>
       )}
 
-      <QuotationStageIndicator
-        stage={showBuilder ? 'draft' : listTab === 'official' ? 'official-odoo' : 'draft'}
-        odooStatus={showBuilder ? undefined : listTab === 'official' ? 'Read-only from Odoo 18' : undefined}
-      />
-
-      {data.knowledgeDocs.length > 0 && onOpenDocument && (
-        <section className="rounded-xl border border-[#c8d8ee] bg-white px-4 py-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-xs font-bold text-[#0f2544]">
-              Commercial &amp; Technical References ({data.knowledgeDocs.filter((d) => ['Pricing Policy', 'Sales Playbook', 'Warranty Policy', 'Product Datasheet'].includes(d.category)).length})
-            </h2>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {data.knowledgeDocs
-              .filter((d) =>
-                ['Pricing Policy', 'Sales Playbook', 'Warranty Policy', 'Product Datasheet'].includes(
-                  d.category,
-                ),
-              )
-              .slice(0, 6)
-              .map((doc) => (
-                <button
-                  key={doc.id}
-                  type="button"
-                  onClick={() => onOpenDocument(doc)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#cad9ee] bg-[#f6f9fe] px-2.5 py-1.5 text-[11px] font-medium text-[#173f7d] transition-colors hover:bg-[#e5eefb]"
-                >
-                  <FileText className="h-3 w-3 shrink-0 text-[#1d4ed8]" />
-                  <span className="max-w-52 truncate">{doc.title}</span>
-                  <span className="text-slate-400">· {doc.category}</span>
-                </button>
-              ))}
-          </div>
-        </section>
-      )}
-
-      {handoffBanner && (
-        <SystemNotice tone="info" title="Loaded from Solution Builder">
+      {showBuilder && handoffBanner && (
+        <SystemNotice tone="info" title="Solution added">
           {handoffBanner}
         </SystemNotice>
       )}
       {error && (
         <SystemNotice tone="error" title="Quotation action failed">{error}</SystemNotice>
       )}
-      {draftsError && (
-        <SystemNotice tone="error" title="Advisory draft storage notice">{draftsError}</SystemNotice>
+      {(showBuilder || listTab === 'estimates') && draftsError && (
+        <SystemNotice tone="error" title="Estimate unavailable">{draftsError}</SystemNotice>
       )}
       {feedback && (
         <SystemNotice tone="success">{feedback}</SystemNotice>
       )}
 
-      {!showBuilder && listTab === 'all' && (
-        <section className="space-y-5">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <KpiCard label="AMU draft quotations" value={savedDrafts.length} variant="blue-teal" />
-            <KpiCard label="Official Odoo quotations" value={data.quotations.length} tone="success" />
-            <KpiCard label="Awaiting follow-up" value={followUpQuotes.length} tone="warning" />
-            <KpiCard
-              label="Open pipeline value"
-              value={`$${Math.round(followUpQuotes.reduce((s, q) => s + q.totalAmount, 0)).toLocaleString()}`}
-              tone="info"
-            />
-          </div>
-        </section>
-      )}
-
-      {!showBuilder && listTab === 'all' && followUpQuotes.length > 0 && (
-        <section className="space-y-4">
-          <div className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-            <div className="flex items-center justify-between border-b border-[#e1ebf7] px-5 py-3">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-[#0f2544]">
-                <FileSpreadsheet className="h-4 w-4 text-[#1d4ed8]" />
-                Open Official Quotations Awaiting Follow-up ({followUpQuotes.length})
-              </h2>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#e1ebf7] bg-[#f4f8fd] text-[#0f2544]">
-                  <tr>
-                    <th className="px-4 py-2.5 font-semibold">Quote #</th>
-                    <th className="px-4 py-2.5 font-semibold">Customer</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Total</th>
-                    <th className="px-4 py-2.5 font-semibold">Status</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Next Step</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#edf2f9]">
-                  {followUpQuotes.map((q) => (
-                    <tr key={q.id}>
-                      <td className="px-4 py-3 font-mono font-semibold text-[#0f2544]">{q.quoteNumber}</td>
-                      <td className="px-4 py-3 text-slate-700">{q.customerName}</td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">${q.totalAmount.toLocaleString()}</td>
-                      <td className="px-4 py-3">
-                        <StatusBadge tone={q.status === 'Pending Approval' ? 'warning' : 'info'}>
-                          {q.status}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenAiWithPrompt(
-                              `Draft a concise, polite follow-up message for quotation ${q.quoteNumber} (${q.customerName}, status: ${q.status}, total: $${q.totalAmount.toLocaleString()}).`,
-                              { activeCustomerId: q.customerId, label: 'Quotation Follow-up' },
-                            )
-                          }
-                          className="rounded-md bg-[#0ca678] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#098c65]"
-                        >
-                          Draft Follow-up
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {!showBuilder && (listTab === 'all' || listTab === 'drafts') && (
-        <div className="space-y-6">
+      <div hidden={showBuilder || listTab !== 'drafts'}>
           <QuotationDraftsPanel
             customers={data.customers}
             products={data.products}
@@ -837,24 +639,34 @@ export const SalesQuotationsView: React.FC<Props> = ({
             defaultBranchId={authContext?.branchId || data.branches[0]?.id || 'branch_addis_hq'}
             isSynthetic={Boolean(data.provenance?.isSynthetic)}
             canCreate={Boolean(permissions?.createQuotations ?? ROLE_PERMISSIONS[role]?.createQuotations)}
-            focusedCustomerId={focusedCustomerId}
+            startNew={startNew}
+            focusedCustomerId={handoff && !handoff.intakeId ? undefined : focusedCustomerId}
             focusedIntakeId={focusedIntakeId}
-            handoff={handoff}
+            handoff={handoff?.intakeId ? handoff : null}
             onClearFocusedCustomer={onClearFocusedCustomer}
             onClearFocusedIntake={onClearFocusedIntake}
             onClearHandoff={onClearHandoff}
             onOpenAiWithPrompt={onOpenAiWithPrompt}
           />
-          <div className="rounded-xl border border-[#d6e2f2] bg-white p-5 space-y-3">
+      </div>
+
+      {!showBuilder && listTab === 'estimates' && (
+        <div>
+          <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-[#102a4e]">
-                  Quick-Prepared Quotation Drafts ({savedDrafts.length})
+                <h2 className="text-sm font-semibold text-ink">
+                  Saved estimates
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Drafts saved from the Prepare Quotation form with server price checks. Not official Odoo quotations.
-                </p>
+                <p className="text-xs text-muted">For price checks only. Use Drafts to submit a quote for review.</p>
               </div>
+              <button type="button" onClick={() => {
+                setEditingDraftId(null); setEditingDraftNumber(null); setEditingDraftVersion(1);
+                setCustomerId(''); setLineItems([]); setNotes(''); setDeliveryFee(0); setDiscountPct(0);
+                setPaymentTerms('Net 30 Corporate PO'); setHandoffBanner(''); setFeedback(''); setError('');
+                setShowBuilder(true);
+              }}
+                className="rounded-lg bg-brand px-3 py-2 text-xs text-white">New estimate</button>
               {draftsLoading && (
                 <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -862,32 +674,32 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 </span>
               )}
             </div>
-            {savedDrafts.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-[#d6e2f2] bg-[#f8fbff] px-3 py-3 text-xs text-slate-500">
-                No quick-prepared quotation drafts in the current branch scope. Click Prepare Quotation to create one.
+            {visibleEstimates.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-line bg-wash px-3 py-3 text-xs text-slate-500">
+                {search ? 'No matching estimates.' : 'No estimates yet.'}
               </p>
             ) : (
               <>
-                <div className="divide-y divide-[#cad9ee]">
+                <div className="divide-y divide-line">
                   {draftPage.pageItems.map((d) => (
                     <div key={d.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0f2544]">
-                          <span className="font-mono">{d.quoteNumber} v{d.version}</span>
+                        <div className="flex flex-wrap items-center gap-2 font-semibold text-ink">
+                          <span className="font-mono">{d.quoteNumber}</span>
                           <span>· {d.customerName}</span>
-                          <StatusBadge tone="warning">{TERMS.quotationDraft} — Not Official</StatusBadge>
+
                         </div>
                         <div className="text-slate-600 mt-0.5">
                           {d.items.map((i) => `${i.quantity}× ${i.sku}`).join(' · ')} · Est. Total{' '}
                           <span className="font-mono font-semibold">${d.totalAmount.toLocaleString()}</span>
-                          <span className="ml-2 text-slate-400">Branch: {d.branchId}</span>
+                          <span className="ml-2 text-slate-400">{data.branches.find((b) => b.id === d.branchId)?.name}</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleEditSavedDraft(d)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#2563eb] bg-blue-50 hover:bg-slate-200/70 border border-[#bfd1ea] rounded-md"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-brand bg-brand-soft hover:bg-slate-200/70 border border-edge rounded-md"
                         >
                           Edit
                         </button>
@@ -899,15 +711,15 @@ export const SalesQuotationsView: React.FC<Props> = ({
                               isSynthetic: data.provenance?.isSynthetic,
                             })
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-[#dce8f8] hover:bg-slate-200 rounded-md"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-brand-soft hover:bg-slate-200 rounded-md"
                         >
                           <Download className="w-3 h-3" />
                           Draft PDF
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteSavedDraft(d)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-red-700"
+                          onClick={() => { if (window.confirm('Delete this estimate?')) void handleDeleteSavedDraft(d); }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-danger"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Delete
@@ -922,7 +734,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   pageSize={draftPage.pageSize}
                   totalItems={draftPage.totalItems}
                   onPageChange={draftPage.setPage}
-                  label="draft proposals"
+                  label="estimates"
                 />
               </>
             )}
@@ -930,23 +742,22 @@ export const SalesQuotationsView: React.FC<Props> = ({
         </div>
       )}
 
-      {!showBuilder && (listTab === 'all' || listTab === 'official') && (
+      {!showBuilder && (listTab === 'followups' || listTab === 'official') && (
         <div className="space-y-6">
 
-
-          <div className="overflow-hidden rounded-xl border border-[#d6e2f2] bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3ebf6] bg-[#f8fbff] px-4 py-3 text-xs">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-wash px-4 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-[#102a4e]">Official Odoo Quotations (Read-only)</span>
+                <span className="font-semibold text-ink">{listTab === 'followups' ? 'Open quotes' : 'Official quotes'}</span>
                 <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'odoo-data'} />
               </div>
-              <span className="text-slate-500">Approvals, taxes, and order conversion happen in Odoo 18</span>
+              <span className="text-slate-500">{listTab === 'followups' ? "Total: $" + visibleQuotes.reduce((sum, q) => sum + q.totalAmount, 0).toLocaleString() : "Edit in Odoo"}</span>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="amu-quote-list w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[#e3ebf6] bg-[#f8fbff] text-slate-600">
-                    <th className="py-3 px-4 font-semibold">Odoo Ref</th>
+                  <tr className="border-b border-line bg-wash text-slate-600">
+                    <th className="py-3 px-4 font-semibold">Quote #</th>
                     <th className="py-3 px-3 font-semibold">Customer</th>
                     <th className="py-3 px-3 font-semibold">Products</th>
                     <th className="py-3 px-3 font-semibold text-right">Discount</th>
@@ -955,43 +766,57 @@ export const SalesQuotationsView: React.FC<Props> = ({
                     <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#cad9ee]">
-                  {data.quotations.length === 0 ? (
+                <tbody className="divide-y divide-line">
+                  {visibleQuotes.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-4">
-                        <EmptyState title="No quotation records">No quotations are available in the current authorized branch scope.</EmptyState>
+                        <EmptyState title={search ? 'No matches found' : listTab === 'followups' ? 'No follow-ups due' : 'No official quotes yet'} />
                       </td>
                     </tr>
                   ) : (
                     quotationPage.pageItems.map((q) => (
-                      <tr key={q.id} className="hover:bg-blue-50">
-                        <td className="py-3 px-4 font-mono font-semibold text-[#0f2544]">
+                      <tr key={q.id} className="hover:bg-brand-soft">
+                        <td className="py-3 px-4 font-mono font-semibold text-ink">
                           {q.quoteNumber} <span className="text-slate-400">v{q.version}</span>
                         </td>
-                        <td className="py-3 px-3 font-medium text-[#0f2544]">{q.customerName}</td>
-                        <td className="py-3 px-3 text-slate-600">
+                        <td className="py-3 px-3 font-medium text-ink">{q.customerName}</td>
+                        <td className="max-w-48 truncate py-3 px-3 text-slate-600" title={q.items.map((item) => item.sku).join(', ')}>
                           {q.items.map((i) => `${i.quantity}× ${i.sku}`).join(' · ')}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums">{q.discountPct}%</td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#0f2544]">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-ink">
                           ${q.totalAmount.toLocaleString()}
                         </td>
                         <td className="py-3 px-3">
                           <span
                             className={`font-medium ${
                               q.status === 'Pending Approval'
-                                ? 'text-amber-700'
+                                ? 'text-warning'
                                 : q.status === 'Converted' || q.status === 'Approved' || q.status === 'Accepted'
-                                  ? 'text-emerald-700'
+                                  ? 'text-success-dark'
                                   : q.status === 'Rejected' || q.status === 'Expired'
-                                    ? 'text-red-700'
-                                    : 'text-[#2563eb]'
+                                    ? 'text-danger'
+                                    : 'text-brand'
                             }`}
                           >
                             {q.status}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                          {listTab === 'followups' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenAiWithPrompt(
+                                  `Draft a concise, polite follow-up message for quotation ${q.quoteNumber} (${q.customerName}, status: ${q.status}, total: USD ${q.totalAmount.toLocaleString()}).`,
+                                  { activeCustomerId: q.customerId, label: 'Quotation Follow-up' },
+                                )
+                              }
+                              className="rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark"
+                            >
+                              Write follow-up
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -1000,12 +825,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
                                 isSynthetic: data.provenance?.isSynthetic,
                               })
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-[#dce8f8] hover:bg-slate-200 rounded-md"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-brand-soft hover:bg-slate-200 rounded-md"
                           >
                             <Download className="w-3 h-3" />
-                            {ACTIONS.downloadQuotationPdf}
+                            PDF
                           </button>
-                          <span className="text-slate-400">Manage in Odoo 18</span>
                         </td>
                       </tr>
                     ))
@@ -1025,57 +849,29 @@ export const SalesQuotationsView: React.FC<Props> = ({
         </div>
       )}
 
-      {activeSection === 'prepare' && (
+      {showBuilder && (
         <div className="space-y-4">
           {!perms.createQuotations && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Read-only access: Your role ({role}) can review catalog prices and totals, while saving quotation drafts requires quotation creation permission.
+            <div className="rounded-lg border border-warning/25 bg-warning-soft p-3 text-xs text-warning">
+              You can check prices but cannot save estimates.
             </div>
           )}
 
-          <div className="rounded-lg border border-[#d6e2f2] bg-[#f8fbff] px-4 py-2.5 text-xs text-[#2b4263]">
-            <strong className="text-[#102a4e]">AMU draft quotation only.</strong> Saving here does{' '}
-            <strong>not</strong> create an official quotation in Odoo. Fields marked <em>Confirm in Odoo</em> or{' '}
-            <em>Pending Odoo mapping</em> are shown for alignment with Odoo quotations and are finalized inside Odoo 18.
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2 rounded-xl border border-[#d6e2f2] bg-white p-5 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3ebf6] pb-3">
-                <div>
-                  <h2 className="text-base font-semibold text-[#102a4e]">
-                    {editingDraftNumber
-                      ? `Edit Quotation Draft · ${editingDraftNumber}`
-                      : 'Quotation Draft Details'}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Structured with Odoo quotation field names for smooth handoff later.
-                  </p>
-                </div>
-                {onOpenProductCatalog && (
-                  <button
-                    type="button"
-                    onClick={onOpenProductCatalog}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#163a70] hover:underline"
-                  >
-                    Browse Product Catalogue
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <div className="min-w-0 space-y-4 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
               {/* Customer & Addresses */}
               <div className="grid grid-cols-1 gap-4 text-xs md:grid-cols-2">
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="font-semibold text-[#102a4e]">Customer</label>
+                    <label className="font-semibold text-ink">Customer</label>
                     <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'odoo-data'} />
                   </div>
                   <select
                     value={effectiveCustomerId}
                     onChange={(e) => setCustomerId(e.target.value)}
-                    className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none"
+                    className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
                   >
+                    <option value="">Choose a customer...</option>
                     {data.customers.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} ({c.segment})
@@ -1086,13 +882,12 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="font-semibold text-[#102a4e]">Delivery Branch</label>
-                    <ProvenanceLabel kind="user-input" />
+                    <label className="font-semibold text-ink">Delivery Branch</label>
                   </div>
                   <select
                     value={effectiveBranchId}
                     onChange={(e) => setQuoteBranchId(e.target.value)}
-                    className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none"
+                    className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
                   >
                     {data.branches.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -1102,114 +897,44 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div className="rounded-lg border border-[#e3ebf6] bg-[#f8fbff] px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#102a4e]">Invoice Address</span>
-                    <ProvenanceLabel kind="needs-review" detail="Pending Odoo mapping" />
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {selectedCustomer
-                      ? `${selectedCustomer.name} — Billing address confirmed in Odoo customer record.`
-                      : 'Select a customer to reference their billing address in Odoo.'}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-[#e3ebf6] bg-[#f8fbff] px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#102a4e]">Delivery Address</span>
-                    <ProvenanceLabel kind="needs-review" detail="Pending Odoo mapping" />
-                  </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {selectedBranch
-                      ? `Dispatched via ${selectedBranch.name}. Final site address confirmed in Odoo.`
-                      : 'Confirmed when creating the official Odoo quotation.'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Quotation Dates, Pricelist & Payment Terms */}
-              <div className="grid grid-cols-1 gap-4 border-t border-[#e3ebf6] pt-4 text-xs sm:grid-cols-2 md:grid-cols-4">
-                <div>
-                  <div className="mb-1 flex items-center gap-1.5">
-                    <span className="font-semibold text-[#102a4e]">Quotation Date</span>
-                  </div>
-                  <div className="rounded-md border border-[#e3ebf6] bg-[#f8fbff] px-3 py-2 text-xs text-slate-700 tabular-nums">
-                    {todayDisplay}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">Draft date (not yet submitted)</p>
-                </div>
-
-                <div>
-                  <div className="mb-1 flex items-center gap-1.5">
-                    <span className="font-semibold text-[#102a4e]">Expiration Date</span>
-                  </div>
-                  <div className="rounded-md border border-[#e3ebf6] bg-[#f8fbff] px-3 py-2 text-xs text-slate-500">
-                    Set in Odoo
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">Pending Odoo mapping</p>
-                </div>
-
-                <div>
-                  <div className="mb-1 flex items-center gap-1.5">
-                    <span className="font-semibold text-[#102a4e]">Pricelist</span>
-                  </div>
-                  <div className="rounded-md border border-[#e3ebf6] bg-[#f8fbff] px-3 py-2 text-xs text-slate-700">
-                    Standard catalog
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">Pending Odoo mapping</p>
-                </div>
-
-                <div>
-                  <div className="mb-1 flex items-center justify-between gap-1">
-                    <label className="font-semibold text-[#102a4e]">Payment Terms</label>
-                    <ProvenanceLabel kind="user-input" detail="Editable" />
-                  </div>
-                  <input
-                    type="text"
-                    value={paymentTerms}
-                    onChange={(e) => setPaymentTerms(e.target.value)}
-                    className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-1.5 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none"
-                  />
-                </div>
               </div>
 
               {/* Products Table */}
-              <div className="space-y-3 border-t border-[#e3ebf6] pt-4">
+              <div className="space-y-3 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-[#102a4e]">Products</h3>
-                    <p className="text-[11px] text-slate-500">
-                      Unit of Measure defaults to Unit until confirmed in Odoo. Taxes shown are an estimated 15% VAT calculation.
-                    </p>
+                    <h3 className="text-sm font-semibold text-ink">Products</h3>
+                    {onOpenProductCatalog && <button type="button" onClick={onOpenProductCatalog}
+                      className="text-xs text-brand hover:underline">Browse catalogue</button>}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => addLineItem()}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#c5d6ea] bg-white px-3 py-1.5 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+                  <select
+                    aria-label="Add product" value=""
+                    onChange={(e) => addLineItem(data.products.find((p) => p.id === e.target.value))}
+                    className="max-w-full rounded-lg border border-edge bg-wash px-3 py-2 text-xs sm:max-w-72"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Product
-                  </button>
+                    <option value="">Add product...</option>
+                    {data.products.map((product) => (
+                      <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[#d6e2f2] text-slate-600">
+                      <tr className="border-b border-line text-slate-600">
                         <th className="py-2 pr-3 font-semibold">Products</th>
                         <th className="py-2 px-2 font-semibold text-right w-20">Quantity</th>
-                        <th className="py-2 px-2 font-semibold whitespace-nowrap">Unit of Measure</th>
                         <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Unit Price</th>
-                        <th className="py-2 px-2 font-semibold whitespace-nowrap">Taxes</th>
                         <th className="py-2 pl-2 font-semibold text-right whitespace-nowrap">Subtotal</th>
                         <th className="py-2 pl-2 w-8" />
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#e3ebf6]">
+                    <tbody className="divide-y divide-line">
                       {lineItems.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-6 text-center text-xs text-slate-500">
-                            No products added yet. Click Add Product to build this quotation draft.
+                          <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
+                            Choose a product above to get started.
                           </td>
                         </tr>
                       ) : (
@@ -1227,9 +952,9 @@ export const SalesQuotationsView: React.FC<Props> = ({
                                       prev.map((l, i) => (i === idx ? { ...l, productId: e.target.value } : l)),
                                     )
                                   }
-                                  className="w-full rounded-md border border-[#c5d6ea] bg-white px-2.5 py-1.5 text-xs text-[#102a4e] focus:border-[#163a70] focus:outline-none"
+                                  className="w-full max-w-64 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
                                 >
-                                  {data.products.map((p) => (
+                                  {data.products.filter((p) => p.id === line.productId || !lineItems.some((l) => l.productId === p.id)).map((p) => (
                                     <option key={p.id} value={p.id}>
                                       {p.sku} — {p.name}
                                     </option>
@@ -1251,27 +976,20 @@ export const SalesQuotationsView: React.FC<Props> = ({
                                       ),
                                     )
                                   }
-                                  className="w-18 rounded-md border border-[#c5d6ea] bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-[#102a4e]"
+                                  className="w-18 rounded-md border border-line bg-surface px-2 py-1.5 text-right font-mono text-xs tabular-nums text-ink"
                                 />
                               </td>
-                              <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
-                                Unit
-                                <span className="ml-1 text-[10px] text-slate-400">(default)</span>
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[#102a4e] whitespace-nowrap">
+                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-ink whitespace-nowrap">
                                 ${unitPrice.toLocaleString()}
                               </td>
-                              <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
-                                Est. 15% VAT
-                              </td>
-                              <td className="py-2.5 pl-2 text-right font-mono font-semibold tabular-nums text-[#102a4e] whitespace-nowrap">
+                              <td className="py-2.5 pl-2 text-right font-mono font-semibold tabular-nums text-ink whitespace-nowrap">
                                 ${lineSubtotal.toLocaleString()}
                               </td>
                               <td className="py-2.5 pl-2 text-right">
                                 <button
                                   type="button"
                                   onClick={() => setLineItems((prev) => prev.filter((_, i) => i !== idx))}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                                  className="rounded p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
                                   aria-label="Remove product line"
                                 >
                                   <X className="h-3.5 w-3.5" />
@@ -1286,12 +1004,16 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Adjustments & Notes */}
-              <div className="grid grid-cols-1 gap-4 border-t border-[#e3ebf6] pt-4 text-xs md:grid-cols-2">
+              <details className="amu-options" key={editingDraftId ?? handoffBanner} open={Boolean(editingDraftId || handoffBanner)}>
+                <summary>Discount, delivery, payment and notes</summary>
+                <label className="block text-xs font-semibold text-copy">Payment terms
+                  <input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-line p-2 font-normal" />
+                </label>
+              <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 text-xs md:grid-cols-2">
                 <div>
                   <div className="mb-1 flex items-center justify-between">
-                    <label className="font-semibold text-[#102a4e]">Discount (%)</label>
-                    <ProvenanceLabel kind="user-input" detail="Editable" />
+                    <label className="font-semibold text-ink">Discount (%)</label>
                   </div>
                   <input
                     type="number"
@@ -1300,45 +1022,44 @@ export const SalesQuotationsView: React.FC<Props> = ({
                     step={0.5}
                     value={discountPct}
                     onChange={(e) => setDiscountPct(Number(e.target.value) || 0)}
-                    className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-2 font-mono text-sm tabular-nums text-[#102a4e]"
+                    className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
                   />
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between">
-                    <label className="font-semibold text-[#102a4e]">Delivery Fee ($)</label>
-                    <ProvenanceLabel kind="user-input" detail="Estimate" />
+                    <label className="font-semibold text-ink">Delivery Fee ($)</label>
                   </div>
                   <input
                     type="number"
                     min={0}
                     value={deliveryFee}
                     onChange={(e) => setDeliveryFee(Number(e.target.value) || 0)}
-                    className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-2 font-mono text-sm tabular-nums text-[#102a4e]"
+                    className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
                   />
                 </div>
               </div>
 
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#102a4e]">Notes &amp; Warranty Conditions</label>
-                  <ProvenanceLabel kind="user-input" detail="Internal & proposal" />
+                  <label className="text-xs font-semibold text-ink">Notes &amp; Warranty Conditions</label>
                 </div>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Include delivery schedule, installation scope, warranty terms, or reminders for Odoo entry..."
-                  className="w-full rounded-md border border-[#c5d6ea] bg-white px-3 py-2 text-sm text-[#102a4e] focus:border-[#163a70] focus:outline-none"
+                  className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
                 />
               </div>
+              </details>
             </div>
 
             {/* Summary & Policy Check Sidebar */}
-            <aside className="self-start rounded-xl border border-[#d6e2f2] bg-white p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-[#e3ebf6] pb-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#102a4e]">
-                  <FileText className="h-4 w-4 text-[#163a70]" />
-                  Quotation Summary
+            <aside className="self-start rounded-xl border border-line bg-surface p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <FileText className="h-4 w-4 text-brand" />
+                  Summary
                 </div>
                 <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'verified'} detail={isSyntheticData ? 'Sample pricing' : 'Catalog pricing'} />
               </div>
@@ -1346,22 +1067,26 @@ export const SalesQuotationsView: React.FC<Props> = ({
               <div className="space-y-2 text-sm tabular-nums">
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal</span>
-                  <span className="font-mono text-[#102a4e]">${calc.subtotal.toLocaleString()}</span>
+                  <span className="font-mono text-ink">${calc.subtotal.toLocaleString()}</span>
                 </div>
+                {calc.discountAmount > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>Discount ({calc.discountPct}%)</span>
-                  <span className="font-mono text-red-700">-${calc.discountAmount.toLocaleString()}</span>
+                  <span className="font-mono text-danger">-${calc.discountAmount.toLocaleString()}</span>
                 </div>
+                )}
                 <div className="flex justify-between text-slate-600">
                   <span>Taxes (Est. 15% VAT)</span>
-                  <span className="font-mono text-[#102a4e]">${calc.taxAmount.toLocaleString()}</span>
+                  <span className="font-mono text-ink">${calc.taxAmount.toLocaleString()}</span>
                 </div>
+                {calc.deliveryFee > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>Delivery</span>
-                  <span className="font-mono text-[#102a4e]">${calc.deliveryFee.toLocaleString()}</span>
+                  <span className="font-mono text-ink">${calc.deliveryFee.toLocaleString()}</span>
                 </div>
-                <div className="flex justify-between border-t border-[#d6e2f2] pt-2.5 text-base font-bold text-[#102a4e]">
-                  <span>Total (Estimated)</span>
+                )}
+                <div className="flex justify-between border-t border-line pt-2.5 text-base font-bold text-ink">
+                  <span>Estimated total</span>
                   <span className="font-mono">${calc.totalAmount.toLocaleString()}</span>
                 </div>
                 {perms.viewCostsAndMargins && calc.estimatedMarginPct !== undefined && (
@@ -1373,7 +1098,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
               </div>
 
               {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).length > 0 && (
-                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                <div className="rounded-md border border-warning/25 bg-warning-soft p-3 text-xs text-warning space-y-1">
                   <div className="font-semibold">Stock check notes</div>
                   {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).map((w, i) => (
                     <div key={i}>{w}</div>
@@ -1382,40 +1107,38 @@ export const SalesQuotationsView: React.FC<Props> = ({
               )}
 
               {(serverDraftWarnings?.requiresApproval ?? calc.requiresApproval) && (
-                <div className="rounded-md border border-[#c5d6ea] bg-[#f8fbff] p-3 text-xs text-[#2b4263] space-y-1">
-                  <div className="font-semibold text-[#102a4e]">Approval needed in Odoo 18:</div>
+                <div className="rounded-md border border-line bg-wash p-3 text-xs text-copy space-y-1">
+                  <div className="font-semibold text-ink">Approval required</div>
                   {(serverDraftWarnings?.approvalReasons ?? calc.approvalReasons).map((r, i) => (
                     <div key={i}>· {r}</div>
                   ))}
                 </div>
               )}
 
-              <div className="space-y-2 border-t border-[#e3ebf6] pt-3">
+              <div className="space-y-2 border-t border-line pt-3">
                 <button
                   type="button"
-                  disabled={!perms.createQuotations || calc.items.length === 0 || savingDraft}
+                  disabled={!perms.createQuotations || !effectiveCustomerId || calc.items.length === 0 || savingDraft}
                   onClick={() => void handleSaveServerValidatedDraft()}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#163a70] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#102c56] disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-brand px-4 py-2.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {savingDraft
-                    ? 'Checking & Saving Draft…'
+                    ? 'Saving…'
                     : editingDraftId
-                      ? 'Check & Update Quotation Draft'
-                      : ACTIONS.checkAndSaveQuotationDraft}
+                      ? 'Update estimate'
+                      : 'Save estimate'}
                 </button>
                 <button
                   type="button"
                   disabled={!perms.createQuotations || calc.items.length === 0 || serverPolicyState.loading}
                   onClick={() => void handleVerifyPricingOnServer()}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#c5d6ea] bg-white px-4 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc] disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-surface px-4 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  {serverPolicyState.loading ? 'Checking Rules...' : ACTIONS.checkPricingApprovalRules}
+                  {serverPolicyState.loading ? 'Checking Rules...' : 'Check prices'}
                 </button>
-                <p className="text-[11px] text-slate-500">
-                  {ACTION_HINTS.checkPricingApprovalRules}
-                </p>
+
                 {serverPolicyState.message && (
                   <SystemNotice tone={serverPolicyState.ok ? 'success' : 'error'}>
                     {serverPolicyState.message}
@@ -1423,20 +1146,40 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 )}
                 <button
                   type="button"
-                  disabled={!perms.createQuotations || calc.items.length === 0}
+                  disabled={!perms.createQuotations || !effectiveCustomerId || calc.items.length === 0}
                   onClick={handleDownloadCurrentDraftPdf}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#d6e2f2] bg-[#f8fbff] px-4 py-2 text-xs font-medium text-[#102a4e] hover:bg-[#eef4fc] disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-wash px-4 py-2 text-xs font-medium text-ink hover:bg-mist disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Export Draft PDF
+                  Download PDF
                 </button>
                 <p className="text-[11px] leading-relaxed text-slate-500">
                   {serverDraftWarnings?.disclaimer ||
-                    'This draft is for internal preparation only. Official quotations, taxes, and sales orders are issued in Odoo 18.'}
+                    'Only Odoo can issue an official quote.'}
                 </p>
               </div>
             </aside>
           </div>
+      {references.length > 0 && onOpenDocument && (
+        <details className="rounded-xl border border-line bg-surface px-4 py-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-copy">Pricing and product guides ({references.length})</summary>
+          <div className="mt-3 flex max-h-36 flex-wrap gap-2 overflow-auto">
+            {references.map((doc) => (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => onOpenDocument(doc)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-wash px-2.5 py-1.5 text-[11px] font-medium text-brand-dark transition-colors hover:bg-brand-soft"
+                >
+                  <FileText className="h-3 w-3 shrink-0 text-brand-dark" />
+                  <span className="max-w-52 truncate">{doc.title}</span>
+                  <span className="text-slate-400">· {doc.category}</span>
+                </button>
+              ))}
+          </div>
+        </details>
+      )}
+
         </div>
       )}
     </div>

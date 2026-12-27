@@ -632,7 +632,7 @@ export const firestoreUserPreferencesRepository: UserPreferencesRepository = {
     if (cleanBranch) {
       payload.preferredBranchId = cleanBranch.slice(0, 64);
     }
-    if (prefs.theme === 'light' || prefs.theme === 'system') {
+    if (prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'system') {
       payload.theme = prefs.theme;
     }
     if (

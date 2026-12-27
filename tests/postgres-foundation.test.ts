@@ -403,6 +403,8 @@ test(
         const userStore = new PostgresUserWorkspaceStore(pool2);
         await userStore.savePreferences(testUid, { preferredBranchId: 'branch_adama', theme: 'light' });
         assert.equal((await userStore.getPreferences(testUid))?.preferredBranchId, 'branch_adama');
+        await userStore.savePreferences(testUid, { preferredBranchId: 'branch_adama', theme: 'dark' });
+        assert.equal((await userStore.getPreferences(testUid))?.theme, 'dark');
         assert.equal(await userStore.getPreferences('other_user_uid'), null);
 
         await authStore2.users.deleteUserByUid?.(testUid);

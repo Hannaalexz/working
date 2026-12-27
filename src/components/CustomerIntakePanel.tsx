@@ -191,9 +191,9 @@ export const CustomerIntakePanel: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white px-5 py-3.5">
-        <div className="text-xs text-[#6b7280]">
-          <strong className="font-semibold text-[#111827]">{intakes.length}</strong> saved lead
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-3.5">
+        <div className="text-xs text-muted">
+          <strong className="font-semibold text-ink">{intakes.length}</strong> saved lead
           {intakes.length === 1 ? '' : 's'}
         </div>
         <button
@@ -202,7 +202,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             setShowCreateForm((v) => !v);
             setDuplicates(null);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark"
         >
           {showCreateForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
           {showCreateForm ? 'Close Form' : 'New Lead'}
@@ -210,21 +210,21 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        <div className="rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           {error}
         </div>
       )}
 
       {handoffMessage && (
-        <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
           <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <span>{handoffMessage}</span>
           </div>
           <button
             type="button"
             onClick={() => setHandoffMessage(null)}
-            className="text-amber-700 hover:text-amber-900"
+            className="text-warning hover:text-warning"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -232,14 +232,14 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       )}
 
       {showCreateForm && (
-        <form onSubmit={handleCreate} className="space-y-4 rounded-xl border border-[#e5e7eb] bg-white p-5">
-          <div className="flex items-center gap-2 border-b border-[#f3f4f6] pb-3">
-            <UserPlus className="h-4 w-4 text-[#0f766e]" />
-            <h4 className="text-sm font-semibold text-[#111827]">New Lead</h4>
+        <form onSubmit={handleCreate} className="space-y-4 rounded-xl border border-line bg-surface p-5">
+          <div className="flex items-center gap-2 border-b border-mist pb-3">
+            <UserPlus className="h-4 w-4 text-brand" />
+            <h4 className="text-sm font-semibold text-ink">New Lead</h4>
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Company Name *
               <input
                 type="text"
@@ -248,27 +248,27 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 onChange={(e) => setCompanyName(e.target.value)}
                 maxLength={200}
                 placeholder="e.g. Abyssinia Logistics"
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink focus:border-brand focus:outline-none"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Segment
               <select
                 value={segment}
                 onChange={(e) => setSegment(e.target.value as CustomerSegment)}
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-normal text-ink"
               >
                 {SEGMENTS.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Branch
               <select
                 value={branchId}
                 onChange={(e) => setBranchId(e.target.value)}
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-normal text-ink"
               >
                 {availableBranches.length > 0 ? (
                   availableBranches.map((b) => (
@@ -281,37 +281,37 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 )}
               </select>
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Contact Name
               <input
                 type="text"
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
                 maxLength={140}
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Email
               <input
                 type="email"
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
                 maxLength={160}
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               Phone
               <input
                 type="text"
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 maxLength={60}
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151]">
+            <label className="space-y-1 text-xs font-medium text-copy">
               City
               <input
                 type="text"
@@ -319,10 +319,10 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 onChange={(e) => setCity(e.target.value)}
                 maxLength={100}
                 placeholder="Addis Ababa"
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-[#374151] md:col-span-2">
+            <label className="space-y-1 text-xs font-medium text-copy md:col-span-2">
               Initial Notes / Needs
               <textarea
                 value={requirementsSummary}
@@ -330,7 +330,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 rows={2}
                 maxLength={2000}
                 placeholder="What is the customer looking for?"
-                className="w-full rounded-lg border border-[#d1d5db] px-3 py-1.5 text-xs font-normal text-[#111827]"
+                className="w-full rounded-lg border border-edge px-3 py-1.5 text-xs font-normal text-ink"
               />
             </label>
           </div>
@@ -339,8 +339,8 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             <div
               className={`rounded-lg border px-3.5 py-2.5 text-xs ${
                 duplicates.length > 0
-                  ? 'border-amber-200 bg-amber-50 text-amber-900'
-                  : 'border-[#0f766e]/30 bg-[#f0fdfa] text-[#0f766e]'
+                  ? 'border-warning/25 bg-warning-soft text-warning'
+                  : 'border-brand/30 bg-brand-soft text-brand'
               }`}
             >
               {duplicates.length === 0 ? (
@@ -365,12 +365,12 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mist pt-3">
             <button
               type="button"
               onClick={() => void handleCheckDuplicates()}
               disabled={checkingDupes}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist disabled:opacity-50"
             >
               <Search className="h-3.5 w-3.5" />
               {checkingDupes ? 'Checking…' : 'Check Duplicates'}
@@ -379,14 +379,14 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
-                className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Save Lead'}
               </button>
@@ -396,18 +396,18 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white lg:col-span-4">
-          <div className="border-b border-[#f3f4f6] bg-[#f9fafb] px-4 py-2.5 text-xs font-semibold text-[#374151]">
+        <div className="overflow-hidden rounded-xl border border-line bg-surface lg:col-span-4">
+          <div className="border-b border-mist bg-wash px-4 py-2.5 text-xs font-semibold text-copy">
             Leads ({intakes.length})
           </div>
           {loading ? (
-            <p className="p-4 text-xs text-[#6b7280]">Loading…</p>
+            <p className="p-4 text-xs text-muted">Loading…</p>
           ) : intakes.length === 0 ? (
-            <p className="p-5 text-xs text-[#6b7280]">
+            <p className="p-5 text-xs text-muted">
               No leads yet. Click <strong>New Lead</strong> to add one.
             </p>
           ) : (
-            <div className="divide-y divide-[#f3f4f6]">
+            <div className="divide-y divide-mist">
               {intakes.map((intake) => {
                 const meta = intakeStatusMeta(intake.status);
                 const active = intake.id === selectedId;
@@ -417,14 +417,14 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                     type="button"
                     onClick={() => setSelectedId(intake.id)}
                     className={`w-full px-4 py-3 text-left transition-colors ${
-                      active ? 'bg-[#f0fdfa]' : 'hover:bg-[#f9fafb]'
+                      active ? 'bg-brand-soft' : 'hover:bg-wash'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#111827]">{intake.companyName}</span>
+                      <span className="text-xs font-semibold text-ink">{intake.companyName}</span>
                       <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[#6b7280]">
+                    <p className="mt-0.5 text-[11px] text-muted">
                       {intake.segment} · {branchName(intake.branchId)}
                     </p>
                   </button>
@@ -437,18 +437,18 @@ export const CustomerIntakePanel: React.FC<Props> = ({
         <div className="space-y-4 lg:col-span-8">
           {selectedIntake ? (
             <>
-              <div className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-5">
+              <div className="space-y-3 rounded-xl border border-line bg-surface p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-base font-semibold text-[#111827]">
+                      <h4 className="text-base font-semibold text-ink">
                         {selectedIntake.companyName}
                       </h4>
                       <StatusBadge tone={intakeStatusMeta(selectedIntake.status).tone}>
                         {intakeStatusMeta(selectedIntake.status).label}
                       </StatusBadge>
                     </div>
-                    <p className="mt-1 text-xs text-[#6b7280]">
+                    <p className="mt-1 text-xs text-muted">
                       {selectedIntake.segment} · {branchName(selectedIntake.branchId)}
                       {selectedIntake.city ? ` · ${selectedIntake.city}` : ''}
                     </p>
@@ -465,9 +465,9 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                             setError(err instanceof Error ? err.message : 'Failed to update status.');
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                        className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[#0f766e]" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
                         Qualify
                       </button>
                     )}
@@ -475,7 +475,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onPrepareQuotationForIntake(selectedIntake.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                        className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
                       >
                         <FileText className="h-3.5 w-3.5" />
                         Create Quote
@@ -489,7 +489,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                             setHandoffTarget(selectedIntake);
                             setHandoffAck(false);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md bg-[#141923] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1f2937]"
+                          className="inline-flex items-center gap-1 rounded-md bg-ink px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-ink"
                         >
                           Send to Odoo
                           <ArrowRight className="h-3 w-3" />
@@ -499,13 +499,13 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 </div>
 
                 {selectedIntake.requirementsSummary && (
-                  <div className="rounded-lg border border-[#f3f4f6] bg-[#f9fafb] px-3.5 py-2.5 text-xs text-[#374151]">
+                  <div className="rounded-lg border border-mist bg-wash px-3.5 py-2.5 text-xs text-copy">
                     {selectedIntake.requirementsSummary}
                   </div>
                 )}
 
                 {selectedIntake.handoffStatusMessage && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <div className="rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-warning">
                     {selectedIntake.handoffStatusMessage}
                   </div>
                 )}
@@ -525,7 +525,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               />
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-[#d1d5db] bg-white p-10 text-center text-xs text-[#6b7280]">
+            <div className="rounded-xl border border-dashed border-edge bg-surface p-10 text-center text-xs text-muted">
               Select a lead to view details, notes, and quotes.
             </div>
           )}
@@ -534,7 +534,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
 
       {handoffTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141923]/55 p-4 backdrop-blur-[2px]"
+          className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
           onClick={() => {
             setHandoffTarget(null);
             setHandoffAck(false);
@@ -542,18 +542,18 @@ export const CustomerIntakePanel: React.FC<Props> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-4 rounded-2xl border border-[#e5e7eb] bg-white p-6 shadow-2xl"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-2xl"
           >
-            <h4 className="text-sm font-semibold text-[#111827]">Send Lead to Odoo</h4>
-            <p className="text-xs text-[#4b5563]">
+            <h4 className="text-sm font-semibold text-ink">Send Lead to Odoo</h4>
+            <p className="text-xs text-copy">
               Send <strong>{handoffTarget.companyName}</strong> to be added as a customer record.
             </p>
-            <label className="flex items-start gap-2 text-xs text-[#374151]">
+            <label className="flex items-start gap-2 text-xs text-copy">
               <input
                 type="checkbox"
                 checked={handoffAck}
                 onChange={(e) => setHandoffAck(e.target.checked)}
-                className="mt-0.5 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+                className="mt-0.5 rounded border-edge text-brand focus:ring-brand"
               />
               <span>I confirmed this customer is not already in the directory.</span>
             </label>
@@ -564,7 +564,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                   setHandoffTarget(null);
                   setHandoffAck(false);
                 }}
-                className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
               >
                 Cancel
               </button>
@@ -572,7 +572,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 type="button"
                 disabled={!handoffAck || submittingHandoff}
                 onClick={() => void handleConfirmHandoff()}
-                className="rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
               >
                 {submittingHandoff ? 'Sending…' : 'Confirm'}
               </button>

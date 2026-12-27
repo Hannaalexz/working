@@ -1,9 +1,12 @@
+import { readBrowserTheme, storeBrowserTheme } from './lib/browserTheme.ts';
+import { ThemeContext, ThemePicker, type Theme } from './components/ui/ThemePicker.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
   BarChart3,
   Building2,
+  LayoutDashboard,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -76,6 +79,7 @@ import {
   ensureUserProfile,
   fetchServerAuthContext,
   loadUserPreferences,
+  saveUserPreferences,
   loadWorkspaceDataset,
   type WorkspaceDataset,
 } from './services/enterpriseData.ts';
@@ -105,6 +109,19 @@ const EMPTY_DATASET: WorkspaceDataset = {
 };
 
 function AmuWorkspace() {
+  const [theme, setTheme] = useState<Theme>(() => readBrowserTheme() ?? 'system');
+  const [savingTheme, setSavingTheme] = useState(false);
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme;
+    };
+    apply();
+    if (theme === 'system') media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [theme]);
+
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authContext, setAuthContext] = useState<AuthContext | null>(null);
@@ -182,6 +199,8 @@ function AmuWorkspace() {
     setAuthorizedBranches([]);
     setBranchFilter('');
     setPreferredHorizon(30);
+    setTheme(readBrowserTheme() ?? 'system');
+    setSavingTheme(false);
     setPendingQuotationHandoff(null);
     setFocusedCustomerId('');
     setFocusedProductId('');
@@ -383,9 +402,12 @@ function AmuWorkspace() {
           !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
             ? serverContext.allowedBranchIds[0]
             : '';
+        const pendingTheme = readBrowserTheme(serverContext.uid);
+        if (pendingTheme) setTheme(pendingTheme);
         try {
           const prefs = await loadUserPreferences(serverContext.uid);
           if (prefs && sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)) {
+            if (!pendingTheme && prefs.theme) setTheme(prefs.theme);
             if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
               setPreferredHorizon(prefs.defaultHorizonDays);
             }
@@ -485,7 +507,6 @@ function AmuWorkspace() {
   async function handleSignIn() {
     setAuthError('');
     setAuthStatusCode(null);
-    const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'this hostname';
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -493,17 +514,15 @@ function AmuWorkspace() {
       if (code === 'auth/popup-blocked') {
         setAuthError('Sign-in popup was blocked by the browser. Allow popups for this site and retry.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `This domain (${currentHost}) is not listed in Firebase Auth Authorized Domains. Add it in Firebase Console → Authentication → Settings → Authorized domains, or open the app on an authorized host such as localhost.`,
-        );
+        setAuthError('Sign-in is unavailable on this site. Ask your AMU administrator for the correct link.');
       } else if (code === 'auth/operation-not-allowed') {
-        setAuthError('Google sign-in is not enabled in the Firebase project configuration. Contact your AMU administrator.');
+        setAuthError('Google sign-in is unavailable. Use your work email and password instead.');
       } else if (code === 'auth/popup-closed-by-user') {
         setAuthError('Google sign-in window was closed before completing authentication.');
       } else if (code === 'auth/too-many-requests') {
         setAuthError('Too many sign-in attempts. Please wait a moment before trying again.');
       } else {
-        setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+        setAuthError('Google sign-in was interrupted. Please try again.');
       }
     }
   }
@@ -512,7 +531,6 @@ function AmuWorkspace() {
     event.preventDefault();
     setAuthError('');
     setAuthStatusCode(null);
-    const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'this hostname';
     const trimmedEmail = emailInput.trim();
     if (!trimmedEmail || !passwordInput) {
       setAuthError('Enter both your AMU email address and password.');
@@ -533,19 +551,17 @@ function AmuWorkspace() {
       } else if (code === 'auth/invalid-email') {
         setAuthError('Enter a valid email address.');
       } else if (code === 'auth/email-already-in-use') {
-        setAuthError('An account with this email already exists. Switch to Sign In.');
+        setAuthError('An account with this email already exists. Select Sign in to continue.');
       } else if (code === 'auth/weak-password') {
         setAuthError('Password must be at least 6 characters.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `This domain (${currentHost}) is not listed in Firebase Auth Authorized Domains. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
-        );
+        setAuthError('Sign-in is unavailable on this site. Ask your AMU administrator for the correct link.');
       } else if (code === 'auth/too-many-requests') {
         setAuthError('Too many authentication attempts. Please wait a moment before retrying.');
       } else if (code === 'auth/operation-not-allowed') {
-        setAuthError('Email/password sign-in is disabled in the Firebase project configuration. Use "Sign in with Google" above, or enable Email/Password in Firebase Console → Authentication → Sign-in method.');
+        setAuthError('Email sign-in is unavailable. Continue with Google or contact your AMU administrator.');
       } else {
-        setAuthError(err instanceof Error ? err.message : 'AMU sign-in failed.');
+        setAuthError('We could not complete your request. Check your connection and try again.');
       }
     } finally {
       setSubmittingEmailAuth(false);
@@ -741,13 +757,13 @@ function AmuWorkspace() {
       case 'insights-inventory':
         setInsightsInitialTab('inventory');
         break;
+      case 'insights-reports':
       case 'executive-reports':
         setInsightsInitialTab('reports');
         break;
       case 'executive':
       case 'executive-overview':
       case 'insights':
-      case 'insights-reports':
       case 'insights-executive':
         setInsightsInitialTab('executive');
         break;
@@ -845,6 +861,11 @@ function AmuWorkspace() {
   if (!firebaseUser) {
     return (
       <LoginView
+        theme={theme}
+        onThemeChange={(next) => {
+          setTheme(next);
+          storeBrowserTheme(next);
+        }}
         authMode={authMode}
         onChangeAuthMode={(mode) => {
           setAuthMode(mode);
@@ -866,12 +887,12 @@ function AmuWorkspace() {
 
   if (!authContext) {
     return (
-      <div className="min-h-screen bg-[#f5f8fc] flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-xl border border-[#d6e2f2] bg-white p-6 space-y-4 shadow-sm">
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-line bg-surface p-6 space-y-4 shadow-sm">
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-[#0f2544]">
+              <h2 className="text-base font-semibold text-ink">
                 {authStatusCode === 403
                   ? 'Access Restricted'
                   : authStatusCode === 502 || authStatusCode === 503
@@ -903,7 +924,7 @@ function AmuWorkspace() {
             <button
               type="button"
               onClick={() => void handleRetryVerification()}
-              className="px-3 py-1.5 text-xs font-medium text-[#2162b3] bg-white border border-[#bdd9f7] hover:bg-[#e6f1fc] rounded-md"
+              className="px-3 py-1.5 text-xs font-medium text-[#2162b3] bg-surface border border-[#bdd9f7] hover:bg-[#e6f1fc] rounded-md"
             >
               Retry Verification
             </button>
@@ -936,6 +957,30 @@ function AmuWorkspace() {
   const activePrimaryTitle = getNavigationTitle(activePrimaryNav);
   const isOnSubmenu = safeNav !== activePrimaryNav && safeNav !== 'assistant';
   const assistantReturnTitle = getNavigationTitle(assistantReturnNav);
+  async function changeTheme(next: Theme) {
+    if (!authContext || savingTheme) return;
+    const { uid } = authContext;
+    const seq = sessionGuardRef.current.currentSessionSeq();
+    const current = () => sessionGuardRef.current.isCurrentSession(seq, uid, auth.currentUser?.uid ?? null);
+    setTheme(next);
+    setSavingTheme(true);
+    try {
+      // The preferences endpoint replaces the whole record. Keep other defaults intact.
+      const prefs = await loadUserPreferences(uid);
+      if (!current()) return;
+      const saved = await saveUserPreferences(uid, {
+        theme: next,
+        preferredBranchId: prefs?.preferredBranchId,
+        defaultHorizonDays: prefs?.defaultHorizonDays,
+      });
+      if (current()) storeBrowserTheme(saved.theme === next ? null : next, uid);
+    } catch {
+      if (current()) storeBrowserTheme(next, uid);
+    } finally {
+      if (current()) setSavingTheme(false);
+    }
+  }
+
   const compactSidebar = sidebarCollapsed && !mobileMenuOpen;
 
   const branchOptions = filterAuthorizedBranches(authorizedBranches, authContext);
@@ -985,10 +1030,10 @@ function AmuWorkspace() {
                   compactSidebar ? 'justify-center' : ''
                 } ${
                   isDirectActive
-                    ? 'bg-white/12 text-white'
+                    ? 'bg-brand text-white'
                     : isParentActive
                       ? 'bg-white/8 text-white'
-                      : 'text-[#a1a9b8] hover:bg-white/6 hover:text-white'
+                      : 'text-[#c4cbe2] hover:bg-white/6 hover:text-white'
                 }`}
               >
                 <button
@@ -1011,7 +1056,7 @@ function AmuWorkspace() {
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      isDirectActive ? 'text-[#2dd4bf]' : isParentActive ? 'text-white/90' : 'text-[#7c8798]'
+                      isDirectActive ? 'text-white' : isParentActive ? 'text-white/90' : 'text-[#9ba8cc]'
                     }`}
                   />
                   {!compactSidebar && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
@@ -1025,7 +1070,7 @@ function AmuWorkspace() {
                       e.stopPropagation();
                       toggleMenuExpanded(item.key);
                     }}
-                    className="mr-1 rounded-md p-1 text-[#7c8798] transition-colors hover:bg-white/10 hover:text-white"
+                    className="mr-1 rounded-md p-1 text-[#9ba8cc] transition-colors hover:bg-white/10 hover:text-white"
                   >
                     {isExpanded ? (
                       <ChevronDown className="h-3.5 w-3.5" />
@@ -1057,13 +1102,13 @@ function AmuWorkspace() {
                         onClick={() => handleSelectNav(child.key)}
                         className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-snug transition-colors ${
                           childActive
-                            ? 'bg-white/12 font-semibold text-white'
-                            : 'font-medium text-[#98a2b3] hover:bg-white/6 hover:text-white'
+                            ? 'bg-brand font-semibold text-white'
+                            : 'font-medium text-[#b8c3de] hover:bg-white/6 hover:text-white'
                         }`}
                       >
                         <ChildIcon
                           className={`h-3.5 w-3.5 shrink-0 ${
-                            childActive ? 'text-[#2dd4bf]' : 'text-[#6c7686]'
+                            childActive ? 'text-white' : 'text-[#94a3c8]'
                           }`}
                         />
                         <span className="min-w-0 flex-1 truncate">{child.title}</span>
@@ -1085,15 +1130,15 @@ function AmuWorkspace() {
   );
 
   return (
-    <div key={authContext.uid} className="flex h-full w-full overflow-hidden bg-[#f6f7f9]">
-      {/* Desktop Obsidian Graphite Sidebar */}
+    <div key={authContext.uid} className="flex h-full w-full overflow-hidden bg-canvas">
+      {/* Desktop navigation */}
       <aside
         className={`amu-sidebar hidden shrink-0 flex-col border-r border-white/6 text-white transition-[width] duration-150 lg:flex ${
-          sidebarCollapsed ? 'w-16' : 'w-56'
+          sidebarCollapsed ? 'w-16' : 'w-[238px]'
         }`}
       >
-        <div className={`flex h-14 items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f766e]">
+        <div className={`flex h-16 items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
             <BarChart3 className="h-4 w-4 text-white" />
           </div>
           {!sidebarCollapsed && (
@@ -1108,7 +1153,7 @@ function AmuWorkspace() {
             aria-label={sidebarCollapsed ? 'Expand desktop navigation' : 'Collapse desktop navigation'}
             title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
             onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            className="hidden rounded-md p-1 text-[#7c8798] hover:bg-white/10 hover:text-white lg:inline-flex"
+            className="hidden rounded-md p-1 text-[#9ba8cc] hover:bg-white/10 hover:text-white lg:inline-flex"
           >
             {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -1127,7 +1172,7 @@ function AmuWorkspace() {
               <div className="truncate font-medium text-white">
                 {authContext.displayName || firebaseUser.email}
               </div>
-              <div className="truncate text-[11px] text-[#98a2b3]">{activeGroupLabel}</div>
+              <div className="truncate text-[11px] text-[#b8c3de]">{activeGroupLabel}</div>
             </>
           )}
         </div>
@@ -1161,48 +1206,49 @@ function AmuWorkspace() {
 
       {/* Main Content Shell */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#e5e7eb] bg-white px-4 sm:px-6">
+        <header className="amu-topbar relative z-20 flex h-16 shrink-0 items-center justify-between gap-1 border-b border-line bg-surface px-2 sm:gap-3 sm:px-5 xl:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg p-1.5 text-[#374151] hover:bg-[#f3f4f6] lg:hidden"
+              className="rounded-lg p-1.5 text-copy hover:bg-mist lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
+              <LayoutDashboard aria-hidden="true" className="hidden h-4 w-4 shrink-0 text-brand lg:block" />
               {activePrimaryNav !== 'home' && (
                 <>
                   <button
                     type="button"
                     onClick={() => handleSelectNav(activePrimaryNav)}
-                    className="hidden truncate text-[#6b7280] hover:text-[#111827] sm:inline"
+                    className={isOnSubmenu ? 'hidden truncate text-muted hover:text-brand sm:inline' : 'truncate font-semibold text-ink hover:text-brand'}
                   >
                     {activePrimaryTitle}
                   </button>
-                  {isOnSubmenu && <span className="hidden text-[#d1d5db] sm:inline">/</span>}
+                  {isOnSubmenu && <span className="hidden text-edge sm:inline">/</span>}
                 </>
               )}
               {(!isOnSubmenu && activePrimaryNav !== 'home') ? null : (
-                <span className="truncate font-semibold text-[#111827]">
+                <span className="truncate font-semibold text-ink">
                   {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
                 </span>
               )}
               {dataset.provenance?.isSynthetic !== false && (
-                <span className="hidden text-xs text-[#9ca3af] md:inline">
-                  · Sample data
+                <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-semibold text-warning md:inline-flex">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" /> Sample data
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="amu-tools flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {safeNav === 'assistant' ? (
               <button
                 type="button"
                 onClick={() => handleSelectNav(assistantReturnNav)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Back</span>
@@ -1211,19 +1257,23 @@ function AmuWorkspace() {
               <button
                 type="button"
                 onClick={() => handleOpenAiWithPrompt('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized AMU evidence and explain any gaps.')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] whitespace-nowrap"
+                aria-label="Ask AMU"
+                className="amu-ask inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-2 sm:px-3.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark whitespace-nowrap"
               >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
                 <span className="hidden sm:inline">Ask AMU</span>
                 <span className="sm:hidden">Ask</span>
               </button>
             )}
-            <div className="hidden sm:flex items-center gap-1.5">
+            <div className="relative hidden items-center sm:flex">
+              <Building2 aria-hidden="true" className="pointer-events-none absolute left-3 h-4 w-4 text-brand" />
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 h-4 w-4 text-muted" />
               <select
                 value={branchFilter}
                 disabled={singleBranchLocked}
                 onChange={(e) => void handleBranchFilterChange(e.target.value)}
                 aria-label="Filter by Branch"
-                className="rounded-lg border border-[#e5e7eb] bg-[#f9fafb] px-2.5 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:border-[#d1d5db] disabled:opacity-70"
+                className="h-10 max-w-48 appearance-none rounded-lg border border-line bg-wash pl-9 pr-7 text-xs font-semibold text-copy transition-colors hover:border-edge disabled:opacity-70"
               >
                 {authContext.allowAllBranches && <option value="">All Branches</option>}
                 {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
@@ -1275,7 +1325,7 @@ function AmuWorkspace() {
               disabled={loadingData}
               aria-label="Refresh"
               title="Refresh"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e5e7eb] bg-white text-[#6b7280] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-50"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-muted sm:h-10 sm:w-10 transition-colors hover:bg-mist hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             </button>
@@ -1287,29 +1337,35 @@ function AmuWorkspace() {
                 aria-expanded={profileMenuOpen}
                 aria-label="Open account menu"
                 onClick={() => setProfileMenuOpen((open) => !open)}
-                className="inline-flex max-w-44 items-center gap-2 rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#f3f4f6]"
+                className="inline-flex max-w-52 items-center gap-2 rounded-xl p-1 text-left text-xs font-medium text-ink transition-colors hover:bg-mist aria-expanded:bg-mist"
               >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#141923] text-[10px] font-semibold text-white">
-                  {(authContext.displayName || firebaseUser.email || 'U').slice(0, 1).toUpperCase()}
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand-dark ring-1 ring-brand-line">
+                  {(authContext.displayName || firebaseUser.email || 'U').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase()}
                 </span>
-                <span className="hidden truncate sm:inline">{authContext.displayName || firebaseUser.email}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9ca3af]" />
+                <span className="hidden min-w-0 xl:block">
+                  <span className="block truncate font-semibold">{authContext.displayName || firebaseUser.email}</span>
+                  <span className="block truncate text-[10px] text-muted">{activeGroupLabel}</span>
+                </span>
+                <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-quiet sm:block" />
               </button>
               {profileMenuOpen && (
                 <div
                   role="menu"
                   aria-label="Account and session"
-                  className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#e5e7eb] bg-white p-3 shadow-lg"
+                  className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-line bg-surface p-3 shadow-lg"
                 >
-                  <div className="border-b border-[#e5e7eb] pb-2.5">
-                    <div className="truncate text-sm font-semibold text-[#111827]">
+                  <div className="border-b border-line pb-2.5">
+                    <div className="truncate text-sm font-semibold text-ink">
                       {authContext.displayName || firebaseUser.email}
                     </div>
-                    <div className="mt-0.5 break-all text-xs text-[#6b7280]">{authContext.email}</div>
-                    <div className="mt-1.5 text-[11px] text-[#6b7280]">{activeGroupLabel}</div>
+                    <div className="mt-0.5 break-all text-xs text-muted">{authContext.email}</div>
+                    <div className="mt-1.5 text-[11px] text-muted">{activeGroupLabel}</div>
+                  </div>
+                  <div className="border-b border-line py-3">
+                    <ThemePicker value={theme} onChange={changeTheme} disabled={savingTheme} />
                   </div>
                   <div className="py-2 sm:hidden">
-                    <label className="block text-[11px] font-medium text-[#6b7280]" htmlFor="mobile-branch-filter">
+                    <label className="block text-[11px] font-medium text-muted" htmlFor="mobile-branch-filter">
                       Branch
                     </label>
                     <select
@@ -1317,7 +1373,7 @@ function AmuWorkspace() {
                       value={branchFilter}
                       disabled={singleBranchLocked}
                       onChange={(event) => void handleBranchFilterChange(event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#d1d5db] bg-white px-2 py-2 text-xs text-[#111827] disabled:opacity-70"
+                      className="mt-1 w-full rounded-lg border border-edge bg-surface px-2 py-2 text-xs text-ink disabled:opacity-70"
                     >
                       {authContext.allowAllBranches && <option value="">All Branches</option>}
                       {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
@@ -1334,7 +1390,7 @@ function AmuWorkspace() {
                     type="button"
                     role="menuitem"
                     onClick={() => void handleSignOut()}
-                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                    className="mt-1.5 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-medium text-copy hover:bg-mist hover:text-ink"
                   >
                     <LogOut className="h-4 w-4" />
                     Sign out
@@ -1345,10 +1401,11 @@ function AmuWorkspace() {
           </div>
         </header>
 
-        <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#f6f7f9]">
-          <div className="mx-auto w-full max-w-[1400px] space-y-6 px-5 py-6 sm:px-8">
+        <ThemeContext.Provider value={theme}>
+        <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas">
+          <div className="mx-auto w-full space-y-4 p-3 sm:p-5 xl:px-6">
           {loadingData && !dataset.provenance && (
-            <div className="rounded-xl border border-[#e5e7eb] bg-white px-4 py-3 text-xs font-medium text-[#6b7280]">
+            <div className="rounded-xl border border-line bg-surface px-4 py-3 text-xs font-medium text-muted">
               Loading workspace…
             </div>
           )}
@@ -1869,6 +1926,10 @@ function AmuWorkspace() {
               authContext={authContext}
               initialTab={settingsInitialTab}
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
+                if (prefs.theme) {
+                  storeBrowserTheme(null, authContext.uid);
+                  setTheme(prefs.theme);
+                }
                 if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
                   setPreferredHorizon(prefs.defaultHorizonDays);
                 }
@@ -1901,6 +1962,10 @@ function AmuWorkspace() {
               authContext={authContext}
               branchFilter={branchFilter}
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
+                if (prefs.theme) {
+                  storeBrowserTheme(null, authContext.uid);
+                  setTheme(prefs.theme);
+                }
                 if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
                   setPreferredHorizon(prefs.defaultHorizonDays);
                 }
@@ -1916,6 +1981,7 @@ function AmuWorkspace() {
           )}
           </div>
         </main>
+        </ThemeContext.Provider>
       </div>
 
       <DocumentPreviewModal

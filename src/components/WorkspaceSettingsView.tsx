@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { AgentSettings } from './AgentSettings.tsx';
+import { ThemeContext, ThemePicker, type Theme } from './ui/ThemePicker.tsx';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Building2,
@@ -26,7 +28,7 @@ import type {
 } from '../types/enterprise.ts';
 import { PageHeader, ViewTabs } from './ui/WorkspacePrimitives.tsx';
 
-export type WorkspaceSettingsTab = 'company' | 'websites' | 'notifications' | 'preferences';
+export type WorkspaceSettingsTab = 'company' | 'websites' | 'notifications' | 'preferences' | 'agents';
 
 interface WorkspaceSettingsViewProps {
   data: WorkspaceDataset;
@@ -67,6 +69,9 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
   // Personal Preferences (account-synced via existing UserPreferencesRepository)
   const [preferredBranchId, setPreferredBranchId] = useState('');
   const [defaultHorizonDays, setDefaultHorizonDays] = useState<7 | 30 | 60 | 90 | 180>(30);
+  const activeTheme = useContext(ThemeContext);
+  const [theme, setTheme] = useState<Theme>(activeTheme);
+  useEffect(() => setTheme(activeTheme), [activeTheme]);
   const [prefsSaving, setPrefsSaving] = useState(false);
   const [prefsMessage, setPrefsMessage] = useState('');
 
@@ -188,7 +193,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
     try {
       const saved = await saveUserPreferences(authContext.uid, {
         ...(preferredBranchId ? { preferredBranchId } : {}),
-        theme: 'light',
+        theme,
         defaultHorizonDays,
       });
       setPrefsMessage('Preferences saved.');
@@ -203,13 +208,14 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
   const enabledSitesCount = settings.tenderWebsites.filter((s) => s.enabled).length;
 
   return (
-    <div className="space-y-5">
+    <div className="amu-settings">
       <PageHeader
+        icon={<SlidersHorizontal />}
         title="Settings"
-        subtitle="Manage your company details, tender websites, alerts, and workspace preferences."
+        subtitle="Manage your company, agents, alerts and preferences."
         actions={
           savedNotice ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/30 bg-[#f0fdfa] px-3 py-1.5 text-xs font-medium text-[#0f766e]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1.5 text-xs font-medium text-brand">
               <Check className="h-3.5 w-3.5" />
               {savedNotice}
             </span>
@@ -250,6 +256,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
               </>
             ),
           },
+          { id: 'agents', label: 'Agents' },
           {
             id: 'preferences',
             label: (
@@ -262,34 +269,37 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
         ]}
       />
 
+      {activeTab === 'agents' && <AgentSettings canEdit={authContext.permissions.manageUsersAndIntegrations} />}
+
       {/* COMPANY */}
       {activeTab === 'company' && (
         <form
           onSubmit={handleSaveCompany}
-          className="max-w-2xl space-y-5 rounded-xl border border-[#e5e7eb] bg-white p-6"
+          className="space-y-5 rounded-xl border border-line bg-surface p-4 sm:p-6"
         >
+          <h2 className="amu-form-heading"><Building2 />Company details</h2>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Company Name
               <input
                 type="text"
                 value={settings.companyName}
                 onChange={(e) => setSettings((s) => ({ ...s, companyName: e.target.value }))}
                 placeholder="Your company name"
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Country / Region
               <input
                 type="text"
                 value={settings.defaultRegion}
                 onChange={(e) => setSettings((s) => ({ ...s, defaultRegion: e.target.value }))}
                 placeholder="e.g. Ethiopia"
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Default Currency
               <select
                 value={settings.defaultCurrency}
@@ -299,46 +309,46 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                     defaultCurrency: e.target.value as WorkspaceSettings['defaultCurrency'],
                   }))
                 }
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               >
                 <option value="USD">USD ($)</option>
                 <option value="ETB">ETB (Br)</option>
                 <option value="EUR">EUR (€)</option>
               </select>
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Contact Email
               <input
                 type="email"
                 value={settings.contactEmail}
                 onChange={(e) => setSettings((s) => ({ ...s, contactEmail: e.target.value }))}
                 placeholder="sales@company.com"
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
             </label>
           </div>
 
-          <label className="flex items-start gap-3 border-t border-[#f3f4f6] pt-4 text-xs">
+          <label className="flex items-start gap-3 border-t border-mist pt-4 text-xs">
             <input
               type="checkbox"
               checked={settings.includeDemoListings}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, includeDemoListings: e.target.checked }))
               }
-              className="mt-0.5 h-4 w-4 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+              className="mt-0.5 h-4 w-4 rounded border-edge text-brand focus:ring-brand"
             />
             <span>
-              <span className="block font-medium text-[#111827]">Show sample tender listings</span>
-              <span className="block text-[#6b7280]">
+              <span className="block font-medium text-ink">Show sample tender listings</span>
+              <span className="block text-muted">
                 Include example tenders on the Opportunities page when live feeds return no results.
               </span>
             </span>
           </label>
 
-          <div className="flex justify-end border-t border-[#f3f4f6] pt-4">
+          <div className="flex justify-end border-t border-mist pt-4">
             <button
               type="submit"
-              className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b]"
+              className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark"
             >
               Save Company Details
             </button>
@@ -349,10 +359,10 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
       {/* TENDER WEBSITES */}
       {activeTab === 'websites' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4">
             <div>
-              <h2 className="text-sm font-semibold text-[#111827]">Saved Tender Websites</h2>
-              <p className="mt-0.5 text-xs text-[#6b7280]">
+              <h2 className="amu-form-heading"><Globe />Tender websites</h2>
+              <p className="mt-0.5 text-xs text-muted">
                 Enabled websites are checked automatically on the Opportunities page — no need to paste links each time.
               </p>
             </div>
@@ -362,7 +372,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                 setShowAddSite((v) => !v);
                 setSiteError('');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Website
@@ -372,16 +382,16 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
           {showAddSite && (
             <form
               onSubmit={handleAddWebsite}
-              className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-5"
+              className="space-y-3 rounded-xl border border-brand-line bg-brand-soft/40 p-5"
             >
-              <h3 className="text-xs font-semibold text-[#111827]">Add a Tender Website</h3>
+              <h3 className="text-xs font-semibold text-ink">Add a Tender Website</h3>
               {siteError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                <div className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
                   {siteError}
                 </div>
               )}
               <div className="grid gap-3 sm:grid-cols-3">
-                <label className="space-y-1 text-xs font-medium text-[#374151]">
+                <label className="space-y-1 text-xs font-medium text-copy">
                   Name
                   <input
                     type="text"
@@ -389,10 +399,10 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                     value={newSiteName}
                     onChange={(e) => setNewSiteName(e.target.value)}
                     placeholder="e.g. Ministry of Innovation Tenders"
-                    className="w-full rounded-lg border border-[#d1d5db] px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </label>
-                <label className="space-y-1 text-xs font-medium text-[#374151]">
+                <label className="space-y-1 text-xs font-medium text-copy">
                   Website Link (URL)
                   <input
                     type="url"
@@ -400,15 +410,15 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                     value={newSiteUrl}
                     onChange={(e) => setNewSiteUrl(e.target.value)}
                     placeholder="https://example.org/tenders"
-                    className="w-full rounded-lg border border-[#d1d5db] px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </label>
-                <label className="space-y-1 text-xs font-medium text-[#374151]">
+                <label className="space-y-1 text-xs font-medium text-copy">
                   Type
                   <select
                     value={newSiteType}
                     onChange={(e) => setNewSiteType(e.target.value as ExternalOpportunitySourceType)}
-                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   >
                     {SOURCE_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>
@@ -422,13 +432,13 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddSite(false)}
-                  className="rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                  className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#141923] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f2937]"
+                  className="rounded-lg bg-ink px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-ink"
                 >
                   Save Website
                 </button>
@@ -436,19 +446,19 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
             </form>
           )}
 
-          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
             {settings.tenderWebsites.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs text-[#6b7280]">
+              <div className="px-6 py-10 text-center text-xs text-muted">
                 No tender websites saved yet. Click <strong>Add Website</strong> to get started.
               </div>
             ) : (
-              <ul className="divide-y divide-[#f3f4f6]">
+              <ul className="divide-y divide-mist">
                 {settings.tenderWebsites.map((site) => {
                   const href = safeHref(site.url);
                   return (
                     <li
                       key={site.id}
-                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 hover:bg-[#f9fafb]"
+                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 hover:bg-wash"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-3">
                         <input
@@ -456,22 +466,22 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                           checked={site.enabled}
                           aria-label={`Enable ${site.name}`}
                           onChange={() => handleToggleWebsite(site.id)}
-                          className="mt-1 h-4 w-4 rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+                          className="mt-1 h-4 w-4 rounded border-edge text-brand focus:ring-brand"
                         />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               className={`text-sm font-medium ${
-                                site.enabled ? 'text-[#111827]' : 'text-[#6b7280]'
+                                site.enabled ? 'text-ink' : 'text-muted'
                               }`}
                             >
                               {site.name}
                             </span>
-                            <span className="text-[11px] text-[#6b7280]">
+                            <span className="text-[11px] text-muted">
                               · {formatSourceTypeLabel(site.sourceType)}
                             </span>
                           </div>
-                          <div className="truncate text-xs text-[#6b7280]">{site.url}</div>
+                          <div className="truncate text-xs text-muted">{site.url}</div>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -480,7 +490,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                             href={href}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-copy hover:bg-mist"
                           >
                             Open
                             <ExternalLink className="h-3 w-3" />
@@ -490,7 +500,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                           type="button"
                           aria-label={`Remove ${site.name}`}
                           onClick={() => handleRemoveWebsite(site.id)}
-                          className="rounded-md p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600"
+                          className="rounded-md p-1.5 text-quiet hover:bg-danger-soft hover:text-danger"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -506,14 +516,14 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
 
       {/* NOTIFICATIONS */}
       {activeTab === 'notifications' && (
-        <div className="max-w-2xl overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-          <div className="border-b border-[#f3f4f6] px-6 py-4">
-            <h2 className="text-sm font-semibold text-[#111827]">Alert Categories</h2>
-            <p className="mt-0.5 text-xs text-[#6b7280]">
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="border-b border-line bg-wash px-6 py-4">
+            <h2 className="amu-form-heading"><Bell />Alert categories</h2>
+            <p className="mt-0.5 text-xs text-muted">
               Choose which updates appear in your Notifications bell.
             </p>
           </div>
-          <ul className="divide-y divide-[#f3f4f6]">
+          <ul className="divide-y divide-mist">
             {(
               [
                 {
@@ -547,19 +557,20 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                 description: string;
               }>
             ).map((item) => (
-              <li key={item.key} className="flex items-center justify-between gap-4 px-6 py-4">
+              <li key={item.key} className="flex items-center justify-between gap-4 px-6 py-4 hover:bg-wash">
                 <div>
-                  <div className="text-sm font-medium text-[#111827]">{item.title}</div>
-                  <div className="text-xs text-[#6b7280]">{item.description}</div>
+                  <div className="text-sm font-medium text-ink">{item.title}</div>
+                  <div className="text-xs text-muted">{item.description}</div>
                 </div>
                 <label className="relative inline-flex cursor-pointer items-center">
                   <input
                     type="checkbox"
+                    aria-label={item.title}
                     checked={settings.notifications[item.key]}
                     onChange={() => handleToggleNotification(item.key)}
                     className="peer sr-only"
                   />
-                  <div className="h-5 w-9 rounded-full bg-[#d1d5db] transition-colors peer-checked:bg-[#0f766e] after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
+                  <div className="peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 h-5 w-9 rounded-full bg-edge transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
                 </label>
               </li>
             ))}
@@ -571,15 +582,17 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
       {activeTab === 'preferences' && (
         <form
           onSubmit={(e) => void handleSavePreferences(e)}
-          className="max-w-2xl space-y-5 rounded-xl border border-[#e5e7eb] bg-white p-6"
+          className="space-y-5 rounded-xl border border-line bg-surface p-4 sm:p-6"
         >
+          <h2 className="amu-form-heading"><SlidersHorizontal />Workspace defaults</h2>
+          <ThemePicker value={theme} onChange={setTheme} />
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Default Branch
               <select
                 value={preferredBranchId}
                 onChange={(e) => setPreferredBranchId(e.target.value)}
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
               >
                 <option value="">All authorized branches</option>
                 {authorizedBranches.map((b) => (
@@ -589,14 +602,14 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                 ))}
               </select>
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-[#374151]">
+            <label className="space-y-1.5 text-xs font-medium text-copy">
               Default Forecast Window
               <select
                 value={defaultHorizonDays}
                 onChange={(e) =>
                   setDefaultHorizonDays(Number(e.target.value) as 7 | 30 | 60 | 90 | 180)
                 }
-                className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
               >
                 <option value={7}>7 days</option>
                 <option value={30}>30 days</option>
@@ -606,12 +619,12 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
               </select>
             </label>
           </div>
-          <div className="flex items-center justify-between gap-3 border-t border-[#f3f4f6] pt-4">
-            <span className="text-xs text-[#6b7280]">{prefsMessage}</span>
+          <div className="flex items-center justify-between gap-3 border-t border-mist pt-4">
+            <span className="text-xs text-muted">{prefsMessage}</span>
             <button
               type="submit"
               disabled={prefsSaving}
-              className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] disabled:opacity-50"
+              className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50"
             >
               {prefsSaving ? 'Saving…' : 'Save Preferences'}
             </button>

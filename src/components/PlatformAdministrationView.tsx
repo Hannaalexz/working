@@ -1,6 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ThemeContext, ThemePicker, type Theme } from './ui/ThemePicker.tsx';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Check,
+  ScrollText,
+  Settings2,
+  Users,
+  UserCheck,
+  UserMinus,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -143,8 +149,8 @@ const PERMISSION_GROUPS: Array<{
     rows: [
       {
         key: 'manageInventory',
-        label: 'Inventory advisory view',
-        description: 'Inspect stock health and demand insights in AMU. Official stock ledger and warehouse moves remain in Odoo 18.',
+        label: 'Manage AMU inventory',
+        description: 'View stock and forecasts. With both Products and Inventory access, add local products and opening stock.',
       },
       {
         key: 'approvePurchaseOrders',
@@ -269,13 +275,7 @@ function UsersAccessWorkspace({
   return (
     <div className="space-y-4">
       {tabItems.length > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#c8d8ee] bg-white px-4 py-2.5">
-          <div>
-            <div className="text-sm font-bold text-[#0f2544]">Users &amp; Access</div>
-            <p className="text-xs text-slate-500">
-              Manage employee accounts, branch access, groups, roles, and permission policies.
-            </p>
-          </div>
+        <div className="amu-access-tabs">
           <ViewTabs
             label="Users & Access sections"
             activeId={tab}
@@ -564,7 +564,7 @@ function UserManagementView({
   if (!canManageUsers) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Users & Access" subtitle="AMU users and group memberships are managed by AMU Administrators." />
+        <PageHeader icon={<Users />} title="Users & Access" subtitle="AMU users and group memberships are managed by AMU Administrators." />
         <SystemNotice tone="warning" title="Restricted administration">
           The existing user-directory and assignment APIs require AMU Administrator authorization. No client-side
           user database or alternate role-management path is available.
@@ -576,8 +576,9 @@ function UserManagementView({
   const selectedUser = users.find((user) => user.uid === editingUid);
 
   return (
-    <div className="space-y-5">
+    <div className="amu-admin space-y-4">
       <PageHeader
+        icon={<Users />}
         title="Users & Access"
         subtitle="Provision AMU employee accounts, assign independent AMU groups, and manage branch scopes. Users do not require Odoo accounts."
         badge={<StatusBadge tone="info">AMU Administrator</StatusBadge>}
@@ -586,7 +587,7 @@ function UserManagementView({
             <button
               type="button"
               onClick={() => setShowInviteForm((open) => !open)}
-              className="inline-flex items-center gap-2 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8]"
+              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               <UserPlus className="h-4 w-4" />
               {showInviteForm ? 'Close Form' : ACTIONS.addUser}
@@ -595,7 +596,7 @@ function UserManagementView({
               type="button"
               onClick={() => void loadUsers()}
               disabled={loading}
-              className="inline-flex items-center gap-2 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-xs font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -611,11 +612,11 @@ function UserManagementView({
       {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {showInviteForm && (
-        <section className="space-y-4 rounded-lg border border-[#bfd1ea] bg-blue-50/50 p-4 sm:p-5">
+        <section className="space-y-4 rounded-xl border border-brand-line bg-brand-soft/40 p-4 sm:p-5">
           <div className="flex items-start gap-3">
-            <UserPlus className="mt-0.5 h-5 w-5 shrink-0 text-[#2563eb]" />
+            <UserPlus className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
             <div>
-              <h2 className="text-sm font-semibold text-[#0f2544]">Provision / Invite AMU User</h2>
+              <h2 className="text-sm font-semibold text-ink">Provision / Invite AMU User</h2>
               <p className="text-xs text-slate-600">
                 Pre-assign AMU groups and branch access for an employee email before or after their first AMU sign-in.
               </p>
@@ -629,7 +630,7 @@ function UserManagementView({
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
                 placeholder="sales.rep@amu.company"
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
             <label className="space-y-1.5 text-xs font-medium text-slate-700">
@@ -639,7 +640,7 @@ function UserManagementView({
                 value={inviteName}
                 onChange={(e) => setInviteName(e.target.value)}
                 placeholder="Hanna Tesfaye"
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
             <label className="space-y-1.5 text-xs font-medium text-slate-700">
@@ -647,7 +648,7 @@ function UserManagementView({
               <select
                 value={inviteBranchId}
                 onChange={(e) => setInviteBranchId(e.target.value)}
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               >
                 {branchOptions.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -662,16 +663,16 @@ function UserManagementView({
                 {groups.map((g) => (
                   <label
                     key={g.id}
-                    className="flex items-start gap-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-2.5 text-xs text-slate-700"
+                    className="flex items-start gap-2 rounded-xl border border-line bg-surface p-2.5 text-xs text-slate-700"
                   >
                     <input
                       type="checkbox"
                       checked={inviteGroupIds.includes(g.id)}
                       onChange={() => toggleInviteGroup(g.id)}
-                      className="mt-0.5 rounded border-[#b0c6e3] text-[#2563eb] focus:ring-[#2563eb]/20"
+                      className="mt-0.5 rounded border-edge text-brand focus:ring-brand/20"
                     />
                     <span>
-                      <span className="block font-semibold text-[#0f2544]">{g.name}</span>
+                      <span className="block font-semibold text-ink">{g.name}</span>
                       <span className="block text-[11px] text-slate-500">
                         {g.allowedAgents.length > 0
                           ? `Agents: ${g.allowedAgents.join(', ')}`
@@ -689,7 +690,7 @@ function UserManagementView({
                 value={inviteReason}
                 onChange={(e) => setInviteReason(e.target.value)}
                 placeholder="New sales representative onboarding"
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
           </div>
@@ -698,7 +699,7 @@ function UserManagementView({
               type="button"
               onClick={() => setShowInviteForm(false)}
               disabled={inviting}
-              className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-xs font-medium text-slate-700 hover:bg-blue-50"
+              className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft"
             >
               Cancel
             </button>
@@ -706,7 +707,7 @@ function UserManagementView({
               type="button"
               onClick={() => void provisionUser()}
               disabled={inviting || inviteReason.trim().length < 3 || inviteGroupIds.length === 0}
-              className="inline-flex items-center gap-2 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
               {inviting ? 'Provisioning…' : 'Provision User'}
@@ -716,13 +717,13 @@ function UserManagementView({
       )}
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <KpiCard label="Directory records loaded" value={users.length} subtext="Server endpoint returns at most 200 users." />
-        <KpiCard label="Active accounts" value={users.filter((user) => user.active).length} tone="success" />
-        <KpiCard label="Inactive accounts" value={users.filter((user) => !user.active).length} tone="warning" />
+        <KpiCard featured icon={<Users className="h-4 w-4" />} label="Directory records loaded" value={users.length} subtext="Up to 200 accounts per request." />
+        <KpiCard icon={<UserCheck className="h-4 w-4" />} label="Active accounts" value={users.filter((user) => user.active).length} tone="success" />
+        <KpiCard icon={<UserMinus className="h-4 w-4" />} label="Inactive accounts" value={users.filter((user) => !user.active).length} tone="warning" />
       </div>
 
-      <section className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8]">
-        <div className="flex flex-col gap-3 border-b border-[#bfd1ea] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="rounded-xl border border-line bg-surface">
+        <div className="flex flex-col gap-3 border-b border-edge p-4 sm:flex-row sm:items-center sm:justify-between">
           <SearchField
             label="Search users"
             value={search}
@@ -755,7 +756,7 @@ function UserManagementView({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-              <thead className="bg-[#dce8f8] text-xs uppercase tracking-wide text-slate-700">
+              <thead className="bg-brand-soft text-xs uppercase tracking-wide text-slate-700">
                 <tr>
                   <th className="px-4 py-3 font-semibold">User</th>
                   <th className="px-4 py-3 font-semibold">{ACTIONS.accessGroups} &amp; Role</th>
@@ -765,15 +766,15 @@ function UserManagementView({
                   <th className="px-4 py-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#cad9ee]">
+              <tbody className="divide-y divide-line">
                 {userPage.pageItems.map((user) => {
                   const userGroups = (user.groupIds ?? []).map((gid) => groupMap.get(gid)?.name ?? gid);
                   const effectiveAgents = summarizeAgentsForUser(user.groupIds);
                   return (
-                    <tr key={user.uid} className={editingUid === user.uid ? 'bg-blue-50/70' : 'hover:bg-blue-50'}>
+                    <tr key={user.uid} className={editingUid === user.uid ? 'bg-brand-soft/70' : 'hover:bg-brand-soft'}>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-[#0f2544]">{user.displayName}</span>
+                          <span className="font-medium text-ink">{user.displayName}</span>
                           {user.uid === authContext.uid && (
                             <StatusBadge tone="info">You</StatusBadge>
                           )}
@@ -789,7 +790,7 @@ function UserManagementView({
                             {userGroups.map((name) => (
                               <span
                                 key={name}
-                                className="rounded border border-[#2563eb]/15 bg-blue-50 px-1.5 py-0.5 font-medium text-[#2563eb]"
+                                className="rounded border border-brand/15 bg-brand-soft px-1.5 py-0.5 font-medium text-brand"
                               >
                                 {name}
                               </span>
@@ -825,7 +826,7 @@ function UserManagementView({
                         <button
                           type="button"
                           onClick={() => startEditing(user)}
-                          className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#dce8f8]"
+                          className="rounded-md border border-edge bg-wash px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                         >
                           {editingUid === user.uid ? 'Editing' : 'Edit assignment'}
                         </button>
@@ -852,9 +853,9 @@ function UserManagementView({
       {selectedUser && (
         <section className="space-y-4 amu-section-band rounded-xl p-4 sm:p-5">
           <div className="flex items-start gap-3">
-            <UserRoundCog className="mt-0.5 h-5 w-5 shrink-0 text-[#2563eb]" />
+            <UserRoundCog className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
             <div>
-              <h2 className="text-sm font-semibold text-[#0f2544]">Edit assignment: {selectedUser.displayName}</h2>
+              <h2 className="text-sm font-semibold text-ink">Edit assignment: {selectedUser.displayName}</h2>
               <p className="text-xs text-slate-500">{selectedUser.email} · UID {selectedUser.uid}</p>
             </div>
           </div>
@@ -881,16 +882,16 @@ function UserManagementView({
                 {groups.map((g) => (
                   <label
                     key={g.id}
-                    className="flex items-start gap-2 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-2.5 text-xs text-slate-700"
+                    className="flex items-start gap-2 rounded-xl border border-line bg-surface p-2.5 text-xs text-slate-700"
                   >
                     <input
                       type="checkbox"
                       checked={draftGroupIds.includes(g.id)}
                       onChange={() => toggleDraftGroup(g.id)}
-                      className="mt-0.5 rounded border-[#b0c6e3] text-[#2563eb] focus:ring-[#2563eb]/20"
+                      className="mt-0.5 rounded border-edge text-brand focus:ring-brand/20"
                     />
                     <span>
-                      <span className="block font-semibold text-[#0f2544]">{g.name}</span>
+                      <span className="block font-semibold text-ink">{g.name}</span>
                       <span className="block text-[11px] text-slate-500">{g.baseRole}</span>
                     </span>
                   </label>
@@ -903,7 +904,7 @@ function UserManagementView({
                 <select
                   value={draftRole}
                   onChange={(event) => setDraftRole(event.target.value as EnterpriseRole)}
-                  className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
+                  className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm"
                 >
                   {ALL_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
                 </select>
@@ -918,7 +919,7 @@ function UserManagementView({
                   setDraftBranchId(nextBranchId);
                   setDraftAllowedBranchIds((current) => Array.from(new Set([...current, nextBranchId])));
                 }}
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm"
               >
                 {branchOptions.map((branch) => <option key={branch.id} value={branch.id}>{branch.label}</option>)}
               </select>
@@ -933,7 +934,7 @@ function UserManagementView({
                       checked={draftAllowedBranchIds.includes(branch.id) || branch.id === draftBranchId}
                       disabled={branch.id === draftBranchId}
                       onChange={() => toggleAllowedBranch(branch.id)}
-                      className="rounded border-[#b0c6e3] text-[#2563eb] focus:ring-[#2563eb]/20"
+                      className="rounded border-edge text-brand focus:ring-brand/20"
                     />
                     {branch.label}{branch.id === draftBranchId ? ' · primary' : ''}
                   </label>
@@ -945,7 +946,7 @@ function UserManagementView({
                 type="checkbox"
                 checked={draftActive}
                 onChange={(event) => setDraftActive(event.target.checked)}
-                className="rounded border-[#b0c6e3] text-[#2563eb] focus:ring-[#2563eb]/20"
+                className="rounded border-edge text-brand focus:ring-brand/20"
               />
               Account active
             </label>
@@ -956,7 +957,7 @@ function UserManagementView({
                 onChange={(event) => setReason(event.target.value)}
                 rows={2}
                 maxLength={240}
-                className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
                 placeholder="Explain why this assignment is changing"
               />
             </label>
@@ -966,7 +967,7 @@ function UserManagementView({
               type="button"
               onClick={() => setEditingUid('')}
               disabled={saving}
-              className="rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-xs font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+              className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
             >
               Cancel
             </button>
@@ -974,7 +975,7 @@ function UserManagementView({
               type="button"
               onClick={() => void saveAssignment()}
               disabled={saving || selectedUser.uid === authContext.uid || reason.trim().length < 3}
-              className="inline-flex items-center gap-2 rounded-md bg-[#2563eb] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
               {saving ? 'Saving…' : 'Save assignment'}
@@ -992,7 +993,7 @@ const ALL_PERMISSION_KEYS: Array<{ key: keyof RolePermissions; label: string }> 
   { key: 'approveQuotations', label: 'Approve Quotations' },
   { key: 'viewCostsAndMargins', label: 'View Costs & Margins' },
   { key: 'approveOutreach', label: 'Approve Outreach' },
-  { key: 'manageInventory', label: 'Manage Inventory Insights' },
+  { key: 'manageInventory', label: 'Manage AMU inventory and local products' },
   { key: 'approvePurchaseOrders', label: 'Approve PO Insights' },
   { key: 'manageAssetsAndService', label: 'Assets & Service Insights' },
   { key: 'exportReports', label: 'Export Reports' },
@@ -1020,8 +1021,8 @@ function getGroupCardStyle(group: AmuGroup): { card: string; header: string; tit
   if (group.allowedAgents.length === 0) {
     return {
       card: 'amu-card-coral',
-      header: 'border-[#9be0c1] bg-[#d2f2e3]',
-      title: 'text-[#7c2310]',
+      header: 'border-edge bg-success-soft',
+      title: 'text-danger',
       badge: 'coral',
     };
   }
@@ -1029,31 +1030,31 @@ function getGroupCardStyle(group: AmuGroup): { card: string; header: string; tit
   if (lower.includes('general') || lower.includes('executive') || lower.includes('director')) {
     return {
       card: 'amu-card-sky',
-      header: 'border-[#abc8f4] bg-[#dce9fd]',
-      title: 'text-[#123d8a]',
+      header: 'border-edge bg-brand-soft',
+      title: 'text-brand-dark',
       badge: 'info',
     };
   }
   if (lower.includes('sales') || lower.includes('customer')) {
     return {
       card: 'amu-card-teal',
-      header: 'border-[#96dcd2] bg-[#c9eee8]',
-      title: 'text-[#06524d]',
+      header: 'border-edge bg-success-soft',
+      title: 'text-success-dark',
       badge: 'success',
     };
   }
   if (lower.includes('inventory') || lower.includes('warehouse') || lower.includes('service') || lower.includes('operations')) {
     return {
       card: 'amu-card-amber',
-      header: 'border-[#f0cb73] bg-[#fbe9b2]',
-      title: 'text-[#6c3f05]',
+      header: 'border-edge bg-warning-soft',
+      title: 'text-warning',
       badge: 'warning',
     };
   }
   return {
     card: 'amu-card-slate',
-    header: 'border-[#bcc9dc] bg-[#dde5f1]',
-    title: 'text-[#193252]',
+    header: 'border-edge bg-brand-soft',
+    title: 'text-brand-dark',
     badge: 'neutral',
   };
 }
@@ -1200,8 +1201,9 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
   const editorOpen = (creatingGroup || Boolean(editingGroupId)) && canEditGroups;
 
   return (
-    <div className="space-y-6">
+    <div className="amu-admin space-y-4">
       <PageHeader
+        icon={<ShieldCheck />}
         title="Roles & Permissions"
         subtitle="Manage AMU access groups, authorized business agents, and server-enforced capabilities."
         badge={<StatusBadge tone="info">AMU Governance</StatusBadge>}
@@ -1211,7 +1213,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
               type="button"
               onClick={() => void loadGroups()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cceb] bg-[#e2ecfa] px-3 py-2 text-xs font-semibold text-[#173f78] hover:bg-[#d3e2f7] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-brand-soft px-3 py-2 text-xs font-semibold text-brand-dark hover:bg-brand-soft disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -1220,7 +1222,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
               <button
                 type="button"
                 onClick={openCreateGroup}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#098c65]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-success-dark"
               >
                 <Plus className="h-4 w-4" />
                 New AMU Group
@@ -1233,18 +1235,21 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
       {/* Section 1: Summary KPIs */}
       <section aria-label="Group summary" className="grid gap-4 sm:grid-cols-3">
         <KpiCard
+          icon={<Users className="h-4 w-4" />}
           label={`Total ${ACTIONS.accessGroups}`}
           value={groups.length}
           subtext="Server-enforced access policies"
           variant="blue-teal"
         />
         <KpiCard
+          icon={<ShieldCheck className="h-4 w-4" />}
           label="Built-in Groups"
           value={builtInCount}
           subtext="System baseline policies"
           tone="success"
         />
         <KpiCard
+          icon={<Settings2 className="h-4 w-4" />}
           label="Custom Groups"
           value={customCount}
           subtext="Organization-defined policies"
@@ -1285,17 +1290,17 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
         <div className="space-y-6">
           {/* Active Group Editor Panel (3 clearly separated bands) */}
           {editorOpen && (
-            <section className="amu-section-band overflow-hidden rounded-xl border-2 border-[#2563eb]/40">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b7cef0] bg-[#dce9fd] px-5 py-3.5">
+            <section className="amu-section-band overflow-hidden rounded-xl border-2 border-brand/40">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-brand-soft px-5 py-3.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2563eb] text-white">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
                     <ShieldCheck className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-bold text-[#0e2647]">
+                    <h2 className="text-sm font-bold text-ink">
                       {creatingGroup ? 'Create New AMU Group' : `Edit Group: ${draftName}`}
                     </h2>
-                    <p className="text-[11px] text-[#355680]">
+                    <p className="text-[11px] text-copy">
                       Changes take effect immediately on each member&apos;s next request.
                     </p>
                   </div>
@@ -1305,35 +1310,35 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                   onClick={closeEditor}
                   disabled={savingGroup}
                   aria-label="Close group editor"
-                  className="rounded-lg p-1.5 text-[#355680] hover:bg-[#c8dbf7] hover:text-[#0e2647]"
+                  className="rounded-lg p-1.5 text-copy hover:bg-brand-soft hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="divide-y divide-[#c6d6ec]">
+              <div className="divide-y divide-line">
                 {/* Editor Band 1: Identity */}
-                <div className="space-y-3 bg-[#f1f5fc] p-5">
-                  <div className="text-xs font-bold uppercase tracking-wide text-[#1748a8]">
+                <div className="space-y-3 bg-wash p-5">
+                  <div className="text-xs font-bold uppercase tracking-wide text-brand-dark">
                     01 · Group Identity
                   </div>
                   <div className="grid gap-4 md:grid-cols-3">
-                    <label className="space-y-1 text-xs font-semibold text-[#233d61]">
+                    <label className="space-y-1 text-xs font-semibold text-copy">
                       Group Name
                       <input
                         type="text"
                         value={draftName}
                         onChange={(e) => setDraftName(e.target.value)}
                         placeholder="e.g. Regional Sales Lead"
-                        className="block w-full rounded-lg border border-[#b4cae6] bg-[#fafcff] px-3 py-2 text-sm font-normal text-[#0e2647]"
+                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
                       />
                     </label>
-                    <label className="space-y-1 text-xs font-semibold text-[#233d61]">
+                    <label className="space-y-1 text-xs font-semibold text-copy">
                       Base Audit Role
                       <select
                         value={draftBaseRole}
                         onChange={(e) => setDraftBaseRole(e.target.value as EnterpriseRole)}
-                        className="block w-full rounded-lg border border-[#b4cae6] bg-[#fafcff] px-3 py-2 text-sm font-normal text-[#0e2647]"
+                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
                       >
                         {ALL_ROLES.map((r) => (
                           <option key={r} value={r}>
@@ -1342,26 +1347,26 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                         ))}
                       </select>
                     </label>
-                    <label className="space-y-1 text-xs font-semibold text-[#233d61]">
+                    <label className="space-y-1 text-xs font-semibold text-copy">
                       Description
                       <input
                         type="text"
                         value={draftDescription}
                         onChange={(e) => setDraftDescription(e.target.value)}
                         placeholder="Short purpose of this group"
-                        className="block w-full rounded-lg border border-[#b4cae6] bg-[#fafcff] px-3 py-2 text-sm font-normal text-[#0e2647]"
+                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
                       />
                     </label>
                   </div>
                 </div>
 
                 {/* Editor Band 2: Business Agents */}
-                <div className="space-y-3 bg-[#e6f5f3] p-5">
+                <div className="space-y-3 bg-success-soft p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-[#075953]">
+                    <span className="text-xs font-bold uppercase tracking-wide text-success-dark">
                       02 · Authorized Business Agents
                     </span>
-                    <span className="text-xs font-semibold text-[#0c6660]">
+                    <span className="text-xs font-semibold text-success-dark">
                       {draftAgents.length} of {ALL_AGENT_KEYS.length} selected
                     </span>
                   </div>
@@ -1373,15 +1378,15 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                           key={agent}
                           className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
                             active
-                              ? 'border-[#0aa89e] bg-[#ccf3eb] text-[#064a46]'
-                              : 'border-[#b4d6d1] bg-[#f0faf8] text-[#3a5c58] hover:bg-[#dff3ef]'
+                              ? 'border-success bg-success-soft text-success-dark'
+                              : 'border-edge bg-success-soft text-success-dark hover:bg-success-soft'
                           }`}
                         >
                           <input
                             type="checkbox"
                             checked={active}
                             onChange={() => toggleAgent(agent)}
-                            className="rounded border-[#7ec8be] text-[#0aa89e]"
+                            className="rounded border-edge text-success"
                           />
                           <span>{AGENT_LABELS[agent]}</span>
                         </label>
@@ -1391,17 +1396,17 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                 </div>
 
                 {/* Editor Band 3: Capabilities & Audit Reason */}
-                <div className="space-y-4 bg-[#fef3ee] p-5">
+                <div className="space-y-4 bg-danger-soft p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-[#9a2e16]">
+                    <span className="text-xs font-bold uppercase tracking-wide text-danger">
                       03 · Capabilities, Branch Scope &amp; Audit Reason
                     </span>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#9be0c1] bg-[#ffe4da] px-3 py-1.5 text-xs font-bold text-[#0b5340]">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-edge bg-danger-soft px-3 py-1.5 text-xs font-bold text-success-dark">
                       <input
                         type="checkbox"
                         checked={draftAllowAllBranches}
                         onChange={(e) => setDraftAllowAllBranches(e.target.checked)}
-                        className="rounded border-[#72c9a2] text-[#0ca678]"
+                        className="rounded border-edge text-success"
                       />
                       Allow all branches (Company-wide)
                     </label>
@@ -1414,30 +1419,30 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                           key={perm.key}
                           className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                             checked
-                              ? 'border-[#f29d8b] bg-[#ffe1d8] text-[#7c2310]'
-                              : 'border-[#eccbc0] bg-[#fff8f5] text-[#5e3b31] hover:bg-[#fdece6]'
+                              ? 'border-edge bg-danger-soft text-danger'
+                              : 'border-edge bg-danger-soft text-danger hover:bg-danger-soft'
                           }`}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => togglePerm(perm.key)}
-                            className="rounded border-[#72c9a2] text-[#0ca678]"
+                            className="rounded border-edge text-success"
                           />
                           <span>{perm.label}</span>
                         </label>
                       );
                     })}
                   </div>
-                  <div className="flex flex-col gap-3 border-t border-[#f3cbbd] pt-4 sm:flex-row sm:items-end sm:justify-between">
-                    <label className="flex-1 space-y-1 text-xs font-semibold text-[#6e2414]">
-                      Audit Reason <span className="font-normal text-[#935345]">(required; min 3 characters)</span>
+                  <div className="flex flex-col gap-3 border-t border-edge pt-4 sm:flex-row sm:items-end sm:justify-between">
+                    <label className="flex-1 space-y-1 text-xs font-semibold text-danger">
+                      Audit Reason <span className="font-normal text-danger">(required; min 3 characters)</span>
                       <input
                         type="text"
                         value={draftReason}
                         onChange={(e) => setDraftReason(e.target.value)}
                         placeholder="e.g. Grant regional sales manager reporting access"
-                        className="block w-full rounded-lg border border-[#e7b6a5] bg-[#fffaf8] px-3 py-2 text-sm font-normal text-[#0e2647]"
+                        className="block w-full rounded-lg border border-edge bg-danger-soft px-3 py-2 text-sm font-normal text-ink"
                       />
                     </label>
                     <div className="flex shrink-0 items-center gap-2">
@@ -1445,7 +1450,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                         type="button"
                         onClick={closeEditor}
                         disabled={savingGroup}
-                        className="rounded-lg border border-[#e7b6a5] bg-[#fff3ee] px-3.5 py-2 text-xs font-semibold text-[#7c2310] hover:bg-[#fde1d6]"
+                        className="rounded-lg border border-edge bg-danger-soft px-3.5 py-2 text-xs font-semibold text-danger hover:bg-danger-soft"
                       >
                         Cancel
                       </button>
@@ -1453,7 +1458,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                         type="button"
                         onClick={() => void saveGroup()}
                         disabled={savingGroup || draftReason.trim().length < 3}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-4 py-2 text-xs font-bold text-white hover:bg-[#098c65] disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-success px-4 py-2 text-xs font-bold text-white hover:bg-success-dark disabled:opacity-50"
                       >
                         <Save className="h-3.5 w-3.5" />
                         {savingGroup ? 'Saving…' : 'Save AMU Group'}
@@ -1467,14 +1472,14 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
 
           {/* Clean 2-Column Color-Coded Group Directory */}
           <section className="amu-section-band overflow-hidden rounded-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-brand-soft px-5 py-3">
               <div>
-                <h2 className="text-sm font-bold text-[#0e2647]">Active Access Groups</h2>
-                <p className="text-[11px] text-[#3f5b80]">
+                <h2 className="text-sm font-bold text-ink">Active Access Groups</h2>
+                <p className="text-[11px] text-copy">
                   AMU Administrator stays isolated from business agents unless paired with a business group.
                 </p>
               </div>
-              {loading && <span className="text-xs font-semibold text-[#2563eb]">Loading…</span>}
+              {loading && <span className="text-xs font-semibold text-brand">Loading…</span>}
             </div>
             <div className="grid gap-4 p-5 md:grid-cols-2">
               {groups.map((group) => {
@@ -1490,13 +1495,13 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                             {group.allowedAgents.length === 0 ? 'Tech admin' : group.isSystemBuiltIn ? 'Built-in' : 'Custom'}
                           </StatusBadge>
                         </div>
-                        <p className="mt-0.5 line-clamp-2 text-xs text-[#314a6b]">{group.description}</p>
+                        <p className="mt-0.5 line-clamp-2 text-xs text-copy">{group.description}</p>
                       </div>
                       {canEditGroups && (
                         <button
                           type="button"
                           onClick={() => openEditGroup(group)}
-                          className="shrink-0 rounded-lg border border-black/10 bg-white/65 px-2.5 py-1 text-xs font-bold text-[#0e2647] hover:bg-white/90"
+                          className="shrink-0 rounded-lg border border-black/10 bg-surface/65 px-2.5 py-1 text-xs font-bold text-ink hover:bg-surface/90"
                         >
                           Edit
                         </button>
@@ -1504,26 +1509,26 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                     </div>
                     <div className="grid grid-cols-3 divide-x divide-black/10 px-2 py-3 text-center text-xs">
                       <div className="px-2">
-                        <div className="text-[11px] font-semibold text-[#425c7d]">Agents</div>
+                        <div className="text-[11px] font-semibold text-copy">Agents</div>
                         <div className={`mt-0.5 text-sm font-bold tabular-nums ${style.title}`}>
                           {group.allowedAgents.length} / {ALL_AGENT_KEYS.length}
                         </div>
                       </div>
                       <div className="px-2">
-                        <div className="text-[11px] font-semibold text-[#425c7d]">Capabilities</div>
+                        <div className="text-[11px] font-semibold text-copy">Capabilities</div>
                         <div className={`mt-0.5 text-sm font-bold tabular-nums ${style.title}`}>
                           {grantedCount} granted
                         </div>
                       </div>
                       <div className="px-2">
-                        <div className="text-[11px] font-semibold text-[#425c7d]">Branch Scope</div>
+                        <div className="text-[11px] font-semibold text-copy">Branch Scope</div>
                         <div className={`mt-0.5 truncate text-xs font-bold ${style.title}`}>
                           {group.allowAllBranches ? 'All branches' : 'Assigned'}
                         </div>
                       </div>
                     </div>
                     {group.allowedAgents.length > 0 && (
-                      <div className="mt-auto border-t border-black/10 bg-black/[0.025] px-4 py-2 text-[11px] font-medium text-[#2c4668]">
+                      <div className="mt-auto border-t border-black/10 bg-black/[0.025] px-4 py-2 text-[11px] font-medium text-copy">
                         {group.allowedAgents.map((a) => AGENT_LABELS[a]).join(' · ')}
                       </div>
                     )}
@@ -1546,19 +1551,19 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
               <table className="w-full min-w-[960px] border-collapse text-left text-xs">
                 <thead>
                   <tr>
-                    <th className="sticky left-0 z-10 min-w-72 bg-[#d5e4f7] px-4 py-3 font-bold text-[#102a4e]">
+                    <th className="sticky left-0 z-10 min-w-72 bg-brand-soft px-4 py-3 font-bold text-ink">
                       Capability
                     </th>
                     {ALL_ROLES.map((roleName) => (
                       <th
                         key={roleName}
                         className={`min-w-28 px-3 py-3 text-center font-bold ${
-                          roleName === role ? 'bg-[#0ca678]/15 text-[#095944]' : ''
+                          roleName === role ? 'bg-success/15 text-success-dark' : ''
                         }`}
                       >
                         <span className="block">{roleName}</span>
                         {roleName === role && (
-                          <span className="mt-0.5 block text-[10px] font-semibold text-[#c2410c]">
+                          <span className="mt-0.5 block text-[10px] font-semibold text-warning">
                             Your role
                           </span>
                         )}
@@ -1566,22 +1571,22 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#d4e0ef]">
+                <tbody className="divide-y divide-line">
                   {filteredMatrixGroups.map((group) => (
                     <Fragment key={group.title}>
-                      <tr className="!bg-[#dce9f9]">
+                      <tr className="!bg-brand-soft">
                         <th
                           colSpan={ALL_ROLES.length + 1}
-                          className="px-4 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-[#1748a8]"
+                          className="px-4 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-brand-dark"
                         >
                           {group.title}
                         </th>
                       </tr>
                       {group.rows.map((permission) => (
                         <tr key={permission.key}>
-                          <th className="sticky left-0 z-10 bg-inherit px-4 py-3 text-left font-bold text-[#0e2647]">
+                          <th className="sticky left-0 z-10 bg-inherit px-4 py-3 text-left font-bold text-ink">
                             {permission.label}
-                            <span className="mt-0.5 block max-w-72 font-normal leading-relaxed text-[#496387]">
+                            <span className="mt-0.5 block max-w-72 font-normal leading-relaxed text-copy">
                               {permission.description}
                             </span>
                           </th>
@@ -1591,18 +1596,18 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
                               <td
                                 key={roleName}
                                 className={`px-3 py-3 text-center ${
-                                  roleName === role ? 'bg-[#0ca678]/[0.05]' : ''
+                                  roleName === role ? 'bg-success/[0.05]' : ''
                                 }`}
                               >
                                 {allowed ? (
                                   <span
                                     aria-label="Allowed"
-                                    className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#0aa89e] text-white"
+                                    className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-success text-white"
                                   >
                                     <Check className="h-3.5 w-3.5" />
                                   </span>
                                 ) : (
-                                  <span className="text-[#94a8c4]" aria-label="Not granted">
+                                  <span className="text-quiet" aria-label="Not granted">
                                     —
                                   </span>
                                 )}
@@ -1717,7 +1722,7 @@ function AuditLogsView({
   if (!permitted) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Audit Logs" subtitle="Read-only server-generated security events." />
+        <PageHeader icon={<ScrollText />} title="Audit Logs" subtitle="Read-only server-generated security events." />
         <SystemNotice tone="warning" title="Audit access restricted">
           The server does not authorize this role to view audit records.
         </SystemNotice>
@@ -1726,8 +1731,9 @@ function AuditLogsView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="amu-admin space-y-4">
       <PageHeader
+        icon={<ScrollText />}
         title="Audit Logs"
         subtitle="Read-only server audit records, filtered after server-side authorization and branch scoping."
         badge={<StatusBadge tone="info">Server records · max 150 returned</StatusBadge>}
@@ -1736,7 +1742,7 @@ function AuditLogsView({
             type="button"
             onClick={() => void loadLogs()}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-md border border-edge bg-wash px-3 py-2 text-sm font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -1746,7 +1752,7 @@ function AuditLogsView({
       {error && <SystemNotice tone="error" title="Audit records unavailable">{error}</SystemNotice>}
       {refreshedAt && <p className="text-xs text-slate-500">Last loaded: {refreshedAt}</p>}
 
-      <section className="grid gap-3 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] p-4 sm:grid-cols-2 lg:grid-cols-3">
+      <section className="amu-audit-filters grid gap-4 rounded-xl border border-line bg-surface p-5 sm:grid-cols-2 lg:grid-cols-3">
         <SearchField
           label="Search audit events"
           value={search}
@@ -1786,7 +1792,7 @@ function AuditLogsView({
             type="date"
             value={dateFrom}
             onChange={(event) => setDateFrom(event.target.value)}
-            className="block w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-sm"
+            className="block w-full rounded-md border border-edge px-3 py-2 text-sm"
           />
         </label>
         <label className="space-y-1 text-xs font-medium text-slate-700">
@@ -1795,7 +1801,7 @@ function AuditLogsView({
             type="date"
             value={dateTo}
             onChange={(event) => setDateTo(event.target.value)}
-            className="block w-full rounded-md border border-[#b0c6e3] px-3 py-2 text-sm"
+            className="block w-full rounded-md border border-edge px-3 py-2 text-sm"
           />
         </label>
       </section>
@@ -1822,7 +1828,7 @@ function AuditLogsView({
           <>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[940px] border-collapse text-left text-xs">
-                <thead className="bg-[#dce8f8] text-slate-700">
+                <thead className="bg-brand-soft text-slate-700">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Date / time</th>
                     <th className="px-3 py-3 font-semibold">User</th>
@@ -1833,16 +1839,16 @@ function AuditLogsView({
                     <th className="px-4 py-3 font-semibold">Summary</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#cad9ee]">
+                <tbody className="divide-y divide-line">
                   {pageLogs.map((log) => (
-                    <tr key={log.id} className="align-top hover:bg-blue-50">
+                    <tr key={log.id} className="align-top hover:bg-brand-soft">
                       <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatAuditDate(log.createdAt)}</td>
                       <td className="px-3 py-3">
                         <div className="font-medium text-slate-800">{log.actorEmail || log.actorUid}</div>
                         <div className="text-slate-500">{log.actorRole}</div>
                       </td>
                       <td className="px-3 py-3">
-                        <div className="font-mono text-[#0f2544]">{log.action}</div>
+                        <div className="font-mono text-ink">{log.action}</div>
                         <div className="text-slate-500">{log.category ?? 'Category unavailable'}</div>
                       </td>
                       <td className="px-3 py-3 text-slate-600">
@@ -1863,7 +1869,7 @@ function AuditLogsView({
                 </tbody>
               </table>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#bfd1ea] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge px-4 py-3">
               <span className="text-xs text-slate-500">
                 {filteredLogs.length === 0
                   ? '0 records'
@@ -1875,7 +1881,7 @@ function AuditLogsView({
                   aria-label="Previous audit page"
                   onClick={() => setPage((current) => Math.max(0, current - 1))}
                   disabled={currentPage === 0}
-                  className="rounded-md border border-[#b0c6e3] p-1.5 text-slate-700 disabled:opacity-40"
+                  className="rounded-md border border-edge p-1.5 text-slate-700 disabled:opacity-40"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -1885,7 +1891,7 @@ function AuditLogsView({
                   aria-label="Next audit page"
                   onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
                   disabled={currentPage >= pageCount - 1}
-                  className="rounded-md border border-[#b0c6e3] p-1.5 text-slate-700 disabled:opacity-40"
+                  className="rounded-md border border-edge p-1.5 text-slate-700 disabled:opacity-40"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -1913,7 +1919,9 @@ function PlatformSettingsView({
 
   // Personal preferences backed by /users/{uid}/private/preferences via UserPreferencesRepository
   const [preferredBranchId, setPreferredBranchId] = useState('');
-  const [theme, setTheme] = useState<'light' | 'system'>('light');
+  const activeTheme = useContext(ThemeContext);
+  const [theme, setTheme] = useState<Theme>(activeTheme);
+  useEffect(() => setTheme(activeTheme), [activeTheme]);
   const [defaultHorizonDays, setDefaultHorizonDays] = useState<7 | 30 | 60 | 90 | 180>(30);
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
@@ -2017,7 +2025,6 @@ function PlatformSettingsView({
       .then((prefs) => {
         if (!active || !prefs) return;
         if (prefs.preferredBranchId) setPreferredBranchId(prefs.preferredBranchId);
-        if (prefs.theme === 'light' || prefs.theme === 'system') setTheme(prefs.theme);
         if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
           setDefaultHorizonDays(prefs.defaultHorizonDays);
         }
@@ -2068,8 +2075,9 @@ function PlatformSettingsView({
     : authContext.allowedBranchIds.join(', ') || 'No branch assignments returned';
 
   return (
-    <div className="space-y-5">
+    <div className="amu-admin space-y-4">
       <PageHeader
+        icon={<Settings2 />}
         title="Platform Settings"
         subtitle="Manage your private workspace preferences and inspect live server runtime status. Enterprise ERP policies remain in Odoo 18."
         badge={<StatusBadge tone="info">Preferences editable · System read-only</StatusBadge>}
@@ -2078,7 +2086,7 @@ function PlatformSettingsView({
             type="button"
             onClick={() => void loadHealth()}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-medium text-slate-700 hover:bg-blue-50 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-md border border-edge bg-wash px-3 py-2 text-sm font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             {ACTIONS.checkSystemStatus}
@@ -2090,7 +2098,7 @@ function PlatformSettingsView({
       <section className="amu-section-band rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-[#0f2544]">Personal Workspace Preferences</h2>
+            <h2 className="text-sm font-semibold text-ink">Personal Workspace Preferences</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Stored privately in your user document (<code>/users/{'{uid}'}/private/preferences</code>). Never grants additional branch or role access.
             </p>
@@ -2105,7 +2113,7 @@ function PlatformSettingsView({
             <select
               value={preferredBranchId}
               onChange={(e) => setPreferredBranchId(e.target.value)}
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+              className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
             >
               <option value="">All authorized branches</option>
               {authorizedBranches.map((branch) => (
@@ -2122,7 +2130,7 @@ function PlatformSettingsView({
               onChange={(e) =>
                 setDefaultHorizonDays(Number(e.target.value) as 7 | 30 | 60 | 90 | 180)
               }
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
+              className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
             >
               {[7, 30, 60, 90, 180].map((days) => (
                 <option key={days} value={String(days)}>
@@ -2131,22 +2139,12 @@ function PlatformSettingsView({
               ))}
             </select>
           </label>
-          <label className="space-y-1 text-xs font-medium text-slate-700">
-            Theme preference
-            <select
-              value={theme}
-              onChange={(e) => setTheme(e.target.value as 'light' | 'system')}
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal"
-            >
-              <option value="light">Light</option>
-              <option value="system">System default</option>
-            </select>
-          </label>
+          <ThemePicker value={theme} onChange={setTheme} />
           <div className="sm:col-span-3 flex justify-end">
             <button
               type="submit"
               disabled={prefsSaving}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-4 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-4 py-2 text-xs font-medium text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
               {prefsSaving ? 'Saving…' : ACTIONS.saveMyPreferences}
@@ -2158,7 +2156,7 @@ function PlatformSettingsView({
       <section className="amu-section-band rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-[#0f2544]">Draft Retention &amp; Archiving Policy</h2>
+            <h2 className="text-sm font-semibold text-ink">Draft Retention &amp; Archiving Policy</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Centralized inactivity policy for eligible AMU working drafts. Defaults to archiving rather than deleting. Approved technical assessments, audit history, and Odoo-linked records are always preserved.
             </p>
@@ -2188,7 +2186,7 @@ function PlatformSettingsView({
                   draftInactivityDays: Math.max(7, Math.min(730, Number(e.target.value) || 90)),
                 }))
               }
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+              className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal disabled:opacity-60"
             />
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-700">
@@ -2205,7 +2203,7 @@ function PlatformSettingsView({
                   archivedDraftRetentionDays: Math.max(30, Math.min(3650, Number(e.target.value) || 365)),
                 }))
               }
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+              className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal disabled:opacity-60"
             />
           </label>
           <label className="space-y-1 text-xs font-medium text-slate-700">
@@ -2219,7 +2217,7 @@ function PlatformSettingsView({
                   defaultAction: e.target.value === 'manual-review' ? 'manual-review' : 'archive',
                 }))
               }
-              className="block w-full rounded-md border border-[#b0c6e3] bg-[#f4f8fd] px-3 py-2 text-sm font-normal disabled:opacity-60"
+              className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal disabled:opacity-60"
             >
               <option value="archive">Archive automatically (recommended)</option>
               <option value="manual-review">Flag for manual review</option>
@@ -2233,7 +2231,7 @@ function PlatformSettingsView({
               <button
                 type="submit"
                 disabled={retentionSaving}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#2563eb] px-4 py-2 text-xs font-medium text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-4 py-2 text-xs font-medium text-white hover:bg-brand-dark disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
                 {retentionSaving ? 'Saving…' : 'Save Retention Policy'}
@@ -2247,7 +2245,7 @@ function PlatformSettingsView({
         <SettingsSection title="General">
           <SettingRow label="Platform" value="AMU Sales Intelligence Platform" />
           <SettingRow label="Environment" value={health?.nodeEnv ?? 'Not checked'} />
-          <SettingRow label="Selected theme" value={theme === 'system' ? 'System default' : 'Light theme'} />
+          <SettingRow label="Selected theme" value={theme === 'system' ? 'System default' : theme === 'dark' ? 'Dark theme' : 'Light theme'} />
         </SettingsSection>
         <SettingsSection title="Business configuration">
           <SettingRow label="Branch scope" value={branchDescription} />
@@ -2336,8 +2334,8 @@ function SettingsSection({
 }) {
   return (
     <section className={`amu-section-band rounded-xl p-4 sm:p-5 ${className}`}>
-      <h2 className="mb-3 text-sm font-semibold text-[#0f2544]">{title}</h2>
-      <dl className="divide-y divide-[#cad9ee]">{children}</dl>
+      <h2 className="mb-3 text-sm font-semibold text-ink">{title}</h2>
+      <dl className="divide-y divide-line">{children}</dl>
     </section>
   );
 }

@@ -1,3 +1,5 @@
+import { useAgents } from './AgentSettings.tsx';
+import { actionLabels, SPECIALISTS, isAgentKey, questionOwner, type AgentProfile } from '../lib/agents.ts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -67,24 +69,6 @@ interface Props {
   onOpenProductsReferences?: () => void;
 }
 
-const SCENARIO_PROMPTS = [
-  {
-    title: 'Stockout risks this week',
-    prompt: 'Which products are at risk of stockout and should be reordered this week?',
-  },
-  {
-    title: 'Recommend a bank MFP',
-    prompt: 'Recommend a multifunction printer with duplex and network support for a bank branch handling 10,000 pages monthly.',
-  },
-  {
-    title: 'Customers needing follow-up',
-    prompt: 'Which customers are due for consumables replenishment or marked At-Risk?',
-  },
-  {
-    title: 'Installed devices & refresh',
-    prompt: 'Show all devices installed at Demo Tech Institute and identify hardware refresh opportunities.',
-  },
-];
 
 // KnowledgeApiPayload and KnowledgeSearchCitation imported from ResourceIntelligenceWorkspace.tsx
 
@@ -107,14 +91,14 @@ function renderInlineFormatting(text: string, keyPrefix: string): React.ReactNod
     const key = `${keyPrefix}-${idx}`;
     if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       return (
-        <strong key={key} className="font-semibold text-[#0f2544]">
+        <strong key={key} className="font-semibold text-ink">
           {token.slice(2, -2)}
         </strong>
       );
     }
     if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
       return (
-        <code key={key} className="rounded bg-[#e3edfc] px-1.5 py-0.5 font-mono text-[12px] text-[#173f7d]">
+        <code key={key} className="rounded bg-brand-soft px-1.5 py-0.5 font-mono text-[12px] text-brand-dark">
           {token.slice(1, -1)}
         </code>
       );
@@ -143,8 +127,8 @@ function FormattedAssistantMessage({ content }: { content: string }) {
     blocks.push(
       <ul key={`list-${keySuffix}`} className="my-1.5 space-y-1.5 pl-1">
         {listItems.map((item, idx) => (
-          <li key={`li-${keySuffix}-${idx}`} className="flex items-start gap-2.5 text-[14px] leading-relaxed text-[#1b3152]">
-            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0ca678]" aria-hidden="true" />
+          <li key={`li-${keySuffix}-${idx}`} className="flex items-start gap-2.5 text-[14px] leading-relaxed text-copy">
+            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
             <span className="min-w-0 flex-1">{renderInlineFormatting(item, `li-${keySuffix}-${idx}`)}</span>
           </li>
         ))}
@@ -165,7 +149,7 @@ function FormattedAssistantMessage({ content }: { content: string }) {
       blocks.push(
         <h3
           key={`h-${idx}`}
-          className="mt-3.5 first:mt-0 border-b border-[#d5e2f3] pb-1 text-[13px] font-bold uppercase tracking-wide text-[#173f7d]"
+          className="mt-3.5 first:mt-0 border-b border-line pb-1 text-[13px] font-bold uppercase tracking-wide text-brand-dark"
         >
           {heading}
         </h3>,
@@ -182,7 +166,7 @@ function FormattedAssistantMessage({ content }: { content: string }) {
       blocks.push(
         <div
           key={`q-${idx}`}
-          className="my-1.5 rounded-lg border border-[#9be0c1] bg-[#eefbf5] px-3.5 py-2 text-[13px] font-medium leading-relaxed text-[#0a4d3c]"
+          className="my-1.5 rounded-lg border border-edge bg-success-soft px-3.5 py-2 text-[13px] font-medium leading-relaxed text-success-dark"
         >
           {renderInlineFormatting(quoteText, `q-${idx}`)}
         </div>,
@@ -196,8 +180,8 @@ function FormattedAssistantMessage({ content }: { content: string }) {
         key={`p-${idx}`}
         className={
           isFooterNote
-            ? 'mt-3 rounded-lg bg-[#e6eef8] px-3 py-2 text-xs leading-relaxed text-slate-600'
-            : 'text-[14px] leading-relaxed text-[#1b3152]'
+            ? 'mt-3 rounded-lg bg-line px-3 py-2 text-xs leading-relaxed text-slate-600'
+            : 'text-[14px] leading-relaxed text-copy'
         }
       >
         {renderInlineFormatting(line, `p-${idx}`)}
@@ -239,6 +223,16 @@ export const AiAssistantView: React.FC<Props> = ({
   const conversationLoadSeq = useRef(0);
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [proposals, setProposals] = useState<PendingAiProposal[]>([]);
+  const {agents, agentError} = useAgents();
+  const available = agents.filter(a => a.enabled && a.assigned);
+  const [agentKey, setAgentKey] = useState<AgentProfile['key'] | ''>('');
+  const specialist = available.find(a => a.key === agentKey);
+  const scope = (agent: AgentProfile) => {
+    const spec = SPECIALISTS[agent.key];
+    if (!agent.disabledTools?.length) return spec.scope;
+    const availableTools = spec.tools.filter(tool => !agent.disabledTools?.includes(tool));
+    return availableTools.map(tool => actionLabels[tool]).join(', ') || 'Sales totals and quotation status';
+  };
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -526,6 +520,10 @@ export const AiAssistantView: React.FC<Props> = ({
 
   async function selectConversation(convId: string) {
     const request = ++conversationLoadSeq.current;
+    const context = conversations.find(c => c.id === convId)?.moduleContext;
+    setAgentKey(isAgentKey(context) ? context : '');
+    setMessages([]);
+    onClearWorkflowContext?.();
     setActiveConvId(convId);
     setProposals([]);
     if (!uid) return;
@@ -548,6 +546,8 @@ export const AiAssistantView: React.FC<Props> = ({
   }
 
   function startNewConversation() {
+    setAgentKey('');
+    onClearWorkflowContext?.();
     conversationLoadSeq.current += 1;
     setActiveConvId(makeId('conv'));
     setMessages([]);
@@ -558,11 +558,18 @@ export const AiAssistantView: React.FC<Props> = ({
     setLoadingConversationId('');
   }
 
-  async function handleSend(promptOverride?: string) {
+  async function handleSend(promptOverride?: string, suggestedAgent?: AgentProfile['key']) {
     const promptText = (promptOverride ?? input).trim();
-    if (!promptText || sending || !uid) return;
+    if (!promptText || sending || loadingConversationId || !uid) return;
 
+    const owner = suggestedAgent ?? questionOwner(promptText);
+    const selected = specialist ?? (owner ? available.find(a => a.key === owner) : available[0]);
+    if (!selected || (agentKey && !specialist)) {
+      setError('This specialist is unavailable for your account.');
+      return;
+    }
     const capturedUid = uid;
+    setAgentKey(selected.key);
     setSending(true);
     setError('');
     setDraftNotice('');
@@ -587,7 +594,7 @@ export const AiAssistantView: React.FC<Props> = ({
         await appendAiConversationMessage({
           convId: activeConvId,
           title,
-          moduleContext: 'unified',
+          moduleContext: selected.key,
           message: { role: 'user', content: promptText },
         });
       } catch (persistErr) {
@@ -606,8 +613,9 @@ export const AiAssistantView: React.FC<Props> = ({
       }>('/api/ai/chat', {
         method: 'POST',
         body: JSON.stringify({
+          agent: selected.key,
           prompt: promptText,
-          history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          history: !specialist ? [] : messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
           ...(branchFilter ? { branchFilter } : {}),
           ...(workflowContext?.activeCustomerId ? { activeCustomerId: workflowContext.activeCustomerId } : {}),
           ...(workflowContext?.activeIntakeId ? { activeIntakeId: workflowContext.activeIntakeId } : {}),
@@ -637,7 +645,7 @@ export const AiAssistantView: React.FC<Props> = ({
         await appendAiConversationMessage({
           convId: activeConvId,
           title,
-          moduleContext: 'unified',
+          moduleContext: selected.key,
           message: {
             role: 'assistant',
             content: json.reply,
@@ -697,32 +705,32 @@ export const AiAssistantView: React.FC<Props> = ({
   return (
     <div className="space-y-3">
       {/* Compact tinted header band */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#b6cef0] bg-gradient-to-r from-[#e3edfc] via-[#edf4fc] to-[#dcf3ef] px-4 py-3 shadow-xs">
+      <div className="amu-page-header amu-chat-heading">
         <div className="flex min-w-0 items-center gap-3">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#a8c6f4] bg-[#f7fafe] px-2.5 py-1.5 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#dceaff]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-edge bg-wash px-2.5 py-1.5 text-xs font-semibold text-brand-dark transition-colors hover:bg-brand-soft"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{backLabel ? `Back to ${backLabel}` : 'Back'}</span>
             </button>
           )}
           <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-2.5">
-            <h1 className="text-lg font-bold tracking-tight text-[#0f2544]">
+          <div className="amu-chat-copy flex flex-wrap items-baseline gap-2.5">
+            <h1 className="text-lg font-bold tracking-tight text-white">
               {activeTab === 'assistant' ? 'Ask AMU' : 'Resources & Product Intelligence'}
             </h1>
             {aiStatus && activeTab === 'assistant' && (
-              <span className="text-xs font-medium text-[#1d4ed8]">
+              <span className="text-xs font-medium text-brand-dark">
                 {aiStatus.aiConfigured
                   ? `Gemini · ${aiStatus.aiModel}`
                   : 'Quick mode · add GEMINI_API_KEY in .env for full AI chat'}
               </span>
             )}
             {activeTab === 'knowledge' && (
-              <span className="text-xs font-medium text-[#087a72] tabular-nums">
+              <span className="text-xs font-medium text-success-dark tabular-nums">
                 {authorizedDocuments.length} document{authorizedDocuments.length === 1 ? '' : 's'}
                 {kbData?.indexStatus
                   ? kbData.indexStatus.embeddingConfigured
@@ -734,14 +742,14 @@ export const AiAssistantView: React.FC<Props> = ({
           </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="amu-page-actions flex flex-wrap items-center gap-2">
           {onOpenProductsReferences && (
             <button
               type="button"
               onClick={onOpenProductsReferences}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] transition-colors hover:bg-[#edf3fb] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark transition-colors hover:bg-mist whitespace-nowrap"
             >
-              <BookOpen className="h-3.5 w-3.5 text-[#1d4ed8]" />
+              <BookOpen className="h-3.5 w-3.5 text-brand-dark" />
               Browse Products &amp; References
             </button>
           )}
@@ -769,14 +777,14 @@ export const AiAssistantView: React.FC<Props> = ({
           {/* Collapsible history rail */}
           {showHistory && (
             <aside
-              className="hidden w-60 shrink-0 flex-col border-r border-[#b9cde8] bg-[#e1ebf8] md:flex"
+              className="hidden w-60 shrink-0 flex-col border-r border-edge bg-brand-soft md:flex"
               aria-label="Recent conversations"
             >
               <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <button
                   type="button"
-                  onClick={startNewConversation}
-                  className="inline-flex flex-1 items-center gap-1.5 rounded-lg bg-[#0ca678] px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#098c65]"
+                  disabled={sending} onClick={startNewConversation}
+                  className="inline-flex flex-1 items-center gap-1.5 rounded-lg bg-success px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-success-dark"
                 >
                   <Plus className="h-3.5 w-3.5 shrink-0" />
                   <span>New chat</span>
@@ -793,7 +801,7 @@ export const AiAssistantView: React.FC<Props> = ({
               </div>
 
               {historyError && (
-                <p className="mx-3 mb-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">
+                <p className="mx-3 mb-2 rounded-md border border-danger/25 bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
                   {historyError}
                 </p>
               )}
@@ -812,10 +820,10 @@ export const AiAssistantView: React.FC<Props> = ({
                         key={c.id}
                         type="button"
                         onClick={() => selectConversation(c.id)}
-                        disabled={loadingConversationId !== '' && loadingConversationId !== c.id}
+                        disabled={sending || (loadingConversationId !== '' && loadingConversationId !== c.id)}
                         className={`w-full rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                           c.id === activeConvId
-                            ? 'bg-blue-50 font-medium text-[#1d4ed8]'
+                            ? 'bg-brand-soft font-medium text-brand-dark'
                             : 'text-slate-700 hover:bg-slate-200/50'
                         }`}
                       >
@@ -829,7 +837,7 @@ export const AiAssistantView: React.FC<Props> = ({
               </div>
 
               {!historyLoading && historyPage.pageCount > 1 && (
-                <div className="border-t border-[#bfd1ea] px-2 py-1.5">
+                <div className="border-t border-edge px-2 py-1.5">
                   <PaginationControls
                     page={historyPage.page}
                     pageCount={historyPage.pageCount}
@@ -844,12 +852,29 @@ export const AiAssistantView: React.FC<Props> = ({
           )}
 
           {/* Main open chat canvas */}
-          <section className="flex min-w-0 flex-1 flex-col bg-[#f1f6fc]" aria-label="Ask AMU conversation">
+          <section className="flex min-w-0 flex-1 flex-col bg-wash" aria-label="Ask AMU conversation">
+            <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-surface px-4 py-3 text-xs">
+              <label className="flex max-w-full items-center gap-2 font-semibold text-ink">Agent
+                <select value={agentKey} disabled={sending || !!loadingConversationId}
+                  className="min-w-0 max-w-full rounded-lg border border-edge bg-surface px-2 py-1.5 text-brand"
+                  onChange={event => {
+                    const value = event.target.value;
+                    startNewConversation();
+                    setAgentKey(isAgentKey(value) ? value : '');
+                  }}>
+                  <option value="">Choose automatically</option>
+                  {available.map(a => <option key={a.key} value={a.key}>{a.name} / {SPECIALISTS[a.key].title}</option>)}
+                  {agentKey && !specialist && <option value={agentKey}>Unavailable</option>}
+                </select>
+              </label>
+              <span className="text-muted">{agentError || (specialist ? scope(specialist) :
+                agents.length && !available.length ? 'No agents assigned. Contact your administrator.' : 'Changing agents starts a new chat.')}</span>
+            </div>
             {/* Slim toolbar shown when sidebar is collapsed or on mobile */}
             <div
               className={`flex items-center justify-between gap-2 px-4 py-2 ${
                 showHistory ? 'md:hidden' : 'flex'
-              } ${messages.length > 0 ? 'border-b border-[#b9cde8]' : ''}`}
+              } ${messages.length > 0 ? 'border-b border-edge' : ''}`}
             >
               <div className="flex items-center gap-1.5">
                 {!showHistory && (
@@ -858,15 +883,15 @@ export const AiAssistantView: React.FC<Props> = ({
                     onClick={() => setShowHistory(true)}
                     title="Show sidebar"
                     aria-label="Show conversation sidebar"
-                    className="hidden rounded-md p-1.5 text-slate-600 transition-colors hover:bg-[#d5e4f7] hover:text-[#0f2544] md:inline-flex"
+                    className="hidden rounded-md p-1.5 text-slate-600 transition-colors hover:bg-brand-soft hover:text-ink md:inline-flex"
                   >
                     <PanelLeft className="h-4 w-4" />
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={startNewConversation}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#087a58] transition-colors hover:bg-[#dcf6ea]"
+                  disabled={sending} onClick={startNewConversation}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-success-dark transition-colors hover:bg-success-soft"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   New chat
@@ -882,15 +907,17 @@ export const AiAssistantView: React.FC<Props> = ({
               aria-live="polite"
             >
               {messages.length === 0 ? (
-                <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 py-10">
-                  <h2 className="text-xl font-bold tracking-tight text-[#0f2544]">
-                    How can I help?
+                <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-6 py-10">
+                  <h2 className="text-xl font-bold tracking-tight text-ink">
+                    {specialist ? 'Ask ' + specialist.name : 'How can I help?'}
                   </h2>
                   <p className="mt-1.5 text-center text-sm text-slate-600">
-                    Ask about customers, products, stock risks, or installed equipment.
+                    {specialist ? scope(specialist) : 'Choose a specialist or ask a question.'}
                   </p>
-                  <div className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
-                    {SCENARIO_PROMPTS.map((item, idx) => {
+                  <div className="mt-5 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(specialist ? [specialist] : available).map((agent, idx) => {
+                      const spec = SPECIALISTS[agent.key];
+                      const item = { title: agent.name + ' / ' + spec.title, prompt: agent.disabledTools?.length ? 'What can you do?' : spec.example };
                       const cardThemes = [
                         'amu-card-coral hover:shadow-sm',
                         'amu-card-sky hover:shadow-sm',
@@ -898,16 +925,16 @@ export const AiAssistantView: React.FC<Props> = ({
                         'amu-card-amber hover:shadow-sm',
                       ];
                       const titleColors = [
-                        'text-[#0b5340]',
-                        'text-[#153e80]',
-                        'text-[#085c56]',
-                        'text-[#8a4d00]',
+                        'text-success-dark',
+                        'text-brand-dark',
+                        'text-success-dark',
+                        'text-warning',
                       ];
                       return (
                         <button
                           key={item.title}
                           type="button"
-                          onClick={() => void handleSend(item.prompt)}
+                          onClick={() => void handleSend(item.prompt, agent.key)}
                           disabled={sending}
                           className={`group rounded-xl px-4 py-3.5 text-left transition hover:-translate-y-0.5 disabled:opacity-50 ${cardThemes[idx % cardThemes.length]}`}
                         >
@@ -930,12 +957,12 @@ export const AiAssistantView: React.FC<Props> = ({
                       className={msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
                     >
                       {msg.role === 'user' ? (
-                        <div className="max-w-[82%] whitespace-pre-wrap rounded-lg bg-[#2563eb] px-4 py-2.5 text-[14px] leading-relaxed text-white">
+                        <div className="max-w-[82%] whitespace-pre-wrap rounded-lg bg-brand px-4 py-2.5 text-[14px] leading-relaxed text-white">
                           {msg.content}
                         </div>
                       ) : (
-                        <div className="w-full space-y-2 rounded-2xl border border-[#cbdaee] bg-[#fafcff] px-5 py-4 shadow-xs">
-                          <div className="text-xs font-bold uppercase tracking-wide text-[#087a58]">AMU</div>
+                        <div className="w-full space-y-2 rounded-2xl border border-line bg-wash px-5 py-4 shadow-xs">
+                          <div className="text-xs font-bold uppercase tracking-wide text-success-dark">{specialist?.name || 'AMU'}</div>
                           <FormattedAssistantMessage content={msg.content} />
                           {((msg.toolCalls?.length ?? 0) > 0 || (msg.citations?.length ?? 0) > 0) && (
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-slate-500">
@@ -958,7 +985,7 @@ export const AiAssistantView: React.FC<Props> = ({
 
                   {sending && (
                     <div className="space-y-1" role="status">
-                      <div className="text-xs font-semibold text-[#2563eb]">AMU</div>
+                      <div className="text-xs font-semibold text-brand">AMU</div>
                       <p className="text-sm text-slate-500">Checking authorized data…</p>
                     </div>
                   )}
@@ -967,14 +994,14 @@ export const AiAssistantView: React.FC<Props> = ({
                   {proposals.map((prop, idx) => (
                     <div
                       key={idx}
-                      className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 rounded-lg border border-warning/25 bg-warning-soft/70 p-4 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-medium text-amber-800">
+                        <div className="text-xs font-medium text-warning">
                           Draft proposal ·{' '}
                           {prop.proposalType === 'quotation_draft' ? 'Quotation' : 'Recommendation'}
                         </div>
-                        <div className="mt-0.5 text-sm font-semibold text-[#0f2544]">
+                        <div className="mt-0.5 text-sm font-semibold text-ink">
                           {prop.title}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-600">{prop.summary}</div>
@@ -984,7 +1011,7 @@ export const AiAssistantView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => handleExportDraftProposalPdf(prop)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#2563eb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1d4ed8] whitespace-nowrap"
+                            className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-dark whitespace-nowrap"
                           >
                             <Download className="h-3.5 w-3.5" />
                             PDF
@@ -996,7 +1023,7 @@ export const AiAssistantView: React.FC<Props> = ({
                             void navigator.clipboard?.writeText(`${prop.title}\n${prop.summary}`);
                             setDraftNotice('Copied draft summary to clipboard.');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-blue-50 whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-lg border border-edge bg-line px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-brand-soft whitespace-nowrap"
                         >
                           <Copy className="h-3.5 w-3.5" />
                           Copy
@@ -1004,7 +1031,7 @@ export const AiAssistantView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setProposals((prev) => prev.filter((_, i) => i !== idx))}
-                          className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-blue-50"
+                          className="rounded-lg border border-edge bg-line px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-brand-soft"
                         >
                           Dismiss
                         </button>
@@ -1022,14 +1049,14 @@ export const AiAssistantView: React.FC<Props> = ({
                 e.preventDefault();
                 void handleSend();
               }}
-              className="border-t border-[#b9cde8] bg-[#e5eef9] px-4 pb-4 pt-3 sm:px-6"
+              className="border-t border-edge bg-brand-soft px-4 pb-4 pt-3 sm:px-6"
             >
               <div className="mx-auto max-w-3xl">
                 {workflowContext &&
                   (workflowContext.activeCustomerId ||
                     workflowContext.activeIntakeId ||
                     workflowContext.activeDraftId) && (
-                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[#a7dad4] bg-[#dcf3ef] px-3 py-1.5 text-xs text-[#085c56]">
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-edge bg-success-soft px-3 py-1.5 text-xs text-success-dark">
                       <span className="truncate">
                         Context:{' '}
                         <strong className="font-semibold">
@@ -1043,7 +1070,7 @@ export const AiAssistantView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={onClearWorkflowContext}
-                          className="inline-flex shrink-0 items-center gap-1 text-[#087a72] hover:text-[#085c56]"
+                          className="inline-flex shrink-0 items-center gap-1 text-success-dark hover:text-success-dark"
                           aria-label="Clear active workflow context"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -1051,7 +1078,7 @@ export const AiAssistantView: React.FC<Props> = ({
                       )}
                     </div>
                   )}
-                <div className="flex items-end gap-2 rounded-xl border border-[#b0c6e3] bg-[#f7fafe] px-3 py-2 shadow-xs transition-colors focus-within:border-[#2563eb] focus-within:ring-2 focus-within:ring-[#2563eb]/20">
+                <div className="flex items-end gap-2 rounded-xl border border-edge bg-wash px-3 py-2 shadow-xs transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
                   <textarea
                     rows={1}
                     value={input}
@@ -1064,13 +1091,13 @@ export const AiAssistantView: React.FC<Props> = ({
                     }}
                     aria-label="Ask AMU a question"
                     placeholder="Ask AMU anything about your authorized records…"
-                    className="max-h-36 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm text-[#0f2544] placeholder:text-slate-400 focus:outline-none focus:ring-0"
+                    className="max-h-36 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:ring-0"
                   />
                   <button
                     type="submit"
-                    disabled={sending || !input.trim()}
+                    disabled={sending || !!loadingConversationId || !available.length || !input.trim()}
                     aria-label={sending ? 'Sending question' : 'Send message to AMU'}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0ca678] text-white shadow-xs transition-colors hover:bg-[#098c65] disabled:bg-[#cbd8ea] disabled:text-slate-500"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-success text-white shadow-xs transition-colors hover:bg-success-dark disabled:bg-brand-soft disabled:text-slate-500"
                   >
                     <ArrowUp className="h-4 w-4" />
                   </button>

@@ -19,9 +19,9 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#f3f5f8] flex items-center justify-center p-6">
+        <div className="min-h-screen bg-wash flex items-center justify-center p-6">
           <div className="max-w-lg w-full amu-section-band rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 text-red-700">
+            <div className="flex items-center gap-3 text-danger">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <h2 className="text-base font-semibold">Application Error</h2>
             </div>
@@ -31,7 +31,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#2563eb] rounded-md hover:bg-[#1d4ed8] transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-brand rounded-md hover:bg-brand-dark transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
               Reload Workspace

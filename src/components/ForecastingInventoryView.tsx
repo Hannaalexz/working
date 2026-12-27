@@ -1,3 +1,4 @@
+import { InventoryWarranties } from './InventoryWarranties.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
@@ -27,6 +28,7 @@ import type {
 import {
   EmptyState,
   FilterSelect,
+  SearchField,
   KpiCard,
   LoadingPanel,
   PageHeader,
@@ -36,7 +38,7 @@ import {
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
 
-export type InventorySection = 'overview' | 'availability' | 'warehouse' | 'risks' | 'forecast';
+export type InventorySection = 'overview' | 'availability' | 'warehouse' | 'risks' | 'forecast' | 'warranty';
 
 interface Props {
   mode: 'forecasting' | 'inventory';
@@ -71,7 +73,7 @@ function statusLabel(status: InventoryAttentionStatus): string {
   const labels: Record<InventoryAttentionStatus, string> = {
     'potential-shortage': 'Potential shortage',
     'slow-moving': 'Slow-moving',
-    'high-stock-cover': 'High stock cover',
+    'high-stock-cover': 'Excess supply',
     'rising-demand': 'Rising demand',
     'declining-demand': 'Declining demand',
     monitor: 'Monitor',
@@ -165,20 +167,27 @@ export const ForecastingInventoryView: React.FC<Props> = ({
       active = false;
     };
   }, [branchFilter, horizon]);
+  const [stockSearch, setStockSearch] = useState('');
+  useEffect(() => {
+    setSelectedWarehouseId('all');
+    setStockSearch('');
+  }, [branchFilter]);
+  const orderBranch = effectiveSection === 'warehouse' && selectedWarehouseId !== 'all'
+    ? selectedWarehouseId : branchFilter;
 
   const scopedPurchaseOrders = useMemo(
     () =>
       data.purchaseOrders.filter(
-        (po) => !branchFilter || branchFilter === 'all' || po.branchId === branchFilter,
+        (po) => !orderBranch || orderBranch === 'all' || po.branchId === orderBranch,
       ),
-    [data.purchaseOrders, branchFilter],
+    [data.purchaseOrders, orderBranch],
   );
   const scopedGoodsReceipts = useMemo(
     () =>
       (data.goodsReceipts ?? []).filter(
-        (gr) => !branchFilter || branchFilter === 'all' || gr.branchId === branchFilter,
+        (gr) => !orderBranch || orderBranch === 'all' || gr.branchId === orderBranch,
       ),
-    [data.goodsReceipts, branchFilter],
+    [data.goodsReceipts, orderBranch],
   );
   const selectedProduct =
     analysis?.products.find((product) => product.productId === selectedProductId) ??
@@ -219,8 +228,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     () => (analysis?.products ?? []).filter((product) => product.trendDirection !== 'stable'),
     [analysis?.products],
   );
-  const demandReviewPage = usePaginatedItems(demandReviewProducts, 8);
-  const categoryPage = usePaginatedItems(analysis?.categories ?? [], 10);
+  const demandReviewPage = usePaginatedItems(demandReviewProducts, 6);
+  const categoryPage = usePaginatedItems(analysis?.categories ?? [], 6);
   const riskInventory = useMemo(
     () =>
       rankedInventory.filter((p) =>
@@ -273,37 +282,37 @@ export const ForecastingInventoryView: React.FC<Props> = ({
       : effectiveSection === 'warehouse'
         ? warehouseInventory
         : rankedInventory;
-  const inventoryPage = usePaginatedItems(inventorySource, 10);
-
-  const pageTitle = 'Inventory Workspace';
-  const pageSubtitle =
-    'Check stock availability, compare branch warehouses, review stockout risks and incoming POs, and inspect demand forecasts.';
+  const matches = useMemo(() => {
+    const query = stockSearch.trim().toLowerCase();
+    return query ? inventorySource.filter(item =>
+      [item.productName, item.sku, item.category, availableBranches.get(item.branchId), statusLabel(item.status)]
+        .join(' ').toLowerCase().includes(query)
+    ) : inventorySource;
+  }, [stockSearch, inventorySource, availableBranches]);
+  const inventoryPage = usePaginatedItems(matches, 6);
+  const orderPage = usePaginatedItems(scopedPurchaseOrders, 6);
+  const receiptPage = usePaginatedItems(scopedGoodsReceipts, 6);
+  const warehouse = warehouseSummary.find(w => w.branchId === selectedWarehouseId);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <PageHeader
-        title={pageTitle}
-        subtitle={pageSubtitle}
+        icon={<Boxes />}
+        title="Inventory & Availability"
+        badge={analysis?.provenance?.isSynthetic ? <StatusBadge tone="warning">Sample data</StatusBadge> : undefined}
         actions={
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-            <span>Forecast horizon</span>
-            <FilterSelect
-              label="Forecast horizon"
-              value={String(horizon)}
-              onChange={(value) => setHorizon(Number(value) as ForecastHorizon)}
-              options={HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }))}
-            />
             {onOpenAiWithPrompt && (
               <button
                 type="button"
                 onClick={() =>
                   onOpenAiWithPrompt(
-                    mode === 'forecasting'
+                    effectiveSection === 'forecast'
                       ? `Summarize ${horizon}-day product demand trends, highlight rising or declining SKUs, and note any forecasts withheld due to insufficient history.`
                       : `Review current inventory stock health${branchFilter && branchFilter !== 'all' ? ` for branch ${branchFilter}` : ''}, highlight potential shortages and slow-moving items, and explain data gaps.`,
                   )
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#098c65]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-dark"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Ask AMU
@@ -313,49 +322,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         }
       />
 
-      {analysis?.provenance?.isSynthetic && (
-        <SystemNotice tone="info">Demo data — not real AMU demand or stock figures.</SystemNotice>
-      )}
-      {analysis?.provenance?.partialDataset && (
-        <SystemNotice tone="warning">Partial data — some forecasts may be withheld due to incomplete history.</SystemNotice>
-      )}
-      {analysis?.provenance?.mappingWarnings && analysis.provenance.mappingWarnings.length > 0 && (
-        <details className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-          <summary className="cursor-pointer font-medium">Data quality and mapping warnings</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {analysis.provenance.mappingWarnings.map((warning, index) => (
-              <li key={`${index}:${warning}`}>{warning}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {error && <SystemNotice tone="error">{error}</SystemNotice>}
-      {loading && <LoadingPanel label="Loading demand and inventory intelligence…" />}
-      {!loading && !error && analysis && (
-        <>
-          <section aria-label={tab === 'inventory' ? 'Inventory summary' : 'Demand summary'} className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-            {tab === 'inventory' ? (
-              <>
-                <KpiCard label="Positions tracked" value={analysis.summary.inventoryPositionCount} variant="blue-teal" />
-                <KpiCard label="Potential shortages" value={analysis.summary.potentialShortageCount} variant="coral" />
-                <KpiCard label="Slow-moving items" value={analysis.summary.slowMovingCount} tone="warning" />
-                <KpiCard label="High stock cover" value={analysis.summary.highStockCoverCount} tone="info" />
-              </>
-            ) : (
-              <>
-                <KpiCard label="Products analyzed" value={analysis.summary.productCount} variant="blue-teal" />
-                <KpiCard label="Forecastable" value={analysis.summary.forecastableProductCount} tone="success" subtext={`${horizon}-day horizon`} />
-                <KpiCard label="Rising demand" value={analysis.summary.increasingDemandProductCount} variant="coral" />
-                <KpiCard label="Not enough history" value={analysis.summary.insufficientHistoryProductCount} tone="warning" />
-              </>
-            )}
-          </section>
-
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <ViewTabs
+              className="stock-tabs"
               label="Inventory Workspace tabs"
               activeId={effectiveSection}
-              onChange={(next) => setWorkspaceSection(next)}
+              onChange={setWorkspaceSection}
               items={[
                 {
                   id: 'availability',
@@ -371,7 +343,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   label: (
                     <>
                       <Warehouse className="h-3.5 w-3.5" />
-                      By Warehouse
+                      Warehouses
                     </>
                   ),
                 },
@@ -380,7 +352,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   label: (
                     <>
                       <AlertTriangle className="h-3.5 w-3.5" />
-                      Stock Risks ({riskInventory.length})
+                      Alerts ({riskInventory.length})
                     </>
                   ),
                 },
@@ -389,16 +361,53 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   label: (
                     <>
                       <TrendingUp className="h-3.5 w-3.5" />
-                      Demand Forecast
+                      Forecast
                     </>
                   ),
                 },
+                { id: 'warranty', label: 'Warranty' },
               ]}
             />
             <span className="text-xs text-slate-400">
-              As of {analysis.referenceDate}
+              {analysis && 'As of ' + analysis.referenceDate}
             </span>
           </div>
+      {effectiveSection === 'warranty' ? <InventoryWarranties data={data} branch={branchFilter} /> : <>
+      {analysis?.provenance?.partialDataset && (
+        <SystemNotice tone="warning">Incomplete records — some forecasts may be withheld due to incomplete history.</SystemNotice>
+      )}
+      {analysis?.provenance?.mappingWarnings && analysis.provenance.mappingWarnings.length > 0 && (
+        <details className="rounded-lg border border-warning/25 bg-warning-soft p-4 text-xs text-warning">
+          <summary className="cursor-pointer font-medium">Data issues</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {analysis.provenance.mappingWarnings.map((warning, index) => (
+              <li key={`${index}:${warning}`}>{warning}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {error && <SystemNotice tone="error">{error}</SystemNotice>}
+      {loading && <LoadingPanel label="Loading inventory…" />}
+      {!loading && !error && analysis && (
+        <>
+          {effectiveSection !== 'warehouse' && (
+          <section aria-label={tab === 'inventory' ? 'Inventory summary' : 'Demand summary'} className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {tab === 'inventory' ? (
+              <>
+                <KpiCard label="Stock records" value={analysis.summary.inventoryPositionCount} variant="blue-teal" />
+                <KpiCard label="Potential shortages" value={analysis.summary.potentialShortageCount} variant="coral" />
+                <KpiCard label="Slow-moving items" value={analysis.summary.slowMovingCount} tone="warning" />
+                <KpiCard label="Excess supply" value={analysis.summary.highStockCoverCount} tone="info" />
+              </>
+            ) : (
+              <>
+                <KpiCard label="Products analyzed" value={analysis.summary.productCount} variant="blue-teal" />
+                <KpiCard label="With forecasts" value={analysis.summary.forecastableProductCount} tone="success" subtext={`${horizon}-day horizon`} />
+                <KpiCard label="Rising demand" value={analysis.summary.increasingDemandProductCount} variant="coral" />
+                <KpiCard label="Not enough history" value={analysis.summary.insufficientHistoryProductCount} tone="warning" />
+              </>
+            )}
+          </section>)}
 
           {effectiveSection === 'forecast' && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -411,63 +420,49 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   { id: 'categories', label: 'By Category' },
                 ]}
               />
+            <FilterSelect
+              label="Forecast horizon"
+              value={String(horizon)}
+              onChange={(value) => setHorizon(Number(value) as ForecastHorizon)}
+              options={HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }))}
+            />
             </div>
           )}
 
           {effectiveSection === 'warehouse' && warehouseSummary.length > 0 && (
-            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <button
-                type="button"
-                onClick={() => setSelectedWarehouseId('all')}
-                className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                  selectedWarehouseId === 'all'
-                    ? 'border-[#1d4ed8] bg-[#edf4fc]'
-                    : 'border-[#c8d8ee] bg-white hover:bg-[#f6faff]'
-                }`}
-              >
-                <div className="text-xs font-bold text-[#0f2544]">All Warehouses</div>
-                <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
-                  {rankedInventory.length} positions · {warehouseSummary.reduce((s, w) => s + w.available, 0)} avail
-                </div>
-              </button>
-              {warehouseSummary.map((wh) => (
-                <button
-                  key={wh.branchId}
-                  type="button"
-                  onClick={() => setSelectedWarehouseId(wh.branchId)}
-                  className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                    selectedWarehouseId === wh.branchId
-                      ? 'border-[#1d4ed8] bg-[#edf4fc]'
-                      : 'border-[#c8d8ee] bg-white hover:bg-[#f6faff]'
-                  }`}
-                >
-                  <div className="truncate text-xs font-bold text-[#0f2544]">{wh.branchName}</div>
-                  <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
-                    Avail {wh.available} · Committed {wh.committed} · On order {wh.onOrder}
-                  </div>
-                  {wh.shortages > 0 && (
-                    <div className="mt-0.5 text-[11px] font-semibold text-[#b42318] tabular-nums">
-                      {wh.shortages} shortage alert{wh.shortages === 1 ? '' : 's'}
+            <div className="space-y-2">
+              <FilterSelect label="Warehouse" value={selectedWarehouseId} onChange={setSelectedWarehouseId}
+                options={[{ value: 'all', label: 'All warehouses' }, ...warehouseSummary.map(w => ({
+                  value: w.branchId, label: w.branchName
+                }))]} />
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {(warehouse ? [warehouse] : warehouseSummary).map(w => (
+                  <button key={w.branchId} type="button" onClick={() => setSelectedWarehouseId(w.branchId)}
+                    className="rounded-xl border border-line bg-surface p-3 text-left text-xs hover:border-brand">
+                    <strong className="text-ink">{w.branchName}</strong>
+                    {w.shortages > 0 && <span className="ml-2 text-danger">Shortages {w.shortages}</span>}
+                    <div className="mt-1 flex flex-wrap gap-x-3 text-copy">
+                      <span>Available {w.available}</span><span>Reserved {w.committed}</span><span>On order {w.onOrder}</span>
                     </div>
-                  )}
-                </button>
-              ))}
-            </section>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
 
           {tab === 'products' && (
             <section className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">
               <div className="space-y-5">
                 <div className="amu-section-band overflow-hidden rounded-xl">
-                  <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3">
-                    <label className="block text-xs font-bold uppercase tracking-wide text-[#173f7d]" htmlFor="demand-product-select">Select Product</label>
+                  <div className="border-b border-edge bg-brand-soft px-5 py-3">
+                    <label className="block text-xs font-bold uppercase tracking-wide text-brand-dark" htmlFor="demand-product-select">Select Product</label>
                   </div>
                   <div className="p-4">
                     <select
                       id="demand-product-select"
                       value={selectedProduct?.productId ?? ''}
                       onChange={(event) => setSelectedProductId(event.target.value)}
-                      className="w-full rounded-lg border border-[#b0c6e3] bg-[#f7fafe] px-3 py-2 text-xs text-[#0f2544] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 sm:text-[13px]"
+                      className="w-full rounded-lg border border-edge bg-wash px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 sm:text-[13px]"
                     >
                       {analysis.products.map((product) => (
                         <option key={product.productId} value={product.productId}>{product.sku} — {product.productName}</option>
@@ -475,9 +470,9 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                     </select>
                     {selectedProduct && (
                       <div className="mt-3.5 grid gap-2.5 sm:grid-cols-3">
-                        <div className="amu-card-sky rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#1e4fa3]">Trend</p><p className="mt-0.5 text-sm font-bold text-[#0f2544]">{trendLabel(selectedProduct.trendDirection)}</p></div>
-                        <div className="amu-card-coral rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#087a58]">{horizon}-day outlook</p><p className="mt-0.5 text-sm font-bold text-[#0f2544] tabular-nums">{forecastTitle(selectedProduct)}</p></div>
-                        <div className="amu-card-teal rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-[#087a72]">Reliability</p><p className="mt-0.5 text-sm font-bold text-[#0f2544]">{reliabilityLabel(selectedProduct.reliability)}</p></div>
+                        <div className="amu-card-sky rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-brand-dark">Trend</p><p className="mt-0.5 text-sm font-bold text-ink">{trendLabel(selectedProduct.trendDirection)}</p></div>
+                        <div className="amu-card-coral rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-success-dark">{horizon}-day outlook</p><p className="mt-0.5 text-sm font-bold text-ink tabular-nums">{forecastTitle(selectedProduct)}</p></div>
+                        <div className="amu-card-teal rounded-lg px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-success-dark">Reliability</p><p className="mt-0.5 text-sm font-bold text-ink">{reliabilityLabel(selectedProduct.reliability)}</p></div>
                       </div>
                     )}
                     {selectedProduct && (
@@ -487,9 +482,9 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 </div>
 
                 <div className="amu-section-band overflow-hidden rounded-xl">
-                  <div className="border-b border-[#a7dad4] bg-[#dcf3ef] px-5 py-3">
-                    <h2 className="text-sm font-bold text-[#085c56]">Monthly Sales History</h2>
-                    <p className="mt-0.5 text-xs text-[#196b65]">Actual units sold each month. Gaps indicate missing data.</p>
+                  <div className="border-b border-edge bg-success-soft px-5 py-3">
+                    <h2 className="text-sm font-bold text-success-dark">Monthly Sales History</h2>
+                    <p className="mt-0.5 text-xs text-success-dark">Actual units sold each month. Gaps indicate missing data.</p>
                   </div>
                   <div className="p-4">
                     <div className="h-64">
@@ -508,7 +503,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       ) : <EmptyState title="No history">No dated sales records found for this product.</EmptyState>}
                     </div>
                     {selectedProduct?.backtest && (
-                      <div className="mt-3 border-t border-[#c4d5eb] pt-2.5 text-xs tabular-nums text-slate-600">
+                      <div className="mt-3 border-t border-line pt-2.5 text-xs tabular-nums text-slate-600">
                         Backtest MAE: {selectedProduct.backtest.meanAbsoluteError} units
                         {selectedProduct.backtest.weightedAbsolutePercentageError !== null && ` · WAPE ${selectedProduct.backtest.weightedAbsolutePercentageError}%`}
                       </div>
@@ -518,24 +513,24 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               </div>
 
               <div className="amu-section-band overflow-hidden rounded-xl">
-                <div className="border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
-                  <h2 className="text-sm font-bold text-[#0a4d3c]">Products to Review</h2>
-                  <p className="mt-0.5 text-xs text-[#1c6351]">Trending up or down based on recent history.</p>
+                <div className="border-b border-edge bg-success-soft px-5 py-3">
+                  <h2 className="text-sm font-bold text-success-dark">Products to Review</h2>
+                  <p className="mt-0.5 text-xs text-success-dark">Trending up or down based on recent history.</p>
                 </div>
                 <div className="p-3">
-                  <div className="divide-y divide-[#cad9ee]">
+                  <div className="divide-y divide-line">
                     {demandReviewPage.pageItems.map((product) => (
                       <button
                         key={product.productId}
                         type="button"
                         onClick={() => setSelectedProductId(product.productId)}
-                        className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover:bg-[#dce8f8]"
+                        className="flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover:bg-brand-soft"
                       >
                         <span>
-                          <span className="block text-sm font-semibold text-[#0f2544]">{product.sku}</span>
+                          <span className="block text-sm font-semibold text-ink">{product.sku}</span>
                           <span className="block text-xs text-slate-600">{product.productName}</span>
                         </span>
-                        <span className="whitespace-nowrap text-xs font-semibold text-[#1e4fa3]">{trendLabel(product.trendDirection)}</span>
+                        <span className="whitespace-nowrap text-xs font-semibold text-brand-dark">{trendLabel(product.trendDirection)}</span>
                       </button>
                     ))}
                     {demandReviewProducts.length === 0 && (
@@ -558,8 +553,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           {tab === 'categories' && (
             <section className="space-y-4">
               <div className="amu-section-band overflow-x-auto rounded-xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#b9cde8] bg-[#d5e4f7] text-xs text-[#0f2544]">
+                <table className="compact-list w-full text-left text-xs">
+                  <thead className="border-b border-edge bg-brand-soft text-xs text-ink">
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">Category</th>
                       <th className="px-4 py-2.5 text-right font-semibold">Products</th>
@@ -569,15 +564,15 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       <th className="px-4 py-2.5 font-semibold">Reliability</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#cad9ee]">
+                  <tbody className="divide-y divide-line">
                     {categoryPage.pageItems.map((category) => (
                       <tr key={category.category}>
-                        <td className="px-4 py-2.5 font-semibold text-[#0f2544]">{category.category}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{category.productCount}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{category.unitsSold}</td>
-                        <td className="px-4 py-2.5">{trendLabel(category.trendDirection)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{forecastTitle(category)}</td>
-                        <td className="px-4 py-2.5">{reliabilityLabel(category.reliability)}</td>
+                        <td className="px-4 py-2.5 font-semibold text-ink">{category.category}</td>
+                        <td data-label="Products" className="px-4 py-2.5 text-right tabular-nums">{category.productCount}</td>
+                        <td data-label="Units sold" className="px-4 py-2.5 text-right tabular-nums">{category.unitsSold}</td>
+                        <td data-label="Trend" className="px-4 py-2.5">{trendLabel(category.trendDirection)}</td>
+                        <td data-label="Outlook" className="px-4 py-2.5 text-right tabular-nums">{forecastTitle(category)}</td>
+                        <td data-label="Reliability" className="px-4 py-2.5">{reliabilityLabel(category.reliability)}</td>
                       </tr>
                     ))}
                     {analysis.categories.length === 0 && (
@@ -596,12 +591,12 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               />
               {selectedCategoryAnalysis && (
                 <div className="amu-card-sky rounded-xl p-4 text-xs">
-                  <label className="font-semibold text-[#173f7d]" htmlFor="demand-category-select">Category details</label>
+                  <label className="font-semibold text-brand-dark" htmlFor="demand-category-select">Category details</label>
                   <select
                     id="demand-category-select"
                     value={selectedCategoryAnalysis.category}
                     onChange={(event) => setSelectedCategory(event.target.value)}
-                    className="ml-3 rounded-lg border border-[#b0c6e3] bg-[#f7fafe] px-2.5 py-1.5 text-xs focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+                    className="ml-3 rounded-lg border border-edge bg-wash px-2.5 py-1.5 text-xs focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                   >
                     {analysis.categories.map((category) => <option key={category.category}>{category.category}</option>)}
                   </select>
@@ -613,40 +608,41 @@ export const ForecastingInventoryView: React.FC<Props> = ({
 
           {tab === 'inventory' && (
             <section className="space-y-4">
-              <SystemNotice tone="info">
-                Stock positions shown are from recorded data only. Place orders in Odoo.
-              </SystemNotice>
+              <SearchField label="Search stock" value={stockSearch} onChange={setStockSearch}
+                placeholder="Search by product, code, branch or status" />
               <div className="amu-section-band overflow-x-auto rounded-xl">
-                <table className="w-full min-w-[980px] text-left text-xs">
-                  <thead className="border-b border-[#b9cde8] bg-[#d5e4f7] text-xs text-[#0f2544]">
+                <table className="compact-list w-full text-left text-xs">
+                  <thead className="border-b border-edge bg-brand-soft text-xs text-ink">
                     <tr>
                       <th className="px-4 py-3 font-semibold">Product</th>
                       <th className="px-4 py-3 font-semibold">Branch</th>
-                      <th className="px-4 py-3 text-right">Available / committed / on order</th>
-                      <th className="px-4 py-3 text-right">90-day sales rate</th>
-                      <th className="px-4 py-3 text-right">Stock cover</th>
-                      <th className="px-4 py-3">Decision signal</th>
-                      <th className="px-4 py-3">Evidence / missing information</th>
+                      <th className="px-3 py-3 text-right">Available</th>
+                      <th className="px-3 py-3 text-right">Reserved</th>
+                      <th className="px-3 py-3 text-right">On order</th>
+                      <th className="px-3 py-3">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#cad9ee]">
+                  <tbody className="divide-y divide-line">
                     {inventoryPage.pageItems.map((position) => (
                       <tr key={position.inventoryId} className="align-top">
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-[#0f2544]">{position.sku}</div>
-                          <div className="text-xs text-slate-600">{position.productName} · {position.category ?? 'Category unavailable'}</div>
+                          <div className="font-semibold text-ink">{position.productName || position.sku}</div>
+                          <div className="text-muted">{position.sku}{position.productId.startsWith('amu_') ? ' / AMU local' : ''}</div>
+                          <details className="mt-1 max-w-sm space-y-1 text-copy">
+                            <summary className="cursor-pointer font-semibold text-brand">Stock details</summary>
+                            {position.category && <p>{position.category}</p>}
+                            <p>Daily sales (90 days) {position.dailySalesVelocity ?? 'Unknown'}</p>
+                            <p>Days of supply {position.daysOfCover ?? 'Unknown'}</p>
+                            <p>Reliability {reliabilityLabel(position.reliability)}</p>
+                            <p>{position.reason}</p>
+                            {position.missingInformation.length > 0 && <p className="text-warning">Missing: {position.missingInformation.join(' ')}</p>}
+                          </details>
                         </td>
-                        <td className="px-4 py-3 text-xs">{availableBranches.get(position.branchId) ?? position.branchId}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">{position.availableQty} / {position.committedQty} / {position.onOrderQty}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {position.dailySalesVelocity === null
-                            ? 'Unavailable'
-                            : `${position.dailySalesVelocity} / day`}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {position.daysOfCover === null ? 'Unavailable' : `${position.daysOfCover} days`}
-                        </td>
-                        <td className="px-4 py-3">
+                        <td data-label="Branch" className="px-4 py-3">{availableBranches.get(position.branchId) ?? position.branchId}</td>
+                        <td data-label="Available" className="px-3 py-3 text-right font-bold tabular-nums text-ink">{position.availableQty}</td>
+                        <td data-label="Reserved" className="px-3 py-3 text-right tabular-nums">{position.committedQty}</td>
+                        <td data-label="On order" className="px-3 py-3 text-right tabular-nums">{position.onOrderQty}</td>
+                        <td data-label="Status" className="px-3 py-3">
                           <StatusBadge tone={
                             position.status === 'potential-shortage'
                               ? 'danger'
@@ -660,47 +656,38 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                           }>
                             {statusLabel(position.status)}
                           </StatusBadge>
-                          <div className="mt-1 text-xs text-slate-600">{reliabilityLabel(position.reliability)} evidence</div>
-                        </td>
-                        <td className="max-w-md px-4 py-3 text-xs leading-relaxed text-slate-700">
-                          <p>{position.reason}</p>
-                          {position.missingInformation.length > 0 && (
-                            <p className="mt-1 text-amber-800">Missing: {position.missingInformation.join(' ')}</p>
-                          )}
+                          {position.missingInformation.length > 0 && <p className="mt-1 text-warning">Incomplete data</p>}
                         </td>
                       </tr>
                     ))}
-                    {rankedInventory.length === 0 && (
-                      <tr><td colSpan={7}><EmptyState>No authorized inventory positions are available.</EmptyState></td></tr>
+                    {matches.length === 0 && (
+                      <tr><td colSpan={6}><EmptyState>{stockSearch.trim() ? 'No matching stock. Try another search.' : effectiveSection === 'risks' ? 'No stock alerts.' : 'No stock records available.'}</EmptyState></td></tr>
                     )}
                   </tbody>
                 </table>
               </div>
-              <PaginationControls
-                page={inventoryPage.page}
-                pageCount={inventoryPage.pageCount}
-                pageSize={inventoryPage.pageSize}
-                totalItems={inventoryPage.totalItems}
-                onPageChange={inventoryPage.setPage}
-                label="inventory positions"
-              />
+              {inventoryPage.pageCount > 1 && <PaginationControls {...inventoryPage} onPageChange={inventoryPage.setPage} label="stock records" />}
               {(scopedPurchaseOrders.length > 0 || scopedGoodsReceipts.length > 0) && (
+                <details className="space-y-3 rounded-xl border border-line bg-surface p-4">
+                  <summary className="cursor-pointer text-xs font-semibold text-brand">
+                    Purchase orders ({scopedPurchaseOrders.length}) and receipts ({scopedGoodsReceipts.length})
+                  </summary>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="amu-section-band overflow-hidden rounded-xl">
-                    <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-4 py-2.5">
-                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#173f7d]">
+                    <div className="border-b border-edge bg-brand-soft px-4 py-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-brand-dark">
                         Purchase Orders ({scopedPurchaseOrders.length})
                       </h3>
                     </div>
                     <div className="p-4">
                     {scopedPurchaseOrders.length === 0 ? (
-                      <p className="text-xs text-slate-600">No purchase order lines in scope.</p>
+                      <p className="text-xs text-slate-600">No purchase orders.</p>
                     ) : (
-                      <div className="divide-y divide-[#cad9ee] text-xs">
-                        {scopedPurchaseOrders.slice(0, 6).map((po) => (
+                      <div className="divide-y divide-line text-xs">
+                        {orderPage.pageItems.map((po) => (
                           <div key={po.id} className="flex items-center justify-between gap-2 py-2">
                             <div className="min-w-0">
-                              <div className="truncate font-semibold text-[#0f2544]">{po.poNumber} · {po.productName}</div>
+                              <div className="truncate font-semibold text-ink">{po.poNumber} · {po.productName}</div>
                               <div className="truncate text-slate-600">{po.supplierName} · Qty {po.quantity}</div>
                             </div>
                             <StatusBadge tone={po.status === 'Received' ? 'success' : po.status === 'Ordered' ? 'info' : 'neutral'}>
@@ -711,23 +698,24 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       </div>
                     )}
                     </div>
+                    {orderPage.pageCount > 1 && <PaginationControls {...orderPage} onPageChange={orderPage.setPage} label="purchase orders" />}
                   </div>
                   <div className="amu-section-band overflow-hidden rounded-xl">
-                    <div className="border-b border-[#a7dad4] bg-[#dcf3ef] px-4 py-2.5">
-                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#085c56]">
+                    <div className="border-b border-edge bg-success-soft px-4 py-2.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-success-dark">
                         Goods Receipts ({scopedGoodsReceipts.length})
                       </h3>
                     </div>
                     <div className="p-4">
                     {scopedGoodsReceipts.length === 0 ? (
-                      <p className="text-xs text-slate-600">No stock.picking receipt records in scope.</p>
+                      <p className="text-xs text-slate-600">No deliveries recorded.</p>
                     ) : (
-                      <div className="divide-y divide-[#cad9ee] text-xs">
-                        {scopedGoodsReceipts.slice(0, 6).map((gr) => (
+                      <div className="divide-y divide-line text-xs">
+                        {receiptPage.pageItems.map((gr) => (
                           <div key={gr.id} className="space-y-1.5 py-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="truncate font-semibold text-[#0f2544]">
+                                <div className="truncate font-semibold text-ink">
                                   {gr.name}{gr.origin ? ` (${gr.origin})` : ''}
                                 </div>
                                 <div className="truncate text-slate-600">
@@ -741,10 +729,11 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                               </StatusBadge>
                             </div>
                             {gr.receiptLines && gr.receiptLines.length > 0 && (
-                              <ul className="space-y-0.5 border-l-2 border-[#0aa89e] pl-2.5 text-[11px] text-slate-700">
-                                {gr.receiptLines.slice(0, 4).map((line, idx) => (
+                              <details><summary className="cursor-pointer text-brand">Received items ({gr.receiptLines.length})</summary>
+                              <ul className="space-y-0.5 border-l-2 border-success pl-2.5 text-[11px] text-copy">
+                                {gr.receiptLines.map((line, idx) => (
                                   <li key={`${gr.id}_line_${idx}`} className="truncate">
-                                    <span className="font-mono text-[#0f2544]">{line.sku || line.productId || 'SKU'}</span>
+                                    <span className="font-mono text-ink">{line.sku || line.productId || 'SKU'}</span>
                                     {' · '}
                                     {line.productName || 'Item'}
                                     {' — '}
@@ -752,23 +741,23 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                                     {line.demandQty !== undefined ? ` / Demand ${line.demandQty}` : ''}
                                   </li>
                                 ))}
-                                {gr.receiptLines.length > 4 && (
-                                  <li className="text-slate-500">+{gr.receiptLines.length - 4} more receipt line(s)</li>
-                                )}
-                              </ul>
+                              </ul></details>
                             )}
                           </div>
                         ))}
                       </div>
                     )}
                     </div>
+                    {receiptPage.pageCount > 1 && <PaginationControls {...receiptPage} onPageChange={receiptPage.setPage} label="receipts" />}
                   </div>
                 </div>
+                </details>
               )}
             </section>
           )}
         </>
       )}
+      </>}
     </div>
   );
 };

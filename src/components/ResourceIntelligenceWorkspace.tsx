@@ -985,19 +985,19 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {kbError && (
-        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        <div className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{kbError}</span>
         </div>
       )}
       {kbNotice && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+        <div className="rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
           {kbNotice}
         </div>
       )}
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
         {effectiveTabs.length > 1 ? (
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Document views">
             {[
@@ -1018,8 +1018,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     onClick={() => setSubTab(tab.id)}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                       active
-                        ? 'bg-[#141923] text-white'
-                        : 'bg-[#f6f7f9] text-[#374151] hover:bg-[#eceff3]'
+                        ? 'bg-ink text-white'
+                        : 'bg-canvas text-copy hover:bg-wash'
                     }`}
                   >
                     {tab.icon}
@@ -1029,7 +1029,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               })}
           </div>
         ) : (
-          <div className="px-1 text-xs font-medium text-[#374151]">
+          <div className="px-1 text-xs font-medium text-copy">
             {subTab === 'customer-requirements'
               ? `Uploaded RFP & requirement files (${counts.reqs})`
               : subTab === 'commercial-resources'
@@ -1046,7 +1046,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 setUploadValidationErr('');
                 setShowUploadForm((prev) => !prev);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               {showUploadForm ? <X className="h-3.5 w-3.5" /> : <FileUp className="h-3.5 w-3.5" />}
               {showUploadForm
@@ -1060,13 +1060,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       </div>
 
       {indexStatus?.embeddingErrorSummary && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+        <div className="rounded-lg border border-warning/25 bg-warning-soft px-4 py-2.5 text-xs text-warning">
           Search indexing issue: {indexStatus.embeddingErrorSummary}
         </div>
       )}
 
       {subTab === 'commercial-resources' && !canViewCostsAndMargins && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+        <div className="rounded-lg border border-warning/25 bg-warning-soft px-4 py-2.5 text-xs text-warning">
           Confidential pricing and margin policy documents are hidden for your current role permissions.
         </div>
       )}
@@ -1074,31 +1074,31 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       {/* Redesigned Upload Form */}
       {canUploadOnCurrentTab && showUploadForm && (
         <form onSubmit={handleSubmitUpload} className="amu-section-band overflow-hidden rounded-xl text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#a2dfc3] bg-[#dcf6ea] px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-success-soft px-5 py-3">
             <div>
-              <h3 className="text-sm font-bold text-[#0a4d3c]">
+              <h3 className="text-sm font-bold text-success-dark">
                 {subTab === 'customer-requirements'
                   ? 'Upload Customer RFP / Requirements Document'
                   : subTab === 'commercial-resources'
                     ? 'Add Sales & Commercial Resource'
                     : 'Add Product Documentation'}
               </h3>
-              <p className="text-[11px] text-[#1c6351]">
+              <p className="text-[11px] text-success-dark">
                 Documents do not have to belong to a single product. Choose the scope that fits best.
               </p>
             </div>
-            <span className="text-[11px] font-medium text-[#1c6351]">PDF, TXT, MD, HTML · Max 10 MB</span>
+            <span className="text-[11px] font-medium text-success-dark">PDF, TXT, MD, HTML · Max 10 MB</span>
           </div>
           <div className="space-y-3.5 p-5">
             {uploadValidationErr && (
-              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              <div className="rounded-md border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
                 {uploadValidationErr}
               </div>
             )}
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] font-semibold text-[#1e3e6b]">
+                <label className="mb-1 block text-[11px] font-semibold text-copy">
                   Document title *
                 </label>
                 <input
@@ -1107,17 +1107,17 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   value={uploadTitle}
                   onChange={(e) => setUploadTitle(e.target.value)}
                   placeholder="Auto-suggested when you choose a file"
-                  className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                  className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#1e3e6b]">
+                <label className="mb-1 block text-[11px] font-semibold text-copy">
                   Document type *
                 </label>
                 <select
                   value={uploadCategory}
                   onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
-                  className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                  className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
                 >
                   {uploadCategoryOptions.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -1127,8 +1127,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             </div>
 
             {subTab !== 'customer-requirements' && (
-              <div className="space-y-1.5 rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-3">
-                <div className="text-[11px] font-semibold text-[#1e3e6b]">
+              <div className="space-y-1.5 rounded-lg border border-line bg-wash p-3">
+                <div className="text-[11px] font-semibold text-copy">
                   What does this document apply to? (Document scope)
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -1141,8 +1141,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         onClick={() => setUploadScope(opt.value)}
                         className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                           selected
-                            ? 'border-[#1d4ed8] bg-[#e8f0fc] text-[#0e2647]'
-                            : 'border-[#d0dff2] bg-white text-slate-700 hover:bg-[#f1f6fd]'
+                            ? 'border-brand-dark bg-brand-soft text-ink'
+                            : 'border-line bg-surface text-slate-700 hover:bg-wash'
                         }`}
                       >
                         <div className="text-[11px] font-bold">{opt.label}</div>
@@ -1160,49 +1160,49 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 value={uploadManufacturer}
                 onChange={(e) => setUploadManufacturer(e.target.value)}
                 placeholder="Manufacturer / Supplier (optional)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <input
                 type="text"
                 value={uploadModelNumbers}
                 onChange={(e) => setUploadModelNumbers(e.target.value)}
                 placeholder="Model numbers / codes (comma-sep, optional)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <input
                 type="text"
                 value={uploadVersion}
                 onChange={(e) => setUploadVersion(e.target.value)}
                 placeholder="Version (e.g. 1.0)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <input
                 type="text"
                 value={uploadSku}
                 onChange={(e) => setUploadSku(e.target.value)}
                 placeholder="Primary SKU / Code (optional)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <input
                 type="url"
                 value={uploadSourceUrl}
                 onChange={(e) => setUploadSourceUrl(e.target.value)}
                 placeholder="Source URL (optional)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <input
                 type="text"
                 value={uploadBranchScope}
                 onChange={(e) => setUploadBranchScope(e.target.value)}
                 placeholder="Branch IDs (comma-sep, optional)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
             </div>
 
             {subTab !== 'customer-requirements' &&
               (uploadScope === 'product-category' || uploadScope === 'supplier-portfolio') && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#1e3e6b]">
+                  <div className="text-[11px] font-semibold text-copy">
                     Applicable product categories (optional)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1221,8 +1221,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           }
                           className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
                             active
-                              ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
-                              : 'border-[#c5d7ee] bg-white text-[#23436e] hover:bg-[#e8f0fc]'
+                              ? 'border-brand-dark bg-brand-dark text-white'
+                              : 'border-line bg-surface text-copy hover:bg-brand-soft'
                           }`}
                         >
                           {cat}
@@ -1238,7 +1238,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 <select
                   value={uploadCustomerId}
                   onChange={(e) => setUploadCustomerId(e.target.value)}
-                  className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
                 >
                   <option value="">Link to customer (optional)</option>
                   {customers.map((c) => (
@@ -1250,14 +1250,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   value={uploadOppRef}
                   onChange={(e) => setUploadOppRef(e.target.value)}
                   placeholder="Opportunity / Tender Ref (e.g. OPP-2026-047)"
-                  className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
                 />
               </div>
             ) : (
               products.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#1e3e6b]">
+                    <span className="text-[11px] font-semibold text-copy">
                       Linked catalogue products (optional — {uploadLinkedProductIds.length} selected)
                     </span>
                     <input
@@ -1265,7 +1265,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       value={uploadProductSearch}
                       onChange={(e) => setUploadProductSearch(e.target.value)}
                       placeholder="Filter catalogue by name, SKU, or brand…"
-                      className="w-64 rounded-md border border-[#b0c6e3] bg-white px-2.5 py-1 text-[11px]"
+                      className="w-64 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px]"
                     />
                   </div>
                   {uploadLinkedProductIds.length > 0 && (
@@ -1283,7 +1283,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                 setUploadLinkedProductIds,
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded bg-[#1d4ed8] px-2 py-0.5 text-[10px] font-semibold text-white"
+                            className="inline-flex items-center gap-1 rounded bg-brand-dark px-2 py-0.5 text-[10px] font-semibold text-white"
                           >
                             {p ? `${p.sku} · ${p.name}` : pid}
                             <X className="h-2.5 w-2.5" />
@@ -1292,7 +1292,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       })}
                     </div>
                   )}
-                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-[#c5d7ee] bg-[#f8fbff] p-2">
+                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-line bg-wash p-2">
                     {filteredUploadProducts.map((p) => {
                       const selected = uploadLinkedProductIds.includes(p.id);
                       return (
@@ -1308,8 +1308,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           }
                           className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
                             selected
-                              ? 'border-[#1d4ed8] bg-[#1d4ed8] text-white'
-                              : 'border-[#c5d7ee] bg-white text-[#23436e] hover:bg-[#e8f0fc]'
+                              ? 'border-brand-dark bg-brand-dark text-white'
+                              : 'border-line bg-surface text-copy hover:bg-brand-soft'
                           }`}
                         >
                           {p.sku} · {p.name.slice(0, 32)}
@@ -1330,12 +1330,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 value={uploadApplicabilityNotes}
                 onChange={(e) => setUploadApplicabilityNotes(e.target.value)}
                 placeholder="Applicability notes (e.g. Applies to Gen3 models sold in Ethiopia)"
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
               <select
                 value={uploadReplaceDocId}
                 onChange={(e) => setUploadReplaceDocId(e.target.value)}
-                className="rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               >
                 <option value="">New document (or select existing to replace with new version)</option>
                 {allDocs
@@ -1353,7 +1353,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 value={uploadReplaceNote}
                 onChange={(e) => setUploadReplaceNote(e.target.value)}
                 placeholder="Version change note (e.g. Updated 2026 spec revision)"
-                className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
             )}
 
@@ -1365,7 +1365,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 className="text-xs text-slate-600"
               />
               {uploadFilename && (
-                <span className="text-xs text-emerald-700">
+                <span className="text-xs text-success-dark">
                   Selected: {uploadFilename}
                   {uploadFileSize > 0 ? ` (${(uploadFileSize / 1024).toFixed(0)} KB)` : ''}
                 </span>
@@ -1381,7 +1381,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     ? 'Paste RFP / RFQ / customer requirement lines (each line will be extracted as Needs Review)…'
                     : 'Or paste datasheet, manual, standard, or policy text directly…'
                 }
-                className="w-full rounded-md border border-[#b0c6e3] bg-white px-3 py-2 text-xs"
+                className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
               />
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1390,7 +1390,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowUploadForm(false)}
-                  className="rounded-lg border border-[#bfd1ea] bg-[#e6eef8] px-3 py-1.5 text-xs font-medium text-slate-700"
+                  className="rounded-lg border border-edge bg-line px-3 py-1.5 text-xs font-medium text-slate-700"
                 >
                   Cancel
                 </button>
@@ -1398,7 +1398,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   type="submit"
                   disabled={uploadingDoc || !uploadTitle.trim() || (!uploadFileBase64 && !uploadTextContent.trim())}
                   title={ACTION_HINTS.saveDocument}
-                  className="rounded-lg bg-[#1d4ed8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
+                  className="rounded-lg bg-brand-dark px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
                 >
                   {uploadingDoc ? 'Processing…' : uploadReplaceDocId ? 'Upload New Version' : ACTIONS.saveDocument}
                 </button>
@@ -1409,7 +1409,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       )}
 
       {/* Simple Search Bar with Optional Filters */}
-      <div className="rounded-xl border border-[#e5e7eb] bg-white p-3.5 space-y-3">
+      <div className="rounded-xl border border-line bg-surface p-3.5 space-y-3">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1431,7 +1431,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
           <button
             type="submit"
             disabled={kbLoading}
-            className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f2937] disabled:opacity-50"
+            className="rounded-lg bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-ink disabled:opacity-50"
           >
             {kbLoading ? 'Searching…' : 'Search'}
           </button>
@@ -1440,8 +1440,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             onClick={() => setShowFilters((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
               showFilters || activeFilterCount > 0
-                ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f9fafb]'
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-edge bg-surface text-copy hover:bg-wash'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1450,7 +1450,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         </form>
 
         {showFilters && (
-          <div className="space-y-2.5 border-t border-[#f3f4f6] pt-3">
+          <div className="space-y-2.5 border-t border-mist pt-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <FilterSelect
                 label="Document type"
@@ -1503,7 +1503,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   ]}
                 />
               )}
-              <label className="inline-flex items-center gap-1.5 self-center px-1 text-xs text-[#4b5563]">
+              <label className="inline-flex items-center gap-1.5 self-center px-1 text-xs text-copy">
                 <input
                   type="checkbox"
                   checked={showArchived}
@@ -1542,7 +1542,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       includeArchived: false,
                     });
                   }}
-                  className="text-xs font-medium text-[#0f766e] hover:underline"
+                  className="text-xs font-medium text-brand hover:underline"
                 >
                   Clear filters
                 </button>
@@ -1552,8 +1552,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         )}
 
         {kbData?.retrieval && (
-          <div className="space-y-3 border-t border-[#f3f4f6] pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6b7280]">
+          <div className="space-y-3 border-t border-mist pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>
                 {kbData.retrieval.citations.length}{' '}
                 {kbData.retrieval.citations.length === 1 ? 'match' : 'matches'} found
@@ -1566,26 +1566,26 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       `Using search_knowledge_base for "${searchQuery}"${filterSku ? ` (SKU ${filterSku})` : ''}, summarize the verified answer with exact document titles, page citations, and whether each source is product-specific or general reference.`,
                     )
                   }
-                  className="font-semibold text-[#0f766e] hover:underline"
+                  className="font-semibold text-brand hover:underline"
                 >
                   {ACTIONS.askAmuAboutDocs} →
                 </button>
               )}
             </div>
             {kbData.retrieval.insufficientEvidence ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+              <div className="rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
                 No matching text found for &ldquo;{searchQuery}&rdquo;. Try a shorter keyword or upload the source document.
               </div>
             ) : (
-              <div className="divide-y divide-[#f3f4f6]">
+              <div className="divide-y divide-mist">
                 {kbData.retrieval.citations.map((cit) => {
                   const isOpen = inspectedCitation?.chunkId === cit.chunkId;
                   return (
                     <div key={cit.chunkId} className="space-y-1 py-2.5 text-xs">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold text-[#111827]">{cit.documentTitle}</span>
-                          <span className="text-[#6b7280]">
+                          <span className="font-semibold text-ink">{cit.documentTitle}</span>
+                          <span className="text-muted">
                             · {cit.category} · p.{cit.pageNumber}
                             {cit.section ? ` · ${cit.section}` : ''}
                           </span>
@@ -1593,14 +1593,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setInspectedCitation(isOpen ? null : cit)}
-                          className="font-medium text-[#0f766e] hover:underline"
+                          className="font-medium text-brand hover:underline"
                         >
                           {isOpen ? 'Hide' : 'Details'}
                         </button>
                       </div>
-                      <p className="text-[#374151]">{cit.excerpt}</p>
+                      <p className="text-copy">{cit.excerpt}</p>
                       {isOpen && (
-                        <div className="rounded-md bg-[#f6f7f9] px-2.5 py-1.5 text-[11px] text-[#6b7280]">
+                        <div className="rounded-md bg-canvas px-2.5 py-1.5 text-[11px] text-muted">
                           Applies to: {getScopeLabel(cit.documentScope)}
                           {cit.productSku ? ` · SKU: ${cit.productSku}` : ''}
                         </div>
@@ -1615,9 +1615,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
       </div>
 
       {/* Document List */}
-      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f3f4f6] px-5 py-3">
-          <h3 className="text-sm font-semibold text-[#111827]">
+      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist px-5 py-3">
+          <h3 className="text-sm font-semibold text-ink">
             {subTab === 'product-docs'
               ? 'Product Datasheets & Guides'
               : subTab === 'commercial-resources'
@@ -1625,7 +1625,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 : subTab === 'customer-requirements'
                   ? 'Customer RFPs & Requirements'
                   : 'Documents'}{' '}
-            <span className="font-normal text-[#6b7280]">({visibleDocs.length})</span>
+            <span className="font-normal text-muted">({visibleDocs.length})</span>
           </h3>
           <div className="flex items-center gap-3">
             {canManageKb && (
@@ -1633,7 +1633,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 type="button"
                 disabled={reindexing}
                 onClick={() => void onReindex()}
-                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#6b7280] hover:text-[#111827] disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted hover:text-ink disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${reindexing ? 'animate-spin' : ''}`} />
                 {reindexing ? 'Updating…' : 'Update search'}
@@ -1642,7 +1642,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => void triggerSearch()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f9fafb]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-wash"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
@@ -1651,12 +1651,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         </div>
 
         {visibleDocs.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-[#6b7280]">
+          <p className="px-5 py-8 text-center text-sm text-muted">
             No documents found.
             {canUploadOnCurrentTab ? ' Click the upload button above to add one.' : ''}
           </p>
         ) : (
-          <div className="divide-y divide-[#f3f4f6]">
+          <div className="divide-y divide-mist">
             {documentPage.pageItems.map((doc) => {
               const plainStatus = derivePlainProcessingStatus(doc);
               const hasIssue =
@@ -1673,12 +1673,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               );
 
               return (
-                <div key={doc.id} className={`space-y-2 px-5 py-3.5 ${doc.isArchived ? 'bg-[#f9fafb]' : ''}`}>
+                <div key={doc.id} className={`space-y-2 px-5 py-3.5 ${doc.isArchived ? 'bg-wash' : ''}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <BookOpen className="h-4 w-4 shrink-0 text-[#6b7280]" />
-                        <span className="text-sm font-semibold text-[#111827]">{doc.title}</span>
+                        <BookOpen className="h-4 w-4 shrink-0 text-muted" />
+                        <span className="text-sm font-semibold text-ink">{doc.title}</span>
                         {hasIssue && (
                           <StatusBadge tone="warning">
                             {formatStatusDisplayLabel(plainStatus.label)}
@@ -1695,7 +1695,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           </StatusBadge>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-[#6b7280]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-muted">
                         <span>{doc.category}</span>
                         {doc.manufacturer && <span>· {doc.manufacturer}</span>}
                         {formatDocumentVersion(doc.version) && (
@@ -1704,9 +1704,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         {doc.pageCount !== undefined && (
                           <span>· {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
                         )}
-                        {linkedCustomer && <span className="text-[#0f766e]">· {linkedCustomer.name}</span>}
+                        {linkedCustomer && <span className="text-brand">· {linkedCustomer.name}</span>}
                         {doc.linkedOpportunityRef && (
-                          <span className="font-mono text-[#6b7280]">· {doc.linkedOpportunityRef}</span>
+                          <span className="font-mono text-muted">· {doc.linkedOpportunityRef}</span>
                         )}
                       </div>
                       {(verifiedProducts.length > 0 || (doc.applicableCategories?.length ?? 0) > 0) && (
@@ -1714,16 +1714,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           {verifiedProducts.map((lp) => (
                             <span
                               key={lp.id}
-                              className="inline-flex items-center gap-1 rounded bg-[#f3f4f6] px-2 py-0.5 text-[11px] font-medium text-[#374151]"
+                              className="inline-flex items-center gap-1 rounded bg-mist px-2 py-0.5 text-[11px] font-medium text-copy"
                             >
-                              <Link2 className="h-2.5 w-2.5 text-[#0f766e]" />
+                              <Link2 className="h-2.5 w-2.5 text-brand" />
                               {lp.name} ({lp.sku})
                             </span>
                           ))}
                           {(doc.applicableCategories ?? []).map((cat) => (
                             <span
                               key={cat}
-                              className="inline-flex items-center rounded bg-[#f0fdfa] px-2 py-0.5 text-[11px] font-medium text-[#0f766e]"
+                              className="inline-flex items-center rounded bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand"
                             >
                               {cat}
                             </span>
@@ -1731,7 +1731,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         </div>
                       )}
                       {plainStatus.detail && hasIssue && (
-                        <p className="pl-6 text-[11px] text-amber-800">{plainStatus.detail}</p>
+                        <p className="pl-6 text-[11px] text-warning">{plainStatus.detail}</p>
                       )}
                     </div>
 
@@ -1742,7 +1742,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => onBuildSolutionFromRfp(doc)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-dark"
                           >
                             Use in solution
                           </button>
@@ -1750,7 +1750,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => handleToggleExpand(doc.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-mist"
                       >
                         <Eye className="h-3.5 w-3.5" />
                         {getDocGroup(doc) === 'customer-requirements' ? 'Review requirements' : 'Details'}
@@ -1760,7 +1760,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => startEditingMetadata(doc)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-mist"
                           >
                             <Edit3 className="h-3 w-3" />
                             Edit
@@ -1771,7 +1771,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                 type="button"
                                 disabled={retryingEmbDocId === doc.id}
                                 onClick={() => void handleRetryEmbedding(doc)}
-                                className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                                className="rounded-md border border-warning/25 bg-warning-soft px-2 py-1 text-xs font-semibold text-warning hover:bg-warning-soft disabled:opacity-50"
                               >
                                 {retryingEmbDocId === doc.id ? 'Retrying…' : 'Retry smart search'}
                               </button>
@@ -1780,7 +1780,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                             type="button"
                             disabled={reprocessingDocId === doc.id}
                             onClick={() => void onReprocessDoc(doc.id)}
-                            className="rounded-md px-2 py-1 text-xs text-slate-600 hover:bg-[#dce8f8] disabled:opacity-50"
+                            className="rounded-md px-2 py-1 text-xs text-slate-600 hover:bg-brand-soft disabled:opacity-50"
                           >
                             {reprocessingDocId === doc.id ? 'Processing…' : ACTIONS.extractDocAgain}
                           </button>
@@ -1791,7 +1791,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           type="button"
                           disabled={archivingDocId === doc.id}
                           onClick={() => void handleArchiveToggle(doc, !doc.isArchived)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-surface px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50"
                           title={doc.isArchived ? 'Restore document' : 'Archive without deleting history'}
                         >
                           {doc.isArchived ? <RotateCcw className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
@@ -1802,7 +1802,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => void onDeleteDoc(doc.id)}
-                          className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="rounded-md p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
                           aria-label={`Delete ${doc.title}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -1811,7 +1811,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {doc.errorMessage && <p className="pl-6 text-xs text-red-600">{doc.errorMessage}</p>}
+                  {doc.errorMessage && <p className="pl-6 text-xs text-danger">{doc.errorMessage}</p>}
                 </div>
               );
             })}
@@ -1819,7 +1819,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         )}
 
         {visibleDocs.length > 0 && (
-          <div className="border-t border-[#f3f4f6] px-5 py-2.5">
+          <div className="border-t border-mist px-5 py-2.5">
             <PaginationControls
               page={documentPage.page}
               pageCount={documentPage.pageCount}
@@ -1850,20 +1850,20 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="doc-details-modal-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+            className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
             onClick={() => setExpandedDocId(null)}
           >
             <div
-              className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+              className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal header */}
-              <div className="flex items-start justify-between gap-4 border-b border-[#f3f4f6] px-6 py-4">
+              <div className="flex items-start justify-between gap-4 border-b border-mist px-6 py-4">
                 <div className="min-w-0 space-y-1">
-                  <h2 id="doc-details-modal-title" className="text-base font-semibold text-[#111827]">
+                  <h2 id="doc-details-modal-title" className="text-base font-semibold text-ink">
                     {doc.title}
                   </h2>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6b7280]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
                     <span>{doc.category}</span>
                     {doc.manufacturer && <span>· {doc.manufacturer}</span>}
                     {formatDocumentVersion(doc.version) && (
@@ -1872,7 +1872,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     {doc.pageCount !== undefined && (
                       <span>· {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}</span>
                     )}
-                    {linkedCustomer && <span className="text-[#0f766e]">· {linkedCustomer.name}</span>}
+                    {linkedCustomer && <span className="text-brand">· {linkedCustomer.name}</span>}
                     {doc.linkedOpportunityRef && (
                       <span className="font-mono">· {doc.linkedOpportunityRef}</span>
                     )}
@@ -1886,7 +1886,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         setExpandedDocId(null);
                         startEditingMetadata(doc);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
@@ -1896,7 +1896,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     type="button"
                     onClick={() => setExpandedDocId(null)}
                     aria-label="Close document details"
-                    className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                    className="rounded-lg p-1.5 text-muted hover:bg-mist hover:text-ink"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1904,11 +1904,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               </div>
 
               {/* Modal body */}
-              <div className="flex-1 space-y-4 overflow-y-auto bg-[#f9fafb] p-6 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6b7280]">
+              <div className="flex-1 space-y-4 overflow-y-auto bg-wash p-6 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
                   <span>
                     Last updated:{' '}
-                    <span className="font-medium text-[#111827]">
+                    <span className="font-medium text-ink">
                       {doc.lastProcessedAt
                         ? new Date(doc.lastProcessedAt).toLocaleDateString()
                         : doc.updatedAt
@@ -1918,20 +1918,20 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   </span>
                   {doc.applicabilityNotes && (
                     <span>
-                      Note: <span className="font-medium text-[#111827]">{doc.applicabilityNotes}</span>
+                      Note: <span className="font-medium text-ink">{doc.applicabilityNotes}</span>
                     </span>
                   )}
                 </div>
 
                 {verifiedProducts.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-[#6b7280]">Linked products:</span>
+                    <span className="text-[11px] font-medium text-muted">Linked products:</span>
                     {verifiedProducts.map((lp) => (
                       <span
                         key={lp.id}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink"
                       >
-                        <Link2 className="h-2.5 w-2.5 text-[#0f766e]" />
+                        <Link2 className="h-2.5 w-2.5 text-brand" />
                         {lp.name} ({lp.sku})
                       </span>
                     ))}
@@ -1939,16 +1939,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 )}
 
                 {doc.embeddingError && (
-                  <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <div className="rounded-md border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] text-warning">
                     <strong>Search update note:</strong> {doc.embeddingError}
                   </div>
                 )}
 
                 {/* Suggested Product Matches */}
-                <div className="space-y-2 rounded-xl border border-[#e5e7eb] bg-white p-4">
+                <div className="space-y-2 rounded-xl border border-line bg-surface p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <Sparkles className="h-3.5 w-3.5 text-brand" />
                       Suggested Product Matches
                     </div>
                     {canManageKb && !doc.isArchived && (
@@ -1956,14 +1956,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         type="button"
                         disabled={suggestingDocId === doc.id}
                         onClick={() => void handleSuggestMetadata(doc)}
-                        className="rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6] disabled:opacity-50"
+                        className="rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-copy hover:bg-mist disabled:opacity-50"
                       >
                         {suggestingDocId === doc.id ? 'Checking…' : 'Find Matching Products'}
                       </button>
                     )}
                   </div>
                   {doc.aiMetadataSuggestions ? (
-                    <div className="space-y-2 text-[11px] text-[#374151]">
+                    <div className="space-y-2 text-[11px] text-copy">
                       {(doc.aiMetadataSuggestions.suggestedManufacturer ||
                         doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 ||
                         doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 ||
@@ -1971,44 +1971,44 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         doc.aiMetadataSuggestions.suggestedWarranty) && (
                         <div className="space-y-1">
                           {doc.aiMetadataSuggestions.suggestedManufacturer && (
-                            <div><span className="font-medium text-[#111827]">Brand:</span> {doc.aiMetadataSuggestions.suggestedManufacturer}</div>
+                            <div><span className="font-medium text-ink">Brand:</span> {doc.aiMetadataSuggestions.suggestedManufacturer}</div>
                           )}
                           {doc.aiMetadataSuggestions.suggestedModelNumbers.length > 0 && (
                             <div>
-                              <span className="font-medium text-[#111827]">Models mentioned:</span>{' '}
+                              <span className="font-medium text-ink">Models mentioned:</span>{' '}
                               {doc.aiMetadataSuggestions.suggestedModelNumbers.join(', ')}
                             </div>
                           )}
                           {doc.aiMetadataSuggestions.suggestedProductCodes.length > 0 && (
                             <div>
-                              <span className="font-medium text-[#111827]">Product codes:</span>{' '}
+                              <span className="font-medium text-ink">Product codes:</span>{' '}
                               {doc.aiMetadataSuggestions.suggestedProductCodes.join(', ')}
                             </div>
                           )}
                           {doc.aiMetadataSuggestions.suggestedTechnologies.length > 0 && (
                             <div>
-                              <span className="font-medium text-[#111827]">Features:</span>{' '}
+                              <span className="font-medium text-ink">Features:</span>{' '}
                               {doc.aiMetadataSuggestions.suggestedTechnologies.join(', ')}
                             </div>
                           )}
                           {doc.aiMetadataSuggestions.suggestedWarranty && (
-                            <div><span className="font-medium text-[#111827]">Warranty details:</span> {doc.aiMetadataSuggestions.suggestedWarranty}</div>
+                            <div><span className="font-medium text-ink">Warranty details:</span> {doc.aiMetadataSuggestions.suggestedWarranty}</div>
                           )}
                         </div>
                       )}
                       {doc.aiMetadataSuggestions.candidateProductMatches.length > 0 ? (
                         <div className="space-y-1.5 pt-1">
-                          <div className="font-medium text-[#111827]">Matching products:</div>
+                          <div className="font-medium text-ink">Matching products:</div>
                           {doc.aiMetadataSuggestions.candidateProductMatches.map((cand) => (
                             <div
                               key={cand.productId}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-wash px-3 py-2"
                             >
                               <div>
-                                <span className="font-semibold text-[#111827]">{cand.name}</span>{' '}
-                                <span className="text-[#6b7280]">({cand.sku})</span>
+                                <span className="font-semibold text-ink">{cand.name}</span>{' '}
+                                <span className="text-muted">({cand.sku})</span>
                                 {cand.reason && (
-                                  <span className="text-[#6b7280]"> — {cand.reason}</span>
+                                  <span className="text-muted"> — {cand.reason}</span>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5">
@@ -2033,7 +2033,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={savingMetaId === doc.id}
                                       onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'verified')}
-                                      className="rounded bg-[#f0fdfa] px-2 py-0.5 text-[11px] font-semibold text-[#0f766e] hover:bg-[#ccfbf1]"
+                                      className="rounded bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand-line"
                                     >
                                       Link
                                     </button>
@@ -2041,7 +2041,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                       type="button"
                                       disabled={savingMetaId === doc.id}
                                       onClick={() => void handleConfirmSuggestedProduct(doc, cand, 'rejected')}
-                                      className="rounded bg-[#f3f4f6] px-2 py-0.5 text-[11px] font-medium text-[#4b5563] hover:bg-[#e5e7eb]"
+                                      className="rounded bg-mist px-2 py-0.5 text-[11px] font-medium text-copy hover:bg-line"
                                     >
                                       Ignore
                                     </button>
@@ -2052,13 +2052,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           ))}
                         </div>
                       ) : (
-                        <div className="text-[#6b7280]">
+                        <div className="text-muted">
                           No matching products found in the catalogue yet.
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-[#6b7280]">
+                    <div className="text-[11px] text-muted">
                       Click &ldquo;Find Matching Products&rdquo; to check if this document mentions any products in your catalogue.
                     </div>
                   )}
@@ -2066,14 +2066,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
 
                 {/* Version history */}
                 {(doc.versionHistory?.length ?? 0) > 0 && (
-                  <div className="space-y-1.5 rounded-xl border border-[#e5e7eb] bg-white p-4">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                      <History className="h-3.5 w-3.5 text-[#6b7280]" />
+                  <div className="space-y-1.5 rounded-xl border border-line bg-surface p-4">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <History className="h-3.5 w-3.5 text-muted" />
                       Previous Versions
                     </div>
                     {doc.versionHistory!.map((v, i) => (
-                      <div key={i} className="text-[11px] text-[#6b7280]">
-                        <span className="font-semibold text-[#111827]">Version {v.version}</span> · replaced{' '}
+                      <div key={i} className="text-[11px] text-muted">
+                        <span className="font-semibold text-ink">Version {v.version}</span> · replaced{' '}
                         {new Date(v.replacedAt).toLocaleDateString()}
                         {v.sourceFilename ? ` · ${v.sourceFilename}` : ''}
                         {v.note ? ` — ${v.note}` : ''}
@@ -2085,15 +2085,15 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 {/* Key Specifications */}
                 {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-xs font-semibold text-[#111827]">
+                    <div className="text-xs font-semibold text-ink">
                       Key Specifications
                     </div>
                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                       {doc.extractedSpecs.map((spec, idx) => (
-                        <div key={idx} className="rounded-md border border-[#e5e7eb] bg-white px-3 py-2">
-                          <span className="font-semibold text-[#111827]">{spec.key}:</span>{' '}
-                          <span className="text-[#374151]">{spec.value}</span>{' '}
-                          <span className="text-[10px] text-[#0f766e]">(p.{spec.pageNumber})</span>
+                        <div key={idx} className="rounded-md border border-line bg-surface px-3 py-2">
+                          <span className="font-semibold text-ink">{spec.key}:</span>{' '}
+                          <span className="text-copy">{spec.value}</span>{' '}
+                          <span className="text-[10px] text-brand">(p.{spec.pageNumber})</span>
                         </div>
                       ))}
                     </div>
@@ -2104,14 +2104,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 {getDocGroup(doc) === 'customer-requirements' && (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-semibold text-[#111827]">
+                      <div className="text-xs font-semibold text-ink">
                         Requirements from this RFP
                       </div>
                       <button
                         type="button"
                         disabled={savingMetaId === doc.id}
                         onClick={() => void saveReviewedRequirements(doc)}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1 text-[11px] font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                       >
                         <Check className="h-3 w-3" />
                         {savingMetaId === doc.id ? 'Saving…' : 'Save Changes'}
@@ -2119,11 +2119,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     </div>
 
                     {reqs.length === 0 ? (
-                      <p className="text-[#6b7280]">No requirements found yet. You can add one below.</p>
+                      <p className="text-muted">No requirements found yet. You can add one below.</p>
                     ) : (
-                      <div className="overflow-x-auto rounded-lg border border-[#e5e7eb] bg-white">
+                      <div className="overflow-x-auto rounded-lg border border-line bg-surface">
                         <table className="w-full text-left text-[11px]">
-                          <thead className="bg-[#f9fafb] text-[#4b5563]">
+                          <thead className="bg-wash text-copy">
                             <tr>
                               <th className="px-2.5 py-1.5">Code</th>
                               <th className="px-2.5 py-1.5">Requirement</th>
@@ -2132,10 +2132,10 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                               <th className="px-2.5 py-1.5">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#f3f4f6]">
+                          <tbody className="divide-y divide-mist">
                             {reqs.map((r) => (
                               <tr key={r.id}>
-                                <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-[#111827]">
+                                <td className="whitespace-nowrap px-2.5 py-2 font-mono font-semibold text-ink">
                                   {r.requirementCode}
                                 </td>
                                 <td className="px-2.5 py-2">
@@ -2148,15 +2148,15 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                         reviewStatus: 'edited',
                                       })
                                     }
-                                    className="w-full rounded border border-[#d1d5db] px-2 py-1 text-[11px]"
+                                    className="w-full rounded border border-edge px-2 py-1 text-[11px]"
                                   />
                                   {r.reviewedByName && (
-                                    <div className="mt-0.5 text-[10px] text-[#6b7280]">
+                                    <div className="mt-0.5 text-[10px] text-muted">
                                       Reviewed by {r.reviewedByName}
                                     </div>
                                   )}
                                 </td>
-                                <td className="whitespace-nowrap px-2.5 py-2 text-[#6b7280]">p.{r.sourcePage}</td>
+                                <td className="whitespace-nowrap px-2.5 py-2 text-muted">p.{r.sourcePage}</td>
                                 <td className="whitespace-nowrap px-2.5 py-2">
                                   <StatusBadge
                                     tone={
@@ -2175,14 +2175,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                     <button
                                       type="button"
                                       onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'approved' })}
-                                      className="rounded bg-[#f0fdfa] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f766e] hover:bg-[#ccfbf1]"
+                                      className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-semibold text-brand hover:bg-brand-line"
                                     >
                                       Approve
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => updateLocalReq(doc, r.id, { reviewStatus: 'rejected' })}
-                                      className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] font-medium text-[#4b5563] hover:bg-[#e5e7eb]"
+                                      className="rounded bg-mist px-1.5 py-0.5 text-[10px] font-medium text-copy hover:bg-line"
                                     >
                                       Remove
                                     </button>
@@ -2201,12 +2201,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         value={newReqText}
                         onChange={(e) => setNewReqText(e.target.value)}
                         placeholder="Add a requirement…"
-                        className="flex-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs"
+                        className="flex-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => addManualReq(doc)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#f3f4f6]"
+                        className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-mist"
                       >
                         <Plus className="h-3 w-3" />
                         Add
@@ -2216,13 +2216,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 )}
 
                 {/* Document Preview */}
-                <div className="space-y-2 rounded-xl border border-[#e5e7eb] bg-white p-4">
+                <div className="space-y-2 rounded-xl border border-line bg-surface p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-[#111827]">
+                    <div className="text-xs font-semibold text-ink">
                       Document Preview
                     </div>
                     {loadingDetailId === doc.id && (
-                      <span className="text-[11px] text-[#6b7280]">Loading…</span>
+                      <span className="text-[11px] text-muted">Loading…</span>
                     )}
                   </div>
                   {detail && detail.pages.length > 0 ? (
@@ -2241,8 +2241,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                               }
                               className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
                                 activePageNum === pg.pageNumber
-                                  ? 'bg-[#141923] text-white'
-                                  : 'bg-[#f3f4f6] text-[#374151] hover:bg-[#e5e7eb]'
+                                  ? 'bg-ink text-white'
+                                  : 'bg-mist text-copy hover:bg-line'
                               }`}
                             >
                               Page {pg.pageNumber}
@@ -2250,9 +2250,9 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           ))}
                         </div>
                       )}
-                      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#f3f4f6] bg-[#f9fafb] p-3 text-xs leading-relaxed text-[#374151]">
+                      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-mist bg-wash p-3 text-xs leading-relaxed text-copy">
                         {activePreviewPage?.section && (
-                          <div className="mb-1 font-semibold text-[#111827]">
+                          <div className="mb-1 font-semibold text-ink">
                             {activePreviewPage.section}
                           </div>
                         )}
@@ -2260,17 +2260,17 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       </div>
                     </div>
                   ) : doc.contentText ? (
-                    <p className="max-h-56 overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-[#374151]">
+                    <p className="max-h-56 overflow-y-auto whitespace-pre-line text-xs leading-relaxed text-copy">
                       {doc.contentText.slice(0, 2000)}
                     </p>
                   ) : (
-                    <p className="text-xs text-[#6b7280]">No preview available for this document.</p>
+                    <p className="text-xs text-muted">No preview available for this document.</p>
                   )}
                 </div>
               </div>
 
               {/* Modal footer */}
-              <div className="flex items-center justify-end gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+              <div className="flex items-center justify-end gap-2 border-t border-mist bg-surface px-6 py-3">
                 {onBuildSolutionFromRfp &&
                   !doc.isArchived &&
                   getDocGroup(doc) === 'customer-requirements' && (
@@ -2280,7 +2280,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         setExpandedDocId(null);
                         onBuildSolutionFromRfp(doc);
                       }}
-                      className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                      className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
                     >
                       Use in solution
                     </button>
@@ -2288,7 +2288,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setExpandedDocId(null)}
-                  className="rounded-lg border border-[#d1d5db] bg-white px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                  className="rounded-lg border border-edge bg-surface px-4 py-2 text-xs font-medium text-copy hover:bg-mist"
                 >
                   Close
                 </button>
@@ -2315,20 +2315,20 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="doc-edit-modal-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+            className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
             onClick={closeEdit}
           >
             <div
-              className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+              className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal header */}
-              <div className="flex items-start justify-between gap-4 border-b border-[#f3f4f6] px-6 py-4">
+              <div className="flex items-start justify-between gap-4 border-b border-mist px-6 py-4">
                 <div>
-                  <h2 id="doc-edit-modal-title" className="text-base font-semibold text-[#111827]">
+                  <h2 id="doc-edit-modal-title" className="text-base font-semibold text-ink">
                     Edit Document
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#6b7280]">
+                  <p className="mt-0.5 text-xs text-muted">
                     Update document details and choose which products it applies to.
                   </p>
                 </div>
@@ -2336,7 +2336,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   type="button"
                   onClick={closeEdit}
                   aria-label="Close edit dialog"
-                  className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                  className="rounded-lg p-1.5 text-muted hover:bg-mist hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2345,25 +2345,25 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               {/* Modal body */}
               <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs">
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#374151]">Document title</label>
+                  <label className="block font-medium text-copy">Document title</label>
                   <input
                     type="text"
                     value={editDraft.title}
                     onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
                     placeholder="Enter a clear title for this document"
-                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <label className="block font-medium text-[#374151]">Document type</label>
+                    <label className="block font-medium text-copy">Document type</label>
                     <select
                       value={editDraft.category}
                       onChange={(e) =>
                         setEditDraft({ ...editDraft, category: e.target.value as KnowledgeCategory })
                       }
-                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                     >
                       {ALL_CATEGORIES.map((c) => (
                         <option key={c} value={c}>{c}</option>
@@ -2372,7 +2372,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block font-medium text-[#374151]">Applies to</label>
+                    <label className="block font-medium text-copy">Applies to</label>
                     <select
                       value={editDraft.documentScope}
                       onChange={(e) =>
@@ -2381,7 +2381,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           documentScope: e.target.value as KnowledgeDocumentScope,
                         })
                       }
-                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                     >
                       {DOCUMENT_SCOPE_OPTIONS.map((o) => (
                         <option key={o.value} value={o.value}>{o.label}</option>
@@ -2390,30 +2390,30 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block font-medium text-[#374151]">Brand / manufacturer</label>
+                    <label className="block font-medium text-copy">Brand / manufacturer</label>
                     <input
                       type="text"
                       value={editDraft.manufacturer}
                       onChange={(e) => setEditDraft({ ...editDraft, manufacturer: e.target.value })}
                       placeholder="e.g. HP, Canon, Dell"
-                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block font-medium text-[#374151]">Model numbers</label>
+                    <label className="block font-medium text-copy">Model numbers</label>
                     <input
                       type="text"
                       value={editDraft.modelNumbers}
                       onChange={(e) => setEditDraft({ ...editDraft, modelNumbers: e.target.value })}
                       placeholder="e.g. M528, imageRUNNER 8500"
-                      className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#374151]">Product categories (optional)</label>
+                  <label className="block font-medium text-copy">Product categories (optional)</label>
                   <input
                     type="text"
                     value={editDraft.applicableCategories}
@@ -2421,12 +2421,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       setEditDraft({ ...editDraft, applicableCategories: e.target.value })
                     }
                     placeholder="e.g. Printers, Servers, Storage"
-                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block font-medium text-[#374151]">Notes (optional)</label>
+                  <label className="block font-medium text-copy">Notes (optional)</label>
                   <input
                     type="text"
                     value={editDraft.applicabilityNotes}
@@ -2434,18 +2434,18 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       setEditDraft({ ...editDraft, applicabilityNotes: e.target.value })
                     }
                     placeholder="When should the team use this document?"
-                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
 
                 {/* Linked products checklist */}
-                <div className="space-y-2.5 border-t border-[#f3f4f6] pt-4">
+                <div className="space-y-2.5 border-t border-mist pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="font-semibold text-[#111827]">
+                      <div className="font-semibold text-ink">
                         Linked products ({editDraft.linkedProductIds.length})
                       </div>
-                      <p className="text-[11px] text-[#6b7280]">
+                      <p className="text-[11px] text-muted">
                         Select products so this document appears on their product page.
                       </p>
                     </div>
@@ -2456,7 +2456,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       {selectedProducts.map((p) => (
                         <span
                           key={p.id}
-                          className="inline-flex items-center gap-1.5 rounded-md bg-[#f0fdfa] px-2.5 py-1 text-[11px] font-medium text-[#0f766e]"
+                          className="inline-flex items-center gap-1.5 rounded-md bg-brand-soft px-2.5 py-1 text-[11px] font-medium text-brand"
                         >
                           {p.name} ({p.sku})
                           <button
@@ -2468,7 +2468,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                               })
                             }
                             aria-label={`Unlink ${p.name}`}
-                            className="hover:text-[#111827]"
+                            className="hover:text-ink"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -2482,12 +2482,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                     value={editProductSearch}
                     onChange={(e) => setEditProductSearch(e.target.value)}
                     placeholder="Search products by name or SKU…"
-                    className="w-full rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
 
-                  <div className="max-h-52 divide-y divide-[#f3f4f6] overflow-y-auto rounded-lg border border-[#e5e7eb] bg-white">
+                  <div className="max-h-52 divide-y divide-mist overflow-y-auto rounded-lg border border-line bg-surface">
                     {filteredEditProducts.length === 0 ? (
-                      <div className="px-3 py-4 text-center text-[11px] text-[#6b7280]">
+                      <div className="px-3 py-4 text-center text-[11px] text-muted">
                         No matching products found.
                       </div>
                     ) : (
@@ -2497,7 +2497,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                           <label
                             key={p.id}
                             className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors ${
-                              selected ? 'bg-[#f0fdfa]' : 'hover:bg-[#f9fafb]'
+                              selected ? 'bg-brand-soft' : 'hover:bg-wash'
                             }`}
                           >
                             <input
@@ -2511,12 +2511,12 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                     : [...editDraft.linkedProductIds, p.id],
                                 })
                               }
-                              className="h-3.5 w-3.5 rounded border-[#d1d5db] accent-[#0f766e]"
+                              className="h-3.5 w-3.5 rounded border-edge accent-brand"
                             />
-                            <span className="min-w-0 flex-1 truncate font-medium text-[#111827]">
+                            <span className="min-w-0 flex-1 truncate font-medium text-ink">
                               {p.name}
                             </span>
-                            <span className="shrink-0 font-mono text-[11px] text-[#6b7280]">
+                            <span className="shrink-0 font-mono text-[11px] text-muted">
                               {p.sku}
                             </span>
                           </label>
@@ -2528,11 +2528,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               </div>
 
               {/* Modal footer */}
-              <div className="flex items-center justify-end gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+              <div className="flex items-center justify-end gap-2 border-t border-mist bg-surface px-6 py-3">
                 <button
                   type="button"
                   onClick={closeEdit}
-                  className="rounded-lg border border-[#d1d5db] bg-white px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                  className="rounded-lg border border-edge bg-surface px-4 py-2 text-xs font-medium text-copy hover:bg-mist"
                 >
                   Cancel
                 </button>
@@ -2540,7 +2540,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                   type="button"
                   disabled={savingMetaId === doc.id || !editDraft.title.trim()}
                   onClick={() => void saveMetadataEdits(doc)}
-                  className="rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"
+                  className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                 >
                   {savingMetaId === doc.id ? 'Saving…' : 'Save changes'}
                 </button>

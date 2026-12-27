@@ -1,6 +1,8 @@
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
+import { ChartNoAxesCombined } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   BarChart3,
   Boxes,
@@ -36,7 +38,7 @@ export type InsightsSection =
   | 'executive'
   | 'reports';
 
-type InsightsTab = 'sales' | 'customers' | 'products' | 'inventory' | 'executive';
+type InsightsTab = 'sales' | 'customers' | 'products' | 'inventory' | 'executive' | 'reports';
 
 interface BusinessInsightsViewProps {
   data: WorkspaceDataset;
@@ -62,7 +64,7 @@ function resolveTab(section?: InsightsSection): InsightsTab {
     section === 'customers' ||
     section === 'products' ||
     section === 'inventory' ||
-    section === 'executive'
+    section === 'reports' || section === 'executive'
   ) {
     return section;
   }
@@ -82,143 +84,59 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
   onOpenAiWithPrompt,
 }) => {
   const [activeTab, setActiveTab] = useState<InsightsTab>(() => resolveTab(section));
-  const [showReports, setShowReports] = useState(section === 'reports');
-
   useEffect(() => {
-    if (section === 'reports') {
-      setShowReports(true);
-    } else {
-      setShowReports(false);
-      if (section !== 'overview') {
-        setActiveTab(resolveTab(section));
-      }
-    }
+    setActiveTab(resolveTab(section));
   }, [section]);
 
   const canExport = Boolean(permissions.exportReports);
   const canSeeFinancials = Boolean(permissions.viewCostsAndMargins);
   const summary = data.metricsSummary;
   const isSynthetic = data.provenance?.isSynthetic !== false;
-
-  if (showReports && canExport) {
-    return (
-      <div className="space-y-5">
-        <PageHeader
-          title="Insights & Reports — Exports"
-          subtitle="Generate role-authorized operational and executive summaries."
-          badge={
-            <StatusBadge tone={isSynthetic ? 'warning' : 'info'}>
-              {isSynthetic ? 'Demo Data' : 'Live Data'}
-            </StatusBadge>
-          }
-          actions={
-            <button
-              type="button"
-              onClick={() => setShowReports(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Insights
-            </button>
-          }
-        />
-        <ReportsIntegrationsAdminView
-          mode="reports"
-          data={data}
-          role={role}
-          permissions={permissions}
-          authContext={authContext}
-          branchFilter={branchFilter}
-        />
-      </div>
-    );
-  }
-
   const cust = summary?.customers;
   const topCustomers = summary?.sales.customerContribution ?? [];
   const prod = summary?.products;
   const inv = summary?.inventory;
+  const customerPage = usePaginatedItems(topCustomers, 6);
+  const productPage = usePaginatedItems(prod?.bestSellingProducts ?? [], 6);
+  const categoryPage = usePaginatedItems(prod?.categoryPerformance ?? [], 6);
+  const stockPage = usePaginatedItems(inv?.replenishmentPriority ?? [], 6);
+  const selected = activeTab === 'reports' && !canExport ? 'executive' : activeTab;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <PageHeader
+        icon={<ChartNoAxesCombined />}
         title="Insights & Reports"
-        subtitle="Unified reporting across sales performance, customers, products, inventory health, and executive KPIs."
         badge={
           <StatusBadge tone={isSynthetic ? 'warning' : 'info'}>
             {isSynthetic ? 'Demo Data' : 'Live Data'}
           </StatusBadge>
         }
-        actions={
-          canExport ? (
-            <button
-              type="button"
-              onClick={() => setShowReports(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-2 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Reports &amp; Exports
-            </button>
-          ) : undefined
-        }
       />
 
       <ViewTabs
-        label="Insights & Reports tabs"
-        activeId={activeTab}
+        className="insight-tabs"
+        label="Insights and reports"
+        activeId={selected}
         onChange={setActiveTab}
         items={[
-          {
-            id: 'sales',
-            label: (
-              <>
-                <TrendingUp className="h-3.5 w-3.5" />
-                Sales
-              </>
-            ),
-          },
-          {
-            id: 'customers',
-            label: (
-              <>
-                <Users className="h-3.5 w-3.5" />
-                Customers
-              </>
-            ),
-          },
-          {
-            id: 'products',
-            label: (
-              <>
-                <Package className="h-3.5 w-3.5" />
-                Products
-              </>
-            ),
-          },
-          {
-            id: 'inventory',
-            label: (
-              <>
-                <Boxes className="h-3.5 w-3.5" />
-                Inventory
-              </>
-            ),
-          },
-          {
-            id: 'executive',
-            label: (
-              <>
-                <BarChart3 className="h-3.5 w-3.5" />
-                Executive Overview
-              </>
-            ),
-          },
+          { id: 'executive', label: <><BarChart3 className="h-4 w-4" />Overview</> },
+          { id: 'sales', label: <><TrendingUp className="h-4 w-4" />Sales</> },
+          { id: 'customers', label: <><Users className="h-4 w-4" />Customers</> },
+          { id: 'products', label: <><Package className="h-4 w-4" />Products</> },
+          { id: 'inventory', label: <><Boxes className="h-4 w-4" />Inventory</> },
+          ...(canExport ? [{ id: 'reports' as const, label: <><FileText className="h-4 w-4" />Reports</> }] : []),
         ]}
       />
 
-      {activeTab === 'sales' && <SalesPerformanceView data={data} permissions={permissions} />}
+      {selected === 'reports' && canExport && (
+        <ReportsIntegrationsAdminView mode="reports" data={data} role={role} permissions={permissions}
+          authContext={authContext} branchFilter={branchFilter} />
+      )}
 
-      {activeTab === 'executive' && (
+      {selected === 'sales' && <SalesPerformanceView data={data} permissions={permissions} />}
+
+      {selected === 'executive' && (
         <OverviewView
           data={data}
           role={role}
@@ -231,11 +149,11 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
         />
       )}
 
-      {activeTab === 'customers' && (
-        <div className="space-y-5">
+      {selected === 'customers' && (
+        <div className="space-y-3">
           {!cust ? (
             <EmptyState title="Customer insights unavailable">
-              No summary metrics returned for this scope.
+              No data for this selection.
             </EmptyState>
           ) : (
             <>
@@ -244,14 +162,14 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectSection('customers-retention')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
                   >
-                    Open Customer Activity &amp; Retention
+                    Customer activity
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
-              <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
                 <KpiCard label="Total customers" value={cust.totalCustomers} variant="blue-teal" />
                 <KpiCard label="Active customers" value={cust.activeCustomers} tone="success" />
                 <KpiCard label="Repeat customers" value={cust.repeatCustomers} tone="info" />
@@ -268,13 +186,13 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
               </div>
 
               {topCustomers.length > 0 && (
-                <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-                  <div className="border-b border-[#e1ebf7] px-5 py-3">
-                    <h2 className="text-sm font-bold text-[#0f2544]">Top Contributing Accounts</h2>
+                <section className="overflow-hidden rounded-xl border border-line bg-surface">
+                  <div className="border-b border-line px-5 py-3">
+                    <h2 className="text-sm font-bold text-ink">Top customers</h2>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#e1ebf7] bg-[#f4f8fd] text-[#0f2544]">
+                    <table className="compact-list w-full text-left text-xs">
+                      <thead className="border-b border-line bg-wash text-ink">
                         <tr>
                           <th className="px-4 py-2.5 font-semibold">Customer</th>
                           <th className="px-4 py-2.5 text-right font-semibold">Orders</th>
@@ -286,20 +204,20 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                           )}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf2f9]">
-                        {topCustomers.slice(0, 10).map((row) => (
+                      <tbody className="divide-y divide-mist">
+                        {customerPage.pageItems.map((row) => (
                           <tr key={row.customerId}>
-                            <td className="px-4 py-2.5 font-medium text-[#0f2544]">
+                            <td className="px-4 py-2.5 font-medium text-ink">
                               {row.customerName}
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">{row.orderCount}</td>
+                            <td data-label="Orders" className="px-4 py-2.5 text-right tabular-nums">{row.orderCount}</td>
                             {canSeeFinancials && (
-                              <td className="px-4 py-2.5 text-right tabular-nums">
+                              <td data-label="Revenue" className="px-4 py-2.5 text-right tabular-nums">
                                 {fmtUsd(row.revenue)}
                               </td>
                             )}
                             {canSeeFinancials && (
-                              <td className="px-4 py-2.5 text-right tabular-nums">
+                              <td data-label="Share" className="px-4 py-2.5 text-right tabular-nums">
                                 {row.sharePct}%
                               </td>
                             )}
@@ -307,6 +225,7 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                         ))}
                       </tbody>
                     </table>
+                    {customerPage.pageCount > 1 && <PaginationControls {...customerPage} onPageChange={customerPage.setPage} label="customers" />}
                   </div>
                 </section>
               )}
@@ -315,8 +234,8 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
         </div>
       )}
 
-      {activeTab === 'products' && (
-        <div className="space-y-5">
+      {selected === 'products' && (
+        <div className="space-y-3">
           {!prod ? (
             <EmptyState title="Product insights unavailable">
               No product performance metrics returned for this scope.
@@ -328,16 +247,16 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectSection('products-catalogue')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
                   >
                     Open Product Catalogue
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
-              <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-                <KpiCard label="Catalog SKUs" value={prod.totalCatalogProducts} variant="blue-teal" />
-                <KpiCard label="Active SKUs" value={prod.activeCatalogProducts} tone="success" />
+              <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
+                <KpiCard label="Products" value={prod.totalCatalogProducts} variant="blue-teal" />
+                <KpiCard label="Active products" value={prod.activeCatalogProducts} tone="success" />
                 <KpiCard
                   label="With verified specs"
                   value={prod.productsWithSpecsCount}
@@ -351,13 +270,13 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
               </div>
 
               {prod.bestSellingProducts.length > 0 && (
-                <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-                  <div className="border-b border-[#e1ebf7] px-5 py-3">
-                    <h2 className="text-sm font-bold text-[#0f2544]">Best-Selling Products</h2>
+                <section className="overflow-hidden rounded-xl border border-line bg-surface">
+                  <div className="border-b border-line px-5 py-3">
+                    <h2 className="text-sm font-bold text-ink">Best-Selling Products</h2>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#e1ebf7] bg-[#f4f8fd] text-[#0f2544]">
+                    <table className="compact-list w-full text-left text-xs">
+                      <thead className="border-b border-line bg-wash text-ink">
                         <tr>
                           <th className="px-4 py-2.5 font-semibold">SKU / Product</th>
                           <th className="px-4 py-2.5 font-semibold">Category</th>
@@ -367,17 +286,17 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                           )}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf2f9]">
-                        {prod.bestSellingProducts.slice(0, 10).map((item) => (
+                      <tbody className="divide-y divide-mist">
+                        {productPage.pageItems.map((item) => (
                           <tr key={item.productId}>
                             <td className="px-4 py-2.5">
-                              <div className="font-semibold text-[#0f2544]">{item.sku}</div>
+                              <div className="font-semibold text-ink">{item.sku}</div>
                               <div className="text-[11px] text-slate-500">{item.name}</div>
                             </td>
-                            <td className="px-4 py-2.5 text-slate-600">{item.category}</td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">{item.unitsSold}</td>
+                            <td data-label="Category" className="px-4 py-2.5 text-slate-600">{item.category}</td>
+                            <td data-label="Units sold" className="px-4 py-2.5 text-right tabular-nums">{item.unitsSold}</td>
                             {canSeeFinancials && (
-                              <td className="px-4 py-2.5 text-right tabular-nums">
+                              <td data-label="Revenue" className="px-4 py-2.5 text-right tabular-nums">
                                 {fmtUsd(item.revenue)}
                               </td>
                             )}
@@ -385,18 +304,16 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                         ))}
                       </tbody>
                     </table>
+                    {productPage.pageCount > 1 && <PaginationControls {...productPage} onPageChange={productPage.setPage} label="products" />}
                   </div>
                 </section>
               )}
 
               {prod.categoryPerformance.length > 0 && (
-                <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-                  <div className="border-b border-[#e1ebf7] px-5 py-3">
-                    <h2 className="text-sm font-bold text-[#0f2544]">Category Performance</h2>
-                  </div>
+                <details className="overflow-hidden rounded-xl border border-line bg-surface"><summary className="cursor-pointer p-4 text-xs font-semibold text-brand">Sales by category</summary>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#e1ebf7] bg-[#f4f8fd] text-[#0f2544]">
+                    <table className="compact-list w-full text-left text-xs">
+                      <thead className="border-b border-line bg-wash text-ink">
                         <tr>
                           <th className="px-4 py-2.5 font-semibold">Category</th>
                           <th className="px-4 py-2.5 text-right font-semibold">SKUs</th>
@@ -407,21 +324,21 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                           )}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf2f9]">
-                        {prod.categoryPerformance.map((cat) => (
+                      <tbody className="divide-y divide-mist">
+                        {categoryPage.pageItems.map((cat) => (
                           <tr key={cat.category}>
-                            <td className="px-4 py-2.5 font-medium text-[#0f2544]">
+                            <td className="px-4 py-2.5 font-medium text-ink">
                               {cat.category}
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">
+                            <td data-label="Products" className="px-4 py-2.5 text-right tabular-nums">
                               {cat.catalogCount}
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">{cat.unitsSold}</td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">
+                            <td data-label="Units sold" className="px-4 py-2.5 text-right tabular-nums">{cat.unitsSold}</td>
+                            <td data-label="Stock" className="px-4 py-2.5 text-right tabular-nums">
                               {cat.stockOnHand}
                             </td>
                             {canSeeFinancials && (
-                              <td className="px-4 py-2.5 text-right tabular-nums">
+                              <td data-label="Revenue" className="px-4 py-2.5 text-right tabular-nums">
                                 {fmtUsd(cat.revenue)}
                               </td>
                             )}
@@ -429,16 +346,17 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                         ))}
                       </tbody>
                     </table>
+                    {categoryPage.pageCount > 1 && <PaginationControls {...categoryPage} onPageChange={categoryPage.setPage} label="categories" />}
                   </div>
-                </section>
+                </details>
               )}
             </>
           )}
         </div>
       )}
 
-      {activeTab === 'inventory' && (
-        <div className="space-y-5">
+      {selected === 'inventory' && (
+        <div className="space-y-3">
           {!inv ? (
             <EmptyState title="Inventory insights unavailable">
               No inventory summary metrics returned for this scope.
@@ -450,15 +368,15 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectSection('inventory-workspace')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#173f7d] hover:bg-[#edf4fc]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
                   >
                     Open Inventory Workspace
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
-              <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-                <KpiCard label="Tracked positions" value={inv.totalSkusTracked} variant="blue-teal" />
+              <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
+                <KpiCard label="Stock records" value={inv.totalSkusTracked} variant="blue-teal" />
                 <KpiCard label="Net available units" value={inv.totalNetAvailable} tone="success" />
                 <KpiCard
                   label="Stockout / reorder risks"
@@ -472,9 +390,9 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                 />
               </div>
 
-              <section className="overflow-hidden rounded-xl border border-[#c8d8ee] bg-white">
-                <div className="border-b border-[#e1ebf7] px-5 py-3">
-                  <h2 className="text-sm font-bold text-[#0f2544]">Repeat Purchase Opportunities</h2>
+              <section className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="border-b border-line px-5 py-3">
+                  <h2 className="text-sm font-bold text-ink">Stock to reorder</h2>
                 </div>
                 {inv.replenishmentPriority.length === 0 ? (
                   <p className="px-5 py-5 text-xs text-slate-500">
@@ -482,8 +400,8 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#e1ebf7] bg-[#f4f8fd] text-[#0f2544]">
+                    <table className="compact-list w-full text-left text-xs">
+                      <thead className="border-b border-line bg-wash text-ink">
                         <tr>
                           <th className="px-4 py-2.5 font-semibold">SKU / Branch</th>
                           <th className="px-4 py-2.5 text-right font-semibold">Net Available</th>
@@ -491,25 +409,25 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                           <th className="px-4 py-2.5 font-semibold">Urgency</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#edf2f9]">
-                        {inv.replenishmentPriority.map((item) => (
+                      <tbody className="divide-y divide-mist">
+                        {stockPage.pageItems.map((item) => (
                           <tr key={`${item.productId}-${item.branchId}`}>
                             <td className="px-4 py-2.5">
-                              <div className="font-semibold text-[#0f2544]">{item.sku}</div>
+                              <div className="font-semibold text-ink">{item.sku}</div>
                               <div className="text-[11px] text-slate-500">
                                 {data.branches.find((b) => b.id === item.branchId)?.name ??
                                   item.branchId}
                               </div>
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">
+                            <td data-label="Available" className="px-4 py-2.5 text-right tabular-nums">
                               {item.netAvailable}
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">
+                            <td data-label="Supply" className="px-4 py-2.5 text-right tabular-nums">
                               {item.daysOfCover === null
                                 ? 'Unavailable'
                                 : `${Math.round(item.daysOfCover)} days`}
                             </td>
-                            <td className="px-4 py-2.5">
+                            <td data-label="Urgency" className="px-4 py-2.5">
                               <StatusBadge
                                 tone={
                                   item.urgency === 'Stockout Risk'
@@ -526,6 +444,7 @@ export const BusinessInsightsView: React.FC<BusinessInsightsViewProps> = ({
                         ))}
                       </tbody>
                     </table>
+                    {stockPage.pageCount > 1 && <PaginationControls {...stockPage} onPageChange={stockPage.setPage} label="stock records" />}
                   </div>
                 )}
               </section>

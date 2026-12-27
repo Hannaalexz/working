@@ -80,7 +80,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['ownerUid', 'preferredBranchId', 'theme', 'defaultHorizonDays', 'updatedAt'])
         && data.ownerUid == request.auth.uid
         && (!('preferredBranchId' in data) || validStr(data.preferredBranchId, 1, 64))
-        && (!('theme' in data) || data.theme in ['light', 'system'])
+        && (!('theme' in data) || data.theme in ['light', 'dark', 'system'])
         && (!('defaultHorizonDays' in data) || (data.defaultHorizonDays is int && data.defaultHorizonDays in [7, 30, 60, 90, 180]))
         && data.updatedAt is timestamp;
     }

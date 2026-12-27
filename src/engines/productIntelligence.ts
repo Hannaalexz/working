@@ -495,7 +495,7 @@ export function compareProductsDeterministic(
       available: true,
     })),
     buildRow('Provenance', (n) => ({
-      text: n.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18 Authoritative',
+      text: n.product.localBranchId ? 'AMU local' : n.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18 Authoritative',
       available: true,
     })),
     buildRow('Reference List Price', (n) => ({

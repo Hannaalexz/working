@@ -9,7 +9,7 @@ import {
 } from 'recharts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type { RolePermissions } from '../types/enterprise.ts';
-import { EmptyState, KpiCard, PageHeader, StatusBadge, SystemNotice } from './ui/WorkspacePrimitives.tsx';
+import { EmptyState, KpiCard, SystemNotice } from './ui/WorkspacePrimitives.tsx';
 
 export function SalesPerformanceView({
   data,
@@ -25,24 +25,15 @@ export function SalesPerformanceView({
     : 'Observed period unavailable';
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Sales Performance"
-        subtitle="A look at your recorded orders and revenue over time."
-        badge={
-          <StatusBadge tone={data.provenance?.isSynthetic ? 'warning' : 'info'}>
-            {data.provenance?.isSynthetic ? 'Demo Data' : 'Live Data'}
-          </StatusBadge>
-        }
-      />
+    <div className="space-y-3">
 
       {summary ? (
         <>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span>Period: {periodLabel}</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
-            <span className={summary.trendStatus === 'sufficient' ? 'text-emerald-800' : 'text-amber-900'}>
-              {summary.trendStatus === 'sufficient' ? 'Sufficient history for trend analysis' : 'Limited history for reliable trend'}
+            <span className={summary.trendStatus === 'sufficient' ? 'text-success-dark' : 'text-warning'}>
+              {summary.trendStatus === 'sufficient' ? 'Recorded sales' : 'Limited sales history'}
             </span>
           </div>
 
@@ -80,9 +71,8 @@ export function SalesPerformanceView({
           </div>
 
           <section className="amu-section-band overflow-hidden rounded-xl">
-            <div className="border-b border-[#b9cde8] bg-[#e3edfc] px-5 py-3.5">
-              <h2 className="text-sm font-bold text-[#0f2544]">Revenue Over Time</h2>
-              <p className="mt-0.5 text-xs text-slate-600">Actual recorded revenue — no forecast included.</p>
+            <div className="border-b border-edge bg-brand-soft px-5 py-3.5">
+              <h2 className="text-sm font-bold text-ink">Revenue Over Time</h2>
             </div>
             <div className="p-5">
             {summary.revenueTrend.length > 0 ? (

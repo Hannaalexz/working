@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   BarChart3,
+  LockKeyhole,
+  Mail,
+  Moon,
+  Sun,
+  UserRound,
   Eye,
   EyeOff,
   Loader2,
 } from 'lucide-react';
-import architectureHero from '../assets/images/amu_login_architecture_1798178745186.jpg';
+import type { Theme } from './ui/ThemePicker.tsx';
+import './login.css';
 
 interface LoginViewProps {
+  theme: Theme;
+  onThemeChange: (value: 'light' | 'dark') => void;
   authMode: 'signin' | 'register';
   onChangeAuthMode: (mode: 'signin' | 'register') => void;
   nameInput: string;
@@ -45,15 +54,17 @@ const GoogleLogo: React.FC = () => (
 );
 
 export const SessionLoadingView: React.FC = () => (
-  <div className="flex min-h-screen items-center justify-center bg-white px-6">
-    <div className="flex items-center gap-3 text-sm font-medium text-[#102a4e]">
-      <Loader2 className="h-4 w-4 animate-spin text-[#163a70]" aria-hidden="true" />
-      <span>Signing you in…</span>
+  <div className="flex min-h-screen items-center justify-center bg-surface px-6">
+    <div className="flex items-center gap-3 text-sm font-medium text-ink">
+      <Loader2 className="h-4 w-4 animate-spin text-brand" aria-hidden="true" />
+      <span>Opening your workspace...</span>
     </div>
   </div>
 );
 
 export const LoginView: React.FC<LoginViewProps> = ({
+  theme,
+  onThemeChange,
   authMode,
   onChangeAuthMode,
   nameInput,
@@ -69,7 +80,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [googlePending, setGooglePending] = useState(false);
-  const [heroImageFailed, setHeroImageFailed] = useState(false);
 
   const isRegister = authMode === 'register';
 
@@ -83,232 +93,164 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
+  const busy = submittingEmailAuth || googlePending;
+  const toggleTheme = () => {
+    const dark = theme === 'system' ? window.matchMedia('(prefers-color-scheme: dark)').matches : theme === 'dark';
+    onThemeChange(dark ? 'light' : 'dark');
+  };
+
   return (
-    <div className="grid h-dvh w-full grid-cols-1 overflow-y-auto bg-white lg:grid-cols-12 lg:overflow-hidden">
-      {/* Left architectural brand panel */}
-      <aside
-        aria-label="AMU Sales Intelligence"
-        className="relative hidden overflow-hidden bg-gradient-to-br from-[#0f2544] via-[#163a70] to-[#1e5399] lg:col-span-6 lg:flex lg:flex-col lg:justify-between"
-      >
-        {!heroImageFailed && (
-          <img
-            src={architectureHero}
-            alt="Modern glass and steel headquarters facade"
-            referrerPolicy="no-referrer"
-            onError={() => setHeroImageFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover object-center"
-          />
-        )}
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#09182e]/95 via-[#0f2544]/58 to-[#0f2544]/38"
-        />
-
-        {/* Brand mark */}
-        <div className="relative z-10 flex items-center gap-2.5 p-8 xl:p-12">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 ring-1 ring-white/25 backdrop-blur-sm">
-            <BarChart3 className="h-4.5 w-4.5 text-white" aria-hidden="true" />
-          </div>
-          <span className="text-base font-semibold tracking-tight text-white whitespace-nowrap">
-            AMU Platform
-          </span>
+    <div className="amu-login">
+      <aside className="amu-login-art" aria-label="AMU Sales Intelligence">
+        <Brand />
+        <div className="amu-login-message">
+          <h2>From first request<br />to final quote.</h2>
+          <p>Review customer requests, check stock and prepare quotations in one place.</p>
         </div>
-
-        {/* Calm editorial message */}
-        <div className="relative z-10 max-w-lg p-8 pt-0 xl:p-12 xl:pt-0">
-          <h1
-            className="text-2xl font-semibold leading-[1.2] tracking-tight text-white xl:text-3xl"
-            style={{ textWrap: 'balance' }}
-          >
-            Sales, solutions, and stock in one calm workspace.
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-white/80">
-            Review customer requests, verify product compatibility, prepare quotation drafts, and follow open opportunities without switching tools.
-          </p>
-
-          <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-white/20 pt-5 text-xs font-medium tracking-[0.01em] text-white/80">
-            <span>Customer requests</span>
-            <span aria-hidden="true" className="text-white/40">·</span>
-            <span>Product compatibility</span>
-            <span aria-hidden="true" className="text-white/40">·</span>
-            <span>Draft quotations</span>
-            <span aria-hidden="true" className="text-white/40">·</span>
-            <span>Stock visibility</span>
-          </div>
-        </div>
+        <Landscape />
       </aside>
-
-      {/* Right clean authentication form */}
-      <main className="flex min-h-full flex-col justify-between bg-white px-6 py-6 sm:px-10 lg:col-span-6 lg:h-full lg:overflow-y-auto lg:px-14">
-        {/* Mobile brand header */}
-        <div className="flex items-center gap-2.5 lg:hidden">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#163a70]">
-            <BarChart3 className="h-4.5 w-4.5 text-white" aria-hidden="true" />
-          </div>
-          <span className="text-base font-semibold tracking-tight text-[#0f2544] whitespace-nowrap">
-            AMU Platform
-          </span>
+      <main className="amu-login-main">
+        <div className="amu-login-tools">
+          <Brand />
+          <button type="button" onClick={toggleTheme} className="amu-login-toggle">
+            <span className="amu-to-dark"><Moon size={15} aria-hidden="true" />Dark mode</span>
+            <span className="amu-to-light"><Sun size={15} aria-hidden="true" />Light mode</span>
+          </button>
         </div>
-
-        {/* Centered form container */}
-        <div className="mx-auto my-6 w-full max-w-[360px] lg:my-auto">
-          <div className="mb-5">
-            <h2 className="text-xl font-bold tracking-tight text-[#0f2544]">
-              {isRegister ? 'Create your account' : 'Sign in'}
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-600">
-              {isRegister
-                ? 'Set up your AMU workspace credentials to get started.'
-                : 'Continue to your AMU Sales Intelligence workspace.'}
-            </p>
-          </div>
+        <div className="amu-login-form">
+          <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+          <p className="amu-login-intro">
+            {isRegister
+              ? 'Use your work email to register. Your administrator will assign your workspace access.'
+              : 'Sign in to your AMU Sales Intelligence workspace.'}
+          </p>
 
           {authError && (
             <div
               role="alert"
-              className="mb-5 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-xs leading-relaxed text-red-800"
+              className="mb-5 flex items-start gap-2.5 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-3 text-xs leading-relaxed text-danger"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
               <span>{authError}</span>
             </div>
           )}
 
+          <form onSubmit={onEmailAuthSubmit} aria-busy={submittingEmailAuth}>
+            {isRegister && (
+              <label className="amu-login-field">
+                <span>Full name <small>(optional)</small></span>
+                <span>
+                  <UserRound aria-hidden="true" />
+                  <input id="amu-auth-name" type="text" autoComplete="name" value={nameInput}
+                    onChange={(event) => onChangeName(event.target.value)} placeholder="Your full name" />
+                </span>
+              </label>
+            )}
+            <label className="amu-login-field">
+              Work email
+              <span>
+                <Mail aria-hidden="true" />
+                <input id="amu-auth-email" type="email" autoComplete="email" required value={emailInput}
+                  onChange={(event) => onChangeEmail(event.target.value)} placeholder="name@company.com" />
+              </span>
+            </label>
+            <div className="amu-login-field">
+              <label htmlFor="amu-auth-password">Password</label>
+              <span>
+                <LockKeyhole aria-hidden="true" />
+                <input id="amu-auth-password" type={showPassword ? 'text' : 'password'}
+                  autoComplete={isRegister ? 'new-password' : 'current-password'} required
+                  value={passwordInput} onChange={(event) => onChangePassword(event.target.value)}
+                  placeholder={isRegister ? 'At least 6 characters' : 'Enter your password'} />
+                <button type="button" onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </span>
+            </div>
+            <button type="submit" className="amu-login-submit" disabled={busy}>
+              {submittingEmailAuth
+                ? isRegister ? 'Creating account...' : 'Signing in...'
+                : isRegister ? 'Create account' : 'Sign in'}
+              {submittingEmailAuth ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
+            </button>
+          </form>
+          <div className="amu-login-divider">or</div>
           {/* Google sign-in */}
           <button
             type="button"
             disabled={googlePending || submittingEmailAuth}
             onClick={() => void handleGoogleClick()}
-            className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#163a70] disabled:cursor-not-allowed disabled:opacity-60"
+            className="amu-auth-google flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-surface px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
           >
             {googlePending ? (
               <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
             ) : (
               <GoogleLogo />
             )}
-            <span>{googlePending ? 'Opening Google…' : 'Continue with Google'}</span>
+            <span>{googlePending ? 'Opening Google...' : 'Continue with Google'}</span>
           </button>
 
-          {/* Subtle divider */}
-          <div className="my-6 flex items-center gap-3">
-            <div className="h-px flex-1 bg-slate-200" />
-            <span className="text-xs text-slate-500">or</span>
-            <div className="h-px flex-1 bg-slate-200" />
-          </div>
-
-          {/* Email & password form */}
-          <form onSubmit={onEmailAuthSubmit} className="space-y-4">
-            {isRegister && (
-              <div>
-                <label
-                  htmlFor="amu-auth-name"
-                  className="mb-1.5 block text-[13px] font-medium text-[#0f2544]"
-                >
-                  Full name
-                </label>
-                <input
-                  id="amu-auth-name"
-                  type="text"
-                  autoComplete="name"
-                  value={nameInput}
-                  onChange={(event) => onChangeName(event.target.value)}
-                  placeholder="Abebe Bikila"
-                  className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-[#0f2544] placeholder:text-slate-400 transition-colors focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/15"
-                />
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="amu-auth-email"
-                className="mb-1.5 block text-[13px] font-medium text-[#0f2544]"
-              >
-                Work email
-              </label>
-              <input
-                id="amu-auth-email"
-                type="email"
-                autoComplete="email"
-                required
-                value={emailInput}
-                onChange={(event) => onChangeEmail(event.target.value)}
-                placeholder="name@company.com"
-                className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-[#0f2544] placeholder:text-slate-400 transition-colors focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/15"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="amu-auth-password"
-                className="mb-1.5 block text-[13px] font-medium text-[#0f2544]"
-              >
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="amu-auth-password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete={isRegister ? 'new-password' : 'current-password'}
-                  required
-                  value={passwordInput}
-                  onChange={(event) => onChangePassword(event.target.value)}
-                  placeholder={isRegister ? 'At least 6 characters' : 'Enter your password'}
-                  className="h-11 w-full rounded-lg border border-slate-300 bg-white pl-3.5 pr-11 text-sm text-[#0f2544] placeholder:text-slate-400 transition-colors focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/15"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-400 transition-colors hover:text-[#0f2544] focus-visible:outline-none focus-visible:text-[#163a70]"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submittingEmailAuth || googlePending}
-              className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#163a70] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#102c56] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#163a70] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {submittingEmailAuth && (
-                <Loader2 className="h-4 w-4 animate-spin text-white/80" aria-hidden="true" />
-              )}
-              <span>
-                {submittingEmailAuth
-                  ? isRegister
-                    ? 'Creating account…'
-                    : 'Signing in…'
-                  : isRegister
-                    ? 'Create account'
-                    : 'Sign in'}
-              </span>
-            </button>
-          </form>
-
-          {/* Subtle mode switch */}
-          <p className="mt-6 text-center text-sm text-slate-600">
+          <p className="amu-login-alternate">
             {isRegister ? 'Already have an account?' : 'New to AMU?'}{' '}
-            <button
-              type="button"
-              onClick={() => onChangeAuthMode(isRegister ? 'signin' : 'register')}
-              className="font-semibold text-[#163a70] transition-colors hover:text-[#102c56] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#163a70]"
-            >
+            <button type="button" disabled={busy} onClick={() => {
+              setShowPassword(false);
+              onChangeAuthMode(isRegister ? 'signin' : 'register');
+            }}>
               {isRegister ? 'Sign in' : 'Create an account'}
             </button>
           </p>
         </div>
-
-        {/* Quiet plain-language governance note */}
-        <footer className="mx-auto flex w-full max-w-[380px] flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-slate-500">
-          <span>AMU accounts are separate from Odoo</span>
-          <span aria-hidden="true" className="text-slate-300">·</span>
-          <span>Permissions are managed by your admin</span>
-        </footer>
+        <footer>Need help signing in? Contact your AMU administrator.</footer>
       </main>
     </div>
   );
 };
+
+function Brand() {
+  return (
+    <div className="amu-login-brand">
+      <BarChart3 aria-hidden="true" />
+      <strong>AMU</strong>
+      <span>Sales Intelligence</span>
+    </div>
+  );
+}
+
+function Landscape() {
+  return (
+    <svg className="amu-landscape" viewBox="0 0 720 510" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="amu-river" x2="0" y2="1">
+          <stop stopColor="var(--horizon)" />
+          <stop offset="1" stopColor="var(--ridge)" />
+        </linearGradient>
+        <path id="amu-pine" d="M0 0l-5 15 2-1-5 13 4-2-7 14 9-2v5h4v-5l9 2-7-14 4 2-5-13 2 1Z" />
+      </defs>
+      <g className="amu-stars" fill="#fff">
+        {Array.from({ length: 36 }, (_, i) => (
+          <circle key={i} cx={(i * 139) % 720} cy={(i * i * 17) % 137} r={i % 4 === 0 ? 1.4 : .7} />
+        ))}
+      </g>
+      <circle cx="510" cy="142" r="114" fill="var(--horizon)" opacity=".09" />
+      <circle cx="510" cy="142" r="85" fill="var(--horizon)" opacity=".14" />
+      <circle cx="510" cy="142" r="60" fill="var(--horizon)" />
+      <path d="M257 110q9-5 17 2 5-10 15-9m19-28q8-3 13 3 5-7 12-7m-5 51q5-3 10 2 4-6 10-5"
+        fill="none" stroke="var(--deep)" strokeWidth="2.4" strokeLinecap="round" />
+      <path fill="var(--far)" d="M0 150L137 190 223 160 290 176 340 160 459 200 575 148 598 153 697 103 720 107V510H0Z" />
+      <path fill="var(--ridge)" d="M0 105Q88 124 157 167T302 215Q395 247 530 208L720 155V510H0Z" />
+      <path fill="var(--middle)" d="M0 277C146 211 280 288 384 251S585 243 720 186V510H0Z" />
+      <path fill="url(#amu-river)" d="M405 246C289 265 549 263 425 296S263 322 420 348 604 422 357 510H102C527 415 481 411 330 371S283 313 400 294 281 263 405 246Z" />
+      <path fill="var(--near)" d="M0 193Q97 236 160 252T312 300Q150 323 337 375L0 484ZM720 237Q618 270 548 278T427 335Q593 375 445 435L720 422Z" />
+      <g fill="var(--deep)">
+        {Array.from({ length: 98 }, (_, i) => {
+          const x = i * 7.5;
+          const y = x < 360 ? 310 + x * .44 : 523 - (x - 360) * .59;
+          const scale = (.2 + Math.abs(x - 360) / 340) * (.35 + ((i * 31) % 17) / 14);
+          return <use key={i} href="#amu-pine" transform={`translate(${x} ${y - 35 * scale}) scale(${scale})`} />;
+        })}
+        <path d="M0 308L360 467 246 510H0ZM720 308L370 510H720Z" />
+      </g>
+    </svg>
+  );
+}

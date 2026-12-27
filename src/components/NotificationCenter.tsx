@@ -39,17 +39,17 @@ type CategoryFilter = 'all' | 'stock' | 'customer' | 'warranty' | 'quotation' | 
 function categoryIcon(category: WorkspaceNotification['category']) {
   switch (category) {
     case 'stock':
-      return <Boxes className="h-3.5 w-3.5 text-amber-700" />;
+      return <Boxes className="h-3.5 w-3.5 text-warning" />;
     case 'customer':
-      return <Users className="h-3.5 w-3.5 text-[#1748a8]" />;
+      return <Users className="h-3.5 w-3.5 text-brand-dark" />;
     case 'warranty':
-      return <Wrench className="h-3.5 w-3.5 text-[#066862]" />;
+      return <Wrench className="h-3.5 w-3.5 text-brand-dark" />;
     case 'quotation':
     case 'requirement':
-      return <FileText className="h-3.5 w-3.5 text-[#1d4ed8]" />;
+      return <FileText className="h-3.5 w-3.5 text-brand-dark" />;
     case 'opportunity':
     case 'tender':
-      return <Clock className="h-3.5 w-3.5 text-amber-700" />;
+      return <Clock className="h-3.5 w-3.5 text-warning" />;
     default:
       return <AlertTriangle className="h-3.5 w-3.5 text-slate-600" />;
   }
@@ -62,22 +62,22 @@ function severityStyle(severity: WorkspaceNotification['severity']): {
 } {
   if (severity === 'critical') {
     return {
-      badge: 'bg-red-100 text-red-800 border-red-200',
+      badge: 'bg-danger-soft text-danger border-danger/25',
       dot: 'bg-red-500',
       row: 'border-l-red-500',
     };
   }
   if (severity === 'warning') {
     return {
-      badge: 'bg-amber-100 text-amber-900 border-amber-200',
+      badge: 'bg-warning-soft text-warning border-warning/25',
       dot: 'bg-amber-500',
       row: 'border-l-amber-500',
     };
   }
   return {
-    badge: 'bg-[#e2ecfa] text-[#173f78] border-[#b7cef0]',
-    dot: 'bg-[#2563eb]',
-    row: 'border-l-[#2563eb]',
+    badge: 'bg-brand-soft text-brand-dark border-edge',
+    dot: 'bg-brand',
+    row: 'border-l-brand',
   };
 }
 
@@ -239,13 +239,13 @@ export const NotificationCenter: React.FC<Props> = ({
           setOpen((v) => !v);
           if (!open) void fetchNotifications();
         }}
-        className="relative inline-flex items-center justify-center rounded-lg border border-[#b8cde8] bg-[#e4edf9] p-1.5 text-[#173f78] transition-colors hover:bg-[#d4e3f7]"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-copy transition-colors hover:bg-brand-soft aria-expanded:text-brand sm:h-10 sm:w-10"
       >
         <Bell className="h-4 w-4" />
         {unreadCount > 0 && (
           <span
-            className={`absolute -right-1.5 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow-xs ${
-              criticalUnreadCount > 0 ? 'bg-red-600' : 'bg-amber-600'
+            className={`absolute -right-1.5 -top-2 inline-flex min-w-[16px] leading-[13px] ring-1 ring-white items-center justify-center rounded-full px-1 text-[9px] font-bold text-white shadow-xs ${
+              criticalUnreadCount > 0 ? 'bg-danger' : 'bg-brand'
             }`}
           >
             {unreadCount > 99 ? '99+' : unreadCount}
@@ -257,11 +257,11 @@ export const NotificationCenter: React.FC<Props> = ({
         <div
           role="dialog"
           aria-label="Workspace notifications"
-          className="absolute right-0 mt-2 w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-[#b4cae6] bg-[#f8fbff] shadow-xl z-40"
+          className="amu-tool-menu absolute right-0 mt-2 w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-edge bg-wash shadow-xl z-40"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-[#c5d7ee] bg-[#e8f0fa] px-4 py-3">
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-wash px-4 py-3">
             <div>
-              <div className="flex items-center gap-2 text-sm font-bold text-[#0e2647]">
+              <div className="flex items-center gap-2 text-sm font-bold text-ink">
                 <span>Notifications</span>
                 {unreadCount > 0 && (
                   <span className="rounded-full bg-[#173f78] px-2 py-0.5 text-[10px] font-bold text-white">
@@ -269,7 +269,7 @@ export const NotificationCenter: React.FC<Props> = ({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[#4a6588]">
+              <p className="text-[11px] text-copy">
                 {isDemoData
                   ? 'Sample demo alerts — low stock, quiet customers & follow-ups.'
                   : 'Authorized alerts for your branch and role.'}
@@ -281,7 +281,7 @@ export const NotificationCenter: React.FC<Props> = ({
                 title="Refresh alerts"
                 onClick={() => void fetchNotifications()}
                 disabled={loading}
-                className="rounded-md p-1.5 text-[#2b4d78] hover:bg-white/70 disabled:opacity-50"
+                className="rounded-md p-1.5 text-copy hover:bg-surface/70 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -289,14 +289,14 @@ export const NotificationCenter: React.FC<Props> = ({
                 type="button"
                 title="Close notifications"
                 onClick={() => setOpen(false)}
-                className="rounded-md p-1.5 text-[#2b4d78] hover:bg-white/70"
+                className="rounded-md p-1.5 text-copy hover:bg-surface/70"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-b border-[#d4e2f3] bg-white px-3 py-2">
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2">
             <div className="flex flex-wrap gap-1">
               {filterChips.map((chip) => {
                 const count =
@@ -312,8 +312,8 @@ export const NotificationCenter: React.FC<Props> = ({
                     onClick={() => setFilter(chip.id)}
                     className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
                       active
-                        ? 'bg-[#1d4ed8] text-white'
-                        : 'bg-[#edf3fb] text-[#2c4a73] hover:bg-[#dce8f8]'
+                        ? 'bg-brand-dark text-white'
+                        : 'bg-mist text-copy hover:bg-brand-soft'
                     }`}
                   >
                     {chip.label} ({count})
@@ -325,7 +325,7 @@ export const NotificationCenter: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={markAllRead}
-                className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-[#066862] hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-brand-dark hover:underline"
               >
                 <CheckCheck className="h-3 w-3" />
                 Mark all read
@@ -333,9 +333,9 @@ export const NotificationCenter: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-[#dde8f5]">
+          <div className="max-h-96 overflow-y-auto divide-y divide-line">
             {error && (
-              <div className="p-4 text-xs text-red-700 bg-red-50">{error}</div>
+              <div className="p-4 text-xs text-danger bg-danger-soft">{error}</div>
             )}
             {!error && loading && notifications.length === 0 && (
               <div className="p-5 text-center text-xs text-slate-500">Checking stock and alerts…</div>
@@ -353,8 +353,8 @@ export const NotificationCenter: React.FC<Props> = ({
                   key={n.id}
                   type="button"
                   onClick={() => handleOpenNotification(n)}
-                  className={`w-full border-l-4 px-3.5 py-3 text-left transition-colors hover:bg-[#edf4fc] ${style.row} ${
-                    isRead ? 'bg-white opacity-75' : 'bg-[#f4f8ff]'
+                  className={`w-full border-l-4 px-3.5 py-3 text-left transition-colors hover:bg-mist ${style.row} ${
+                    isRead ? 'bg-surface opacity-75' : 'bg-wash'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -365,16 +365,16 @@ export const NotificationCenter: React.FC<Props> = ({
                           {!isRead && (
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} />
                           )}
-                          <span className="truncate text-xs font-bold text-[#0e2647]">{n.title}</span>
+                          <span className="truncate text-xs font-bold text-ink">{n.title}</span>
                         </div>
-                        <p className="mt-0.5 text-[11px] leading-relaxed text-[#355175]">{n.summary}</p>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-copy">{n.summary}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
                           <span className={`rounded border px-1.5 py-0.5 font-semibold capitalize ${style.badge}`}>
                             {n.severity}
                           </span>
                           <span>{n.category}</span>
                           {n.branchId && <span>· {n.branchId.replace(/^branch_/, '').replace(/_/g, ' ')}</span>}
-                          {isDemoData && <span className="text-amber-700">· Demo</span>}
+                          {isDemoData && <span className="text-warning">· Demo</span>}
                         </div>
                       </div>
                     </div>
@@ -385,14 +385,14 @@ export const NotificationCenter: React.FC<Props> = ({
           </div>
 
           {onViewAll && (
-            <div className="border-t border-[#c5d7ee] bg-[#eef4fc] px-3 py-2">
+            <div className="border-t border-line bg-mist px-3 py-2">
               <button
                 type="button"
                 onClick={() => {
                   setOpen(false);
                   onViewAll();
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#1748a8] border border-[#bfd3ed] transition-colors hover:bg-[#e4edf9]"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark border border-edge transition-colors hover:bg-brand-soft"
               >
                 Open Notifications Page
                 <ArrowRight className="h-3.5 w-3.5" />

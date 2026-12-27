@@ -50,7 +50,7 @@ export function calculateQuotationDeterministic(
     const qty = Math.max(1, Math.floor(req.quantity));
     const lineTotal = Math.round(product.sellingPrice * qty * 100) / 100;
     subtotal += lineTotal;
-    if (typeof product.costPrice === 'number') {
+    if (!product.costUnknown && typeof product.costPrice === 'number') {
       totalCost += product.costPrice * qty;
     } else {
       allItemsHaveCost = false;

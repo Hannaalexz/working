@@ -61,14 +61,14 @@ function warrantyLabel(status: InstalledAssetIntelligence['warrantyStatus']): st
 function warrantyTextColor(status: InstalledAssetIntelligence['warrantyStatus']): string {
   switch (status) {
     case 'active':
-      return 'text-emerald-700';
+      return 'text-success-dark';
     case 'approaching-expiry':
-      return 'text-amber-700';
+      return 'text-warning';
     case 'expired':
     case 'invalid':
-      return 'text-red-700';
+      return 'text-danger';
     default:
-      return 'text-[#6b7280]';
+      return 'text-muted';
   }
 }
 
@@ -219,16 +219,16 @@ export const AssetsServiceView: React.FC<Props> = ({
             <button
               type="button"
               onClick={onBackToCustomers}
-              className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#6b7280] transition-colors hover:text-[#111827]"
+              className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-ink"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back to Customers
             </button>
           )}
-          <h2 className="text-xl font-semibold tracking-tight text-[#111827]">
+          <h2 className="text-xl font-semibold tracking-tight text-ink">
             Equipment &amp; Service
           </h2>
-          <p className="mt-0.5 text-sm text-[#6b7280]">
+          <p className="mt-0.5 text-sm text-muted">
             Track customer devices, warranty dates, and past service visits.
           </p>
         </div>
@@ -237,7 +237,7 @@ export const AssetsServiceView: React.FC<Props> = ({
           <div
             role="tablist"
             aria-label="Equipment & Service views"
-            className="inline-flex items-center gap-1 rounded-lg bg-[#f3f4f6] p-1"
+            className="inline-flex items-center gap-1 rounded-lg bg-mist p-1"
           >
             {(
               [
@@ -261,8 +261,8 @@ export const AssetsServiceView: React.FC<Props> = ({
                 }}
                 className={
                   activeMode === tab.id
-                    ? 'rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] shadow-sm whitespace-nowrap'
-                    : 'rounded-md px-3 py-1.5 text-xs font-medium text-[#6b7280] hover:text-[#111827] whitespace-nowrap'
+                    ? 'rounded-md bg-surface px-3 py-1.5 text-xs font-semibold text-ink shadow-sm whitespace-nowrap'
+                    : 'rounded-md px-3 py-1.5 text-xs font-medium text-muted hover:text-ink whitespace-nowrap'
                 }
               >
                 {tab.label}
@@ -277,21 +277,21 @@ export const AssetsServiceView: React.FC<Props> = ({
                 'Which customer equipment has warranties expiring within 90 days, repeated service visits, or may need replacement soon?',
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+            <Sparkles className="h-3.5 w-3.5 text-brand" />
             Ask AI
           </button>
         </div>
       </div>
 
       {installedLoading && (
-        <div className="rounded-lg border border-[#e5e7eb] bg-white px-4 py-3 text-xs text-[#6b7280]">
+        <div className="rounded-lg border border-line bg-surface px-4 py-3 text-xs text-muted">
           Loading equipment records…
         </div>
       )}
       {installedError && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+        <div className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-3 text-xs text-danger">
           {installedError}
         </div>
       )}
@@ -330,9 +330,9 @@ export const AssetsServiceView: React.FC<Props> = ({
           </div>
 
           {search.trim() && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] px-3.5 py-2 text-xs text-[#374151]">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-wash px-3.5 py-2 text-xs text-copy">
               <span>
-                Filtered by <strong className="font-semibold text-[#111827]">{search}</strong>
+                Filtered by <strong className="font-semibold text-ink">{search}</strong>
               </span>
               <button
                 type="button"
@@ -340,18 +340,18 @@ export const AssetsServiceView: React.FC<Props> = ({
                   setSearch('');
                   setServiceSearch('');
                 }}
-                className="font-medium text-[#0f766e] hover:underline whitespace-nowrap"
+                className="font-medium text-brand hover:underline whitespace-nowrap"
               >
                 Show all
               </button>
             </div>
           )}
 
-          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                  <tr className="border-b border-line bg-wash text-muted">
                     <th className="px-4 py-3 font-medium">Equipment</th>
                     <th className="px-3 py-3 font-medium">Customer</th>
                     <th className="px-3 py-3 font-medium">Warranty</th>
@@ -359,7 +359,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                     <th className="px-4 py-3 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#f3f4f6]">
+                <tbody className="divide-y divide-mist">
                   {evaluatedAssets.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-6">
@@ -370,10 +370,10 @@ export const AssetsServiceView: React.FC<Props> = ({
                     </tr>
                   ) : (
                     assetPage.pageItems.map((asset) => (
-                      <tr key={asset.assetId} className="transition-colors hover:bg-[#f9fafb]">
+                      <tr key={asset.assetId} className="transition-colors hover:bg-wash">
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-[#111827]">{asset.model}</div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="font-semibold text-ink">{asset.model}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {[asset.manufacturer, asset.serialNumber ?? 'No serial']
                               .filter(Boolean)
                               .join(' · ')}
@@ -384,28 +384,28 @@ export const AssetsServiceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onOpenCustomer360(asset.customerId!)}
-                              className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline text-left"
+                              className="inline-flex items-center gap-1 font-medium text-brand hover:underline text-left"
                             >
                               <User className="h-3 w-3 shrink-0" />
                               {asset.customerName}
                             </button>
                           ) : (
-                            <div className="font-medium text-[#111827]">{asset.customerName}</div>
+                            <div className="font-medium text-ink">{asset.customerName}</div>
                           )}
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">{asset.location}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">{asset.location}</div>
                         </td>
                         <td className="px-3 py-3 tabular-nums">
                           <div className={`font-medium ${warrantyTextColor(asset.warrantyStatus)}`}>
                             {warrantyLabel(asset.warrantyStatus)}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {asset.warrantyExpiry ? `Exp ${asset.warrantyExpiry}` : 'No expiry date'}
                           </div>
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums">
-                          <div className="font-medium text-[#111827]">{asset.serviceCount}</div>
+                          <div className="font-medium text-ink">{asset.serviceCount}</div>
                           {asset.repeatService && (
-                            <div className="mt-0.5 text-[11px] text-amber-700">Repeat visits</div>
+                            <div className="mt-0.5 text-[11px] text-warning">Repeat visits</div>
                           )}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -415,7 +415,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                               onClick={() => setSelectedAssetId(asset.assetId)}
                               title="View details & service history"
                               aria-label={`View details for ${asset.model}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#e5e7eb] bg-white text-[#374151] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827]"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-surface text-copy transition-colors hover:bg-mist hover:text-ink"
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </button>
@@ -433,7 +433,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                                 }
                                 title="Draft customer message"
                                 aria-label={`Draft message for ${asset.customerName}`}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#e5e7eb] bg-white text-[#374151] transition-colors hover:bg-[#f3f4f6] hover:text-[#0f766e]"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-surface text-copy transition-colors hover:bg-mist hover:text-brand"
                               >
                                 <Mail className="h-3.5 w-3.5" />
                               </button>
@@ -482,11 +482,11 @@ export const AssetsServiceView: React.FC<Props> = ({
             />
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                  <tr className="border-b border-line bg-wash text-muted">
                     <th className="px-4 py-3 font-medium">Date</th>
                     <th className="px-3 py-3 font-medium">Customer &amp; Device</th>
                     <th className="px-3 py-3 font-medium">Issue</th>
@@ -494,7 +494,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                     <th className="px-4 py-3 text-right font-medium">Cost</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#f3f4f6]">
+                <tbody className="divide-y divide-mist">
                   {filteredServiceRecords.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-6">
@@ -505,45 +505,45 @@ export const AssetsServiceView: React.FC<Props> = ({
                     </tr>
                   ) : (
                     servicePage.pageItems.map((srv) => (
-                      <tr key={srv.id} className="transition-colors hover:bg-[#f9fafb]">
+                      <tr key={srv.id} className="transition-colors hover:bg-wash">
                         <td className="px-4 py-3 tabular-nums whitespace-nowrap">
-                          <div className="font-medium text-[#111827]">{srv.serviceDate}</div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="font-medium text-ink">{srv.serviceDate}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {srv.ticketReference || srv.serialNumber}
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-medium text-[#111827]">{srv.customerName}</div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="font-medium text-ink">{srv.customerName}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {[srv.productModel || srv.serviceTypeName, srv.serialNumber]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>
                         </td>
                         <td className="px-3 py-3 max-w-md">
-                          <div className="font-medium text-[#111827]">{srv.faultDescription}</div>
+                          <div className="font-medium text-ink">{srv.faultDescription}</div>
                           {srv.diagnosis && (
-                            <div className="mt-0.5 text-[11px] text-[#6b7280]">{srv.diagnosis}</div>
+                            <div className="mt-0.5 text-[11px] text-muted">{srv.diagnosis}</div>
                           )}
                         </td>
                         <td className="px-3 py-3">
                           <div
                             className={`font-medium ${
                               srv.escalated
-                                ? 'text-red-700'
+                                ? 'text-danger'
                                 : srv.resolutionStatus === 'Resolved'
-                                  ? 'text-emerald-700'
-                                  : 'text-[#374151]'
+                                  ? 'text-success-dark'
+                                  : 'text-copy'
                             }`}
                           >
                             {srv.resolutionStatus}
                             {srv.escalated ? ' · Escalated' : ''}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {srv.warrantyClaimStatus}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right font-medium tabular-nums text-[#111827]">
+                        <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">
                           {perms.viewCostsAndMargins &&
                           typeof srv.laborCost === 'number' &&
                           typeof srv.serviceCost === 'number'
@@ -571,22 +571,22 @@ export const AssetsServiceView: React.FC<Props> = ({
       {/* Equipment Detail Modal */}
       {selectedAsset && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
           onClick={() => setSelectedAssetId(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="equipment-detail-title"
-            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-xl"
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#e5e7eb] px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
               <div>
-                <h3 id="equipment-detail-title" className="text-base font-semibold text-[#111827]">
+                <h3 id="equipment-detail-title" className="text-base font-semibold text-ink">
                   {selectedAsset.model}
                 </h3>
-                <p className="mt-0.5 text-xs text-[#6b7280]">
+                <p className="mt-0.5 text-xs text-muted">
                   {[
                     selectedAsset.manufacturer,
                     selectedAsset.serialNumber ?? 'No serial',
@@ -600,7 +600,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                 type="button"
                 onClick={() => setSelectedAssetId(null)}
                 aria-label="Close"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-mist hover:text-ink"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -608,26 +608,26 @@ export const AssetsServiceView: React.FC<Props> = ({
 
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
               <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-lg bg-[#f9fafb] p-3">
-                  <dt className="text-[11px] text-[#6b7280]">Customer</dt>
-                  <dd className="mt-0.5 text-xs font-semibold text-[#111827]">
+                <div className="rounded-lg bg-wash p-3">
+                  <dt className="text-[11px] text-muted">Customer</dt>
+                  <dd className="mt-0.5 text-xs font-semibold text-ink">
                     {selectedAsset.customerName}
                   </dd>
                 </div>
-                <div className="rounded-lg bg-[#f9fafb] p-3">
-                  <dt className="text-[11px] text-[#6b7280]">Location</dt>
-                  <dd className="mt-0.5 text-xs font-semibold text-[#111827]">
+                <div className="rounded-lg bg-wash p-3">
+                  <dt className="text-[11px] text-muted">Location</dt>
+                  <dd className="mt-0.5 text-xs font-semibold text-ink">
                     {selectedAsset.location || '—'}
                   </dd>
                 </div>
-                <div className="rounded-lg bg-[#f9fafb] p-3">
-                  <dt className="text-[11px] text-[#6b7280]">Installed</dt>
-                  <dd className="mt-0.5 text-xs font-semibold tabular-nums text-[#111827]">
+                <div className="rounded-lg bg-wash p-3">
+                  <dt className="text-[11px] text-muted">Installed</dt>
+                  <dd className="mt-0.5 text-xs font-semibold tabular-nums text-ink">
                     {selectedAsset.installationDate ?? '—'}
                   </dd>
                 </div>
-                <div className="rounded-lg bg-[#f9fafb] p-3">
-                  <dt className="text-[11px] text-[#6b7280]">Warranty</dt>
+                <div className="rounded-lg bg-wash p-3">
+                  <dt className="text-[11px] text-muted">Warranty</dt>
                   <dd
                     className={`mt-0.5 text-xs font-semibold tabular-nums ${warrantyTextColor(
                       selectedAsset.warrantyStatus,
@@ -640,20 +640,20 @@ export const AssetsServiceView: React.FC<Props> = ({
               </dl>
 
               <div>
-                <h4 className="mb-2 text-xs font-semibold text-[#111827]">
+                <h4 className="mb-2 text-xs font-semibold text-ink">
                   Service History ({selectedAssetServices.length})
                 </h4>
                 {selectedAssetServices.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-[#d1d5db] px-4 py-5 text-center text-xs text-[#6b7280]">
+                  <p className="rounded-lg border border-dashed border-edge px-4 py-5 text-center text-xs text-muted">
                     No service visits recorded for this device.
                   </p>
                 ) : (
-                  <div className="divide-y divide-[#f3f4f6] rounded-lg border border-[#e5e7eb]">
+                  <div className="divide-y divide-mist rounded-lg border border-line">
                     {selectedAssetServices.map((srv) => (
                       <div key={srv.id} className="flex items-start justify-between gap-4 px-4 py-3 text-xs">
                         <div>
-                          <div className="font-medium text-[#111827]">{srv.faultDescription}</div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="font-medium text-ink">{srv.faultDescription}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {[
                               srv.diagnosis,
                               srv.partsReplaced ? `Parts: ${srv.partsReplaced}` : '',
@@ -664,8 +664,8 @@ export const AssetsServiceView: React.FC<Props> = ({
                           </div>
                         </div>
                         <div className="shrink-0 text-right tabular-nums">
-                          <div className="font-medium text-[#111827]">{srv.serviceDate}</div>
-                          <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                          <div className="font-medium text-ink">{srv.serviceDate}</div>
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {perms.viewCostsAndMargins &&
                             typeof srv.laborCost === 'number' &&
                             typeof srv.serviceCost === 'number'
@@ -680,7 +680,7 @@ export const AssetsServiceView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#e5e7eb] bg-[#f9fafb] px-5 py-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-wash px-5 py-3">
               {selectedAsset.customerId && onOpenCustomer360 && (
                 <button
                   type="button"
@@ -689,7 +689,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                     setSelectedAssetId(null);
                     onOpenCustomer360(id);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                 >
                   <User className="h-3.5 w-3.5" />
                   View Customer
@@ -709,7 +709,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                       contextLabel: `${asset.model} (${asset.serialNumber ?? asset.assetId})`,
                     });
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                 >
                   <Mail className="h-3.5 w-3.5" />
                   Draft Message
@@ -718,7 +718,7 @@ export const AssetsServiceView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setSelectedAssetId(null)}
-                className="rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
               >
                 Close
               </button>

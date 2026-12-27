@@ -1,3 +1,4 @@
+import { BriefcaseBusiness } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookmarkCheck, Globe, Settings } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -99,6 +100,7 @@ export const OpportunitiesWorkspaceView: React.FC<OpportunitiesWorkspaceViewProp
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={<BriefcaseBusiness />}
         title="Opportunities"
         subtitle="Explore public tenders from your saved websites and track the ones you save."
         actions={
@@ -106,7 +108,7 @@ export const OpportunitiesWorkspaceView: React.FC<OpportunitiesWorkspaceViewProp
             <button
               type="button"
               onClick={() => onOpenSettings('websites')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist hover:text-ink"
             >
               <Settings className="h-3.5 w-3.5" />
               Tender Websites

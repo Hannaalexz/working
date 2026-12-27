@@ -1,3 +1,5 @@
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -315,16 +317,18 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
     ? assessment.matrixRows.filter((row) => !confirmedFindingIds[row.id]).length
     : 0;
 
+  const resultsPage = usePaginatedItems(assessment?.matrixRows ?? [], 6);
+
   return (
-    <section className="space-y-5" aria-label={TERMS.solutionComplianceCheck}>
-      <div className="flex flex-col gap-3 border-b border-[#d6e2f2] pb-4 sm:flex-row sm:items-start sm:justify-between">
+    <section className="space-y-3" aria-label={TERMS.solutionComplianceCheck}>
+      <div className="flex flex-col gap-3 border-b border-line pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1">
-          <h3 className="flex items-center gap-2 text-base font-bold text-[#102a4e]">
-            <ClipboardCheck className="h-4 w-4 text-[#163a70]" />
-            Requirement-to-product comparison
+          <h3 className="flex items-center gap-2 text-base font-bold text-ink">
+            <ClipboardCheck className="h-4 w-4 text-brand" />
+            Check products against customer requirements
           </h3>
           <p className="max-w-2xl text-xs leading-relaxed text-slate-600">
-            Compare each customer requirement against the products you selected. Any item without verified source evidence is marked <strong>Needs verification</strong> and never treated as confirmed compliance.
+            Check the evidence before confirming each result.
           </p>
         </div>
         <button
@@ -332,7 +336,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
           disabled={evaluating || items.length === 0}
           onClick={() => void handleEvaluateCompliance()}
           title={ACTION_HINTS.checkSolutionCompliance}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#163a70] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#102a52] disabled:opacity-50 whitespace-nowrap"
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50 whitespace-nowrap"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${evaluating ? 'animate-spin' : ''}`} />
           {evaluating ? 'Checking…' : ACTIONS.checkSolutionCompliance}
@@ -342,9 +346,9 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
       {isOutdated && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+          className="flex items-start gap-2.5 rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning"
         >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <div>
             <strong>Solution changed since the last check.</strong> Re-run{' '}
             <strong>{ACTIONS.checkSolutionCompliance}</strong> before approving this review.
@@ -352,21 +356,25 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
         </div>
       )}
       {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+        <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           {error}
         </div>
       )}
       {notice && (
-        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+        <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
           {notice}
         </div>
       )}
 
       {/* Requirement controls */}
+      <details className="rounded-lg border border-line p-3 space-y-3">
+        <summary className="cursor-pointer text-xs font-semibold text-brand">
+          {requirements.length ? 'Manage requirements (' + requirements.length + ')' : 'Add requirements'}
+        </summary>
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="compliance-rfp-select" className="text-xs font-semibold text-[#102a4e]">
+            <label htmlFor="compliance-rfp-select" className="text-xs font-semibold text-ink">
               Import from customer document
             </label>
             <ProvenanceLabel kind="document" />
@@ -375,7 +383,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
             id="compliance-rfp-select"
             value={selectedRfpDocId}
             onChange={(e) => loadRequirementsFromRfpDoc(e.target.value)}
-            className="w-full rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+            className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
           >
             <option value="">Choose an uploaded RFP or requirements document…</option>
             {rfpDocs.map((d) => (
@@ -388,7 +396,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
 
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="compliance-custom-req" className="text-xs font-semibold text-[#102a4e]">
+            <label htmlFor="compliance-custom-req" className="text-xs font-semibold text-ink">
               Add a requirement manually
             </label>
             <ProvenanceLabel kind="user-input" />
@@ -406,21 +414,21 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                 }
               }}
               placeholder="e.g. Dual monitors with USB-C dock, 2-year warranty"
-              className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+              className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
             />
             <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-slate-600">
               <input
                 type="checkbox"
                 checked={customReqMandatory}
                 onChange={(e) => setCustomReqMandatory(e.target.checked)}
-                className="rounded border-[#b7c9e2]"
+                className="rounded border-edge"
               />
               Required
             </label>
             <button
               type="button"
               onClick={addCustomRequirement}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#f0f5fc]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist"
             >
               <Plus className="h-3.5 w-3.5" />
               Add
@@ -430,17 +438,17 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
       </div>
 
       {requirements.length > 0 ? (
-        <div className="divide-y divide-[#e3ebf6] border-y border-[#d6e2f2]">
+        <div className="divide-y divide-line border-y border-line">
           {requirements.map((req) => (
             <div key={req.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-xs">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-mono text-[11px] font-semibold text-[#163a70]">
+                  <span className="font-mono text-[11px] font-semibold text-brand">
                     {req.requirementCode}
                   </span>
-                  <span className="font-medium text-[#102a4e]">{req.specification}</span>
+                  <span className="font-medium text-ink">{req.specification}</span>
                   {req.mandatory && (
-                    <span className="text-[11px] font-medium text-red-700">· Required</span>
+                    <span className="text-[11px] font-medium text-danger">· Required</span>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -464,29 +472,27 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                 type="button"
                 onClick={() => setRequirements((prev) => prev.filter((r) => r.id !== req.id))}
                 aria-label={`Remove ${req.requirementCode}`}
-                className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
           ))}
         </div>
-      ) : (
-        <p className="rounded-lg border border-dashed border-[#c3d3e8] px-4 py-3 text-xs text-slate-500">
-          No specific requirements added yet. You can still run the check to verify product compatibility, or add requirements above or in Step 2.
-        </p>
-      )}
+      ) : null}
+      </details>
+      {!requirements.length && items.length > 0 && <p className="text-xs text-muted">Without requirements, only product compatibility is checked.</p>}
 
       {items.length === 0 && (
-        <p className="text-xs text-amber-800">
-          Add at least one product in Step 3 before running the technical compliance check.
+        <p className="text-xs text-warning">
+          Add a product before running the check.
         </p>
       )}
 
       {/* Results Table */}
       {assessment && (
         <div className="space-y-4 pt-2">
-          <div className="flex flex-col gap-3 rounded-lg bg-[#f4f7fc] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-lg bg-canvas px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge tone={complianceTone(assessment.overallStatus)}>
@@ -512,16 +518,16 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
               type="button"
               disabled={saving}
               onClick={() => void handleSaveAssessment()}
-              className="shrink-0 rounded-lg border border-[#163a70] bg-white px-3.5 py-2 text-xs font-semibold text-[#163a70] hover:bg-[#edf3fb] disabled:opacity-50 whitespace-nowrap"
+              className="shrink-0 rounded-lg border border-brand bg-surface px-3.5 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50 whitespace-nowrap"
             >
               {saving ? 'Saving…' : ACTIONS.saveComplianceResults}
             </button>
           </div>
 
-          <div className="overflow-x-auto border-y border-[#d6e2f2]">
-            <table className="w-full min-w-[740px] text-left text-xs">
+          <div className="overflow-x-auto border-y border-line">
+            <table className="w-full solution-table min-w-[740px] text-left text-xs">
               <thead>
-                <tr className="bg-[#edf3fb] text-[#102a4e]">
+                <tr className="bg-mist text-ink">
                   <th className="px-3 py-2.5 font-semibold">Requirement</th>
                   <th className="px-3 py-2.5 font-semibold">Matched products</th>
                   <th className="px-3 py-2.5 font-semibold">Result</th>
@@ -529,8 +535,8 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                   <th className="px-3 py-2.5 font-semibold text-right">Confirmed</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#e3ebf6] bg-white">
-                {assessment.matrixRows.map((row) => {
+              <tbody className="divide-y divide-line bg-surface">
+                {resultsPage.pageItems.map((row) => {
                   const evDoc = row.evidenceDocTitle
                     ? knowledgeDocs.find(
                         (d) =>
@@ -548,13 +554,13 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                   const isConfirmed = Boolean(confirmedFindingIds[row.id]);
                   const hasEvidence = Boolean(row.evidenceDocTitle);
                   return (
-                    <tr key={row.id} className="align-top hover:bg-[#f8fbff]">
+                    <tr key={row.id} className="align-top hover:bg-wash">
                       <td className="max-w-[260px] px-3 py-3">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-semibold text-[#163a70]">
+                          <span className="font-mono text-[11px] font-semibold text-brand">
                             {row.requirementCode}
                           </span>
-                          <span className="font-semibold text-[#102a4e]">{row.requirementTitle}</span>
+                          <span className="font-semibold text-ink">{row.requirementTitle}</span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-600">{row.requirementText}</p>
                         {row.sourceDocumentTitle && (
@@ -563,7 +569,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenDocument(srcDoc, row.sourcePage)}
-                                className="inline-flex items-center gap-1 font-medium text-[#1d4ed8] hover:underline"
+                                className="inline-flex items-center gap-1 font-medium text-brand-dark hover:underline"
                               >
                                 <FileText className="h-3 w-3 shrink-0" />
                                 {row.sourceDocumentTitle}
@@ -578,9 +584,9 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Products" className="px-3 py-3">
                         {row.matchedSkus.length > 0 ? (
-                          <div className="flex flex-col gap-0.5 font-mono text-[11px] text-[#102a4e]">
+                          <div className="flex flex-col gap-0.5 font-mono text-[11px] text-ink">
                             {row.matchedSkus.map((sku) => (
                               <span key={sku}>{sku}</span>
                             ))}
@@ -589,7 +595,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                           <span className="text-[11px] italic text-slate-400">None matched</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3">
+                      <td data-label="Result" className="whitespace-nowrap px-3 py-3">
                         <div className="space-y-1">
                           <StatusBadge tone={complianceTone(row.overallStatus)}>
                             {toPlainComplianceLabel(row.overallStatus)}
@@ -602,7 +608,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="max-w-[280px] px-3 py-3 text-[11px] text-slate-700 space-y-1">
+                      <td data-label="Evidence" className="max-w-[280px] px-3 py-3 text-[11px] text-slate-700 space-y-1">
                         <p>{row.explanation}</p>
                         {row.evidenceDocTitle && (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -610,13 +616,13 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenDocument(evDoc, row.evidencePage)}
-                                className="font-semibold text-[#066862] hover:underline"
+                                className="font-semibold text-brand-dark hover:underline"
                               >
                                 Open evidence: {row.evidenceDocTitle}
                                 {row.evidencePage ? ` (p.${row.evidencePage})` : ''}
                               </button>
                             ) : (
-                              <span className="font-medium text-[#066862]">
+                              <span className="font-medium text-brand-dark">
                                 Evidence: {row.evidenceDocTitle}
                                 {row.evidencePage ? ` (p.${row.evidencePage})` : ''}
                               </span>
@@ -635,7 +641,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                           </div>
                         )}
                         {row.gapOrLimitation && (
-                          <p className="text-amber-800">
+                          <p className="text-warning">
                             <strong>Missing / gap:</strong> {row.gapOrLimitation}
                           </p>
                         )}
@@ -646,7 +652,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[#102a4e]">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink">
                           <input
                             type="checkbox"
                             checked={isConfirmed}
@@ -656,7 +662,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                                 [row.id]: e.target.checked,
                               }))
                             }
-                            className="rounded border-[#b7c9e2] text-[#163a70]"
+                            className="rounded border-edge text-brand"
                           />
                           <span>{isConfirmed ? 'Confirmed' : 'Review'}</span>
                         </label>
@@ -667,18 +673,19 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
+          {resultsPage.pageCount > 1 && <PaginationControls {...resultsPage} onPageChange={resultsPage.setPage} label="results" />}
 
           {/* Human Reviewer Sign-Off */}
           {canReviewSignOff && (
-            <div className="space-y-3 border-t border-[#d6e2f2] pt-4">
+            <div className="space-y-3 border-t border-line pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
-                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#102a4e]">
-                    <CheckCircle2 className="h-4 w-4 text-[#0c6660]" />
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                    <CheckCircle2 className="h-4 w-4 text-success-dark" />
                     Reviewer confirmation
                   </h4>
                   <p className="text-[11px] text-slate-600">
-                    Confirm only after checking the evidence above. Unverified recommendations are never approved automatically.
+                    Confirm only after reviewing the evidence.
                     {assessment.reviewedByName ? ` Last reviewed by ${assessment.reviewedByName}.` : ''}
                   </p>
                 </div>
@@ -690,7 +697,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                   value={reviewerNotes}
                   onChange={(e) => setReviewerNotes(e.target.value)}
                   placeholder="Optional review note (e.g. confirmed rack depth with customer)"
-                  className="flex-1 rounded-lg border border-[#b7c9e2] bg-white px-3 py-2 text-xs text-[#102a4e] focus:border-[#163a70] focus:outline-none focus:ring-2 focus:ring-[#163a70]/20"
+                  className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
                 <div className="flex flex-wrap gap-2 shrink-0">
                   <button
@@ -702,7 +709,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                         : ACTION_HINTS.approveTechnicalReview
                     }
                     onClick={() => void handleReviewerSignOff('approved')}
-                    className="rounded-lg bg-[#0c6660] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#094e49] disabled:opacity-50 whitespace-nowrap"
+                    className="rounded-lg bg-success-dark px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#094e49] disabled:opacity-50 whitespace-nowrap"
                   >
                     {ACTIONS.approveTechnicalReview}
                   </button>
@@ -710,7 +717,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                     type="button"
                     disabled={reviewing}
                     onClick={() => void handleReviewerSignOff('changes-requested')}
-                    className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap"
+                    className="rounded-lg border border-warning/25 bg-surface px-3 py-2 text-xs font-semibold text-warning hover:bg-warning-soft disabled:opacity-50 whitespace-nowrap"
                   >
                     {ACTIONS.requestChanges}
                   </button>
@@ -718,7 +725,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                     type="button"
                     disabled={reviewing}
                     onClick={() => void handleReviewerSignOff('rejected')}
-                    className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 whitespace-nowrap"
+                    className="rounded-lg border border-danger/25 bg-surface px-3 py-2 text-xs font-semibold text-danger hover:bg-danger-soft disabled:opacity-50 whitespace-nowrap"
                   >
                     {ACTIONS.rejectSolution}
                   </button>

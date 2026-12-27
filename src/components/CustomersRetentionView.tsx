@@ -1,3 +1,4 @@
+import { UsersRound } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -372,6 +373,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
   return (
     <div className="space-y-5">
       <PageHeader
+        icon={<UsersRound />}
         title={pageTitle}
         subtitle={pageDescription}
         actions={
@@ -380,7 +382,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('directory')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Back to Directory
@@ -393,7 +395,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                   setActiveTab('intakes');
                   onSelectSection?.('customers-intake');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 New Lead
@@ -408,7 +410,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
               disabled={loading}
               aria-label="Refresh"
               title="Refresh"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-edge bg-surface text-muted hover:bg-mist hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -417,7 +419,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
       />
 
       {error && activeTab !== 'intakes' && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700" role="alert">
+        <div className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-3 text-xs text-danger" role="alert">
           {error}
         </div>
       )}
@@ -474,13 +476,13 @@ export const CustomersRetentionView: React.FC<Props> = ({
       ) : activeTab === 'opportunities' ? (
         /* SALES PIPELINE (moved from Opportunities) */
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e5e7eb] bg-white p-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-3">
             <SearchField
               label="Search pipeline"
               value={opportunitySearch}
               onChange={setOpportunitySearch}
               placeholder="Search customer, product, or action…"
-              className="min-w-48 flex-1"
+              className="w-full min-w-0 sm:flex-1"
             />
             <FilterSelect
               label="Type"
@@ -497,13 +499,13 @@ export const CustomersRetentionView: React.FC<Props> = ({
           </div>
 
           {copilotError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+            <div className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-3 text-xs text-danger">
               {copilotError}
             </div>
           )}
 
           {copilotLoading ? (
-            <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-xs text-[#6b7280]">
+            <div className="rounded-xl border border-line bg-surface p-8 text-center text-xs text-muted">
               Loading pipeline…
             </div>
           ) : matchingOpportunities.length === 0 ? (
@@ -553,16 +555,16 @@ export const CustomersRetentionView: React.FC<Props> = ({
           )}
         </section>
       ) : loading && !result ? (
-        <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-xs text-[#6b7280]">
+        <div className="rounded-xl border border-line bg-surface p-8 text-center text-xs text-muted">
           Loading customers…
         </div>
       ) : !result ? (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-xs text-red-700">
+        <div className="rounded-xl border border-danger/25 bg-danger-soft p-6 text-xs text-danger">
           <p>{error || 'Unable to load customers.'}</p>
           <button
             type="button"
             onClick={() => void loadIntelligence()}
-            className="mt-3 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-100"
+            className="mt-3 rounded-lg border border-danger/25 bg-surface px-3 py-1.5 font-medium hover:bg-danger-soft"
           >
             Retry
           </button>
@@ -576,8 +578,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
           {/* CUSTOMER DIRECTORY */}
           {(activeTab === 'directory' || activeTab === 'overview') && (
             <section className="space-y-4">
-              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-                <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
                   <SearchField
                     label="Search customers"
                     value={customerSearch}
@@ -589,7 +591,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                     value={relationshipFilter}
                     onChange={(e) => setRelationshipFilter(e.target.value)}
                     aria-label="Filter status"
-                    className="rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827]"
+                    className="w-full sm:w-auto rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
                   >
                     <option value="all">All customers ({profiles.length})</option>
                     <option value="repeat">Repeat</option>
@@ -601,7 +603,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[680px] text-left text-xs">
-                    <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                    <thead className="border-b border-line bg-wash text-muted">
                       <tr>
                         <th className="px-4 py-2.5 font-medium">Customer</th>
                         <th className="px-3 py-2.5 font-medium">Segment</th>
@@ -614,44 +616,44 @@ export const CustomersRetentionView: React.FC<Props> = ({
                         <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f3f4f6]">
+                    <tbody className="divide-y divide-mist">
                       {matchingCustomers.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-[#6b7280]">
+                          <td colSpan={7} className="px-4 py-8 text-center text-muted">
                             No customers match your search.
                           </td>
                         </tr>
                       ) : (
                         customerPage.pageItems.map((profile) => (
-                          <tr key={profile.id} className="hover:bg-[#f9fafb]">
+                          <tr key={profile.id} className="hover:bg-wash">
                             <td className="px-4 py-3">
                               <button
                                 type="button"
                                 onClick={() => openCustomer(profile.id)}
-                                className="text-left font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                                className="text-left font-semibold text-ink hover:text-brand hover:underline"
                               >
                                 {profile.name}
                               </button>
-                              <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                              <div className="mt-0.5 text-[11px] text-muted">
                                 {profile.branchId === 'unassigned'
                                   ? profile.city || 'Unassigned'
                                   : profile.branchName ?? profile.city}
                               </div>
                             </td>
-                            <td className="px-3 py-3 text-[#374151]">{profile.segment}</td>
+                            <td className="px-3 py-3 text-copy">{profile.segment}</td>
                             <td className="px-3 py-3">
                               <StatusBadge tone={retentionTone(profile.retentionClassification)}>
                                 {retentionLabel(profile.retentionClassification)}
                               </StatusBadge>
                             </td>
-                            <td className="px-3 py-3 text-right tabular-nums text-[#374151]">
+                            <td className="px-3 py-3 text-right tabular-nums text-copy">
                               {profile.purchaseCount}
                             </td>
-                            <td className="px-3 py-3 whitespace-nowrap text-[#6b7280]">
+                            <td className="px-3 py-3 whitespace-nowrap text-muted">
                               {profile.lastPurchaseDate ?? '—'}
                             </td>
                             {!result.redactions?.customerFinancialsRedacted && (
-                              <td className="px-3 py-3 text-right font-medium tabular-nums text-[#111827]">
+                              <td className="px-3 py-3 text-right font-medium tabular-nums text-ink">
                                 {formatCurrency(profile.totalObservedRevenue)}
                               </td>
                             )}
@@ -662,7 +664,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                                   onClick={() => openCustomer(profile.id)}
                                   title="View customer"
                                   aria-label={`View ${profile.name}`}
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                 </button>
@@ -675,7 +677,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                                         name: profile.name,
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                                    className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
                                   >
                                     Prepare Solution
                                     <ArrowRight className="h-3 w-3" />
@@ -729,8 +731,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
           {/* AT RISK / RETENTION */}
           {activeTab === 'retention' && (
             <section className="space-y-4">
-              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-                <div className="flex flex-wrap items-center gap-3 border-b border-[#f3f4f6] p-4">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
                   <SearchField
                     label="Search customers"
                     value={customerSearch}
@@ -742,7 +744,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                     value={retentionFilter}
                     onChange={(e) => setRetentionFilter(e.target.value)}
                     aria-label="Filter status"
-                    className="rounded-lg border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827]"
+                    className="rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
                   >
                     <option value="all">Needs attention</option>
                     {RETENTION_STATUSES.map((status) => (
@@ -760,18 +762,18 @@ export const CustomersRetentionView: React.FC<Props> = ({
                     </EmptyState>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#f3f4f6]">
+                  <div className="divide-y divide-mist">
                     {retentionPage.pageItems.map((profile) => (
                       <div
                         key={profile.id}
-                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-[#f9fafb]"
+                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-wash"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => openCustomer(profile.id)}
-                              className="font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+                              className="font-semibold text-ink hover:text-brand hover:underline"
                             >
                               {profile.name}
                             </button>
@@ -779,7 +781,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                               {retentionLabel(profile.retentionClassification)}
                             </StatusBadge>
                           </div>
-                          <p className="text-xs text-[#6b7280]">{profile.retentionExplanation}</p>
+                          <p className="text-xs text-muted">{profile.retentionExplanation}</p>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button
@@ -787,7 +789,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                             onClick={() => openCustomer(profile.id)}
                             title="View customer"
                             aria-label={`View ${profile.name}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -801,7 +803,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                                   contextLabel: `Follow-up · ${retentionLabel(profile.retentionClassification)}`,
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
                             >
                               <Mail className="h-3.5 w-3.5" />
                               Message
@@ -816,7 +818,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                                   name: profile.name,
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                              className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
                             >
                               Prepare Solution
                               <ArrowRight className="h-3 w-3" />
@@ -843,7 +845,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
           {/* REPEAT PURCHASES / REPLENISHMENT */}
           {activeTab === 'replenishment' && (
             <section className="space-y-4">
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e5e7eb] bg-white p-3">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-3">
                 <SearchField
                   label="Search repeat purchases"
                   value={replenishmentSearch}
@@ -969,7 +971,7 @@ function CustomerDetail({
 
   if (!customer) {
     return (
-      <div className="rounded-xl border border-dashed border-[#d1d5db] bg-white p-10 text-center text-xs text-[#6b7280]">
+      <div className="rounded-xl border border-dashed border-edge bg-surface p-10 text-center text-xs text-muted">
         Select a customer from the directory to view their profile.
       </div>
     );
@@ -977,16 +979,16 @@ function CustomerDetail({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-4 rounded-xl border border-[#e5e7eb] bg-white p-5">
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-[#111827]">{customer.name}</h2>
+              <h2 className="text-lg font-semibold text-ink">{customer.name}</h2>
               <StatusBadge tone={retentionTone(customer.retentionClassification)}>
                 {retentionLabel(customer.retentionClassification)}
               </StatusBadge>
             </div>
-            <p className="mt-0.5 text-xs text-[#6b7280]">
+            <p className="mt-0.5 text-xs text-muted">
               {customer.segment} · {customer.branchName ?? customer.city}
               {!piiRestricted && customer.contact?.email ? ` · ${customer.contact.email}` : ''}
               {!piiRestricted && customer.contact?.phone ? ` · ${customer.contact.phone}` : ''}
@@ -999,7 +1001,7 @@ function CustomerDetail({
                 onClick={() =>
                   onStartRequirementsForCustomer({ id: customer.id, name: customer.name })
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+                className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
               >
                 Prepare Solution
                 <ArrowRight className="h-3 w-3" />
@@ -1009,7 +1011,7 @@ function CustomerDetail({
               <button
                 type="button"
                 onClick={() => onPrepareQuotationForCustomer(customer.id)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
               >
                 <FileText className="h-3.5 w-3.5" />
                 Create Quote
@@ -1019,7 +1021,7 @@ function CustomerDetail({
               <button
                 type="button"
                 onClick={() => onDraftOutreach(customer)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
               >
                 <Mail className="h-3.5 w-3.5" />
                 Message
@@ -1029,7 +1031,7 @@ function CustomerDetail({
               <button
                 type="button"
                 onClick={() => onViewCustomerAssets(customer.name)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
               >
                 <Wrench className="h-3.5 w-3.5" />
                 Equipment &amp; Service
@@ -1038,28 +1040,28 @@ function CustomerDetail({
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 gap-3 border-t border-[#f3f4f6] pt-4 sm:grid-cols-4">
-          <div className="rounded-lg bg-[#f9fafb] p-3">
-            <dt className="text-[11px] text-[#6b7280]">Orders</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+        <dl className="grid grid-cols-2 gap-3 border-t border-mist pt-4 sm:grid-cols-4">
+          <div className="rounded-lg bg-wash p-3">
+            <dt className="text-[11px] text-muted">Orders</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
               {customer.purchaseCount}
             </dd>
           </div>
-          <div className="rounded-lg bg-[#f9fafb] p-3">
-            <dt className="text-[11px] text-[#6b7280]">Last Order</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-[#111827]">
+          <div className="rounded-lg bg-wash p-3">
+            <dt className="text-[11px] text-muted">Last Order</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-ink">
               {customer.lastPurchaseDate ?? '—'}
             </dd>
           </div>
-          <div className="rounded-lg bg-[#f9fafb] p-3">
-            <dt className="text-[11px] text-[#6b7280]">Total Spent</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+          <div className="rounded-lg bg-wash p-3">
+            <dt className="text-[11px] text-muted">Total Spent</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
               {financialsRestricted ? '—' : formatCurrency(customer.totalObservedRevenue)}
             </dd>
           </div>
-          <div className="rounded-lg bg-[#f9fafb] p-3">
-            <dt className="text-[11px] text-[#6b7280]">Avg. Order</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-[#111827]">
+          <div className="rounded-lg bg-wash p-3">
+            <dt className="text-[11px] text-muted">Avg. Order</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
               {financialsRestricted ? '—' : formatCurrency(customer.averageOrderValue)}
             </dd>
           </div>
@@ -1067,19 +1069,19 @@ function CustomerDetail({
       </div>
 
       {/* Documents */}
-      <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-[#111827]">
+      <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
+        <h3 className="text-sm font-semibold text-ink">
           Documents &amp; RFPs ({customerDocs.length})
         </h3>
         {customerDocs.length === 0 ? (
-          <p className="text-xs text-[#6b7280]">No linked documents yet.</p>
+          <p className="text-xs text-muted">No linked documents yet.</p>
         ) : (
-          <ul className="divide-y divide-[#f3f4f6]">
+          <ul className="divide-y divide-mist">
             {customerDocs.map((doc) => (
               <li key={doc.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-[#111827]">{doc.title}</div>
-                  <div className="text-[11px] text-[#6b7280]">{doc.category}</div>
+                  <div className="truncate font-medium text-ink">{doc.title}</div>
+                  <div className="text-[11px] text-muted">{doc.category}</div>
                 </div>
                 {onOpenDocument && (
                   <button
@@ -1087,7 +1089,7 @@ function CustomerDetail({
                     onClick={() => onOpenDocument(doc)}
                     title="View document"
                     aria-label={`View ${doc.title}`}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                   >
                     <Eye className="h-3.5 w-3.5" />
                   </button>
@@ -1099,17 +1101,17 @@ function CustomerDetail({
       </div>
 
       {/* Purchase History */}
-      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-        <div className="border-b border-[#f3f4f6] px-5 py-3">
-          <h3 className="text-sm font-semibold text-[#111827]">Order History</h3>
+      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+        <div className="border-b border-mist px-5 py-3">
+          <h3 className="text-sm font-semibold text-ink">Order History</h3>
         </div>
         {customer.purchaseHistory.length === 0 ? (
-          <p className="p-5 text-xs text-[#6b7280]">No past orders recorded.</p>
+          <p className="p-5 text-xs text-muted">No past orders recorded.</p>
         ) : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#e5e7eb] bg-[#f9fafb] text-[#6b7280]">
+                <thead className="border-b border-line bg-wash text-muted">
                   <tr>
                     <th className="px-5 py-2.5 font-medium">Date</th>
                     <th className="px-3 py-2.5 font-medium">Products</th>
@@ -1118,22 +1120,22 @@ function CustomerDetail({
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#f3f4f6]">
+                <tbody className="divide-y divide-mist">
                   {purchaseHistoryPage.pageItems.map((purchase) => (
                     <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
-                      <td className="px-5 py-3 align-top whitespace-nowrap text-[#6b7280]">
+                      <td className="px-5 py-3 align-top whitespace-nowrap text-muted">
                         {purchase.orderDate ?? '—'}
                       </td>
-                      <td className="px-3 py-3 text-[#111827]">
+                      <td className="px-3 py-3 text-ink">
                         {purchase.items.map((item) => (
                           <div key={`${purchase.orderNumber}:${item.productId}`}>
                             {item.productName}{' '}
-                            <span className="text-[#6b7280]">× {item.quantity}</span>
+                            <span className="text-muted">× {item.quantity}</span>
                           </div>
                         ))}
                       </td>
                       {!financialsRestricted && (
-                        <td className="px-5 py-3 text-right font-medium tabular-nums text-[#111827]">
+                        <td className="px-5 py-3 text-right font-medium tabular-nums text-ink">
                           {formatCurrency(purchase.observedRevenue)}
                         </td>
                       )}
@@ -1184,38 +1186,38 @@ function ReplenishmentCard({
   onDraftOutreach: () => void;
 }) {
   return (
-    <article className="flex flex-col justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
+    <article className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-4">
       <div className="space-y-2">
         <div className="flex items-start justify-between gap-3">
           <div>
             <button
               type="button"
               onClick={() => onOpenCustomer(recommendation.customerId)}
-              className="text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+              className="text-sm font-semibold text-ink hover:text-brand hover:underline"
             >
               {recommendation.customerName}
             </button>
-            <div className="mt-0.5 text-xs text-[#374151]">{recommendation.productName}</div>
-            <div className="font-mono text-[11px] text-[#6b7280]">{recommendation.productSku}</div>
+            <div className="mt-0.5 text-xs text-copy">{recommendation.productName}</div>
+            <div className="font-mono text-[11px] text-muted">{recommendation.productSku}</div>
           </div>
           <StatusBadge tone={priorityTone(recommendation.priority)}>
             {recommendation.priority}
           </StatusBadge>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6b7280]">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
           <span>Last order: {recommendation.lastPurchaseDate}</span>
           <span>Every ~{recommendation.historicalIntervalDays} days</span>
-          <span>Next due: <strong className="text-[#111827]">{recommendation.expectedNextPurchaseDate}</strong></span>
+          <span>Next due: <strong className="text-ink">{recommendation.expectedNextPurchaseDate}</strong></span>
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-1.5 border-t border-[#f3f4f6] pt-3">
+      <div className="flex items-center justify-end gap-1.5 border-t border-mist pt-3">
         <button
           type="button"
           onClick={() => onOpenCustomer(recommendation.customerId)}
           title="View customer"
           aria-label={`View ${recommendation.customerName}`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
         >
           <Eye className="h-3.5 w-3.5" />
         </button>
@@ -1223,7 +1225,7 @@ function ReplenishmentCard({
           <button
             type="button"
             onClick={onDraftOutreach}
-            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
           >
             <Mail className="h-3.5 w-3.5" />
             Message
@@ -1233,7 +1235,7 @@ function ReplenishmentCard({
           <button
             type="button"
             onClick={onStartSolution}
-            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
           >
             Prepare Solution
             <ArrowRight className="h-3 w-3" />
@@ -1262,36 +1264,36 @@ function OpportunityCard({
   onPrepareQuotation?: (customerId: string) => void;
 }) {
   return (
-    <article className="flex flex-col justify-between gap-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
+    <article className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-4">
       <div className="space-y-1.5">
         <div className="flex items-start justify-between gap-3">
           <div>
             <button
               type="button"
               onClick={() => onOpenCustomer(opportunity.customerId)}
-              className="text-sm font-semibold text-[#111827] hover:text-[#0f766e] hover:underline"
+              className="text-sm font-semibold text-ink hover:text-brand hover:underline"
             >
               {opportunity.customerName}
             </button>
-            <div className="mt-0.5 text-xs font-medium text-[#374151]">
+            <div className="mt-0.5 text-xs font-medium text-copy">
               {opportunity.relevantProductName}{' '}
-              <span className="font-mono text-[#6b7280]">({opportunity.relevantProductSku})</span>
+              <span className="font-mono text-muted">({opportunity.relevantProductSku})</span>
             </div>
           </div>
           <StatusBadge tone="neutral">
             {opportunity.opportunityType.replace('-', ' ')}
           </StatusBadge>
         </div>
-        <p className="text-xs text-[#6b7280]">{opportunity.recommendedNextAction}</p>
+        <p className="text-xs text-muted">{opportunity.recommendedNextAction}</p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[#f3f4f6] pt-3">
+      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-mist pt-3">
         <button
           type="button"
           onClick={() => onOpenCustomer(opportunity.customerId)}
           title="View customer"
           aria-label={`View ${opportunity.customerName}`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
         >
           <Eye className="h-3.5 w-3.5" />
         </button>
@@ -1299,7 +1301,7 @@ function OpportunityCard({
           <button
             type="button"
             onClick={onDraftOutreach}
-            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
           >
             <Mail className="h-3.5 w-3.5" />
             Message
@@ -1309,7 +1311,7 @@ function OpportunityCard({
           <button
             type="button"
             onClick={() => onPrepareQuotation(opportunity.customerId)}
-            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
           >
             <FileText className="h-3.5 w-3.5" />
             Create Quote
@@ -1319,7 +1321,7 @@ function OpportunityCard({
           <button
             type="button"
             onClick={onStartSolution}
-            className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d625b]"
+            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
           >
             Prepare Solution
             <ArrowRight className="h-3 w-3" />

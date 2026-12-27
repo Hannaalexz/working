@@ -574,7 +574,9 @@ async function runBatch2BTests() {
       toolCalls: string[];
       provenance: { source: string; isSynthetic: boolean };
     };
-    assert.deepEqual(chatJson.toolCalls, ['compare_products', 'get_customer_profile']);
+    // A model request for a customer profile must be denied inside a product conversation.
+    assert.deepEqual(chatJson.toolCalls, ['compare_products']);
+    assert.match(capturedInputs.join('\n'), /Outside your assigned responsibilities/);
     assert.equal(chatJson.provenance.source, 'synthetic-demo');
     assert.equal(chatJson.provenance.isSynthetic, true);
     const replayJoined = capturedInputs.join('\n');

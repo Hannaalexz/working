@@ -146,11 +146,11 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
   }, [records, filter]);
 
   return (
-    <section className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e7eb] px-5 py-4">
+    <section className="overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
         <div>
-          <h4 className="text-sm font-semibold text-[#111827]">Notes &amp; Follow-ups</h4>
-          <p className="mt-0.5 text-xs text-[#6b7280]">
+          <h4 className="text-sm font-semibold text-ink">Notes &amp; Follow-ups</h4>
+          <p className="mt-0.5 text-xs text-muted">
             Meeting summaries, requirements, and reminders for {entityName}.
           </p>
         </div>
@@ -161,8 +161,8 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
               onClick={() => setShowAddForm((v) => !v)}
               className={
                 showAddForm
-                  ? 'inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap'
-                  : 'inline-flex items-center gap-1.5 rounded-md bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] whitespace-nowrap'
+                  ? 'inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap'
+                  : 'inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark whitespace-nowrap'
               }
             >
               {showAddForm ? (
@@ -179,9 +179,9 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
             <button
               type="button"
               onClick={onOpenQuotation}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap"
             >
-              <FileText className="h-3.5 w-3.5 text-[#6b7280]" />
+              <FileText className="h-3.5 w-3.5 text-muted" />
               Create Quote
             </button>
           )}
@@ -189,9 +189,9 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleAnalyzeClick}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap"
             >
-              <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+              <Sparkles className="h-3.5 w-3.5 text-brand" />
               Ask AI
             </button>
           )}
@@ -199,7 +199,7 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
       </div>
 
       {error && (
-        <div className="mx-5 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div className="mx-5 mt-3 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
           {error}
         </div>
       )}
@@ -207,15 +207,15 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
       {showAddForm && (
         <form
           onSubmit={handleSave}
-          className="space-y-3 border-b border-[#e5e7eb] bg-[#f9fafb] px-5 py-4"
+          className="space-y-3 border-b border-line bg-wash px-5 py-4"
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#374151]">Type</label>
+              <label className="mb-1 block text-xs font-medium text-copy">Type</label>
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as CustomerInteractionType)}
-                className="w-full rounded-md border border-[#d1d5db] bg-white px-2.5 py-2 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-md border border-edge bg-surface px-2.5 py-2 text-xs text-ink focus:border-brand focus:outline-none"
               >
                 <option value="meeting-note">Meeting note</option>
                 <option value="conversation">Conversation</option>
@@ -225,7 +225,7 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-[#374151]">Title</label>
+              <label className="mb-1 block text-xs font-medium text-copy">Title</label>
               <input
                 type="text"
                 value={title}
@@ -233,12 +233,12 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
                 required
                 maxLength={180}
                 placeholder="e.g. Branch printer upgrade call"
-                className="w-full rounded-md border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] placeholder:text-[#9ca3af] focus:border-[#0f766e] focus:outline-none"
+                className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs text-ink placeholder:text-quiet focus:border-brand focus:outline-none"
               />
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#374151]">Details</label>
+            <label className="mb-1 block text-xs font-medium text-copy">Details</label>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
@@ -246,23 +246,23 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
               rows={3}
               maxLength={4000}
               placeholder="Write down key requests, delivery needs, or next steps..."
-              className="w-full rounded-md border border-[#d1d5db] bg-white px-3 py-2 text-xs text-[#111827] placeholder:text-[#9ca3af] focus:border-[#0f766e] focus:outline-none"
+              className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs text-ink placeholder:text-quiet focus:border-brand focus:outline-none"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-[#374151]">
+            <label className="inline-flex items-center gap-2 text-xs text-copy">
               <span className="font-medium">Follow-up date</span>
               <input
                 type="date"
                 value={followUpDueDate}
                 onChange={(e) => setFollowUpDueDate(e.target.value)}
-                className="rounded-md border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs text-[#111827] focus:border-[#0f766e] focus:outline-none"
+                className="rounded-md border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
               />
             </label>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-md bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b] disabled:opacity-50"
+              className="rounded-md bg-brand px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save Note'}
             </button>
@@ -271,7 +271,7 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
       )}
 
       {records.length >= 3 && (
-        <div className="flex items-center gap-1 border-b border-[#f3f4f6] px-5 py-2">
+        <div className="flex items-center gap-1 border-b border-mist px-5 py-2">
           {(
             [
               { id: 'all', label: `All (${records.length})` },
@@ -288,8 +288,8 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
               onClick={() => setFilter(tab.id)}
               className={
                 filter === tab.id
-                  ? 'rounded-md bg-[#f3f4f6] px-2.5 py-1 text-xs font-semibold text-[#111827] whitespace-nowrap'
-                  : 'rounded-md px-2.5 py-1 text-xs font-medium text-[#6b7280] hover:bg-[#f9fafb] hover:text-[#111827] whitespace-nowrap'
+                  ? 'rounded-md bg-mist px-2.5 py-1 text-xs font-semibold text-ink whitespace-nowrap'
+                  : 'rounded-md px-2.5 py-1 text-xs font-medium text-muted hover:bg-wash hover:text-ink whitespace-nowrap'
               }
             >
               {tab.label}
@@ -298,19 +298,19 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="divide-y divide-[#f3f4f6]">
+      <div className="divide-y divide-mist">
         {loading && (
-          <p className="px-5 py-5 text-xs text-[#6b7280]">Loading notes…</p>
+          <p className="px-5 py-5 text-xs text-muted">Loading notes…</p>
         )}
         {!loading && visibleRecords.length === 0 && (
           <div className="px-5 py-7 text-center">
-            <p className="text-xs font-medium text-[#374151]">
+            <p className="text-xs font-medium text-copy">
               {records.length === 0
                 ? 'No notes saved yet.'
                 : 'No entries match this filter.'}
             </p>
             {!compact && records.length === 0 && !showAddForm && (
-              <p className="mt-1 text-xs text-[#6b7280]">
+              <p className="mt-1 text-xs text-muted">
                 Click <strong>Add Note</strong> to record a call, request, or follow-up reminder.
               </p>
             )}
@@ -321,11 +321,11 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
             const typeLabel = INTERACTION_TYPE_LABELS[rec.type] ?? rec.type;
             const isFollowUp = rec.type === 'follow-up' || Boolean(rec.followUpDueDate);
             return (
-              <article key={rec.id} className="px-5 py-4 transition-colors hover:bg-[#f9fafb]/70">
+              <article key={rec.id} className="px-5 py-4 transition-colors hover:bg-wash/70">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h5 className="text-[13px] font-semibold text-[#111827]">{rec.title}</h5>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#6b7280]">
+                    <h5 className="text-[13px] font-semibold text-ink">{rec.title}</h5>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
                       <span>{typeLabel}</span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
@@ -339,8 +339,8 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
                       onClick={() => void handleToggleFollowUp(rec)}
                       className={
                         rec.followUpCompleted
-                          ? 'inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 whitespace-nowrap'
-                          : 'inline-flex items-center gap-1.5 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6] whitespace-nowrap'
+                          ? 'inline-flex items-center gap-1.5 rounded-md border border-success/25 bg-success-soft px-2.5 py-1 text-[11px] font-medium text-success-dark hover:bg-success-soft whitespace-nowrap'
+                          : 'inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-copy hover:bg-mist whitespace-nowrap'
                       }
                     >
                       {rec.followUpCompleted ? (
@@ -350,24 +350,24 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
                         </>
                       ) : (
                         <>
-                          <Circle className="h-3.5 w-3.5 text-[#9ca3af]" />
+                          <Circle className="h-3.5 w-3.5 text-quiet" />
                           Mark done
                         </>
                       )}
                     </button>
                   )}
                 </div>
-                <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-[#374151]">
+                <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-copy">
                   {rec.content}
                 </p>
                 {rec.followUpDueDate && (
-                  <div className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] text-[#6b7280] tabular-nums">
-                    <CalendarClock className="h-3.5 w-3.5 text-[#9ca3af]" />
+                  <div className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] text-muted tabular-nums">
+                    <CalendarClock className="h-3.5 w-3.5 text-quiet" />
                     <span>Due {rec.followUpDueDate}</span>
                     {rec.followUpCompleted && compact && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-emerald-700 font-medium">Done</span>
+                        <span className="text-success-dark font-medium">Done</span>
                       </>
                     )}
                   </div>

@@ -1,3 +1,5 @@
+import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
+import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
@@ -194,19 +196,17 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
   }, [parsedRows, searchQuery, lifecycleFilter, compatFilter, sortBy]);
+  const savedPage = usePaginatedItems(filteredRows, 6);
 
   return (
     <div className="amu-section-band rounded-xl p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-[#0f2544]">
+          <h3 className="text-sm font-bold text-ink">
             Saved Solutions ({counts.active} active · {counts.archived} archived)
           </h3>
-          <p className="text-xs text-slate-500">
-            Stored in the AMU advisory draft repository. Archiving is preferred over deleting; approved technical assessments are protected.
-          </p>
         </div>
-        <div className="inline-flex rounded-lg border border-[#bfd1ea] bg-[#eef4fc] p-0.5 text-xs">
+        <div className="inline-flex rounded-lg border border-edge bg-mist p-0.5 text-xs">
           {(['active', 'archived', 'all'] as const).map((tab) => (
             <button
               key={tab}
@@ -214,8 +214,8 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
               onClick={() => setLifecycleFilter(tab)}
               className={`rounded-md px-2.5 py-1 font-medium capitalize transition-colors ${
                 lifecycleFilter === tab
-                  ? 'bg-white text-[#0f2544] shadow-xs'
-                  : 'text-slate-600 hover:text-[#0f2544]'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-slate-600 hover:text-ink'
               }`}
             >
               {tab} ({counts[tab]})
@@ -232,14 +232,14 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by solution name, customer, owner, or branch…"
-            className="w-full rounded-lg border border-[#b0c6e3] bg-white pl-8 pr-3 py-1.5 text-xs"
+            className="w-full rounded-lg border border-edge bg-surface pl-8 pr-3 py-1.5 text-xs"
           />
         </div>
         <select
           aria-label="Filter by compatibility result"
           value={compatFilter}
           onChange={(e) => setCompatFilter(e.target.value)}
-          className="rounded-lg border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+          className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs"
         >
           <option value="ALL">All compatibility results</option>
           <option value="Compatible">Compatible</option>
@@ -252,7 +252,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
           aria-label="Sort saved solutions"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as 'updated' | 'created' | 'name')}
-          className="rounded-lg border border-[#b0c6e3] bg-white px-2.5 py-1.5 text-xs"
+          className="rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs"
         >
           <option value="updated">Sort: Last activity</option>
           <option value="created">Sort: Created date</option>
@@ -261,35 +261,32 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
       </div>
 
       {filteredRows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[#b0c6e3] bg-white/60 p-6 text-center text-xs text-slate-500">
+        <div className="rounded-lg border border-dashed border-edge bg-surface/60 p-6 text-center text-xs text-slate-500">
           No saved solutions match the current filters.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#c5d7ee] bg-white">
-          <table className="w-full text-left text-[11px]">
-            <thead className="bg-[#e8f0fc] text-[#173f7d]">
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+          <table className="solution-table w-full text-left text-xs">
+            <thead className="bg-brand-soft text-brand-dark">
               <tr>
                 <th className="px-3 py-2">Solution</th>
-                <th className="px-3 py-2">Customer</th>
-                <th className="px-3 py-2">Owner / Branch</th>
-                <th className="px-3 py-2">Items / Groups</th>
                 <th className="px-3 py-2">Compatibility</th>
-                <th className="px-3 py-2">Compliance / Review</th>
-                <th className="px-3 py-2">Created / Activity</th>
+                <th className="px-3 py-2">Compliance</th>
+                <th className="px-3 py-2">Updated</th>
                 <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#e1ebf7]">
-              {filteredRows.map((row) => {
+            <tbody className="divide-y divide-line">
+              {savedPage.pageItems.map((row) => {
                 const isActive = activeSolutionId === row.record.id;
                 const branchLabel = branchNameById?.get(row.branchId) || row.branchId;
                 return (
                   <tr
                     key={row.record.id}
-                    className={`align-top ${isActive ? 'bg-blue-50/60' : 'hover:bg-slate-50/70'}`}
+                    className={`align-top ${isActive ? 'bg-brand-soft/60' : 'hover:bg-slate-50/70'}`}
                   >
                     <td className="px-3 py-2.5 min-w-[180px]">
-                      <div className="font-semibold text-[#0e2647] flex flex-wrap items-center gap-1.5">
+                      <div className="font-semibold text-ink flex flex-wrap items-center gap-1.5">
                         <span>{row.title}</span>
                         {isActive && <StatusBadge tone="info">Open</StatusBadge>}
                         {row.lifecycleState === 'archived' && (
@@ -298,25 +295,24 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                         {row.isOutdated && <StatusBadge tone="warning">Outdated</StatusBadge>}
                       </div>
                       {row.isInactiveCandidate && (
-                        <div className="mt-0.5 text-[10px] text-amber-700">
+                        <div className="mt-0.5 text-[10px] text-warning">
                           Inactive &gt; {inactivityThresholdDays}d — eligible to archive
                         </div>
                       )}
+                      <div className="mt-1 text-copy">{row.customerName}</div>
+                      <details className="mt-1 text-muted">
+                        <summary className="cursor-pointer text-brand">Details</summary>
+                        <p>{row.ownerName} &middot; {branchLabel}</p>
+                        <p>Products {row.productCount} &middot; Groups {row.groupCount}</p>
+                        <p>Created {formatShortDate(row.createdAt)}</p>
+                      </details>
                     </td>
-                    <td className="px-3 py-2.5 text-slate-700">{row.customerName}</td>
-                    <td className="px-3 py-2.5 text-slate-600">
-                      <div className="font-medium text-slate-700">{row.ownerName}</div>
-                      <div className="text-[10px] text-slate-500">{branchLabel}</div>
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap text-slate-700">
-                      {row.productCount} item(s) · {row.groupCount} group(s)
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td data-label="Compatibility" className="px-3 py-2.5 whitespace-nowrap">
                       <StatusBadge tone={statusTone(row.compatibilityStatus)}>
                         {toPlainComplianceLabel(row.compatibilityStatus)}
                       </StatusBadge>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td data-label="Compliance" className="px-3 py-2.5">
                       <div className="flex flex-col items-start gap-1">
                         <StatusBadge tone={statusTone(row.complianceStatus)}>
                           {toPlainComplianceLabel(row.complianceStatus)}
@@ -326,18 +322,15 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                         </span>
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap text-slate-600 tabular-nums">
-                      <div>Updated: {formatShortDate(row.updatedAt)}</div>
-                      <div className="text-[10px] text-slate-500">
-                        Created: {formatShortDate(row.createdAt)}
-                      </div>
+                    <td data-label="Updated" className="px-3 py-2.5 whitespace-nowrap text-slate-600 tabular-nums">
+                      {formatShortDate(row.updatedAt)}
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => onOpen(row.record, 'review')}
-                          className="inline-flex items-center gap-1 rounded border border-[#bfd1ea] bg-blue-50 px-2 py-1 text-[10px] font-semibold text-[#163a70] hover:bg-blue-100"
+                          className="inline-flex items-center gap-1 rounded border border-edge bg-brand-soft px-2 py-1 text-[10px] font-semibold text-brand hover:bg-brand-soft"
                         >
                           <FolderOpen className="h-3 w-3" />
                           Open
@@ -345,16 +338,19 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpen(row.record, 'start')}
-                          className="inline-flex items-center gap-1 rounded border border-[#bfd1ea] bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 rounded border border-edge bg-surface px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
                         >
                           <Pencil className="h-3 w-3" />
                           Edit
                         </button>
+                        <details>
+                          <summary className="cursor-pointer rounded border border-edge px-2 py-1 font-medium text-brand">More</summary>
+                          <div className="mt-2 flex flex-wrap justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => void onDuplicate(row.record)}
-                          title="Create an independent copy with a new ID"
-                          className="inline-flex items-center gap-1 rounded border border-[#bfd1ea] bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                          title="Copy solution"
+                          className="inline-flex items-center gap-1 rounded border border-edge bg-surface px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
                         >
                           <Copy className="h-3 w-3" />
                           Duplicate
@@ -363,7 +359,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                           <button
                             type="button"
                             onClick={() => void onArchive(row.record)}
-                            className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                            className="inline-flex items-center gap-1 rounded border border-warning/25 bg-warning-soft px-2 py-1 text-[10px] font-semibold text-warning hover:bg-warning-soft"
                           >
                             <Archive className="h-3 w-3" />
                             Archive
@@ -372,7 +368,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                           <button
                             type="button"
                             onClick={() => void onRestore(row.record)}
-                            className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                            className="inline-flex items-center gap-1 rounded border border-success/25 bg-success-soft px-2 py-1 text-[10px] font-semibold text-success-dark hover:bg-success-soft"
                           >
                             <ArchiveRestore className="h-3 w-3" />
                             Restore
@@ -394,7 +390,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteId(null)}
-                                className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-600"
+                                className="rounded border border-slate-300 bg-surface px-1.5 py-1 text-[10px] text-slate-600"
                               >
                                 Cancel
                               </button>
@@ -403,8 +399,8 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                             <button
                               type="button"
                               onClick={() => setPendingDeleteId(row.record.id)}
-                              title="Delete eligible unapproved draft"
-                              className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-red-700 hover:bg-red-50"
+                              aria-label="Delete draft"
+                              className="inline-flex items-center gap-1 rounded border border-danger/25 bg-surface px-1.5 py-1 text-[10px] font-semibold text-danger hover:bg-danger-soft"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -417,6 +413,8 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
                             Protected
                           </span>
                         )}
+                          </div>
+                        </details>
                       </div>
                     </td>
                   </tr>
@@ -424,6 +422,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
               })}
             </tbody>
           </table>
+          {savedPage.pageCount > 1 && <PaginationControls {...savedPage} onPageChange={savedPage.setPage} label="solutions" />}
         </div>
       )}
     </div>

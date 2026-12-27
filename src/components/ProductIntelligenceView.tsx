@@ -1,3 +1,4 @@
+import { PackageSearch } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -153,17 +154,17 @@ function createEmptyDraft(targetBranchId: string, ownerName?: string): SolutionD
 function formatDependencyLabel(cls: DependencyClassification): { label: string; tone: string } {
   switch (cls) {
     case 'mandatory-component':
-      return { label: 'Mandatory component', tone: 'bg-red-100 text-red-800 border-red-200' };
+      return { label: 'Mandatory component', tone: 'bg-danger-soft text-danger border-danger/25' };
     case 'required-accessory':
-      return { label: 'Required accessory', tone: 'bg-amber-100 text-amber-900 border-amber-200' };
+      return { label: 'Required accessory', tone: 'bg-warning-soft text-warning border-warning/25' };
     case 'recommended-accessory':
-      return { label: 'Recommended accessory', tone: 'bg-blue-100 text-blue-800 border-blue-200' };
+      return { label: 'Recommended accessory', tone: 'bg-brand-soft text-brand-dark border-brand/25' };
     case 'consumable':
-      return { label: 'Recurring consumable', tone: 'bg-purple-100 text-purple-800 border-purple-200' };
+      return { label: 'Recurring consumable', tone: 'bg-brand-soft text-brand-dark border-brand/25' };
     case 'optional-spare':
       return { label: 'Optional spare', tone: 'bg-slate-100 text-slate-700 border-slate-200' };
     case 'maintenance-component':
-      return { label: 'Maintenance kit', tone: 'bg-teal-100 text-teal-800 border-teal-200' };
+      return { label: 'Maintenance kit', tone: 'bg-success-soft text-success-dark border-success/25' };
     default:
       return { label: cls, tone: 'bg-slate-100 text-slate-700 border-slate-200' };
   }
@@ -178,32 +179,32 @@ function getCompatibilityBadgeStyle(status: CompatibilityOverallStatus): {
   switch (status) {
     case 'Compatible':
       return {
-        bg: 'bg-emerald-50',
-        text: 'text-emerald-800',
-        border: 'border-emerald-200',
-        icon: <CheckCircle2 className="w-4 h-4 text-emerald-600" />,
+        bg: 'bg-success-soft',
+        text: 'text-success-dark',
+        border: 'border-success/25',
+        icon: <CheckCircle2 className="w-4 h-4 text-success-dark" />,
       };
     case 'Incompatible':
       return {
-        bg: 'bg-red-50',
-        text: 'text-red-800',
-        border: 'border-red-200',
-        icon: <ShieldAlert className="w-4 h-4 text-red-600" />,
+        bg: 'bg-danger-soft',
+        text: 'text-danger',
+        border: 'border-danger/25',
+        icon: <ShieldAlert className="w-4 h-4 text-danger" />,
       };
     case 'Incomplete Information':
       return {
-        bg: 'bg-amber-50',
-        text: 'text-amber-900',
-        border: 'border-amber-200',
-        icon: <HelpCircle className="w-4 h-4 text-amber-600" />,
+        bg: 'bg-warning-soft',
+        text: 'text-warning',
+        border: 'border-warning/25',
+        icon: <HelpCircle className="w-4 h-4 text-warning" />,
       };
     case 'Requires Manual Verification':
     default:
       return {
-        bg: 'bg-blue-50',
-        text: 'text-[#1d4ed8]',
-        border: 'border-[#bfd1ea]',
-        icon: <AlertTriangle className="w-4 h-4 text-[#2563eb]" />,
+        bg: 'bg-brand-soft',
+        text: 'text-brand-dark',
+        border: 'border-edge',
+        icon: <AlertTriangle className="w-4 h-4 text-brand" />,
       };
   }
 }
@@ -211,14 +212,14 @@ function getCompatibilityBadgeStyle(status: CompatibilityOverallStatus): {
 function getLifecycleBadgeClass(status: ProductLifecycleStatus): string {
   switch (status) {
     case 'Active':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return 'bg-success-soft text-success-dark border-success/25';
     case 'End of Sale':
-      return 'bg-amber-50 text-amber-800 border-amber-200';
+      return 'bg-warning-soft text-warning border-warning/25';
     case 'End of Support':
     case 'Deprecated':
-      return 'bg-red-50 text-red-700 border-red-200';
+      return 'bg-danger-soft text-danger border-danger/25';
     default:
-      return 'bg-[#dce8f8] text-slate-600 border-[#bfd1ea]';
+      return 'bg-brand-soft text-slate-600 border-edge';
   }
 }
 
@@ -1268,6 +1269,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       {/* Header + Sub-Navigation */}
       {!hideHeader && (
         <PageHeader
+          icon={<PackageSearch />}
           title={activeTab === 'catalog' ? 'Products & References' : 'Solution Builder'}
           subtitle={
             activeTab === 'catalog'
@@ -1306,28 +1308,28 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               role="dialog"
               aria-modal="true"
               aria-labelledby="product-details-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+              className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
               onClick={closeProductModal}
             >
               <div
-                className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl"
+                className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Sticky Modal Header */}
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#f3f4f6] px-6 py-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-mist px-6 py-4">
                   <div className="min-w-0 space-y-1.5">
                     {prevProduct && (
                       <button
                         type="button"
                         onClick={goBackToPreviousProduct}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Back to {prevProduct.name}
                       </button>
                     )}
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-[#f3f4f6] px-2 py-0.5 font-mono text-xs font-semibold text-[#111827]">
+                      <span className="rounded bg-mist px-2 py-0.5 font-mono text-xs font-semibold text-ink">
                         {selectedNormalized.product.sku}
                       </span>
                       <span
@@ -1339,10 +1341,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       </span>
                       <StatusBadge tone="neutral">{selectedNormalized.productType}</StatusBadge>
                     </div>
-                    <h2 id="product-details-modal-title" className="text-lg font-semibold text-[#111827]">
+                    <h2 id="product-details-modal-title" className="text-lg font-semibold text-ink">
                       {selectedNormalized.product.name}
                     </h2>
-                    <p className="text-xs text-[#6b7280]">
+                    <p className="text-xs text-muted">
                       {selectedNormalized.product.brand}
                       {selectedNormalized.product.manufacturer &&
                       selectedNormalized.product.manufacturer !== selectedNormalized.product.brand
@@ -1358,16 +1360,16 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => handleExplainProductWithAi(selectedNormalized.product)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d1d5db] bg-white px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                      <Sparkles className="h-3.5 w-3.5 text-brand" />
                       {ACTIONS.explainProductSpecs}
                     </button>
                     <button
                       type="button"
                       onClick={closeProductModal}
                       aria-label="Close product details"
-                      className="rounded-lg p-1.5 text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                      className="rounded-lg p-1.5 text-muted hover:bg-mist hover:text-ink"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1375,7 +1377,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 </div>
 
                 {/* Scrollable Body */}
-                <div className="flex-1 space-y-4 overflow-y-auto bg-[#f9fafb] p-6">
+                <div className="flex-1 space-y-4 overflow-y-auto bg-wash p-6">
 
                 {/* 4 Detail Tabs */}
                 <ViewTabs
@@ -1397,36 +1399,36 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 {/* Tab 1: Overview */}
                 {detailTab === 'overview' && (
                   <div className="space-y-4 pt-1">
-                    <div className="rounded-lg border border-[#d6e3f3] bg-[#f7fafe] p-4">
-                      <h3 className="text-xs font-bold text-[#0e2647] mb-1">Summary</h3>
-                      <p className="text-xs leading-relaxed text-[#2c4a73]">
+                    <div className="rounded-lg border border-line bg-wash p-4">
+                      <h3 className="text-xs font-bold text-ink mb-1">Summary</h3>
+                      <p className="text-xs leading-relaxed text-copy">
                         {selectedNormalized.product.specsSummary || 'No product description available.'}
                       </p>
                     </div>
 
                     <div className="grid gap-3 md:grid-cols-2">
-                      <div className="rounded-lg border border-[#bfd1ea] bg-[#f4f8fd] p-4 space-y-2 text-xs">
-                        <div className="font-bold text-[#0e2647]">Price &amp; Availability</div>
+                      <div className="rounded-lg border border-edge bg-wash p-4 space-y-2 text-xs">
+                        <div className="font-bold text-ink">Price &amp; Availability</div>
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="text-slate-600">
                             {selectedNormalized.provenance.isSynthetic
                               ? 'Demo Reference Price'
                               : 'Reference Price'}
                           </span>
-                          <span className="text-base font-bold text-[#0e2647]">
+                          <span className="text-base font-bold text-ink">
                             {selectedNormalized.product.sellingPrice > 0
-                              ? `$${selectedNormalized.product.sellingPrice.toLocaleString()}`
+                              ? (selectedNormalized.provenance.isSynthetic ? '$' : 'ETB ') + selectedNormalized.product.sellingPrice.toLocaleString()
                               : 'Not available'}
                           </span>
                         </div>
                         {selectedNormalized.provenance.isSynthetic && selectedNormalized.product.sellingPrice > 0 && (
-                          <p className="text-[11px] text-amber-800">
+                          <p className="text-[11px] text-warning">
                             Demo sample price — not a live Odoo quote or binding offer.
                           </p>
                         )}
                         {perms.viewCostsAndMargins &&
                           selectedNormalized.product.costPrice !== undefined && (
-                            <div className="flex items-center justify-between gap-2 border-t border-[#d6e3f3] pt-2 text-[11px] font-semibold text-emerald-700">
+                            <div className="flex items-center justify-between gap-2 border-t border-line pt-2 text-[11px] font-semibold text-success-dark">
                               <span>Cost (authorized)</span>
                               <span>
                                 ${selectedNormalized.product.costPrice.toLocaleString()} · Margin{' '}
@@ -1435,25 +1437,25 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             </div>
                           )}
 
-                        <div className="border-t border-[#d6e3f3] pt-2 space-y-1.5">
-                          <div className="font-semibold text-[#1c3d69]">Stock Breakdown</div>
+                        <div className="border-t border-line pt-2 space-y-1.5">
+                          <div className="font-semibold text-copy">Stock Breakdown</div>
                           {selectedStock && selectedStock.stockStatus !== 'No Inventory Record' ? (
                             <div className="grid grid-cols-3 gap-2 text-center">
-                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                              <div className="rounded-md border border-line bg-surface p-2">
                                 <div className="text-[10px] text-slate-500">Available</div>
-                                <div className={`text-sm font-bold tabular-nums ${selectedStock.netAvailableQty > 0 ? 'text-emerald-700' : 'text-slate-600'}`}>
+                                <div className={`text-sm font-bold tabular-nums ${selectedStock.netAvailableQty > 0 ? 'text-success-dark' : 'text-slate-600'}`}>
                                   {selectedStock.netAvailableQty}
                                 </div>
                               </div>
-                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                              <div className="rounded-md border border-line bg-surface p-2">
                                 <div className="text-[10px] text-slate-500">Committed</div>
-                                <div className="text-sm font-bold tabular-nums text-[#0e2647]">
+                                <div className="text-sm font-bold tabular-nums text-ink">
                                   {selectedStock.committedQty}
                                 </div>
                               </div>
-                              <div className="rounded-md border border-[#d6e3f3] bg-white p-2">
+                              <div className="rounded-md border border-line bg-surface p-2">
                                 <div className="text-[10px] text-slate-500">On-Order</div>
-                                <div className="text-sm font-bold tabular-nums text-[#1748a8]">
+                                <div className="text-sm font-bold tabular-nums text-brand-dark">
                                   {selectedStock.onOrderQty}
                                 </div>
                               </div>
@@ -1466,40 +1468,40 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      <div className="rounded-lg border border-[#bfd1ea] bg-[#f4f8fd] p-4 space-y-2 text-xs">
-                        <div className="font-bold text-[#0e2647]">Data Source</div>
+                      <div className="rounded-lg border border-edge bg-wash p-4 space-y-2 text-xs">
+                        <div className="font-bold text-ink">Data Source</div>
                         <dl className="space-y-1.5">
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Source</dt>
-                            <dd className="font-semibold text-[#0e2647]">
-                              {selectedNormalized.provenance.isSynthetic
+                            <dd className="font-semibold text-ink">
+                              {selectedNormalized.product.localBranchId ? 'AMU local catalogue' : selectedNormalized.provenance.isSynthetic
                                 ? 'Demo Catalogue (Sample Data)'
                                 : 'Live Odoo Catalogue'}
                             </dd>
                           </div>
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Status</dt>
-                            <dd className="font-medium text-[#0e2647]">
-                              {selectedNormalized.provenance.authoritativeForBusinessOps
+                            <dd className="font-medium text-ink">
+                              {selectedNormalized.product.localBranchId ? 'Local record' : selectedNormalized.provenance.authoritativeForBusinessOps
                                 ? 'Authoritative business record'
                                 : 'Sample reference only'}
                             </dd>
                           </div>
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Product Code</dt>
-                            <dd className="font-mono font-semibold text-[#0e2647]">
+                            <dd className="font-mono font-semibold text-ink">
                               {selectedNormalized.product.sku}
                             </dd>
                           </div>
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Category</dt>
-                            <dd className="font-medium text-[#0e2647]">
+                            <dd className="font-medium text-ink">
                               {selectedNormalized.product.category}
                             </dd>
                           </div>
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Supplier</dt>
-                            <dd className="font-medium text-[#0e2647]">
+                            <dd className="font-medium text-ink">
                               {selectedNormalized.product.supplierName || 'Not available'}
                             </dd>
                           </div>
@@ -1513,7 +1515,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 {detailTab === 'specs' && (
                   <div className="space-y-3 pt-1">
                     {!selectedNormalized.hasStructuredSpecs && (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      <div className="rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
                         Some structured specifications are missing for this product. Please check linked datasheets or verify with a technical reviewer.
                       </div>
                     )}
@@ -1605,19 +1607,19 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             return (
                               <div
                                 key={group.title}
-                                className="overflow-hidden rounded-lg border border-[#bfd1ea] bg-white"
+                                className="overflow-hidden rounded-lg border border-edge bg-surface"
                               >
-                                <div className="border-b border-[#d6e3f3] bg-[#edf4fc] px-3.5 py-2 text-xs font-bold text-[#0e2647]">
+                                <div className="border-b border-line bg-mist px-3.5 py-2 text-xs font-bold text-ink">
                                   {group.title}
                                 </div>
                                 {hasAnyValue ? (
-                                  <dl className="divide-y divide-[#e8eff9] text-xs">
+                                  <dl className="divide-y divide-line text-xs">
                                     {group.rows.map(([label, val]) => (
                                       <div key={label} className="flex justify-between gap-4 px-3.5 py-2">
                                         <dt className="shrink-0 text-slate-500">{label}</dt>
                                         <dd
                                           className={`text-right font-medium ${
-                                            val ? 'text-[#0e2647]' : 'italic text-slate-400'
+                                            val ? 'text-ink' : 'italic text-slate-400'
                                           }`}
                                         >
                                           {val ?? 'Not available'}
@@ -1643,7 +1645,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 {detailTab === 'documents' && (
                   <div className="space-y-4 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs text-[#6b7280]">
+                      <span className="text-xs text-muted">
                         {selectedSupportingDocs.length === 0
                           ? 'No documents linked to this product yet.'
                           : `${selectedSupportingDocs.length} ${selectedSupportingDocs.length === 1 ? 'document' : 'documents'} available for this product.`}
@@ -1655,7 +1657,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             closeProductModal();
                             onManageDocumentsForProduct(selectedNormalized.product);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                         >
                           <Upload className="h-3.5 w-3.5" />
                           {ACTIONS.uploadOrLinkDocument}
@@ -1685,8 +1687,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           if (sec.entries.length === 0) return null;
                           return (
                             <div key={sec.sectionTitle} className="space-y-2.5">
-                              <div className="border-b border-[#e5e7eb] pb-1.5">
-                                <div className="text-xs font-semibold text-[#111827]">
+                              <div className="border-b border-line pb-1.5">
+                                <div className="text-xs font-semibold text-ink">
                                   {sec.sectionTitle} ({sec.entries.length})
                                 </div>
                               </div>
@@ -1707,18 +1709,18 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 if (groupDocs.length === 0) return null;
                                 return (
                                   <div key={group.label} className="space-y-1.5">
-                                    <div className="text-[11px] font-medium text-[#6b7280]">
+                                    <div className="text-[11px] font-medium text-muted">
                                       {group.label}
                                     </div>
                                     {groupDocs.map(({ doc, matchScope, needsReviewNotice }) => (
                                       <div
                                         key={doc.id}
-                                        className="space-y-2 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] p-3 text-xs"
+                                        className="space-y-2 rounded-lg border border-line bg-wash p-3 text-xs"
                                       >
                                         <div className="flex flex-wrap items-start justify-between gap-2">
                                           <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                              <span className="font-semibold text-[#111827]">{doc.title}</span>
+                                              <span className="font-semibold text-ink">{doc.title}</span>
                                               <StatusBadge tone={matchScope === 'verified-product' ? 'success' : 'warning'}>
                                                 {matchScope === 'verified-product'
                                                   ? 'Verified'
@@ -1729,7 +1731,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                                       : 'General ref'}
                                               </StatusBadge>
                                             </div>
-                                            <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                                            <div className="mt-0.5 text-[11px] text-muted">
                                               {doc.category}
                                               {doc.version && doc.version !== 'odoo-sync' ? ` · Version ${doc.version}` : ''}
                                               {doc.pageCount ? ` · ${doc.pageCount} pages` : ''}
@@ -1739,7 +1741,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                             <button
                                               type="button"
                                               onClick={() => onOpenDocument(doc)}
-                                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#f3f4f6]"
+                                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-mist"
                                             >
                                               <BookOpen className="h-3.5 w-3.5" />
                                               {ACTIONS.openDocument}
@@ -1747,14 +1749,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                           )}
                                         </div>
                                         {needsReviewNotice && (
-                                          <div className="text-[11px] text-amber-800">{needsReviewNotice}</div>
+                                          <div className="text-[11px] text-warning">{needsReviewNotice}</div>
                                         )}
                                         {doc.extractedSpecs && doc.extractedSpecs.length > 0 && (
-                                          <div className="grid gap-1 border-t border-[#e5e7eb] pt-2 sm:grid-cols-2">
+                                          <div className="grid gap-1 border-t border-line pt-2 sm:grid-cols-2">
                                             {doc.extractedSpecs.slice(0, 6).map((spec, sIdx) => (
                                               <div
                                                 key={sIdx}
-                                                className="flex items-baseline justify-between gap-2 rounded bg-white px-2 py-1 text-[11px] text-[#374151]"
+                                                className="flex items-baseline justify-between gap-2 rounded bg-surface px-2 py-1 text-[11px] text-copy"
                                               >
                                                 <span className="min-w-0 truncate">
                                                   <span className="font-semibold">{spec.key}:</span> {spec.value}
@@ -1762,7 +1764,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                                 <button
                                                   type="button"
                                                   onClick={() => onOpenDocument?.(doc, spec.pageNumber)}
-                                                  className="shrink-0 font-semibold tabular-nums text-[#0f766e] hover:underline"
+                                                  className="shrink-0 font-semibold tabular-nums text-brand hover:underline"
                                                 >
                                                   p.{spec.pageNumber}
                                                 </button>
@@ -1837,15 +1839,15 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       {groups.map((group) => (
                         <div key={group.title} className="space-y-2">
                           <div>
-                            <h3 className="text-xs font-semibold text-[#111827]">
+                            <h3 className="text-xs font-semibold text-ink">
                               {group.title} ({group.items.length})
                             </h3>
                             {group.note && (
-                              <p className="text-[11px] text-[#6b7280]">{group.note}</p>
+                              <p className="text-[11px] text-muted">{group.note}</p>
                             )}
                           </div>
                           {group.items.length === 0 ? (
-                            <p className="rounded-lg border border-dashed border-[#d1d5db] bg-white px-3 py-2.5 text-xs italic text-[#6b7280]">
+                            <p className="rounded-lg border border-dashed border-edge bg-surface px-3 py-2.5 text-xs italic text-muted">
                               {group.emptyText}
                             </p>
                           ) : (
@@ -1856,22 +1858,22 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 return (
                                   <div
                                     key={rel.id}
-                                    className="flex flex-col justify-between gap-2 rounded-lg border border-[#e5e7eb] bg-white p-3 text-xs"
+                                    className="flex flex-col justify-between gap-2 rounded-lg border border-line bg-surface p-3 text-xs"
                                   >
                                     <div>
-                                      <div className="font-mono text-[11px] font-medium text-[#6b7280]">
+                                      <div className="font-mono text-[11px] font-medium text-muted">
                                         {rel.sku}
                                       </div>
-                                      <div className="font-semibold text-[#111827]">{rel.name}</div>
-                                      <div className="mt-0.5 text-[11px] text-[#6b7280]">
+                                      <div className="font-semibold text-ink">{rel.name}</div>
+                                      <div className="mt-0.5 text-[11px] text-muted">
                                         {group.reasonFor(rel)}
                                       </div>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#f3f4f6] pt-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 border-t border-mist pt-2">
                                       <button
                                         type="button"
                                         onClick={() => openRelatedProduct(rel.id)}
-                                        className="rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                                        className="rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-copy hover:bg-mist"
                                       >
                                         {ACTIONS.viewProduct}
                                       </button>
@@ -1880,8 +1882,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         onClick={() => toggleCollectProduct(rel)}
                                         className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                                           relCollected
-                                            ? 'border border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                                            : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                                            ? 'border border-brand bg-brand-soft text-brand'
+                                            : 'bg-brand text-white hover:bg-brand-dark'
                                         }`}
                                       >
                                         {relCollected ? 'Collected ✓' : '+ Collect'}
@@ -1891,8 +1893,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         onClick={() => toggleCompare(rel.id)}
                                         className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
                                           isCompared
-                                            ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                                            : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                                            ? 'border-brand bg-brand-soft text-brand'
+                                            : 'border-edge bg-surface text-copy hover:bg-mist'
                                         }`}
                                       >
                                         {isCompared ? 'Compared ✓' : 'Compare'}
@@ -1910,15 +1912,15 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 })()}
                 </div>
                 {/* Sticky Modal Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6] bg-white px-6 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mist bg-surface px-6 py-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => toggleCompare(selectedNormalized.product.id)}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                         compareIds.includes(selectedNormalized.product.id)
-                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                          : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                          ? 'border-brand bg-brand-soft text-brand'
+                          : 'border-edge bg-surface text-copy hover:bg-mist'
                       }`}
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" />
@@ -1930,7 +1932,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={openComparisonTray}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#141923] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1f2937]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-white hover:bg-ink"
                       >
                         View Comparison ({comparedProducts.length})
                       </button>
@@ -1940,7 +1942,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={closeProductModal}
-                      className="rounded-lg border border-[#d1d5db] bg-white px-3.5 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6]"
+                      className="rounded-lg border border-edge bg-surface px-3.5 py-1.5 text-xs font-medium text-copy hover:bg-mist"
                     >
                       Close
                     </button>
@@ -1949,8 +1951,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       onClick={() => toggleCollectProduct(selectedNormalized.product)}
                       className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                         currentCollected
-                          ? 'border border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                          : 'bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                          ? 'border border-brand bg-brand-soft text-brand'
+                          : 'bg-brand text-white hover:bg-brand-dark'
                       }`}
                     >
                       {currentCollected ? (
@@ -1966,7 +1968,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={launchCollectedSolution}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#141923] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f2937]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-ink"
                       >
                         Build Solution ({collectedSolutionItems.length})
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -2029,7 +2031,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 };
 
                 return (
-                  <div className="rounded-xl border border-[#bfd1ea] bg-white p-3.5 space-y-3 shadow-xs">
+                  <div className="rounded-xl border border-edge bg-surface p-3.5 space-y-3 shadow-xs">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <SearchField
                         label="Search products"
@@ -2044,8 +2046,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           onClick={() => setShowFilters((v) => !v)}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                             showFilters || activeChips.length > 0
-                              ? 'border-[#1d4ed8] bg-[#e8f1fd] text-[#1748a8]'
-                              : 'border-[#b4cae6] bg-[#f7fafe] text-[#1c3d69] hover:bg-[#edf4fc]'
+                              ? 'border-brand-dark bg-wash text-brand-dark'
+                              : 'border-edge bg-wash text-copy hover:bg-mist'
                           }`}
                         >
                           <Filter className="h-3.5 w-3.5" />
@@ -2055,8 +2057,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                     </div>
 
                     {showFilters && (
-                      <div className="grid grid-cols-1 gap-3 border-t border-[#e1ebf7] pt-3 sm:grid-cols-2 lg:grid-cols-5">
-                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                      <div className="grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-5">
+                        <label className="space-y-1 text-[11px] font-semibold text-copy">
                           Category
                           <FilterSelect
                             label="Category"
@@ -2068,7 +2070,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             ]}
                           />
                         </label>
-                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                        <label className="space-y-1 text-[11px] font-semibold text-copy">
                           Brand
                           <FilterSelect
                             label="Brand"
@@ -2080,7 +2082,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             ]}
                           />
                         </label>
-                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                        <label className="space-y-1 text-[11px] font-semibold text-copy">
                           Product Status
                           <FilterSelect
                             label="Product Status"
@@ -2092,7 +2094,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             ]}
                           />
                         </label>
-                        <label className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                        <label className="space-y-1 text-[11px] font-semibold text-copy">
                           Product Type
                           <FilterSelect
                             label="Product Type"
@@ -2104,14 +2106,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             ]}
                           />
                         </label>
-                        <div className="space-y-1 text-[11px] font-semibold text-[#3c597d]">
+                        <div className="space-y-1 text-[11px] font-semibold text-copy">
                           <span>Stock Availability</span>
-                          <label className="flex h-[34px] cursor-pointer items-center gap-2 rounded-lg border border-[#b4cae6] bg-[#f7fafe] px-2.5 text-xs font-medium text-[#0f2544]">
+                          <label className="flex h-[34px] cursor-pointer items-center gap-2 rounded-lg border border-edge bg-wash px-2.5 text-xs font-medium text-ink">
                             <input
                               type="checkbox"
                               checked={inStockOnly}
                               onChange={(e) => setInStockOnly(e.target.checked)}
-                              className="rounded border-[#b0c6e3] text-emerald-600"
+                              className="rounded border-edge text-success-dark"
                             />
                             In stock only
                           </label>
@@ -2121,7 +2123,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-[#1c3d69] tabular-nums">
+                        <span className="font-semibold text-copy tabular-nums">
                           {filteredProducts.length} of {data.products.length} products
                         </span>
                         {activeChips.map((chip) => (
@@ -2129,7 +2131,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             key={chip.key}
                             type="button"
                             onClick={chip.clear}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#a9c8e8] bg-[#eef5fd] px-2.5 py-0.5 text-[11px] font-semibold text-[#1748a8] hover:bg-[#dcebfb]"
+                            className="inline-flex items-center gap-1 rounded-full border border-edge bg-wash px-2.5 py-0.5 text-[11px] font-semibold text-brand-dark hover:bg-brand-soft"
                           >
                             {chip.label}
                             <X className="h-3 w-3" />
@@ -2139,14 +2141,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={clearAllFilters}
-                            className="ml-1 text-[11px] font-semibold text-[#1748a8] hover:underline"
+                            className="ml-1 text-[11px] font-semibold text-brand-dark hover:underline"
                           >
                             Clear all
                           </button>
                         )}
                       </div>
                       {catalogProvenance.isSynthetic && (
-                        <span className="text-[11px] font-medium text-amber-800">
+                        <span className="text-[11px] font-medium text-warning">
                           Demo Catalogue — sample prices and stock shown
                         </span>
                       )}
@@ -2156,7 +2158,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               })()}
 
               {/* Clean Compact Product Table */}
-              <div className="overflow-hidden rounded-xl border border-[#bfd1ea] bg-white shadow-xs">
+              <div className="overflow-hidden rounded-xl border border-edge bg-surface shadow-xs">
                 {filteredProducts.length === 0 ? (
                   <div className="p-6">
                     <EmptyState
@@ -2173,7 +2175,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             setProductTypeFilter('ALL');
                             setInStockOnly(false);
                           }}
-                          className="rounded-lg border border-[#b4cae6] bg-white px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#edf4fc]"
+                          className="rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-mist"
                         >
                           Clear Filters
                         </button>
@@ -2184,7 +2186,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   <>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[780px] text-left text-xs">
-                        <thead className="border-b border-[#bfd1ea] bg-[#edf4fc] text-[#1c3d69]">
+                        <thead className="border-b border-edge bg-mist text-copy">
                           <tr>
                             <th className="px-4 py-3 font-bold">Product</th>
                             <th className="px-3 py-3 font-bold whitespace-nowrap">Product Code</th>
@@ -2194,7 +2196,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             <th className="px-4 py-3 text-right font-bold">Action</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#e8eff9]">
+                        <tbody className="divide-y divide-line">
                           {productPage.pageItems.map((item) => {
                             const p = item.product;
                             const stock = getProductStockSummary(p, data.inventory, branchFilter);
@@ -2202,7 +2204,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             return (
                               <tr
                                 key={p.id}
-                                className="transition-colors hover:bg-[#f4f8fd]"
+                                className="transition-colors hover:bg-wash"
                               >
                                 <td className="px-4 py-3">
                                   <div className="flex flex-wrap items-center gap-2">
@@ -2213,10 +2215,11 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         setDetailTab('overview');
                                         setDetailOpen(true);
                                       }}
-                                      className="text-left text-sm font-semibold text-[#0e2647] hover:text-[#1d4ed8] hover:underline"
+                                      className="text-left text-sm font-semibold text-ink hover:text-brand-dark hover:underline"
                                     >
                                       {p.name}
                                     </button>
+                                    {p.localBranchId && <StatusBadge tone="info">AMU local</StatusBadge>}
                                     {item.lifecycleStatus !== 'Active' && (
                                       <span
                                         className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getLifecycleBadgeClass(
@@ -2231,7 +2234,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                     {p.specsSummary || 'No summary available.'}
                                   </p>
                                 </td>
-                                <td className="px-3 py-3 font-mono text-[11px] font-semibold text-[#1748a8] whitespace-nowrap">
+                                <td className="px-3 py-3 font-mono text-[11px] font-semibold text-brand-dark whitespace-nowrap">
                                   {p.sku}
                                 </td>
                                 <td className="px-3 py-3 text-slate-700">{p.category}</td>
@@ -2244,8 +2247,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                       <div
                                         className={`font-semibold tabular-nums ${
                                           stock.netAvailableQty > 0
-                                            ? 'text-emerald-700'
-                                            : 'text-amber-700'
+                                            ? 'text-success-dark'
+                                            : 'text-warning'
                                         }`}
                                       >
                                         {stock.netAvailableQty > 0
@@ -2260,8 +2263,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         </div>
                                       )}
                                       {p.sellingPrice > 0 && (
-                                        <div className="text-[10px] font-medium text-[#0f2544] tabular-nums">
-                                          ${p.sellingPrice.toLocaleString()}
+                                        <div className="text-[10px] font-medium text-ink tabular-nums">
+                                          {item.provenance.isSynthetic ? '$' : 'ETB '}{p.sellingPrice.toLocaleString()}
                                           {item.provenance.isSynthetic ? ' ref.' : ''}
                                         </div>
                                       )}
@@ -2276,8 +2279,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                       onClick={() => toggleCollectProduct(p)}
                                       className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                                         isProductCollected(p.id)
-                                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                                          : 'border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f3f4f6]'
+                                          ? 'border-brand bg-brand-soft text-brand'
+                                          : 'border-edge bg-surface text-copy hover:bg-mist'
                                       }`}
                                     >
                                       {isProductCollected(p.id) ? 'Collected ✓' : '+ Collect'}
@@ -2288,8 +2291,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                       onClick={() => toggleCompare(p.id)}
                                       className={`rounded-md border p-1.5 transition-colors ${
                                         isCompared
-                                          ? 'border-[#0f766e] bg-[#f0fdfa] text-[#0f766e]'
-                                          : 'border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]'
+                                          ? 'border-brand bg-brand-soft text-brand'
+                                          : 'border-edge bg-surface text-muted hover:bg-mist hover:text-ink'
                                       }`}
                                     >
                                       <ArrowLeftRight className="h-3.5 w-3.5" />
@@ -2304,7 +2307,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                         setDetailTab('overview');
                                         setDetailOpen(true);
                                       }}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d1d5db] bg-white text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827]"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
                                     >
                                       <Eye className="h-3.5 w-3.5" />
                                     </button>
@@ -2333,25 +2336,25 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           {comparedProducts.length > 0 && (
             <div
               id="product-comparison-tray"
-              className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-xs"
+              className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
-                    <ArrowLeftRight className="h-4 w-4 text-[#0f766e]" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <ArrowLeftRight className="h-4 w-4 text-brand" />
                     Compare Products ({comparedProducts.length}/4)
                   </span>
                   {comparedProducts.map((cp) => (
                     <span
                       key={cp.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#b4cae6] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#0e2647]"
+                      className="inline-flex items-center gap-1 rounded-full border border-edge bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink"
                     >
-                      <span className="font-mono text-[#1748a8]">{cp.sku}</span>
+                      <span className="font-mono text-brand-dark">{cp.sku}</span>
                       <button
                         type="button"
                         aria-label={`Remove ${cp.name} from comparison`}
                         onClick={() => toggleCompare(cp.id)}
-                        className="rounded-full p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        className="rounded-full p-0.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -2362,14 +2365,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setShowComparisonTable((v) => !v)}
-                    className="rounded-lg bg-[#2563eb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8]"
+                    className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                   >
                     {showComparisonTable ? 'Hide Differences' : 'View Differences'}
                   </button>
                   <button
                     type="button"
                     onClick={handleExplainComparisonWithAi}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#a9c8e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#1748a8] hover:bg-[#e5effc]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand-dark hover:bg-brand-soft"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     {ACTIONS.compareProducts}
@@ -2380,7 +2383,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       setCompareIds([]);
                       setShowComparisonTable(false);
                     }}
-                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                    className="rounded-lg border border-danger/25 bg-surface px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger-soft"
                   >
                     Clear Comparison
                   </button>
@@ -2388,7 +2391,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               </div>
 
               {showComparisonTable && (
-                <div className="space-y-2 rounded-lg border border-[#bfd1ea] bg-white p-3">
+                <div className="space-y-2 rounded-lg border border-edge bg-surface p-3">
                   <p className="text-[11px] text-slate-600">
                     Shared interfaces:{' '}
                     {comparisonResult.sharedInterfaces.length > 0
@@ -2400,17 +2403,17 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                       : 'None confirmed'}
                   </p>
                   {comparisonResult.unavailableNotice && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <div className="rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-warning">
                       {comparisonResult.unavailableNotice}
                     </div>
                   )}
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[#bfd1ea] text-slate-500">
+                        <tr className="border-b border-edge text-slate-500">
                           <th className="py-2 pr-4 font-semibold">Specification</th>
                           {comparisonResult.products.map((item) => (
-                            <th key={item.product.id} className="px-3 py-2 font-bold text-[#0e2647]">
+                            <th key={item.product.id} className="px-3 py-2 font-bold text-ink">
                               <div className="flex items-start justify-between gap-2">
                                 <div>
                                   <div>{item.product.name}</div>
@@ -2421,7 +2424,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 <button
                                   type="button"
                                   onClick={() => toggleCompare(item.product.id)}
-                                  className="text-[10px] font-semibold text-red-600 hover:underline"
+                                  className="text-[10px] font-semibold text-danger hover:underline"
                                 >
                                   Remove
                                 </button>
@@ -2430,9 +2433,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#e8eff9]">
+                      <tbody className="divide-y divide-line">
                         {comparisonResult.rows.map((row) => (
-                          <tr key={row.attribute} className={row.differs ? 'bg-amber-50/50' : ''}>
+                          <tr key={row.attribute} className={row.differs ? 'bg-warning-soft/50' : ''}>
                             <td className="py-2 pr-4 font-medium text-slate-600">
                               {row.attribute}
                             </td>
@@ -2441,7 +2444,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                 key={`${row.attribute}_${val.sku}`}
                                 className={`px-3 py-2 ${
                                   val.available
-                                    ? 'text-[#0e2647]'
+                                    ? 'text-ink'
                                     : 'italic text-slate-400'
                                 }`}
                               >
@@ -2460,7 +2463,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
           {/* Local fallback collector bar only when header Solution Cart is not mounted */}
           {!usingGlobalCart && collectedSolutionItems.length > 0 && (
-            <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#141923] bg-[#141923] px-4 py-3 text-white shadow-lg">
+            <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink bg-ink px-4 py-3 text-white shadow-lg">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold whitespace-nowrap">
                   Solution Cart ({collectedSolutionItems.length})
@@ -2495,7 +2498,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={launchCollectedSolution}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0d625b]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                 >
                   Build Solution ({collectedSolutionItems.length})
                   <ArrowRight className="h-3.5 w-3.5" />

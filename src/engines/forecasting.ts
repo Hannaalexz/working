@@ -525,7 +525,7 @@ function analyzePosition(params: {
     inventoryId: item.id,
     productId: item.productId,
     sku: item.sku,
-    productName: product?.name ?? item.sku,
+    productName: product?.name ?? item.productName ?? item.sku,
     category: product?.category ?? null,
     branchId: item.branchId,
     availableQty: item.availableQty,
@@ -774,7 +774,7 @@ export function analyzeInventoryItem(
       : null;
   const daysInactive = validOptionalQuantity(item.daysSinceLastSale);
   const stockValue =
-    typeof product?.costPrice === 'number' && Number.isFinite(product.costPrice)
+    !product?.costUnknown && typeof product?.costPrice === 'number' && Number.isFinite(product.costPrice)
       ? round(item.availableQty * product.costPrice, 2)
       : undefined;
   const excessUnits =
@@ -782,7 +782,7 @@ export function analyzeInventoryItem(
   const excessStockValue =
     excessUnits !== null &&
     excessUnits > 0 &&
-    typeof product?.costPrice === 'number' &&
+    !product?.costUnknown && typeof product?.costPrice === 'number' &&
     Number.isFinite(product.costPrice)
       ? round(excessUnits * product.costPrice, 2)
       : undefined;
@@ -821,7 +821,7 @@ export function analyzeInventoryItem(
     inventoryId: item.id,
     productId: item.productId,
     sku: item.sku,
-    productName: product?.name ?? item.sku,
+    productName: product?.name ?? item.productName ?? item.sku,
     branchId: item.branchId,
     availableQty: item.availableQty,
     committedQty: item.committedQty,

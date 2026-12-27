@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  LayoutGrid,
   Info,
   Search,
   SearchX,
@@ -15,12 +16,12 @@ import {
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'coral';
 
 const BADGE_CLASSES: Record<BadgeTone, string> = {
-  neutral: 'bg-[#f3f4f6] text-[#374151] border-[#e5e7eb]',
-  info: 'bg-[#eff6ff] text-[#1d4ed8] border-[#dbeafe]',
-  success: 'bg-[#f0fdf4] text-[#15803d] border-[#dcfce7]',
-  warning: 'bg-[#fffbeb] text-[#b45309] border-[#fef3c7]',
-  danger: 'bg-[#fef2f2] text-[#b91c1c] border-[#fee2e2]',
-  coral: 'bg-[#f0fdfa] text-[#0f766e] border-[#ccfbf1]',
+  neutral: 'bg-mist text-copy border-line',
+  info: 'bg-brand-soft text-brand-dark border-brand-line',
+  success: 'bg-success-soft text-success border-line',
+  warning: 'bg-warning-soft text-warning border-line',
+  danger: 'bg-danger-soft text-danger border-line',
+  coral: 'bg-brand-soft text-brand border-brand-line',
 };
 
 export function StatusBadge({
@@ -34,7 +35,7 @@ export function StatusBadge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap shrink-0 ${BADGE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium leading-tight whitespace-nowrap shrink-0 ${BADGE_CLASSES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -42,74 +43,77 @@ export function StatusBadge({
 }
 
 export function PageHeader({
+  icon,
   title,
   subtitle,
   badge,
   actions,
 }: {
+  icon?: ReactNode;
   title: string;
   subtitle?: string;
   badge?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 border-b border-[#e5e7eb] pb-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
+    <header className="amu-page-header">
+      <span className="amu-page-icon" aria-hidden="true">{icon ?? <LayoutGrid />}</span>
+      <div className="amu-page-copy min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-[#111827] sm:text-2xl">{title}</h1>
+          <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">{title}</h1>
           {badge}
         </div>
         {subtitle && (
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#6b7280]">{subtitle}</p>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/85">{subtitle}</p>
         )}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="amu-page-actions flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
 
 const KPI_STYLE_MAP: Record<BadgeTone, { surface: string; iconBg: string; value: string; label: string; sub: string }> = {
   info: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#f3f4f6] text-[#111827]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#6b7280]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-brand-soft text-brand',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-muted',
   },
   success: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#f0fdf4] text-[#15803d]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#15803d]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-success-soft text-success',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-success',
   },
   warning: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#fffbeb] text-[#b45309]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#b45309]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-warning-soft text-warning',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-warning',
   },
   danger: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#fef2f2] text-[#b91c1c]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#b91c1c]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-danger-soft text-danger',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-danger',
   },
   coral: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#f0fdfa] text-[#0f766e]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#0f766e]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-brand-soft text-brand',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-brand',
   },
   neutral: {
-    surface: 'bg-white border border-[#e5e7eb]',
-    iconBg: 'bg-[#f3f4f6] text-[#374151]',
-    value: 'text-[#111827]',
-    label: 'text-[#6b7280]',
-    sub: 'text-[#6b7280]',
+    surface: 'bg-surface border border-line',
+    iconBg: 'bg-mist text-copy',
+    value: 'text-ink',
+    label: 'text-muted',
+    sub: 'text-muted',
   },
 };
 
@@ -148,7 +152,7 @@ export function KpiCard({
         <span className="flex items-center gap-2 truncate">
           {icon && (
             <span
-              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${
                 isBright ? 'bg-white/15 text-white' : palette.iconBg
               }`}
             >
@@ -159,7 +163,7 @@ export function KpiCard({
         </span>
       </div>
       <div
-        className={`mt-2 text-2xl font-semibold tracking-tight tabular-nums ${
+        className={`mt-2 text-xl font-semibold tracking-tight tabular-nums ${
           isBright ? 'text-white' : palette.value
         }`}
       >
@@ -179,11 +183,11 @@ export function KpiCard({
 }
 
 const SECTION_ACCENTS = {
-  blue: 'bg-[#f9fafb] border-[#e5e7eb]',
-  coral: 'bg-[#f9fafb] border-[#e5e7eb]',
-  teal: 'bg-[#f9fafb] border-[#e5e7eb]',
-  amber: 'bg-[#f9fafb] border-[#e5e7eb]',
-  slate: 'bg-[#f9fafb] border-[#e5e7eb]',
+  blue: 'bg-wash border-line',
+  coral: 'bg-wash border-line',
+  teal: 'bg-wash border-line',
+  amber: 'bg-wash border-line',
+  slate: 'bg-wash border-line',
 } as const;
 
 export function SectionCard({
@@ -202,12 +206,12 @@ export function SectionCard({
   className?: string;
 }) {
   return (
-    <section className={`overflow-hidden rounded-xl border border-[#e5e7eb] bg-white ${className}`}>
+    <section className={`amu-section overflow-hidden rounded-xl border border-line bg-surface ${className}`}>
       {(title || actions) && (
         <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5 ${SECTION_ACCENTS[accent]}`}>
           <div className="min-w-0">
-            {title && <h2 className="text-sm font-semibold text-[#111827]">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-xs text-[#6b7280]">{subtitle}</p>}
+            {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
           </div>
           {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </div>
@@ -221,26 +225,26 @@ export function LoadingPanel({ label = 'Loading…' }: { label?: string }) {
   return (
     <div
       role="status"
-      className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4"
+      className="space-y-3 rounded-xl border border-line bg-surface p-4"
       aria-label={label}
     >
-      <div className="h-3.5 w-40 animate-pulse rounded bg-[#e5e7eb]" />
+      <div className="h-3.5 w-40 animate-pulse rounded bg-line" />
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="h-14 animate-pulse rounded-lg bg-[#f3f4f6]" />
-        <div className="h-14 animate-pulse rounded-lg bg-[#f3f4f6]" />
-        <div className="h-14 animate-pulse rounded-lg bg-[#f3f4f6]" />
+        <div className="h-14 animate-pulse rounded-lg bg-mist" />
+        <div className="h-14 animate-pulse rounded-lg bg-mist" />
+        <div className="h-14 animate-pulse rounded-lg bg-mist" />
       </div>
-      <div className="h-24 animate-pulse rounded-lg bg-[#f3f4f6]" />
+      <div className="h-24 animate-pulse rounded-lg bg-mist" />
       <p className="sr-only">{label}</p>
     </div>
   );
 }
 
 const NOTICE_STYLES: Record<'info' | 'warning' | 'error' | 'success', string> = {
-  info: 'bg-[#f3f4f6] border-[#e5e7eb] text-[#374151]',
-  warning: 'bg-[#fffbeb] border-[#fde68a] text-[#92400e]',
-  error: 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]',
-  success: 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]',
+  info: 'bg-mist border-line text-copy',
+  warning: 'bg-warning-soft border-edge text-warning',
+  error: 'bg-danger-soft border-line text-danger',
+  success: 'bg-success-soft border-line text-success-dark',
 };
 
 export function SystemNotice({
@@ -294,13 +298,13 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={`space-y-2 rounded-xl border border-dashed border-[#d1d5db] bg-[#f9fafb] px-5 py-8 text-center ${className}`}>
-      <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg bg-[#e5e7eb] text-[#4b5563]">
+    <div className={`space-y-2 rounded-xl border border-dashed border-edge bg-wash px-5 py-8 text-center ${className}`}>
+      <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg bg-line text-copy">
         <SearchX className="h-4 w-4" />
       </div>
-      {title && <div className="text-sm font-semibold text-[#111827]">{title}</div>}
+      {title && <div className="text-sm font-semibold text-ink">{title}</div>}
       {(description || children) && (
-        <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6b7280]">{description ?? children}</p>
+        <p className="mx-auto max-w-md text-xs leading-relaxed text-muted">{description ?? children}</p>
       )}
       {action && <div className="pt-1">{action}</div>}
     </div>
@@ -323,14 +327,14 @@ export function SearchField({
   return (
     <label className={`relative block min-w-0 ${className}`}>
       <span className="sr-only">{label}</span>
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9ca3af]" />
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-quiet" />
       <input
         type="search"
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="w-full rounded-lg border border-[#d1d5db] bg-white py-1.5 pl-8 pr-3 text-xs text-[#111827] placeholder:text-[#9ca3af] transition-colors focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/15 sm:text-[13px]"
+        className="w-full rounded-lg border border-edge bg-surface py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-quiet transition-colors focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15 sm:text-[13px]"
       />
     </label>
   );
@@ -361,7 +365,7 @@ export function FilterSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] transition-colors focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/15 sm:text-[13px]"
+        className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15 sm:text-[13px]"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>
@@ -389,7 +393,7 @@ export function ViewTabs<T extends string>({
     <div className={`space-y-2 ${className}`}>
       <nav
         aria-label={label}
-        className="flex flex-wrap min-w-0 gap-1 rounded-lg border border-[#e5e7eb] bg-[#f3f4f6] p-1"
+        className="flex flex-wrap min-w-0 gap-1 rounded-lg border border-line bg-mist p-1"
       >
         {items.map((item) => {
           const active = item.id === activeId;
@@ -399,17 +403,17 @@ export function ViewTabs<T extends string>({
               type="button"
               aria-pressed={active}
               onClick={() => onChange(item.id)}
-              className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e] ${
+              className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 active
-                  ? 'bg-white text-[#111827] shadow-xs'
-                  : 'text-[#6b7280] hover:text-[#111827]'
+                  ? 'bg-surface text-brand-dark shadow-sm'
+                  : 'text-muted hover:text-ink'
               }`}
             >
               <span className="inline-flex items-center gap-1.5">{item.label}</span>
               {item.badge !== undefined && (
                 <span
                   className={`text-[11px] font-medium tabular-nums ${
-                    active ? 'text-[#0f766e]' : 'text-[#9ca3af]'
+                    active ? 'text-brand' : 'text-quiet'
                   }`}
                 >
                   {item.badge}
@@ -420,7 +424,7 @@ export function ViewTabs<T extends string>({
         })}
       </nav>
       {activeItem?.description && (
-        <p className="px-0.5 text-xs text-[#6b7280]">{activeItem.description}</p>
+        <p className="px-0.5 text-xs text-muted">{activeItem.description}</p>
       )}
     </div>
   );
@@ -449,9 +453,9 @@ export function PaginationControls({
   return (
     <nav
       aria-label={`${label} pagination`}
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-wash px-4 py-2.5"
     >
-      <span className="text-xs font-medium text-[#6b7280] tabular-nums" aria-live="polite">
+      <span className="text-xs font-medium text-muted tabular-nums" aria-live="polite">
         Showing {firstItem}–{lastItem} of {totalItems} {label}
       </span>
       {pageCount > 1 && (
@@ -461,12 +465,12 @@ export function PaginationControls({
             aria-label={`Previous ${label} page`}
             onClick={() => onPageChange(Math.max(0, page - 1))}
             disabled={page === 0}
-            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-copy transition-colors hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
             Previous
           </button>
-          <span className="min-w-20 text-center text-xs font-medium tabular-nums text-[#6b7280]">
+          <span className="min-w-20 text-center text-xs font-medium tabular-nums text-muted">
             Page {page + 1} of {pageCount}
           </span>
           <button
@@ -474,7 +478,7 @@ export function PaginationControls({
             aria-label={`Next ${label} page`}
             onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}
             disabled={page >= pageCount - 1}
-            className="inline-flex items-center gap-1 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-xs font-medium text-[#374151] transition-colors hover:bg-[#f3f4f6] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-copy transition-colors hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next
             <ChevronRight className="h-3.5 w-3.5" />
@@ -550,16 +554,16 @@ export function FilePickerField({
         }}
         className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-3.5 py-2.5 transition-colors ${
           dragging
-            ? 'border-[#0f766e] bg-[#f0fdfa]'
+            ? 'border-brand bg-brand-soft'
             : selectedFilename
-              ? 'border-[#99f6e4] bg-[#f0fdfa]'
-              : 'border-[#d1d5db] bg-[#f9fafb] hover:border-[#0f766e]'
+              ? 'border-edge bg-brand-soft'
+              : 'border-edge bg-wash hover:border-brand'
         } ${disabled ? 'opacity-60' : ''}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-              selectedFilename ? 'bg-[#0f766e] text-white' : 'bg-[#e5e7eb] text-[#374151]'
+              selectedFilename ? 'bg-brand text-white' : 'bg-line text-copy'
             }`}
           >
             {selectedFilename ? <FileText className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
@@ -567,22 +571,22 @@ export function FilePickerField({
           <div className="min-w-0">
             {selectedFilename ? (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="max-w-[260px] truncate text-xs font-semibold text-[#115e59]">
+                <span className="max-w-[260px] truncate text-xs font-semibold text-brand-dark">
                   {selectedFilename}
                 </span>
                 {selectedFileSize !== undefined && (
-                  <span className="text-[11px] font-medium text-[#0f766e]">
+                  <span className="text-[11px] font-medium text-brand">
                     ({formatFileSize(selectedFileSize)})
                   </span>
                 )}
               </div>
             ) : (
-              <p className="text-xs font-medium text-[#374151]">
+              <p className="text-xs font-medium text-copy">
                 Drop a file here or click to browse
               </p>
             )}
             {hint && (
-              <p className="mt-0.5 text-[11px] text-[#6b7280]">{hint}</p>
+              <p className="mt-0.5 text-[11px] text-muted">{hint}</p>
             )}
           </div>
         </div>
@@ -593,7 +597,7 @@ export function FilePickerField({
               type="button"
               onClick={handleClear}
               aria-label="Remove selected file"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#d1d5db] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#374151] transition-colors hover:bg-[#f3f4f6]"
+              className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-copy transition-colors hover:bg-mist"
             >
               <X className="h-3.5 w-3.5" />
               Remove
@@ -603,8 +607,8 @@ export function FilePickerField({
             htmlFor={inputId}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
               disabled
-                ? 'cursor-not-allowed border-[#e5e7eb] bg-[#f3f4f6] text-[#9ca3af]'
-                : 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                ? 'cursor-not-allowed border-line bg-mist text-quiet'
+                : 'border-brand bg-brand text-white hover:bg-brand-dark'
             }`}
           >
             <Upload className="h-3.5 w-3.5" />

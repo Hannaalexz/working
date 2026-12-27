@@ -328,7 +328,7 @@ test(
       await assertSucceeds(
         setDoc(doc(ownerDb, 'users', 'uid_owner', 'private', 'prefs'), {
           ownerUid: 'uid_owner',
-          theme: 'light',
+          theme: 'dark',
           defaultHorizonDays: 30,
           updatedAt: serverTimestamp(),
         }),

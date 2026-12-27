@@ -160,7 +160,7 @@ export class PostgresUserWorkspaceStore {
     prefs: Omit<UserWorkspacePreferences, 'ownerUid' | 'updatedAt'>,
   ): Promise<UserWorkspacePreferences> {
     const branchId = prefs.preferredBranchId?.trim().slice(0, 64) || null;
-    const theme = prefs.theme === 'light' || prefs.theme === 'system' ? prefs.theme : null;
+    const theme = prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'system' ? prefs.theme : null;
     const horizon =
       prefs.defaultHorizonDays !== undefined &&
       [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)

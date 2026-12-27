@@ -20,27 +20,27 @@ function overallTone(status: string): { text: string; bg: string; icon: React.Re
   switch (status) {
     case 'Compatible':
       return {
-        text: 'text-[#15803d]',
-        bg: 'bg-[#f0fdf4] border-[#bbf7d0]',
-        icon: <CheckCircle2 className="h-4 w-4 text-[#15803d]" />,
+        text: 'text-success',
+        bg: 'bg-success-soft border-line',
+        icon: <CheckCircle2 className="h-4 w-4 text-success" />,
       };
     case 'Compatible with Warnings':
       return {
-        text: 'text-[#b45309]',
-        bg: 'bg-[#fffbeb] border-[#fde68a]',
-        icon: <AlertTriangle className="h-4 w-4 text-[#b45309]" />,
+        text: 'text-warning',
+        bg: 'bg-warning-soft border-edge',
+        icon: <AlertTriangle className="h-4 w-4 text-warning" />,
       };
     case 'Incompatible':
       return {
-        text: 'text-[#b91c1c]',
-        bg: 'bg-[#fef2f2] border-[#fecaca]',
-        icon: <XCircle className="h-4 w-4 text-[#b91c1c]" />,
+        text: 'text-danger',
+        bg: 'bg-danger-soft border-line',
+        icon: <XCircle className="h-4 w-4 text-danger" />,
       };
     default:
       return {
-        text: 'text-[#374151]',
-        bg: 'bg-[#f9fafb] border-[#e5e7eb]',
-        icon: <HelpCircle className="h-4 w-4 text-[#6b7280]" />,
+        text: 'text-copy',
+        bg: 'bg-wash border-line',
+        icon: <HelpCircle className="h-4 w-4 text-muted" />,
       };
   }
 }
@@ -122,37 +122,37 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left: Pick Products */}
       <section className="space-y-4 lg:col-span-5">
-        <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-          <div className="border-b border-[#f3f4f6] px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-[#111827]">Select products to check</h2>
-            <p className="mt-0.5 text-xs text-[#6b7280]">
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="border-b border-mist px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-ink">Select products to check</h2>
+            <p className="mt-0.5 text-xs text-muted">
               Pick two or more items to check compatibility, power, and missing accessories.
             </p>
           </div>
           <div className="space-y-3 p-4">
             <label className="relative block">
               <span className="sr-only">Search products</span>
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9ca3af]" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-quiet" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search by name, SKU, or brand"
-                className="w-full rounded-lg border border-[#d1d5db] bg-white py-2 pl-8 pr-3 text-xs text-[#111827] placeholder:text-[#9ca3af] focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/15"
+                className="w-full rounded-lg border border-edge bg-surface py-2 pl-8 pr-3 text-xs text-ink placeholder:text-quiet focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
             </label>
 
-            <ul className="divide-y divide-[#f3f4f6] rounded-lg border border-[#e5e7eb]">
+            <ul className="divide-y divide-mist rounded-lg border border-line">
               {matchingProducts.length === 0 ? (
-                <li className="px-3 py-4 text-center text-xs text-[#6b7280]">No products match your search.</li>
+                <li className="px-3 py-4 text-center text-xs text-muted">No products match your search.</li>
               ) : (
                 matchingProducts.map((p) => {
                   const alreadyIn = selected.some((s) => s.productId === p.id);
                   return (
                     <li key={p.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-[#111827]">{p.name}</div>
-                        <div className="truncate text-[11px] text-[#6b7280]">
+                        <div className="truncate font-medium text-ink">{p.name}</div>
+                        <div className="truncate text-[11px] text-muted">
                           <span className="font-mono">{p.sku}</span> · {p.category}
                         </div>
                       </div>
@@ -161,8 +161,8 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                         onClick={() => addProduct(p.id)}
                         className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                           alreadyIn
-                            ? 'border-[#e5e7eb] bg-[#f9fafb] text-[#374151] hover:bg-[#f3f4f6]'
-                            : 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#0d625b]'
+                            ? 'border-line bg-wash text-copy hover:bg-mist'
+                            : 'border-brand bg-brand text-white hover:bg-brand-dark'
                         }`}
                       >
                         <Plus className="h-3 w-3" />
@@ -174,13 +174,13 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
               )}
             </ul>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-[#374151]">
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-copy">
               <label className="inline-flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={checkPower}
                   onChange={(e) => setCheckPower(e.target.checked)}
-                  className="rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+                  className="rounded border-edge text-brand focus:ring-brand"
                 />
                 Check backup power
               </label>
@@ -189,7 +189,7 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                   type="checkbox"
                   checked={checkRack}
                   onChange={(e) => setCheckRack(e.target.checked)}
-                  className="rounded border-[#d1d5db] text-[#0f766e] focus:ring-[#0f766e]"
+                  className="rounded border-edge text-brand focus:ring-brand"
                 />
                 Check rack space
               </label>
@@ -198,28 +198,28 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
         </div>
 
         {selected.length > 0 && (
-          <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-            <div className="flex items-center justify-between border-b border-[#f3f4f6] px-5 py-3">
-              <h3 className="text-sm font-semibold text-[#111827]">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
+            <div className="flex items-center justify-between border-b border-mist px-5 py-3">
+              <h3 className="text-sm font-semibold text-ink">
                 Selected ({selected.reduce((sum, s) => sum + s.quantity, 0)})
               </h3>
               <button
                 type="button"
                 onClick={() => setSelected([])}
-                className="text-xs font-medium text-[#6b7280] hover:text-[#111827]"
+                className="text-xs font-medium text-muted hover:text-ink"
               >
                 Clear
               </button>
             </div>
-            <ul className="divide-y divide-[#f3f4f6]">
+            <ul className="divide-y divide-mist">
               {selected.map((entry) => {
                 const product = productById.get(entry.productId);
                 if (!product) return null;
                 return (
                   <li key={entry.productId} className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs">
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-[#111827]">{product.name}</div>
-                      <div className="font-mono text-[11px] text-[#6b7280]">{product.sku}</div>
+                      <div className="truncate font-medium text-ink">{product.name}</div>
+                      <div className="font-mono text-[11px] text-muted">{product.sku}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <input
@@ -229,13 +229,13 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                         aria-label={`Quantity for ${product.name}`}
                         value={entry.quantity}
                         onChange={(e) => updateQty(entry.productId, Number(e.target.value))}
-                        className="w-16 rounded-md border border-[#d1d5db] px-2 py-1 text-right text-xs tabular-nums"
+                        className="w-16 rounded-md border border-edge px-2 py-1 text-right text-xs tabular-nums"
                       />
                       <button
                         type="button"
                         aria-label={`Remove ${product.name}`}
                         onClick={() => removeProduct(entry.productId)}
-                        className="rounded-md p-1 text-[#9ca3af] hover:bg-[#fef2f2] hover:text-[#b91c1c]"
+                        className="rounded-md p-1 text-quiet hover:bg-danger-soft hover:text-danger"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -244,11 +244,11 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                 );
               })}
             </ul>
-            <div className="border-t border-[#f3f4f6] bg-[#f9fafb] px-4 py-3">
+            <div className="border-t border-mist bg-wash px-4 py-3">
               <button
                 type="button"
                 onClick={() => onSendToSolution(selected)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0d625b]"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark"
               >
                 Use these items in a Solution
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -272,13 +272,13 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                 <span className="mt-0.5 shrink-0">{tone.icon}</span>
                 <div>
                   <div className={`text-sm font-semibold ${tone.text}`}>{validation.overallStatus}</div>
-                  <p className="mt-0.5 text-xs text-[#374151]">{validation.summary}</p>
+                  <p className="mt-0.5 text-xs text-copy">{validation.summary}</p>
                 </div>
               </div>
               {validation.powerSummary.totalLoadWatts !== null && (
-                <div className="text-right text-xs text-[#374151] tabular-nums">
+                <div className="text-right text-xs text-copy tabular-nums">
                   <div className="font-medium">Power load</div>
-                  <div className="font-semibold text-[#111827]">
+                  <div className="font-semibold text-ink">
                     {validation.powerSummary.totalLoadWatts} W
                     {validation.powerSummary.upsCapacityWatts > 0
                       ? ` / ${validation.powerSummary.upsCapacityWatts} W UPS`
@@ -288,25 +288,25 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
               )}
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-              <div className="border-b border-[#f3f4f6] px-5 py-3">
-                <h3 className="text-sm font-semibold text-[#111827]">Checks ({validation.checks.length})</h3>
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
+              <div className="border-b border-mist px-5 py-3">
+                <h3 className="text-sm font-semibold text-ink">Checks ({validation.checks.length})</h3>
               </div>
-              <ul className="divide-y divide-[#f3f4f6]">
+              <ul className="divide-y divide-mist">
                 {validation.checks.map((chk) => {
                   const statusClass =
                     chk.status === 'Compatible'
-                      ? 'text-[#15803d]'
+                      ? 'text-success'
                       : chk.status === 'Requires Manual Verification'
-                        ? 'text-[#b45309]'
+                        ? 'text-warning'
                         : chk.status === 'Incompatible'
-                          ? 'text-[#b91c1c]'
-                          : 'text-[#6b7280]';
+                          ? 'text-danger'
+                          : 'text-muted';
                   return (
                     <li key={chk.id} className="flex items-start justify-between gap-4 px-5 py-3 text-xs">
                       <div className="min-w-0">
-                        <div className="font-medium text-[#111827]">{chk.title}</div>
-                        <p className="mt-0.5 text-[#6b7280]">{chk.detail}</p>
+                        <div className="font-medium text-ink">{chk.title}</div>
+                        <p className="mt-0.5 text-muted">{chk.detail}</p>
                       </div>
                       <span className={`shrink-0 font-medium whitespace-nowrap ${statusClass}`}>
                         {chk.status}
@@ -318,13 +318,13 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
             </div>
 
             {validation.missingComponents.length > 0 && (
-              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-                <div className="border-b border-[#f3f4f6] px-5 py-3">
-                  <h3 className="text-sm font-semibold text-[#111827]">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="border-b border-mist px-5 py-3">
+                  <h3 className="text-sm font-semibold text-ink">
                     Suggested or missing items ({validation.missingComponents.length})
                   </h3>
                 </div>
-                <ul className="divide-y divide-[#f3f4f6]">
+                <ul className="divide-y divide-mist">
                   {validation.missingComponents.map((miss, idx) => {
                     const matched = miss.sku
                       ? productBySku.get(miss.sku.toLowerCase())
@@ -332,14 +332,14 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
                     return (
                       <li key={`${miss.name}-${idx}`} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
                         <div className="min-w-0">
-                          <div className="font-medium text-[#111827]">{miss.name}</div>
-                          <div className="mt-0.5 text-[#6b7280]">{miss.reason}</div>
+                          <div className="font-medium text-ink">{miss.name}</div>
+                          <div className="mt-0.5 text-muted">{miss.reason}</div>
                         </div>
                         {matched && (
                           <button
                             type="button"
                             onClick={() => addProduct(matched.id)}
-                            className="shrink-0 rounded-md border border-[#d1d5db] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#f3f4f6]"
+                            className="shrink-0 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-mist"
                           >
                             Add {matched.sku}
                           </button>
@@ -352,24 +352,24 @@ export const ProductCompatibilityChecker: React.FC<ProductCompatibilityCheckerPr
             )}
 
             {relatedDocs.length > 0 && (
-              <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white">
-                <div className="border-b border-[#f3f4f6] px-5 py-3">
-                  <h3 className="text-sm font-semibold text-[#111827]">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                <div className="border-b border-mist px-5 py-3">
+                  <h3 className="text-sm font-semibold text-ink">
                     Linked product documents ({relatedDocs.length})
                   </h3>
                 </div>
-                <ul className="divide-y divide-[#f3f4f6]">
+                <ul className="divide-y divide-mist">
                   {relatedDocs.map((doc) => (
                     <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs">
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-[#111827]">{doc.title}</div>
-                        <div className="text-[#6b7280]">{doc.category}</div>
+                        <div className="truncate font-medium text-ink">{doc.title}</div>
+                        <div className="text-muted">{doc.category}</div>
                       </div>
                       {onOpenDocument && (
                         <button
                           type="button"
                           onClick={() => onOpenDocument(doc)}
-                          className="shrink-0 text-xs font-medium text-[#0f766e] hover:underline"
+                          className="shrink-0 text-xs font-medium text-brand hover:underline"
                         >
                           Open
                         </button>

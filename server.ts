@@ -1,3 +1,6 @@
+import { assigned, readProfiles, registerAgentDirectory } from './src/server/agentDirectory.ts';
+import { isAgentKey, questionOwner, SPECIALISTS } from './src/lib/agents.ts';
+import { registerCatalog, withLocalCatalog } from './src/server/localCatalog.ts';
 import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -284,12 +287,14 @@ export function registerAuthAndWorkspaceRoutes(
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
   const resolveDataSource = (): DomainDataSource => {
-    if (deps.dataSource) return deps.dataSource;
+    if (deps.dataSource) return withLocalCatalog(deps.dataSource);
     const syntheticBase = shouldUsePostgresCatalog(process.env)
       ? new PostgresSyntheticDomainDataSource(getSharedPostgresPool(process.env))
       : defaultDomainDataSource;
-    return createConfiguredDomainDataSource(syntheticBase);
+    return withLocalCatalog(createConfiguredDomainDataSource(syntheticBase));
   };
+  registerCatalog(app, authMiddleware, resolveDataSource);
+  registerAgentDirectory(app, authMiddleware);
   const bootstrapLimiter =
     deps.bootstrapLimiter ??
     rateLimit({
@@ -940,11 +945,11 @@ export function registerSecuredApiRoutes(
 ) {
   const authMiddleware = deps.authMiddleware ?? requireAuth;
   const resolveDataSource = (): DomainDataSource => {
-    if (deps.dataSource) return deps.dataSource;
+    if (deps.dataSource) return withLocalCatalog(deps.dataSource);
     const syntheticBase = shouldUsePostgresCatalog(process.env)
       ? new PostgresSyntheticDomainDataSource(getSharedPostgresPool(process.env))
       : defaultDomainDataSource;
-    return createConfiguredDomainDataSource(syntheticBase);
+    return withLocalCatalog(createConfiguredDomainDataSource(syntheticBase));
   };
   const resolveKnowledgeService = (): Promise<KnowledgeService> =>
     deps.knowledgeService ? Promise.resolve(deps.knowledgeService) : getServerKnowledgeService();
@@ -3174,7 +3179,7 @@ export function registerSecuredApiRoutes(
           ? Number((unitPrice * raw.quantity * (1 - lineDiscountPct / 100)).toFixed(2))
           : null;
       const priceProvenance: AmuQuotationDraftLine['priceProvenance'] = hasValidPrice
-        ? isSynthetic
+        ? product.localBranchId ? 'amu-local' : isSynthetic
           ? 'synthetic-demo'
           : 'official-odoo'
         : 'unavailable';
@@ -4607,6 +4612,7 @@ export function registerSecuredApiRoutes(
         return;
       }
       const unexpected = findUnexpectedFields(req.body, [
+        'agent',
         'prompt',
         'history',
         'branchFilter',
@@ -4661,19 +4667,42 @@ export function registerSecuredApiRoutes(
         }
       }
 
+      const profiles = readProfiles();
+      const ctx = req.authContext;
+      const requested = req.body.agent;
+      if (requested !== undefined && !isAgentKey(requested)) {
+        res.status(400).json({error: 'Unknown agent.'});
+        return;
+      }
+      const owner = questionOwner(prompt);
+      const key = requested ?? owner ?? profiles.find(p => p.enabled && assigned(ctx, p.key))?.key;
+      const specialist = profiles.find(p => p.key === key && p.enabled && assigned(ctx, p.key));
+      if (!specialist) {
+        res.status(403).json({error: 'This agent is unavailable for your account.'});
+        return;
+      }
+      if (owner && owner !== specialist.key) {
+        const target = profiles.find(p => p.key === owner && p.enabled && assigned(ctx, p.key));
+        res.json({reply: target ? 'Please switch to ' + target.name + ' for ' + SPECIALISTS[owner].title.toLowerCase() + '.'
+          : 'This task is outside my role. The required specialist is unavailable for your account.',
+          agent: specialist.key, toolCalls: [], citations: [], pendingProposals: []});
+        return;
+      }
       const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
-      const knowledgeSvc = await resolveKnowledgeService();
-      if (dataset.knowledgeDocs.length > 0 && !dataset.provenance.isSynthetic) {
+      const knowledgeSvc = specialist.key === 'product' ? await resolveKnowledgeService() : undefined;
+      if (knowledgeSvc && dataset.knowledgeDocs.length > 0 && !dataset.provenance.isSynthetic) {
         await knowledgeSvc.syncOdooKnowledgeDocs(dataset.knowledgeDocs);
       }
 
       // Build sanitized, branch-authorized AMU workflow context (no contact PII or costs/margins sent to LLM)
-      const workflowStore = getSalesWorkflowPersistence();
-      const canSeeWorkflow =
-        !Array.isArray(req.authContext.allowedAgents) ||
-        req.authContext.allowedAgents.some((a) => ['customer', 'sales', 'product', 'executive'].includes(a));
+      const canSeeWorkflow = ['customer', 'sales', 'product'].includes(specialist.key);
       let workflowContext: Parameters<typeof runEnterpriseAssistantChat>[0]['workflowContext'];
       if (canSeeWorkflow) {
+        const workflowStore = getSalesWorkflowPersistence();
+        const branchMatches = (branchId?: string) => {
+          if (!branchId) return ctx.allowAllBranches && !cleanBranchFilter;
+          return (!cleanBranchFilter || cleanBranchFilter === branchId) && isBranchAuthorized(ctx, branchId);
+        };
         const scopedForWf = filterDatasetByBranchScope(dataset, req.authContext, cleanBranchFilter);
         let activeCustomer: NonNullable<typeof workflowContext>['activeCustomer'];
         let recentInteractions: NonNullable<typeof workflowContext>['recentInteractions'];
@@ -4683,7 +4712,7 @@ export function registerSecuredApiRoutes(
         const cleanIntakeId = typeof activeIntakeId === 'string' && activeIntakeId.trim() ? activeIntakeId.trim() : undefined;
         const cleanDraftId = typeof activeDraftId === 'string' && activeDraftId.trim() ? activeDraftId.trim() : undefined;
 
-        if (cleanCustId) {
+        if (specialist.key === 'customer' && cleanCustId) {
           const found = scopedForWf.customers.find((c) => c.id === cleanCustId);
           if (found) {
             activeCustomer = {
@@ -4694,7 +4723,7 @@ export function registerSecuredApiRoutes(
             };
             const ints = await workflowStore.interactions.listInteractions({ customerId: found.id });
             recentInteractions = ints
-              .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+              .filter((r) => branchMatches(r.branchId))
               .slice(0, 6)
               .map((r) => ({
                 type: r.type,
@@ -4704,9 +4733,9 @@ export function registerSecuredApiRoutes(
                 createdAt: r.createdAt,
               }));
           }
-        } else if (cleanIntakeId) {
+        } else if (specialist.key === 'customer' && cleanIntakeId) {
           const intake = await workflowStore.intakes.getIntakeById(cleanIntakeId);
-          if (intake && isBranchAuthorized(req.authContext, intake.branchId)) {
+          if (intake && branchMatches(intake.branchId)) {
             activeCustomer = {
               id: intake.id,
               name: intake.companyName,
@@ -4716,7 +4745,7 @@ export function registerSecuredApiRoutes(
             };
             const ints = await workflowStore.interactions.listInteractions({ intakeId: intake.id });
             recentInteractions = ints
-              .filter((r) => isBranchAuthorized(req.authContext!, r.branchId))
+              .filter((r) => branchMatches(r.branchId))
               .slice(0, 6)
               .map((r) => ({
                 type: r.type,
@@ -4728,9 +4757,9 @@ export function registerSecuredApiRoutes(
           }
         }
 
-        if (cleanDraftId) {
+        if (specialist.key === 'sales' && cleanDraftId) {
           const draft = await workflowStore.drafts.getDraftById(cleanDraftId);
-          if (draft && isBranchAuthorized(req.authContext, draft.branchId)) {
+          if (draft && branchMatches(draft.branchId)) {
             activeDraft = {
               id: draft.id,
               draftNumber: draft.draftNumber,
@@ -4749,19 +4778,12 @@ export function registerSecuredApiRoutes(
         }
 
         const [allOpps, allDrafts, allAssessments, allIntakes] = await Promise.all([
-          workflowStore.savedOpportunities.listOpportunities(),
-          workflowStore.drafts.listDrafts(),
-          workflowStore.complianceAssessments.listAssessments(),
-          workflowStore.intakes.listIntakes(),
+          specialist.key === 'sales' ? workflowStore.savedOpportunities.listOpportunities() : [],
+          specialist.key === 'sales' ? workflowStore.drafts.listDrafts() : [],
+          specialist.key === 'product' ? workflowStore.complianceAssessments.listAssessments() : [],
+          specialist.key === 'customer' ? workflowStore.intakes.listIntakes() : [],
         ]);
 
-        const branchMatches = (branchId?: string) => {
-          if (!branchId) return req.authContext!.allowAllBranches;
-          if (cleanBranchFilter && cleanBranchFilter.toLowerCase() !== 'all' && branchId !== cleanBranchFilter) {
-            return false;
-          }
-          return isBranchAuthorized(req.authContext!, branchId);
-        };
 
         const savedOpportunities = allOpps
           .filter((o) => branchMatches(o.branchId))
@@ -4830,19 +4852,15 @@ export function registerSecuredApiRoutes(
           complianceSummaries.length > 0 ||
           intakeSummaries.length > 0
         ) {
-          workflowContext = {
-            activeCustomer,
-            recentInteractions,
-            activeDraft,
-            savedOpportunities,
-            draftSummaries,
-            complianceSummaries,
-            intakeSummaries,
-          };
+          workflowContext = specialist.key === 'sales'
+            ? { activeDraft, savedOpportunities, draftSummaries }
+            : specialist.key === 'customer' ? { activeCustomer, recentInteractions, intakeSummaries }
+            : { complianceSummaries };
         }
       }
 
       const response = await runEnterpriseAssistantChat({
+        specialist,
         prompt,
         history: cleanHistory,
         authContext: req.authContext,
@@ -4852,7 +4870,7 @@ export function registerSecuredApiRoutes(
         knowledgeRetriever: knowledgeSvc,
         workflowContext,
       });
-      res.json(response);
+      res.json({ ...response, agent: specialist.key });
     } catch (error: unknown) {
       if (error instanceof BranchAccessDeniedError) {
         res.status(403).json({ error: error.message });
@@ -4989,7 +5007,7 @@ export function registerSecuredApiRoutes(
       const store = new PostgresUserWorkspaceStore(getSharedPostgresPool(process.env));
       const preferences = await store.savePreferences(req.authContext.uid, {
         preferredBranchId: typeof body.preferredBranchId === 'string' ? body.preferredBranchId : undefined,
-        theme: body.theme === 'light' || body.theme === 'system' ? body.theme : undefined,
+        theme: body.theme === 'light' || body.theme === 'dark' || body.theme === 'system' ? body.theme : undefined,
         defaultHorizonDays: typeof body.defaultHorizonDays === 'number' ? (body.defaultHorizonDays as 7 | 30 | 60 | 90 | 180) : undefined,
       });
       res.json({ preferences });

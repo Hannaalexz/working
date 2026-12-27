@@ -1,3 +1,4 @@
+import { ChartPie } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import {
   Bar,
@@ -348,9 +349,10 @@ export const OverviewView: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {variant !== 'analytics' && (
         <PageHeader
+          icon={<ChartPie />}
           title="Business Overview"
           subtitle="A consolidated snapshot of sales, inventory, customers, and assets."
           badge={
@@ -363,16 +365,16 @@ export const OverviewView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowDefinitions((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b4cceb] bg-[#e2ecfa] px-3 py-2 text-xs font-semibold text-[#173f78] transition-colors hover:bg-[#d3e2f7]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-brand-soft px-3 py-2 text-xs font-semibold text-brand-dark transition-colors hover:bg-brand-soft"
             >
-              <BookOpen className="w-3.5 h-3.5 text-[#2563eb]" />
+              <BookOpen className="w-3.5 h-3.5 text-brand" />
               {showDefinitions ? 'Hide Definitions' : 'Metric Definitions'}
             </button>
             <button
               type="button"
               onClick={handleToggleBriefing}
               aria-expanded={showBriefing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#8cdbd0] bg-[#ccf3eb] px-3 py-2 text-xs font-semibold text-[#066862] transition-colors hover:bg-[#b5ebdf]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-success-soft px-3 py-2 text-xs font-semibold text-brand-dark transition-colors hover:bg-success-soft"
             >
               {showBriefing ? 'Hide Briefing' : 'AI Briefing'}
             </button>
@@ -383,7 +385,7 @@ export const OverviewView: React.FC<Props> = ({
                   'Analyze our business performance, identify inventory risks, highlight sales opportunities, identify customers due for replenishment, and show hardware assets approaching warranty expiry. Provide prioritized recommendations.',
                 )
               }
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0ca678] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#098c65] whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-success-dark whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Ask AMU
@@ -406,7 +408,7 @@ export const OverviewView: React.FC<Props> = ({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-500">
-        <span>Sales window: {summary.sales.periodRange.start ?? '—'} → {summary.sales.periodRange.end ?? '—'}</span>
+        <span>Sales {summary.sales.periodRange.start ?? '—'} → {summary.sales.periodRange.end ?? '—'}</span>
         <span>As of {summary.provenance.referenceDate} · {!branchFilter || branchFilter.toLowerCase() === 'all' ? 'All branches' : branchFilter}</span>
       </div>
 
@@ -425,75 +427,75 @@ export const OverviewView: React.FC<Props> = ({
             label: 'Customers',
             subtitle: 'Profiles & history',
             navCheck: 'customer-360',
-            icon: <Users className="h-4 w-4 text-[#1748a8]" />,
-            tone: 'bg-[#e6f0fc] border-[#c2d8f4]',
+            icon: <Users className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-brand-soft border-line',
           },
           {
             key: 'products',
             label: 'Products',
             subtitle: 'Catalog & specs',
             navCheck: 'product-catalog',
-            icon: <Package className="h-4 w-4 text-[#066862]" />,
-            tone: 'bg-[#e4f7f2] border-[#b2e2d7]',
+            icon: <Package className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-success-soft border-edge',
           },
           {
             key: 'knowledge-product-docs',
             label: 'Datasheets & Docs',
             subtitle: 'Manuals & certificates',
             navCheck: 'knowledge',
-            icon: <BookOpen className="h-4 w-4 text-[#1d4ed8]" />,
-            tone: 'bg-[#e8f0fc] border-[#c4d6f4]',
+            icon: <BookOpen className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-brand-soft border-line',
           },
           {
             key: 'opportunities',
             label: 'Opportunities & Tenders',
             subtitle: 'Public tenders & tracking',
             navCheck: 'sales-opportunities',
-            icon: <Lightbulb className="h-4 w-4 text-[#925800]" />,
-            tone: 'bg-[#fef6e6] border-[#edd5a1]',
+            icon: <Lightbulb className="h-4 w-4 text-warning" />,
+            tone: 'bg-danger-soft border-edge',
           },
           {
             key: 'knowledge-requirements',
             label: 'RFPs & Requirements',
             subtitle: 'Upload & review',
             navCheck: 'knowledge',
-            icon: <FileText className="h-4 w-4 text-[#0e5a8a]" />,
-            tone: 'bg-[#e6f4fb] border-[#b8dcee]',
+            icon: <FileText className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-brand-soft border-line',
           },
           {
             key: 'solutions',
             label: 'Solutions & Compliance',
             subtitle: 'Build & verify matrix',
             navCheck: 'solution-builder',
-            icon: <Layers className="h-4 w-4 text-[#066862]" />,
-            tone: 'bg-[#e4f7f3] border-[#addfd4]',
+            icon: <Layers className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-success-soft border-edge',
           },
           {
             key: 'quotations',
             label: 'Quotations',
             subtitle: 'AMU drafts & Odoo',
             navCheck: 'sales-quotations',
-            icon: <FileSpreadsheet className="h-4 w-4 text-[#1748a8]" />,
-            tone: 'bg-[#e7effb] border-[#c0d4f2]',
+            icon: <FileSpreadsheet className="h-4 w-4 text-brand-dark" />,
+            tone: 'bg-wash border-line',
           },
           {
             key: 'inventory',
             label: 'Inventory',
             subtitle: 'Stock health & alerts',
             navCheck: 'inventory-health',
-            icon: <Boxes className="h-4 w-4 text-[#925800]" />,
-            tone: 'bg-[#fdf5e6] border-[#ebd29d]',
+            icon: <Boxes className="h-4 w-4 text-warning" />,
+            tone: 'bg-danger-soft border-edge',
           },
         ];
         const shortcuts = allShortcuts.filter((item) =>
           canNavigateTo(item.navCheck, perms, role, allowedAgents),
         );
 
-        if (shortcuts.length === 0) return null;
+        if (variant === 'analytics' || shortcuts.length === 0) return null;
         return (
           <section className="amu-section-band rounded-xl p-4" aria-label="Sales Workspace shortcuts">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-xs font-bold uppercase tracking-wide text-[#2c4a73]">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-copy">
                 Sales Workspace · Quick Access
               </h2>
               <span className="text-[11px] text-slate-500">Jump straight to everyday tools</span>
@@ -506,11 +508,11 @@ export const OverviewView: React.FC<Props> = ({
                   onClick={() => onNavigate(item.key)}
                   className={`group flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-xs ${item.tone}`}
                 >
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/80 shadow-2xs">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-surface/80 shadow-2xs">
                     {item.icon}
                   </span>
-                  <span className="text-xs font-bold leading-tight text-[#0e2647]">{item.label}</span>
-                  <span className="text-[10px] leading-tight text-[#436085]">{item.subtitle}</span>
+                  <span className="text-xs font-bold leading-tight text-ink">{item.label}</span>
+                  <span className="text-[10px] leading-tight text-copy">{item.subtitle}</span>
                 </button>
               ))}
             </div>
@@ -520,20 +522,20 @@ export const OverviewView: React.FC<Props> = ({
 
       {showDefinitions && (
         <section className="amu-section-band overflow-hidden rounded-xl">
-          <div className="flex items-center justify-between gap-2 border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3">
-            <h2 className="text-sm font-bold text-[#0e2647]">Metric Definitions</h2>
+          <div className="flex items-center justify-between gap-2 border-b border-edge bg-brand-soft px-5 py-3">
+            <h2 className="text-sm font-bold text-ink">Metric Definitions</h2>
             <StatusBadge tone="info">{summary.definitions.length} metrics</StatusBadge>
           </div>
           <div className="grid grid-cols-1 gap-3 p-5 md:grid-cols-2">
             {definitionPage.pageItems.map((def) => (
               <div key={def.id} className="amu-card-slate space-y-1.5 rounded-xl p-3.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[#0e2647]">{def.name}</span>
+                  <span className="font-bold text-ink">{def.name}</span>
                   <StatusBadge tone="coral">{def.category}</StatusBadge>
                 </div>
-                <p className="text-[#2f4b70]">{def.businessMeaning}</p>
-                <div className="text-[11px] text-[#4b688d]">Formula: {def.calculation}</div>
-                <div className="text-[11px] text-[#4b688d]">Source: {def.sourceFields.join(', ')}</div>
+                <p className="text-copy">{def.businessMeaning}</p>
+                <div className="text-[11px] text-copy">Formula: {def.calculation}</div>
+                <div className="text-[11px] text-copy">Source: {def.sourceFields.join(', ')}</div>
               </div>
             ))}
           </div>
@@ -550,17 +552,17 @@ export const OverviewView: React.FC<Props> = ({
 
       {showBriefing && (
         <section className="amu-section-band space-y-4 overflow-hidden rounded-xl">
-          <div className="flex flex-col gap-3 border-b border-[#9fdcd2] bg-[#dcf3ef] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-b border-edge bg-success-soft px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-bold text-[#075953]">AI Executive Briefing</h2>
-              <p className="mt-0.5 text-xs text-[#196b65]">A quick plain-English summary of sales, stock alerts, and follow-ups for your current branch view.</p>
+              <h2 className="text-base font-bold text-success-dark">AI Executive Briefing</h2>
+              <p className="mt-0.5 text-xs text-success-dark">A quick plain-English summary of sales, stock alerts, and follow-ups for your current branch view.</p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleGenerateBriefing}
                 disabled={briefingLoading}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#0ca678] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#098c65] disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg bg-success px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-success-dark disabled:opacity-50 whitespace-nowrap"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${briefingLoading ? 'animate-spin' : ''}`} />
                 {briefingLoading ? 'Preparing…' : briefing ? 'Refresh Briefing' : 'Generate Briefing'}
@@ -568,7 +570,7 @@ export const OverviewView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowBriefing(false)}
-                className="inline-flex items-center rounded-lg border border-[#8cdbd0] bg-white/80 px-3 py-2 text-xs font-semibold text-[#075953] transition-colors hover:bg-white"
+                className="inline-flex items-center rounded-lg border border-edge bg-surface/80 px-3 py-2 text-xs font-semibold text-success-dark transition-colors hover:bg-surface"
               >
                 Close
               </button>
@@ -578,14 +580,14 @@ export const OverviewView: React.FC<Props> = ({
             {briefingError && <SystemNotice tone="error">{briefingError}</SystemNotice>}
 
             {briefingLoading && !briefing && (
-              <div className="flex items-center gap-2.5 rounded-xl bg-[#eefbf5] px-4 py-4 text-sm font-medium text-[#0b5340]">
-                <RefreshCw className="w-4 h-4 animate-spin text-[#0ca678]" />
+              <div className="flex items-center gap-2.5 rounded-xl bg-success-soft px-4 py-4 text-sm font-medium text-success-dark">
+                <RefreshCw className="w-4 h-4 animate-spin text-success" />
                 Preparing your briefing from the latest authorized records…
               </div>
             )}
 
             {!briefing && !briefingLoading && !briefingError && (
-              <p className="text-sm text-[#436085]">Click &ldquo;Generate Briefing&rdquo; to get a live summary of priorities and risks.</p>
+              <p className="text-sm text-copy">Click &ldquo;Generate Briefing&rdquo; to get a live summary of priorities and risks.</p>
             )}
 
             {briefing && (() => {
@@ -607,47 +609,47 @@ export const OverviewView: React.FC<Props> = ({
               return (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="text-base font-bold text-[#0e2647]">{cleanHeadline}</div>
+                  <div className="text-base font-bold text-ink">{cleanHeadline}</div>
                   {isDemoBriefing && <StatusBadge tone="warning">Sample Demo Data</StatusBadge>}
                 </div>
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <div className="amu-card-sky rounded-xl p-4">
-                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#1748a8]">Where Things Stand</div>
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-brand-dark">Where Things Stand</div>
                     {standLines.length > 1 ? (
                       <ul className="space-y-1.5">
                         {standLines.map((line, i) => (
-                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-[#1d3b66]">
-                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" aria-hidden="true" />
+                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-copy">
+                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
                             <span>{line}</span>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-sm leading-relaxed text-[#1d3b66]">{standLines[0] ?? briefing.actualPerformanceSummary}</p>
+                      <p className="text-sm leading-relaxed text-copy">{standLines[0] ?? briefing.actualPerformanceSummary}</p>
                     )}
                   </div>
                   <div className="amu-card-amber rounded-xl p-4">
-                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-[#925800]">What to Watch Next</div>
+                    <div className="mb-2 text-xs font-bold uppercase tracking-wide text-warning">What to Watch Next</div>
                     {watchLines.length > 1 ? (
                       <ul className="space-y-1.5">
                         {watchLines.map((line, i) => (
-                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-[#5e3b06]">
+                          <li key={i} className="flex items-start gap-2 text-sm leading-relaxed text-warning">
                             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97706]" aria-hidden="true" />
                             <span>{line}</span>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-sm leading-relaxed text-[#5e3b06]">{watchLines[0] ?? briefing.forecastAndRiskOutlook}</p>
+                      <p className="text-sm leading-relaxed text-warning">{watchLines[0] ?? briefing.forecastAndRiskOutlook}</p>
                     )}
                     {watchNote && (
-                      <p className="mt-2.5 border-t border-[#e8cf9b] pt-2 text-xs text-[#7c5312]">{watchNote}</p>
+                      <p className="mt-2.5 border-t border-edge pt-2 text-xs text-warning">{watchNote}</p>
                     )}
                   </div>
                 </div>
                 <div>
-                  <div className="mb-3 text-xs font-bold uppercase tracking-wide text-[#3b577c]">Suggested Next Steps</div>
-                  <div className="overflow-x-auto rounded-xl border border-[#b4cae6]">
+                  <div className="mb-3 text-xs font-bold uppercase tracking-wide text-copy">Suggested Next Steps</div>
+                  <div className="overflow-x-auto rounded-xl border border-edge">
                     <table className="w-full border-collapse text-left text-sm">
                       <thead>
                         <tr className="text-xs">
@@ -657,10 +659,10 @@ export const OverviewView: React.FC<Props> = ({
                           <th className="px-4 py-2.5">Why It Helps</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#d4e0ef]">
+                      <tbody className="divide-y divide-line">
                         {briefingActionPage.pageItems.map((act, i) => (
                           <tr key={i}>
-                            <td className="whitespace-nowrap px-4 py-2.5 font-bold text-[#0e2647]">{act.module}</td>
+                            <td className="whitespace-nowrap px-4 py-2.5 font-bold text-ink">{act.module}</td>
                             <td className="whitespace-nowrap px-4 py-2.5">
                               <StatusBadge
                                 tone={
@@ -672,8 +674,8 @@ export const OverviewView: React.FC<Props> = ({
                                 {act.priority}
                               </StatusBadge>
                             </td>
-                            <td className="px-4 py-2.5 text-[#223e64]">{act.action}</td>
-                            <td className="px-4 py-2.5 text-[#496387]">{act.impact}</td>
+                            <td className="px-4 py-2.5 text-copy">{act.action}</td>
+                            <td className="px-4 py-2.5 text-copy">{act.impact}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -704,7 +706,7 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenSales}
               onClick={() => canOpenSales && onNavigate('sales')}
-              className={`amu-kpi-primary relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${
+              className={`amu-kpi-primary relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 canOpenSales ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
@@ -717,7 +719,7 @@ export const OverviewView: React.FC<Props> = ({
                 </span>
                 {canOpenSales && <ArrowUpRight className="h-4 w-4 text-white/85" />}
               </div>
-              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-white tabular-nums">
+              <div className="relative z-10 mt-3 text-xl font-bold tracking-tight text-white tabular-nums">
                 {!perms.viewCostsAndMargins
                   ? 'Restricted'
                   : summary.sales.orderCount > 0
@@ -741,7 +743,7 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenInventory}
               onClick={() => canOpenInventory && onNavigate('inventory')}
-              className={`amu-kpi-coral relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0ca678] ${
+              className={`amu-kpi-coral relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success ${
                 canOpenInventory ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
@@ -754,7 +756,7 @@ export const OverviewView: React.FC<Props> = ({
                 </span>
                 {canOpenInventory && <ArrowUpRight className="h-4 w-4 text-white/85" />}
               </div>
-              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-white tabular-nums">
+              <div className="relative z-10 mt-3 text-xl font-bold tracking-tight text-white tabular-nums">
                 {metrics.totalInventoryValue !== null
                   ? `$${Math.round(metrics.totalInventoryValue).toLocaleString()}`
                   : `${metrics.totalInventoryUnits.toLocaleString()} units`}
@@ -776,25 +778,25 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenCustomer}
               onClick={() => canOpenCustomer && onNavigate('replenishment')}
-              className={`amu-kpi-success relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0aa89e] ${
+              className={`amu-kpi-success relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success ${
                 canOpenCustomer ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
               <div className="relative z-10 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-xs font-semibold text-[#0c6660]">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#0aa89e] text-white">
+                <span className="flex items-center gap-2 text-xs font-semibold text-success-dark">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-success text-white">
                     <Users className="h-4 w-4" />
                   </span>
                   Customer Follow-ups
                 </span>
-                {canOpenCustomer && <ArrowUpRight className="h-4 w-4 text-[#077c75]" />}
+                {canOpenCustomer && <ArrowUpRight className="h-4 w-4 text-success" />}
               </div>
-              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-[#064a46] tabular-nums">
+              <div className="relative z-10 mt-3 text-xl font-bold tracking-tight text-success-dark tabular-nums">
                 {metrics.dueReplenishment} Due
               </div>
-              <div className="relative z-10 mt-1.5 text-xs font-medium text-[#1b645f]">
+              <div className="relative z-10 mt-1.5 text-xs font-medium text-success-dark">
                 {metrics.activeCustomers} active ·{' '}
-                <span className={metrics.atRiskCount > 0 ? 'font-bold text-[#c2410c]' : 'font-bold text-[#077c75]'}>
+                <span className={metrics.atRiskCount > 0 ? 'font-bold text-warning' : 'font-bold text-success'}>
                   {metrics.atRiskCount} at risk
                 </span>
               </div>
@@ -812,23 +814,23 @@ export const OverviewView: React.FC<Props> = ({
               type="button"
               disabled={!canOpenAssets}
               onClick={() => canOpenAssets && onNavigate('assets')}
-              className={`amu-kpi-warning relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e69500] ${
+              className={`amu-kpi-warning relative overflow-hidden rounded-xl p-4 text-left transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning ${
                 canOpenAssets ? 'hover:-translate-y-0.5' : 'cursor-default'
               }`}
             >
               <div className="relative z-10 flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-xs font-semibold text-[#7c4a08]">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#e69500] text-white">
+                <span className="flex items-center gap-2 text-xs font-semibold text-warning">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-warning text-white">
                     <Wrench className="h-4 w-4" />
                   </span>
                   Installed Assets
                 </span>
-                {canOpenAssets && <ArrowUpRight className="h-4 w-4 text-[#a16207]" />}
+                {canOpenAssets && <ArrowUpRight className="h-4 w-4 text-warning" />}
               </div>
-              <div className="relative z-10 mt-3 text-3xl font-bold tracking-tight text-[#5a3204] tabular-nums">
+              <div className="relative z-10 mt-3 text-xl font-bold tracking-tight text-warning tabular-nums">
                 {installedBaseLoading ? '…' : installedBase ? `${installedBase.summary.assetCount}` : '—'}
               </div>
-              <div className="relative z-10 mt-1.5 text-xs font-semibold text-[#7a4b0b]">
+              <div className="relative z-10 mt-1.5 text-xs font-semibold text-warning">
                 {installedBase
                   ? `${installedBase.summary.approachingWarrantyCount + installedBase.summary.expiredWarrantyCount} warranty alerts`
                   : 'Loading…'}
@@ -844,10 +846,10 @@ export const OverviewView: React.FC<Props> = ({
       {/* Section 2: Main Analytics Row — Distinct Banded Cards */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <section className="amu-section-band flex flex-col overflow-hidden rounded-xl xl:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-brand-soft px-5 py-3.5">
             <div>
-              <h2 className="text-sm font-bold text-[#0e2647]">Revenue Trend</h2>
-              <div className="mt-0.5 text-2xl font-bold tracking-tight text-[#123d8a] tabular-nums">
+              <h2 className="text-sm font-bold text-ink">Revenue Trend</h2>
+              <div className="mt-0.5 text-2xl font-bold tracking-tight text-brand-dark tabular-nums">
                 {!perms.viewCostsAndMargins
                   ? 'Restricted'
                   : summary.sales.orderCount > 0
@@ -861,11 +863,11 @@ export const OverviewView: React.FC<Props> = ({
           </div>
           <div className="p-5">
             {summary.sales.revenueTrend.length === 0 ? (
-              <div className="flex h-60 items-center justify-center rounded-xl bg-[#e4ecf8] text-xs font-medium text-[#4a668a]">
+              <div className="flex h-60 items-center justify-center rounded-xl bg-brand-soft text-xs font-medium text-copy">
                 No sales data available.
               </div>
             ) : (
-              <div className="amu-chart-backdrop h-64 rounded-xl border border-[#c3d5ed] bg-[#edf3fb] p-3">
+              <div className="amu-chart-backdrop h-64 rounded-xl border border-line bg-mist p-3">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={summary.sales.revenueTrend}>
                     <defs>
@@ -896,16 +898,16 @@ export const OverviewView: React.FC<Props> = ({
         </section>
 
         <section className="amu-section-band flex flex-col overflow-hidden rounded-xl xl:col-span-4">
-          <div className="flex items-center justify-between border-b border-[#9be0c1] bg-[#dcf6ea] px-5 py-3.5">
-            <h2 className="text-sm font-bold text-[#7c2310]">Items Needing Attention</h2>
+          <div className="flex items-center justify-between border-b border-edge bg-success-soft px-5 py-3.5">
+            <h2 className="text-sm font-bold text-danger">Items Needing Attention</h2>
             <StatusBadge tone="coral">{attentionItems.length} queues</StatusBadge>
           </div>
           {attentionItems.length === 0 ? (
-            <p className="px-5 py-6 text-sm text-[#496387]">
+            <p className="px-5 py-6 text-sm text-copy">
               {installedBaseLoading ? 'Checking…' : 'Nothing urgent to review right now.'}
             </p>
           ) : (
-            <div className="divide-y divide-[#d4e0ef]">
+            <div className="divide-y divide-line">
               {attentionItems.map((item) => {
                 const mappedDest: NavigationKey =
                   item.destination === 'retention'
@@ -922,13 +924,13 @@ export const OverviewView: React.FC<Props> = ({
                     type="button"
                     disabled={!canOpen}
                     onClick={() => canOpen && onNavigate(item.destination)}
-                    className={`flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0ca678] ${
-                      canOpen ? 'hover:bg-[#e1ecfa]' : 'cursor-default'
+                    className={`flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-success ${
+                      canOpen ? 'hover:bg-brand-soft' : 'cursor-default'
                     }`}
                   >
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-bold text-[#0e2647]">{item.title}</span>
-                      <span className="mt-0.5 block text-xs text-[#476387]">{item.detail}</span>
+                      <span className="block text-[13px] font-bold text-ink">{item.title}</span>
+                      <span className="mt-0.5 block text-xs text-copy">{item.detail}</span>
                     </span>
                     <StatusBadge tone={item.tone}>{item.count}</StatusBadge>
                   </button>
@@ -939,11 +941,13 @@ export const OverviewView: React.FC<Props> = ({
         </section>
       </div>
 
+      <details className="space-y-3" open={variant !== 'analytics'}>
+        <summary className="cursor-pointer rounded-xl border border-line bg-surface px-4 py-3 text-xs font-semibold text-brand">Revenue by category, customer and branch</summary>
       {/* Section 3: Secondary Analytics — Tinted Domain Bands */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="amu-card-sky overflow-hidden rounded-xl">
-          <div className="border-b border-[#abc8f4] bg-[#dce9fd] px-4 py-2.5">
-            <h3 className="text-sm font-bold text-[#143d78]">Revenue by Category</h3>
+          <div className="border-b border-edge bg-brand-soft px-4 py-2.5">
+            <h3 className="text-sm font-bold text-brand-dark">Revenue by Category</h3>
           </div>
           <div className="h-56 p-3">
             {categoryChart.length > 0 ? (
@@ -971,8 +975,8 @@ export const OverviewView: React.FC<Props> = ({
         </div>
 
         <div className="amu-card-coral overflow-hidden rounded-xl">
-          <div className="border-b border-[#9be0c1] bg-[#d2f2e3] px-4 py-2.5">
-            <h3 className="text-sm font-bold text-[#0b5340]">Customer Segments</h3>
+          <div className="border-b border-edge bg-success-soft px-4 py-2.5">
+            <h3 className="text-sm font-bold text-success-dark">Customer Segments</h3>
           </div>
           <div className="h-56 p-3">
             {retentionChart.length > 0 ? (
@@ -1004,8 +1008,8 @@ export const OverviewView: React.FC<Props> = ({
         </div>
 
         <div className="amu-card-teal overflow-hidden rounded-xl">
-          <div className="border-b border-[#96dcd2] bg-[#c9eee8] px-4 py-2.5">
-            <h3 className="text-sm font-bold text-[#075953]">Revenue by Branch</h3>
+          <div className="border-b border-edge bg-success-soft px-4 py-2.5">
+            <h3 className="text-sm font-bold text-success-dark">Revenue by Branch</h3>
           </div>
           <div className="h-56 p-3">
             <ResponsiveContainer width="100%" height="100%">
@@ -1030,20 +1034,23 @@ export const OverviewView: React.FC<Props> = ({
         </div>
       </div>
 
+      </details>
+      <details className="space-y-3" open={variant !== 'analytics'}>
+        <summary className="cursor-pointer rounded-xl border border-line bg-surface px-4 py-3 text-xs font-semibold text-brand">Top products and customer activity</summary>
       {/* Section 4: Top Products & Customer Activity */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="amu-section-band overflow-hidden rounded-xl">
-          <div className="flex items-center justify-between border-b border-[#b7cef0] bg-[#e3edfc] px-5 py-3">
-            <h3 className="text-sm font-bold text-[#0e2647]">Top Products</h3>
-            <button type="button" onClick={() => onNavigate('products')} className="text-xs font-bold text-[#2563eb] hover:underline">
+          <div className="flex items-center justify-between border-b border-edge bg-brand-soft px-5 py-3">
+            <h3 className="text-sm font-bold text-ink">Top Products</h3>
+            <button type="button" onClick={() => onNavigate('products')} className="text-xs font-bold text-brand hover:underline">
               View All →
             </button>
           </div>
           <div className="p-4">
             {summary.products.bestSellingProducts.length === 0 ? (
-              <p className="text-xs text-[#4a668a]">No orders yet.</p>
+              <p className="text-xs text-copy">No orders yet.</p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-[#b4cae6]">
+              <div className="overflow-x-auto rounded-xl border border-edge">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr>
@@ -1053,13 +1060,13 @@ export const OverviewView: React.FC<Props> = ({
                       <th className="px-3.5 py-2.5 text-right">Revenue</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#d4e0ef]">
+                  <tbody className="divide-y divide-line">
                     {summary.products.bestSellingProducts.slice(0, 5).map((prod) => (
                       <tr key={prod.productId}>
-                        <td className="px-3.5 py-2.5 font-bold text-[#0e2647]">{prod.name}</td>
-                        <td className="px-3.5 py-2.5 font-mono text-[#466287]">{prod.sku}</td>
-                        <td className="px-3.5 py-2.5 text-right tabular-nums text-[#2c4a73]">{prod.unitsSold}</td>
-                        <td className="px-3.5 py-2.5 text-right font-bold tabular-nums text-[#077c75]">${prod.revenue.toLocaleString()}</td>
+                        <td className="px-3.5 py-2.5 font-bold text-ink">{prod.name}</td>
+                        <td className="px-3.5 py-2.5 font-mono text-copy">{prod.sku}</td>
+                        <td className="px-3.5 py-2.5 text-right tabular-nums text-copy">{prod.unitsSold}</td>
+                        <td className="px-3.5 py-2.5 text-right font-bold tabular-nums text-success">${prod.revenue.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1070,18 +1077,18 @@ export const OverviewView: React.FC<Props> = ({
         </div>
 
         <div className="amu-section-band overflow-hidden rounded-xl">
-          <div className="flex items-center justify-between border-b border-[#edd080] bg-[#fdefc7] px-5 py-3">
-            <h3 className="text-sm font-bold text-[#613705]">Customer Activity</h3>
-            <button type="button" onClick={() => onNavigate('customers')} className="text-xs font-bold text-[#b45309] hover:underline">
+          <div className="flex items-center justify-between border-b border-edge bg-warning-soft px-5 py-3">
+            <h3 className="text-sm font-bold text-warning">Customer Activity</h3>
+            <button type="button" onClick={() => onNavigate('customers')} className="text-xs font-bold text-warning hover:underline">
               View All →
             </button>
           </div>
           <div className="grid grid-cols-2 gap-3 p-4 text-xs">
             {[
-              { label: 'Repeat Buyers', value: summary.customers.repeatCustomers, style: 'amu-card-sky', labelClass: 'text-[#1c4488]', valClass: 'text-[#0d2d66]' },
-              { label: 'New Accounts', value: summary.customers.newCustomers, style: 'amu-card-teal', labelClass: 'text-[#0c6660]', valClass: 'text-[#064a46]' },
-              { label: 'At Risk', value: summary.customers.decliningCustomers, style: 'amu-card-amber', labelClass: 'text-[#7c4a08]', valClass: 'text-[#965700]' },
-              { label: 'Avg. Frequency', value: summary.customers.averagePurchaseFrequencyDays !== null ? `${summary.customers.averagePurchaseFrequencyDays}d` : '—', style: 'amu-card-coral', labelClass: 'text-[#0b5340]', valClass: 'text-[#0a4d3c]' },
+              { label: 'Repeat Buyers', value: summary.customers.repeatCustomers, style: 'amu-card-sky', labelClass: 'text-copy', valClass: 'text-brand-dark' },
+              { label: 'New Accounts', value: summary.customers.newCustomers, style: 'amu-card-teal', labelClass: 'text-success-dark', valClass: 'text-success-dark' },
+              { label: 'At Risk', value: summary.customers.decliningCustomers, style: 'amu-card-amber', labelClass: 'text-warning', valClass: 'text-warning' },
+              { label: 'Avg. Frequency', value: summary.customers.averagePurchaseFrequencyDays !== null ? `${summary.customers.averagePurchaseFrequencyDays}d` : '—', style: 'amu-card-coral', labelClass: 'text-success-dark', valClass: 'text-success-dark' },
             ].map(({ label, value, style, labelClass, valClass }) => (
               <div key={label} className={`rounded-xl ${style} p-4`}>
                 <div className={`text-xs font-bold ${labelClass}`}>{label}</div>
@@ -1093,6 +1100,7 @@ export const OverviewView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+      </details>
     </div>
   );
 };
