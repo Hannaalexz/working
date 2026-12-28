@@ -56,9 +56,9 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-edge bg-surface shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-6 py-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <FileText className="h-4 w-4 shrink-0 text-brand-dark" />

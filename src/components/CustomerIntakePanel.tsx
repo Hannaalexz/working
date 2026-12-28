@@ -4,8 +4,11 @@ import {
   ArrowRight,
   CheckCircle2,
   FileText,
+  Mail,
+  Phone,
   Plus,
   Search,
+  User,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -20,7 +23,6 @@ import {
   confirmCustomerIntakeHandoffApi,
   createCustomerIntakeApi,
   listCustomerIntakesApi,
-  updateCustomerIntakeApi,
 } from '../services/salesWorkflowApi.ts';
 import { CustomerInteractionsPanel } from './CustomerInteractionsPanel.tsx';
 import { StatusBadge, type BadgeTone } from './ui/WorkspacePrimitives.tsx';
@@ -46,16 +48,14 @@ function intakeStatusMeta(status: CustomerIntakeRecord['status']): {
   tone: BadgeTone;
 } {
   switch (status) {
-    case 'qualified':
-      return { label: 'Qualified', tone: 'info' };
     case 'handoff-queued':
-      return { label: 'Pending Sync', tone: 'warning' };
+      return { label: 'Waiting to sync', tone: 'warning' };
     case 'odoo-linked':
-      return { label: 'Active Customer', tone: 'success' };
+      return { label: 'In Directory', tone: 'success' };
     case 'archived':
       return { label: 'Archived', tone: 'neutral' };
     default:
-      return { label: 'Draft', tone: 'neutral' };
+      return { label: 'Saved', tone: 'info' };
   }
 }
 
@@ -70,6 +70,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   // Create form state
@@ -101,7 +102,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setIntakes(list);
       setSelectedId((prev) => (prev && list.some((i) => i.id === prev) ? prev : list[0]?.id ?? null));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load leads.');
+      setError(err instanceof Error ? err.message : 'Unable to load saved customers.');
     } finally {
       setLoading(false);
     }
@@ -111,10 +112,43 @@ export const CustomerIntakePanel: React.FC<Props> = ({
     void load();
   }, [load]);
 
-  const branchName = (id: string) =>
-    availableBranches.find((b) => b.id === id)?.name || id;
+  const branchName = (id: string) => {
+    const raw = availableBranches.find((b) => b.id === id)?.name || id;
+    return raw.replace(/^AMU Demo\s*[—–-]\s*/i, '');
+  };
 
-  const selectedIntake = intakes.find((i) => i.id === selectedId) ?? null;
+  const cleanSummary = (text: string) =>
+    text.replace(/^Synthetic demo lead:\s*/i, '').trim();
+
+  const cleanContactName = (name: string) =>
+    name.replace(/\s*\(Demo(?:\s+Contact)?\)\s*/gi, '').trim();
+
+  const friendlyHandoffMessage = (message: string) => {
+    if (/Local Odoo 18 connector is not reachable/i.test(message)) {
+      return 'Saved and waiting to sync with your main customer list (not connected right now).';
+    }
+    if (/Write endpoint is pending connector enablement/i.test(message)) {
+      return 'Saved and queued for your main customer list (Odoo). Automatic sync will be turned on shortly.';
+    }
+    return message;
+  };
+
+  const filteredIntakes = intakes.filter((item) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.companyName.toLowerCase().includes(q) ||
+      (item.contactName ?? '').toLowerCase().includes(q) ||
+      (item.contactEmail ?? '').toLowerCase().includes(q) ||
+      (item.city ?? '').toLowerCase().includes(q) ||
+      item.segment.toLowerCase().includes(q)
+    );
+  });
+
+  const selectedIntake =
+    filteredIntakes.find((i) => i.id === selectedId) ??
+    intakes.find((i) => i.id === selectedId) ??
+    null;
 
   const handleCheckDuplicates = async () => {
     if (!companyName.trim()) {
@@ -166,7 +200,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setDuplicates(null);
       setShowCreateForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save lead.');
+      setError(err instanceof Error ? err.message : 'Failed to save customer.');
     } finally {
       setSaving(false);
     }
@@ -183,7 +217,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       setHandoffTarget(null);
       setHandoffAck(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send lead.');
+      setError(err instanceof Error ? err.message : 'Could not add customer to directory.');
     } finally {
       setSubmittingHandoff(false);
     }
@@ -191,10 +225,16 @@ export const CustomerIntakePanel: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-3.5">
-        <div className="text-xs text-muted">
-          <strong className="font-semibold text-ink">{intakes.length}</strong> saved lead
-          {intakes.length === 1 ? '' : 's'}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search saved customers…"
+            className="w-full rounded-lg border border-edge bg-surface py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-brand focus:outline-none"
+          />
         </div>
         <button
           type="button"
@@ -205,7 +245,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
           className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark"
         >
           {showCreateForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-          {showCreateForm ? 'Close Form' : 'New Lead'}
+          {showCreateForm ? 'Close Form' : 'Add Customer'}
         </button>
       </div>
 
@@ -215,16 +255,17 @@ export const CustomerIntakePanel: React.FC<Props> = ({
         </div>
       )}
 
-      {handoffMessage && (
+      {handoffMessage && selectedIntake?.handoffStatusMessage !== handoffMessage && (
         <div className="flex items-start justify-between gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-            <span>{handoffMessage}</span>
+            <span>{friendlyHandoffMessage(handoffMessage)}</span>
           </div>
           <button
             type="button"
             onClick={() => setHandoffMessage(null)}
-            className="text-warning hover:text-warning"
+            aria-label="Dismiss notice"
+            className="text-warning hover:opacity-75"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -235,7 +276,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
         <form onSubmit={handleCreate} className="space-y-4 rounded-xl border border-line bg-surface p-5">
           <div className="flex items-center gap-2 border-b border-mist pb-3">
             <UserPlus className="h-4 w-4 text-brand" />
-            <h4 className="text-sm font-semibold text-ink">New Lead</h4>
+            <h4 className="text-sm font-semibold text-ink">New Customer</h4>
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -388,7 +429,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 disabled={saving}
                 className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
               >
-                {saving ? 'Saving…' : 'Save Lead'}
+                {saving ? 'Saving…' : 'Save Customer'}
               </button>
             </div>
           </div>
@@ -398,17 +439,19 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="overflow-hidden rounded-xl border border-line bg-surface lg:col-span-4">
           <div className="border-b border-mist bg-wash px-4 py-2.5 text-xs font-semibold text-copy">
-            Leads ({intakes.length})
+            Saved ({filteredIntakes.length})
           </div>
           {loading ? (
             <p className="p-4 text-xs text-muted">Loading…</p>
-          ) : intakes.length === 0 ? (
+          ) : filteredIntakes.length === 0 ? (
             <p className="p-5 text-xs text-muted">
-              No leads yet. Click <strong>New Lead</strong> to add one.
+              {searchTerm.trim()
+                ? 'No saved customers match your search.'
+                : <>No saved customers yet. Click <strong>Add Customer</strong> to start.</>}
             </p>
           ) : (
             <div className="divide-y divide-mist">
-              {intakes.map((intake) => {
+              {filteredIntakes.map((intake) => {
                 const meta = intakeStatusMeta(intake.status);
                 const active = intake.id === selectedId;
                 return (
@@ -422,7 +465,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-xs font-semibold text-ink">{intake.companyName}</span>
-                      <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
+                      <span className="shrink-0 text-[11px] text-muted">{meta.label}</span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-muted">
                       {intake.segment} · {branchName(intake.branchId)}
@@ -454,23 +497,6 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {selectedIntake.status === 'draft-intake' && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await updateCustomerIntakeApi(selectedIntake.id, { status: 'qualified' });
-                            setIntakes((prev) => prev.map((i) => (i.id === res.intake.id ? res.intake : i)));
-                          } catch (err) {
-                            setError(err instanceof Error ? err.message : 'Failed to update status.');
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
-                        Qualify
-                      </button>
-                    )}
                     {onPrepareQuotationForIntake && (
                       <button
                         type="button"
@@ -489,24 +515,48 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                             setHandoffTarget(selectedIntake);
                             setHandoffAck(false);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md bg-ink px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-ink"
+                          className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
                         >
-                          Send to Odoo
+                          Send to Customer List
                           <ArrowRight className="h-3 w-3" />
                         </button>
                       )}
                   </div>
                 </div>
 
+                {(selectedIntake.contactName || selectedIntake.contactEmail || selectedIntake.contactPhone) && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-copy">
+                    {selectedIntake.contactName && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <User className="h-3.5 w-3.5 text-muted" />
+                        <strong className="font-medium text-ink">{cleanContactName(selectedIntake.contactName)}</strong>
+                      </span>
+                    )}
+                    {selectedIntake.contactEmail && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Mail className="h-3.5 w-3.5 text-muted" />
+                        {selectedIntake.contactEmail}
+                      </span>
+                    )}
+                    {selectedIntake.contactPhone && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="h-3.5 w-3.5 text-muted" />
+                        {selectedIntake.contactPhone}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {selectedIntake.requirementsSummary && (
-                  <div className="rounded-lg border border-mist bg-wash px-3.5 py-2.5 text-xs text-copy">
-                    {selectedIntake.requirementsSummary}
+                  <div className="rounded-lg border border-mist bg-wash px-3.5 py-2.5 text-xs leading-relaxed text-copy">
+                    {cleanSummary(selectedIntake.requirementsSummary)}
                   </div>
                 )}
 
                 {selectedIntake.handoffStatusMessage && (
-                  <div className="rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-xs text-warning">
-                    {selectedIntake.handoffStatusMessage}
+                  <div className="flex items-start gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+                    <span>{friendlyHandoffMessage(selectedIntake.handoffStatusMessage)}</span>
                   </div>
                 )}
               </div>
@@ -514,7 +564,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
               <CustomerInteractionsPanel
                 intakeId={selectedIntake.id}
                 entityName={selectedIntake.companyName}
-                entityLabel="Lead"
+                entityLabel="Customer"
                 branchId={selectedIntake.branchId}
                 onAnalyzeWithAi={onOpenAiWithPrompt}
                 onOpenQuotation={
@@ -526,7 +576,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             </>
           ) : (
             <div className="rounded-xl border border-dashed border-edge bg-surface p-10 text-center text-xs text-muted">
-              Select a lead to view details, notes, and quotes.
+              Select a customer on the left to view details, notes, and quotes.
             </div>
           )}
         </div>
@@ -544,9 +594,9 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-2xl"
           >
-            <h4 className="text-sm font-semibold text-ink">Send Lead to Odoo</h4>
-            <p className="text-xs text-copy">
-              Send <strong>{handoffTarget.companyName}</strong> to be added as a customer record.
+            <h4 className="text-sm font-semibold text-ink">Send to Customer List</h4>
+            <p className="text-xs leading-relaxed text-copy">
+              This marks <strong>{handoffTarget.companyName}</strong> to be added to your main customer list (Odoo). If Odoo isn&apos;t connected right now, they stay saved here in a waiting queue.
             </p>
             <label className="flex items-start gap-2 text-xs text-copy">
               <input
@@ -555,7 +605,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                 onChange={(e) => setHandoffAck(e.target.checked)}
                 className="mt-0.5 rounded border-edge text-brand focus:ring-brand"
               />
-              <span>I confirmed this customer is not already in the directory.</span>
+              <span>I confirmed this customer isn&apos;t already on the list.</span>
             </label>
             <div className="flex justify-end gap-2">
               <button

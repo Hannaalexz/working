@@ -17,6 +17,7 @@ export function ThemePicker({ value, onChange, disabled }: {
   disabled?: boolean;
 }) {
   const current = useContext(ThemeContext);
+  const selected = value ?? current;
   return (
     <fieldset className="min-w-0" disabled={disabled}>
       <legend className="mb-2 text-xs font-semibold text-copy">Appearance</legend>
@@ -25,7 +26,7 @@ export function ThemePicker({ value, onChange, disabled }: {
           <button
             key={mode}
             type="button"
-            aria-pressed={(value ?? current) === mode}
+            aria-pressed={selected === mode}
             onClick={() => onChange(mode)}
             className="flex flex-1 items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-xs font-medium text-muted hover:bg-mist aria-pressed:bg-brand-soft aria-pressed:text-brand-dark"
           >
@@ -34,6 +35,11 @@ export function ThemePicker({ value, onChange, disabled }: {
           </button>
         ))}
       </div>
+      {selected === 'system' && (
+        <p className="mt-1.5 text-[11px] text-muted">
+          Follows your device&apos;s light or dark setting.
+        </p>
+      )}
     </fieldset>
   );
 }

@@ -1,5 +1,5 @@
 import { useAgents } from './AgentSettings.tsx';
-import { actionLabels, SPECIALISTS, isAgentKey, questionOwner, type AgentProfile } from '../lib/agents.ts';
+import { actionLabels, formatAgentIntro, SPECIALISTS, isAgentKey, questionOwner, type AgentProfile } from '../lib/agents.ts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -229,9 +229,10 @@ export const AiAssistantView: React.FC<Props> = ({
   const specialist = available.find(a => a.key === agentKey);
   const scope = (agent: AgentProfile) => {
     const spec = SPECIALISTS[agent.key];
-    if (!agent.disabledTools?.length) return spec.scope;
+    if (!agent.disabledTools?.length) return formatAgentIntro(agent.key, agent.name);
     const availableTools = spec.tools.filter(tool => !agent.disabledTools?.includes(tool));
-    return availableTools.map(tool => actionLabels[tool]).join(', ') || 'Sales totals and quotation status';
+    const list = availableTools.map(tool => actionLabels[tool]).join(', ') || 'sales totals and quotation status';
+    return `Selam! I'm ${agent.name} — I can help you with ${list.toLowerCase()}.`;
   };
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -845,6 +846,7 @@ export const AiAssistantView: React.FC<Props> = ({
                     totalItems={historyPage.totalItems}
                     onPageChange={historyPage.setPage}
                     label="chats"
+                    compact
                   />
                 </div>
               )}
@@ -863,12 +865,12 @@ export const AiAssistantView: React.FC<Props> = ({
                     setAgentKey(isAgentKey(value) ? value : '');
                   }}>
                   <option value="">Choose automatically</option>
-                  {available.map(a => <option key={a.key} value={a.key}>{a.name} / {SPECIALISTS[a.key].title}</option>)}
+                  {available.map(a => <option key={a.key} value={a.key}>{SPECIALISTS[a.key].emoji} {a.name}</option>)}
                   {agentKey && !specialist && <option value={agentKey}>Unavailable</option>}
                 </select>
               </label>
-              <span className="text-muted">{agentError || (specialist ? scope(specialist) :
-                agents.length && !available.length ? 'No agents assigned. Contact your administrator.' : 'Changing agents starts a new chat.')}</span>
+              <span className="text-muted">{agentError || (specialist ? SPECIALISTS[specialist.key].title :
+                agents.length && !available.length ? 'No agents assigned. Contact your administrator.' : 'Pick a teammate or let AMU route your question.')}</span>
             </div>
             {/* Slim toolbar shown when sidebar is collapsed or on mobile */}
             <div
@@ -909,15 +911,15 @@ export const AiAssistantView: React.FC<Props> = ({
               {messages.length === 0 ? (
                 <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-6 py-10">
                   <h2 className="text-xl font-bold tracking-tight text-ink">
-                    {specialist ? 'Ask ' + specialist.name : 'How can I help?'}
+                    {specialist ? `${SPECIALISTS[specialist.key].emoji} Hey, I'm ${specialist.name}!` : 'Meet your Ask AMU team'}
                   </h2>
-                  <p className="mt-1.5 text-center text-sm text-slate-600">
-                    {specialist ? scope(specialist) : 'Choose a specialist or ask a question.'}
+                  <p className="mt-1.5 max-w-lg text-center text-sm text-copy">
+                    {specialist ? scope(specialist) : 'Pick anyone below to chat, or just ask a question and the right teammate will jump in.'}
                   </p>
                   <div className="mt-5 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
                     {(specialist ? [specialist] : available).map((agent, idx) => {
                       const spec = SPECIALISTS[agent.key];
-                      const item = { title: agent.name + ' / ' + spec.title, prompt: agent.disabledTools?.length ? 'What can you do?' : spec.example };
+                      const prompt = agent.disabledTools?.length ? 'What can you do?' : spec.example;
                       const cardThemes = [
                         'amu-card-coral hover:shadow-sm',
                         'amu-card-sky hover:shadow-sm',
@@ -932,17 +934,24 @@ export const AiAssistantView: React.FC<Props> = ({
                       ];
                       return (
                         <button
-                          key={item.title}
+                          key={agent.key}
                           type="button"
-                          onClick={() => void handleSend(item.prompt, agent.key)}
+                          onClick={() => {
+                            setAgentKey(agent.key);
+                            void handleSend(prompt, agent.key);
+                          }}
                           disabled={sending}
                           className={`group rounded-xl px-4 py-3.5 text-left transition hover:-translate-y-0.5 disabled:opacity-50 ${cardThemes[idx % cardThemes.length]}`}
                         >
-                          <div className={`text-[13px] font-bold ${titleColors[idx % titleColors.length]}`}>
-                            {item.title}
+                          <div className={`flex items-center gap-1.5 text-[13px] font-bold ${titleColors[idx % titleColors.length]}`}>
+                            <span aria-hidden="true" className="text-base leading-none">{spec.emoji}</span>
+                            <span>{agent.name}</span>
                           </div>
-                          <div className="mt-0.5 line-clamp-2 text-xs text-slate-700">
-                            {item.prompt}
+                          <p className="mt-1 text-xs leading-relaxed text-copy">
+                            {scope(agent)}
+                          </p>
+                          <div className="mt-2 text-[11px] font-medium text-muted group-hover:text-ink">
+                            Try: “{prompt}”
                           </div>
                         </button>
                       );
@@ -962,7 +971,10 @@ export const AiAssistantView: React.FC<Props> = ({
                         </div>
                       ) : (
                         <div className="w-full space-y-2 rounded-2xl border border-line bg-wash px-5 py-4 shadow-xs">
-                          <div className="text-xs font-bold uppercase tracking-wide text-success-dark">{specialist?.name || 'AMU'}</div>
+                          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-success-dark">
+                            {specialist && <span aria-hidden="true" className="text-sm leading-none">{SPECIALISTS[specialist.key].emoji}</span>}
+                            <span>{specialist?.name || 'AMU'}</span>
+                          </div>
                           <FormattedAssistantMessage content={msg.content} />
                           {((msg.toolCalls?.length ?? 0) > 0 || (msg.citations?.length ?? 0) > 0) && (
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-slate-500">
@@ -985,8 +997,11 @@ export const AiAssistantView: React.FC<Props> = ({
 
                   {sending && (
                     <div className="space-y-1" role="status">
-                      <div className="text-xs font-semibold text-brand">AMU</div>
-                      <p className="text-sm text-slate-500">Checking authorized data…</p>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
+                        {specialist && <span aria-hidden="true" className="text-sm leading-none">{SPECIALISTS[specialist.key].emoji}</span>}
+                        <span>{specialist?.name || 'AMU'}</span>
+                      </div>
+                      <p className="text-sm text-muted">Looking that up for you…</p>
                     </div>
                   )}
 

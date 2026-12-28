@@ -60,6 +60,7 @@ interface Props {
   authContext: AuthContext;
   branchFilter: string;
   onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
+  onThemeChange?: (next: Theme) => void;
 }
 
 interface DirectoryUser {
@@ -210,6 +211,7 @@ export function PlatformAdministrationView({
   authContext,
   branchFilter,
   onPreferencesUpdated,
+  onThemeChange,
 }: Props) {
   if (mode === 'users' || mode === 'roles') {
     return (
@@ -234,6 +236,7 @@ export function PlatformAdministrationView({
       data={data}
       authContext={authContext}
       onPreferencesUpdated={onPreferencesUpdated}
+      onThemeChange={onThemeChange}
     />
   );
 }
@@ -1908,10 +1911,12 @@ function PlatformSettingsView({
   data,
   authContext,
   onPreferencesUpdated,
+  onThemeChange,
 }: {
   data: WorkspaceDataset;
   authContext: AuthContext;
   onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
+  onThemeChange?: (next: Theme) => void;
 }) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -2139,7 +2144,13 @@ function PlatformSettingsView({
               ))}
             </select>
           </label>
-          <ThemePicker value={theme} onChange={setTheme} />
+          <ThemePicker
+            value={theme}
+            onChange={(next) => {
+              setTheme(next);
+              onThemeChange?.(next);
+            }}
+          />
           <div className="sm:col-span-3 flex justify-end">
             <button
               type="submit"

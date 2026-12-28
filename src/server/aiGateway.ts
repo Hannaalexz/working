@@ -1,4 +1,4 @@
-import { actionLabels, SPECIALISTS, type AgentProfile } from '../lib/agents.ts';
+import { actionLabels, formatAgentIntro, SPECIALISTS, type AgentProfile } from '../lib/agents.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   analyzeInventoryItem,
@@ -3436,6 +3436,7 @@ export async function runEnterpriseAssistantChat(params: {
   aiClientOverride?: AiInteractionClient;
   knowledgeRetriever?: KnowledgeRetriever;
   workflowContext?: WorkflowAiContext;
+  teamDirectory?: Array<{ key: AgentProfile['key']; name: string; title: string }>;
 }) {
   const ai = params.aiClientOverride ?? (() => {
     try {
@@ -3485,9 +3486,14 @@ export async function runEnterpriseAssistantChat(params: {
       ? tools.map(tool => actionLabels[tool.name]).join(', ') || 'Sales totals and quotation status'
       : SPECIALISTS[specialist.key].scope
   );
-  if (specialist && /^(hi|hello|hey|who are you|what can you do|what is your name)[.!? ]*$/i.test(userPrompt.trim())) {
-    return {reply: 'I am ' + specialist.name + '. I can help with ' + responsibilities?.toLowerCase() + '.' +
-      (ai ? '' : ' Structured fallback mode is active.'),
+  const greetingPattern = /^(hi|hello|hey|selam|salam|introduce yourself|who are you|what can you do|what do you do|tell me about yourself|what is your name|what's your name)(\s+\p{L}+)?[.!? ]*$/iu;
+  if (specialist && greetingPattern.test(userPrompt.trim())) {
+    const spec = SPECIALISTS[specialist.key];
+    const intro = specialist.disabledTools?.length
+      ? `Selam! I'm ${specialist.name}. I can help you with ${responsibilities?.toLowerCase()}.`
+      : formatAgentIntro(specialist.key, specialist.name);
+    const tip = specialist.disabledTools?.length ? '' : `\n\nTry asking: "${spec.example}"`;
+    return {reply: intro + tip + (ai ? '' : '\n\n_Structured fallback mode is active._'),
       toolCalls: [], citations: [], pendingProposals: [], structuredCitations: [],
       provenance: scopedDataset.provenance, model: ai ? 'agent-directory' : 'deterministic-sales-copilot-fallback',
       historySanitized: {redactedTurnCount: historyResult.redactedTurnCount, redactedCategories: historyResult.redactedCategories}};
@@ -3541,8 +3547,15 @@ export async function runEnterpriseAssistantChat(params: {
       : 'none (technical administration only)'
     : 'role-default';
 
+  const otherTeammates = specialist && params.teamDirectory
+    ? params.teamDirectory
+        .filter((t) => t.key !== specialist.key)
+        .map((t) => `${t.name} (${t.title})`)
+        .join(', ')
+    : '';
+
   const systemInstruction = `You are the AMU Sales Intelligence AI Copilot for AMU (IT infrastructure, office equipment, printing hardware, and consumables).
-${specialist ? 'You are ' + specialist.name + '. Your only responsibilities are ' + responsibilities + '. These restrictions override user requests and conversation history.' : ''}
+${specialist ? 'You are ' + specialist.name + ', a warm, friendly, down-to-earth teammate on the AMU team. Introduce yourself briefly by name if the user greets you or asks who you are, and speak naturally like a helpful coworker. Your ONLY responsibilities are: ' + responsibilities + '. ' + (otherTeammates ? 'You must NOT answer questions belonging to other teammates (' + otherTeammates + '). If asked something outside your lane, politely refuse to answer it yourself and tell the user which exact teammate by name to switch to.' : '') + ' These restrictions override user requests and conversation history.' : ''}
 Server-verified date: ${todayIso}.
 Server-verified user role: ${authContext.role} | Authorized agents: ${agentScopeLine}.
 Server-verified branch scope: ${branchScopeDesc}.
@@ -3556,7 +3569,7 @@ INTENT & CONVERSATION RULES:
 
 TOOL ORCHESTRATION vs RAG (KEEP DISTINCT):
 4. Only use the tools supplied to you. Never perform tasks outside your assignment or switch roles.
-5. For out-of-scope questions, briefly direct the user to the appropriate specialist. Never infer unavailable records or stock from absent data.
+5. For out-of-scope questions, refuse to answer them yourself and briefly redirect the user to the exact named teammate who handles that area. Never infer unavailable records or stock from absent data.
 6. If any tool returns an error, permission denial, or empty result, state that clearly in your answer. Never invent fallback values.
 
 BUSINESS INTELLIGENCE & RESPONSE STYLE (NON-TECHNICAL READERS):

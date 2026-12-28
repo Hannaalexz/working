@@ -68,7 +68,7 @@ test('primary navigation contains the exact 12 simplified business menus with on
   assert.equal(byKey.get('home-activities')?.children, undefined);
   assert.deepEqual(
     byKey.get('customers')?.children?.map((c) => c.title),
-    ['Customer Directory', 'Leads & Intake', 'Retention & Pipeline', 'Equipment & Service'],
+    ['Customer Directory', 'Add Customers', 'Customer Follow-ups', 'Warranties & Service'],
   );
   assert.equal(byKey.get('products')?.children, undefined);
   assert.equal(byKey.get('opportunities')?.children, undefined);

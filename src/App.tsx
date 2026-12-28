@@ -958,11 +958,13 @@ function AmuWorkspace() {
   const isOnSubmenu = safeNav !== activePrimaryNav && safeNav !== 'assistant';
   const assistantReturnTitle = getNavigationTitle(assistantReturnNav);
   async function changeTheme(next: Theme) {
-    if (!authContext || savingTheme) return;
+    setTheme(next);
+    if (!authContext) return;
     const { uid } = authContext;
+    storeBrowserTheme(next, uid);
+    if (savingTheme) return;
     const seq = sessionGuardRef.current.currentSessionSeq();
     const current = () => sessionGuardRef.current.isCurrentSession(seq, uid, auth.currentUser?.uid ?? null);
-    setTheme(next);
     setSavingTheme(true);
     try {
       // The preferences endpoint replaces the whole record. Keep other defaults intact.
@@ -1925,6 +1927,7 @@ function AmuWorkspace() {
               data={dataset}
               authContext={authContext}
               initialTab={settingsInitialTab}
+              onThemeChange={(next) => { void changeTheme(next); }}
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
                 if (prefs.theme) {
                   storeBrowserTheme(null, authContext.uid);
@@ -1961,6 +1964,7 @@ function AmuWorkspace() {
               data={dataset}
               authContext={authContext}
               branchFilter={branchFilter}
+              onThemeChange={(next) => { void changeTheme(next); }}
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
                 if (prefs.theme) {
                   storeBrowserTheme(null, authContext.uid);

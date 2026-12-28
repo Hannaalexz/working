@@ -42,7 +42,7 @@ export function InventoryWarranties({ data, branch }: { data: WorkspaceDataset; 
         placeholder={mode === 'terms' ? 'Product, code or branch' : 'Model, serial number or branch'} />
       {data.assets.length > 0 && <select aria-label="Warranty records" value={filter} onChange={e => setFilter(e.target.value)}
         className="rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink">
-        <option value="terms">Product terms</option><option value="equipment">Installed equipment</option>
+        <option value="terms">Product terms</option><option value="equipment">Sold warranties</option>
         <option value="active">Active</option><option value="approaching-expiry">Expiring in 90 days</option>
         <option value="expired">Expired</option>
       </select>}
@@ -53,6 +53,6 @@ export function InventoryWarranties({ data, branch }: { data: WorkspaceDataset; 
       <div className="text-right capitalize"><StatusBadge tone={r.tone}>{r.status}</StatusBadge>
         {r.expires && <p className="mt-1 text-muted">{r.expires}</p>}</div>
     </div>)}
-    {page.pageCount > 1 && <PaginationControls {...page} onPageChange={page.setPage} label="warranties" />}
+    {rows.length > 0 && <PaginationControls {...page} onPageChange={page.setPage} label="warranties" />}
   </section>;
 }

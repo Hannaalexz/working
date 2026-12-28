@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Eye,
   Mail,
+  Plus,
   Sparkles,
   User,
   X,
@@ -82,6 +83,7 @@ export const AssetsServiceView: React.FC<Props> = ({
   onClearInitialSearch,
   onOpenCustomer360,
   onBackToCustomers,
+  onRefreshData,
   onOpenAiWithPrompt,
 }) => {
   const [activeMode, setActiveMode] = useState<'assets' | 'warranty' | 'service'>(mode);
@@ -106,6 +108,21 @@ export const AssetsServiceView: React.FC<Props> = ({
     useState<InstalledBaseIntelligence | null>(null);
   const [installedLoading, setInstalledLoading] = useState(false);
   const [installedError, setInstalledError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // Record Warranty modal state
+  const [showAddWarranty, setShowAddWarranty] = useState(false);
+  const [formProductId, setFormProductId] = useState('');
+  const [formCustomModel, setFormCustomModel] = useState('');
+  const [formCustomerId, setFormCustomerId] = useState('');
+  const [formCustomCustomer, setFormCustomCustomer] = useState('');
+  const [formSerial, setFormSerial] = useState('');
+  const [formPurchaseDate, setFormPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [formWarrantyMonths, setFormWarrantyMonths] = useState('12');
+  const [formBranchId, setFormBranchId] = useState('');
+  const [formLocation, setFormLocation] = useState('');
+  const [formSaving, setFormSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const perms = permissions ?? ROLE_PERMISSIONS[role];
   const canDraftOutreach =
@@ -147,7 +164,77 @@ export const AssetsServiceView: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [branchFilter]);
+  }, [branchFilter, reloadKey]);
+
+  const computedExpiryPreview = useMemo(() => {
+    const months = Number(formWarrantyMonths);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(formPurchaseDate) || !Number.isInteger(months) || months < 0 || months > 600) {
+      return '';
+    }
+    const d = new Date(`${formPurchaseDate}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return '';
+    d.setUTCMonth(d.getUTCMonth() + months);
+    return d.toISOString().slice(0, 10);
+  }, [formPurchaseDate, formWarrantyMonths]);
+
+  const openAddWarrantyModal = () => {
+    const defaultBranch =
+      branchFilter && branchFilter !== 'all' && branchFilter !== 'ALL'
+        ? branchFilter
+        : data.branches[0]?.id || '';
+    const firstProduct = data.products[0];
+    setFormProductId(firstProduct?.id || '');
+    setFormCustomModel('');
+    setFormCustomerId(data.customers[0]?.id || '');
+    setFormCustomCustomer('');
+    setFormSerial('');
+    setFormPurchaseDate(new Date().toISOString().slice(0, 10));
+    setFormWarrantyMonths(
+      typeof firstProduct?.warrantyMonths === 'number' ? String(firstProduct.warrantyMonths) : '12',
+    );
+    setFormBranchId(defaultBranch);
+    setFormLocation('');
+    setFormError('');
+    setShowAddWarranty(true);
+  };
+
+  const handleProductChange = (productId: string) => {
+    setFormProductId(productId);
+    const matched = data.products.find((p) => p.id === productId);
+    if (matched && typeof matched.warrantyMonths === 'number') {
+      setFormWarrantyMonths(String(matched.warrantyMonths));
+    }
+  };
+
+  const handleSaveWarranty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormSaving(true);
+    setFormError('');
+    try {
+      await apiRequestJson('/api/catalog/warranties', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: formProductId !== '__custom__' ? formProductId : undefined,
+          model: formProductId === '__custom__' ? formCustomModel.trim() : undefined,
+          customerId: formCustomerId !== '__custom__' ? formCustomerId : undefined,
+          customerName: formCustomerId === '__custom__' ? formCustomCustomer.trim() : undefined,
+          serialNumber: formSerial.trim(),
+          purchaseDate: formPurchaseDate,
+          warrantyMonths: Number(formWarrantyMonths),
+          branchId: formBranchId || data.branches[0]?.id || '',
+          location: formLocation.trim() || 'Customer site',
+        }),
+      });
+      setShowAddWarranty(false);
+      await onRefreshData();
+      setReloadKey((k) => k + 1);
+      window.dispatchEvent(new CustomEvent('amu:notifications-updated'));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not save warranty.');
+    } finally {
+      setFormSaving(false);
+    }
+  };
 
   const filteredServiceRecords = useMemo(() => {
     const q = serviceSearch.toLowerCase();
@@ -226,24 +313,24 @@ export const AssetsServiceView: React.FC<Props> = ({
             </button>
           )}
           <h2 className="text-xl font-semibold tracking-tight text-ink">
-            Equipment &amp; Service
+            Warranties &amp; Service
           </h2>
           <p className="mt-0.5 text-sm text-muted">
-            Track customer devices, warranty dates, and past service visits.
+            Sold items under warranty, expiry dates, and past repairs.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
-            aria-label="Equipment & Service views"
+            aria-label="Warranties & Service views"
             className="inline-flex items-center gap-1 rounded-lg bg-mist p-1"
           >
             {(
               [
-                { id: 'assets', label: 'Equipment' },
-                { id: 'warranty', label: 'Warranties' },
-                { id: 'service', label: 'Service History' },
+                { id: 'assets', label: 'All Warranties' },
+                { id: 'warranty', label: 'Expiring Soon' },
+                { id: 'service', label: 'Repair History' },
               ] as const
             ).map((tab) => (
               <button
@@ -270,11 +357,22 @@ export const AssetsServiceView: React.FC<Props> = ({
             ))}
           </div>
 
+          {perms.manageAssetsAndService && (
+            <button
+              type="button"
+              onClick={openAddWarrantyModal}
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Record Warranty
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
               onOpenAiWithPrompt(
-                'Which customer equipment has warranties expiring within 90 days, repeated service visits, or may need replacement soon?',
+                'Which sold products have warranties expiring within 90 days, repeated repair visits, or may need replacement soon?',
               )
             }
             className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy transition-colors hover:bg-mist whitespace-nowrap"
@@ -578,10 +676,10 @@ export const AssetsServiceView: React.FC<Props> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="equipment-detail-title"
-            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-line bg-wash px-6 py-4">
               <div>
                 <h3 id="equipment-detail-title" className="text-base font-semibold text-ink">
                   {selectedAsset.model}
@@ -724,6 +822,195 @@ export const AssetsServiceView: React.FC<Props> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showAddWarranty && (
+        <div
+          className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
+          onClick={() => setShowAddWarranty(false)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="record-warranty-title"
+            onSubmit={handleSaveWarranty}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+              <div>
+                <h3 id="record-warranty-title" className="text-base font-semibold text-ink">
+                  Record Sold Warranty
+                </h3>
+                <p className="mt-0.5 text-xs text-muted">
+                  Warranty length fills in automatically from the product and can be adjusted.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddWarranty(false)}
+                aria-label="Close"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-mist hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
+              {formError && (
+                <div className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-danger">
+                  {formError}
+                </div>
+              )}
+
+              <label className="block space-y-1 font-medium text-copy">
+                Sold Product *
+                <select
+                  value={formProductId}
+                  onChange={(e) => handleProductChange(e.target.value)}
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                >
+                  {data.products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.sku}){typeof p.warrantyMonths === 'number' ? ` · ${p.warrantyMonths} mo default` : ''}
+                    </option>
+                  ))}
+                  <option value="__custom__">Other product (type name)</option>
+                </select>
+              </label>
+
+              {formProductId === '__custom__' && (
+                <label className="block space-y-1 font-medium text-copy">
+                  Product Name *
+                  <input
+                    type="text"
+                    required
+                    value={formCustomModel}
+                    onChange={(e) => setFormCustomModel(e.target.value)}
+                    placeholder="e.g. HP LaserJet Pro M404"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
+              )}
+
+              <label className="block space-y-1 font-medium text-copy">
+                Customer *
+                <select
+                  value={formCustomerId}
+                  onChange={(e) => setFormCustomerId(e.target.value)}
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                >
+                  {data.customers.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                  <option value="__custom__">Other customer (type name)</option>
+                </select>
+              </label>
+
+              {formCustomerId === '__custom__' && (
+                <label className="block space-y-1 font-medium text-copy">
+                  Customer Name *
+                  <input
+                    type="text"
+                    required
+                    value={formCustomCustomer}
+                    onChange={(e) => setFormCustomCustomer(e.target.value)}
+                    placeholder="e.g. Rift Valley Clinic"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 font-medium text-copy">
+                  Serial Number *
+                  <input
+                    type="text"
+                    required
+                    value={formSerial}
+                    onChange={(e) => setFormSerial(e.target.value)}
+                    placeholder="e.g. SN-2026-00412"
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
+
+                <label className="block space-y-1 font-medium text-copy">
+                  Branch *
+                  <select
+                    value={formBranchId}
+                    onChange={(e) => setFormBranchId(e.target.value)}
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  >
+                    {data.branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name.replace(/^AMU Demo\s*[—–-]\s*/i, '')}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1 font-medium text-copy">
+                  Purchase / Delivery Date *
+                  <input
+                    type="date"
+                    required
+                    value={formPurchaseDate}
+                    onChange={(e) => setFormPurchaseDate(e.target.value)}
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
+
+                <label className="block space-y-1 font-medium text-copy">
+                  Warranty Length (months) *
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={600}
+                    value={formWarrantyMonths}
+                    onChange={(e) => setFormWarrantyMonths(e.target.value)}
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink tabular-nums"
+                  />
+                </label>
+              </div>
+
+              {computedExpiryPreview && (
+                <div className="rounded-lg bg-wash px-3.5 py-2 text-xs text-copy">
+                  Coverage expires on{' '}
+                  <strong className="font-semibold tabular-nums text-ink">{computedExpiryPreview}</strong>
+                </div>
+              )}
+
+              <label className="block space-y-1 font-medium text-copy">
+                Site / Location (optional)
+                <input
+                  type="text"
+                  value={formLocation}
+                  onChange={(e) => setFormLocation(e.target.value)}
+                  placeholder="e.g. Addis Ababa Head Office, Floor 3"
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-line bg-wash px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setShowAddWarranty(false)}
+                className="rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={formSaving}
+                className="rounded-md bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+              >
+                {formSaving ? 'Saving…' : 'Save Warranty'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

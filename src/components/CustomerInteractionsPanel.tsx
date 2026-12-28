@@ -103,6 +103,9 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
       setContent('');
       setFollowUpDueDate('');
       setShowAddForm(false);
+      if (followUpDueDate) {
+        window.dispatchEvent(new CustomEvent('amu:notifications-updated'));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save note.');
     } finally {
@@ -116,6 +119,7 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
         followUpCompleted: !rec.followUpCompleted,
       });
       setRecords((prev) => prev.map((r) => (r.id === rec.id ? res.interaction : r)));
+      window.dispatchEvent(new CustomEvent('amu:notifications-updated'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update follow-up.');
     }
@@ -250,15 +254,20 @@ export const CustomerInteractionsPanel: React.FC<Props> = ({
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-copy">
-              <span className="font-medium">Follow-up date</span>
-              <input
-                type="date"
-                value={followUpDueDate}
-                onChange={(e) => setFollowUpDueDate(e.target.value)}
-                className="rounded-md border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-              />
-            </label>
+            <div className="space-y-1">
+              <label className="inline-flex items-center gap-2 text-xs text-copy">
+                <span className="font-medium">Follow-up date</span>
+                <input
+                  type="date"
+                  value={followUpDueDate}
+                  onChange={(e) => setFollowUpDueDate(e.target.value)}
+                  className="rounded-md border border-edge bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </label>
+              <p className="text-[11px] text-muted">
+                Adding a date sends a reminder to your notification bell.
+              </p>
+            </div>
             <button
               type="submit"
               disabled={saving}

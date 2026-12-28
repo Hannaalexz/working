@@ -666,7 +666,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   </tbody>
                 </table>
               </div>
-              {inventoryPage.pageCount > 1 && <PaginationControls {...inventoryPage} onPageChange={inventoryPage.setPage} label="stock records" />}
+              {matches.length > 0 && <PaginationControls {...inventoryPage} onPageChange={inventoryPage.setPage} label="stock records" />}
               {(scopedPurchaseOrders.length > 0 || scopedGoodsReceipts.length > 0) && (
                 <details className="space-y-3 rounded-xl border border-line bg-surface p-4">
                   <summary className="cursor-pointer text-xs font-semibold text-brand">
@@ -698,7 +698,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       </div>
                     )}
                     </div>
-                    {orderPage.pageCount > 1 && <PaginationControls {...orderPage} onPageChange={orderPage.setPage} label="purchase orders" />}
+                    {scopedPurchaseOrders.length > 0 && <PaginationControls {...orderPage} onPageChange={orderPage.setPage} label="purchase orders" />}
                   </div>
                   <div className="amu-section-band overflow-hidden rounded-xl">
                     <div className="border-b border-edge bg-success-soft px-4 py-2.5">
@@ -748,7 +748,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       </div>
                     )}
                     </div>
-                    {receiptPage.pageCount > 1 && <PaginationControls {...receiptPage} onPageChange={receiptPage.setPage} label="receipts" />}
+                    {scopedGoodsReceipts.length > 0 && <PaginationControls {...receiptPage} onPageChange={receiptPage.setPage} label="receipts" />}
                   </div>
                 </div>
                 </details>

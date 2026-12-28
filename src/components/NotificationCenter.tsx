@@ -156,9 +156,14 @@ export const NotificationCenter: React.FC<Props> = ({
 
   useEffect(() => {
     const syncSettings = () => setNotifSettings(loadWorkspaceSettings().notifications);
+    const syncAlerts = () => void fetchNotifications();
     window.addEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
-    return () => window.removeEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
-  }, []);
+    window.addEventListener('amu:notifications-updated', syncAlerts);
+    return () => {
+      window.removeEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
+      window.removeEventListener('amu:notifications-updated', syncAlerts);
+    };
+  }, [fetchNotifications]);
 
   const enabledNotifications = useMemo(
     () =>

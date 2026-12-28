@@ -7,10 +7,10 @@ import {
   Eye,
   FileText,
   Mail,
-  PackageCheck,
   RefreshCw,
   TrendingUp,
   UserPlus,
+  Users,
   Wrench,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -19,7 +19,6 @@ import type {
   Customer360Profile,
   CustomerIntelligenceResult,
   CustomerOpportunityType,
-  ReplenishmentRecommendation,
   RetentionClassification,
   SalesCopilotOpportunity,
 } from '../engines/customerIntelligence.ts';
@@ -148,13 +147,6 @@ function retentionLabel(status: RetentionClassification): string {
   }
 }
 
-function priorityTone(priority: string): BadgeTone {
-  if (priority === 'high') return 'danger';
-  if (priority === 'medium') return 'warning';
-  if (priority === 'low') return 'info';
-  return 'neutral';
-}
-
 export const CustomersRetentionView: React.FC<Props> = ({
   mode,
   onSelectSection,
@@ -184,8 +176,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
   const [customerSearch, setCustomerSearch] = useState('');
   const [relationshipFilter, setRelationshipFilter] = useState('all');
   const [retentionFilter, setRetentionFilter] = useState('all');
-  const [replenishmentSearch, setReplenishmentSearch] = useState('');
-  const [replenishmentPriority, setReplenishmentPriority] = useState('all');
+  const [followUpSubTab, setFollowUpSubTab] = useState<'all' | 'attention' | 'opportunities'>('all');
   const [opportunitySearch, setOpportunitySearch] = useState('');
   const [opportunityType, setOpportunityType] = useState('all');
   const [outreachTarget, setOutreachTarget] = useState<{
@@ -249,6 +240,11 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
   useEffect(() => {
     setActiveTab(mode);
+    if (mode === 'opportunities') {
+      setFollowUpSubTab('opportunities');
+    } else if (mode === 'retention' || mode === 'replenishment') {
+      setFollowUpSubTab('all');
+    }
   }, [mode]);
 
   useEffect(() => {
@@ -302,17 +298,6 @@ export const CustomersRetentionView: React.FC<Props> = ({
     });
   }, [profiles, customerSearch, retentionFilter]);
 
-  const matchingReplenishments = useMemo(() => {
-    const query = replenishmentSearch.trim().toLowerCase();
-    return (result?.replenishmentRecommendations ?? []).filter((rec) => {
-      const matchesQ =
-        !query ||
-        `${rec.customerName} ${rec.productName} ${rec.productSku}`.toLowerCase().includes(query);
-      const matchesP = replenishmentPriority === 'all' || rec.priority === replenishmentPriority;
-      return matchesQ && matchesP;
-    });
-  }, [result, replenishmentSearch, replenishmentPriority]);
-
   const matchingOpportunities = useMemo(() => {
     const query = opportunitySearch.trim().toLowerCase();
     return copilotOpportunities.filter((opp) => {
@@ -328,7 +313,6 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
   const customerPage = usePaginatedItems(matchingCustomers, 10);
   const retentionPage = usePaginatedItems(retentionCustomers, 10);
-  const replenishmentPage = usePaginatedItems(matchingReplenishments, 8);
   const opportunityPage = usePaginatedItems(matchingOpportunities, 8);
 
   const openCustomer = (customerId: string) => {
@@ -354,18 +338,18 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
   const pageTitle =
     activeTab === 'intakes'
-      ? 'Leads & Intake'
+      ? 'Add Customers'
       : isRetentionHub
-        ? 'Retention & Pipeline'
+        ? 'Customer Follow-ups'
         : activeTab === 'customers'
           ? selectedCustomer?.name ?? 'Customer Profile'
           : 'Customer Directory';
 
   const pageDescription =
     activeTab === 'intakes'
-      ? 'Capture new leads, check for duplicates, and track follow-ups.'
+      ? 'Save new customer contacts, check for duplicates, and add them to your directory when ready.'
       : isRetentionHub
-        ? 'Follow up with quiet accounts, spot repeat orders, and manage your sales pipeline.'
+        ? 'See all your customers, check who needs a follow-up, and spot sales opportunities.'
         : activeTab === 'customers'
           ? 'Orders, documents, notes, and quick actions for this customer.'
           : 'Browse and open your customer accounts.';
@@ -398,7 +382,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                New Lead
+                Add Customer
               </button>
             )}
             <button
@@ -426,36 +410,39 @@ export const CustomersRetentionView: React.FC<Props> = ({
 
       {isRetentionHub && (
         <ViewTabs
-          label="Retention & Pipeline sections"
-          activeId={activeTab}
-          onChange={setActiveTab}
+          label="Customer Follow-ups sections"
+          activeId={followUpSubTab}
+          onChange={(next) => {
+            setFollowUpSubTab(next);
+            setActiveTab(next === 'opportunities' ? 'opportunities' : 'retention');
+          }}
           items={[
             {
-              id: 'retention',
+              id: 'all',
+              label: (
+                <>
+                  <Users className="h-3.5 w-3.5" />
+                  All Customers
+                </>
+              ),
+              badge: profiles.length,
+            },
+            {
+              id: 'attention',
               label: (
                 <>
                   <Activity className="h-3.5 w-3.5" />
-                  At Risk
+                  Needs Attention
                 </>
               ),
               badge: atRiskCount,
-            },
-            {
-              id: 'replenishment',
-              label: (
-                <>
-                  <PackageCheck className="h-3.5 w-3.5" />
-                  Repeat Purchases
-                </>
-              ),
-              badge: result?.replenishmentRecommendations.length ?? 0,
             },
             {
               id: 'opportunities',
               label: (
                 <>
                   <TrendingUp className="h-3.5 w-3.5" />
-                  Sales Pipeline
+                  Opportunities
                 </>
               ),
               badge: copilotOpportunities.length,
@@ -464,7 +451,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
         />
       )}
 
-      {/* LEADS & INTAKE */}
+      {/* NEW LEADS */}
       {activeTab === 'intakes' ? (
         <CustomerIntakePanel
           branchFilter={branchFilter}
@@ -473,8 +460,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
           onPrepareQuotationForIntake={onPrepareQuotationForIntake}
           onOpenAiWithPrompt={onOpenAiWithPrompt}
         />
-      ) : activeTab === 'opportunities' ? (
-        /* SALES PIPELINE (moved from Opportunities) */
+      ) : isRetentionHub && followUpSubTab === 'opportunities' ? (
+        /* OPPORTUNITIES (cross-sell / up-sell / replacement) */
         <section className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-3">
             <SearchField
@@ -575,8 +562,10 @@ export const CustomersRetentionView: React.FC<Props> = ({
         </EmptyState>
       ) : (
         <>
-          {/* CUSTOMER DIRECTORY */}
-          {(activeTab === 'directory' || activeTab === 'overview') && (
+          {/* CUSTOMER DIRECTORY & ALL CUSTOMERS IN FOLLOW-UPS */}
+          {(activeTab === 'directory' ||
+            activeTab === 'overview' ||
+            (isRetentionHub && followUpSubTab === 'all')) && (
             <section className="space-y-4">
               <div className="overflow-hidden rounded-xl border border-line bg-surface">
                 <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
@@ -728,8 +717,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
             />
           )}
 
-          {/* AT RISK / RETENTION */}
-          {activeTab === 'retention' && (
+          {/* NEEDS ATTENTION / FOLLOW-UPS */}
+          {isRetentionHub && followUpSubTab === 'attention' && (
             <section className="space-y-4">
               <div className="overflow-hidden rounded-xl border border-line bg-surface">
                 <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
@@ -842,75 +831,6 @@ export const CustomersRetentionView: React.FC<Props> = ({
             </section>
           )}
 
-          {/* REPEAT PURCHASES / REPLENISHMENT */}
-          {activeTab === 'replenishment' && (
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-3">
-                <SearchField
-                  label="Search repeat purchases"
-                  value={replenishmentSearch}
-                  onChange={setReplenishmentSearch}
-                  placeholder="Search customer or product…"
-                  className="flex-1"
-                />
-                <FilterSelect
-                  label="Priority"
-                  value={replenishmentPriority}
-                  onChange={setReplenishmentPriority}
-                  options={[
-                    { value: 'all', label: 'All priorities' },
-                    { value: 'high', label: 'High priority' },
-                    { value: 'medium', label: 'Medium priority' },
-                    { value: 'low', label: 'Low priority' },
-                  ]}
-                />
-              </div>
-
-              {matchingReplenishments.length === 0 ? (
-                <EmptyState title="No repeat orders due">
-                  No reorder reminders match your current filter.
-                </EmptyState>
-              ) : (
-                <div className="grid gap-3 lg:grid-cols-2">
-                  {replenishmentPage.pageItems.map((rec) => (
-                    <ReplenishmentCard
-                      key={rec.id}
-                      recommendation={rec}
-                      onOpenCustomer={openCustomer}
-                      canDraftOutreach={canDraftOutreach}
-                      onStartSolution={
-                        onStartRequirementsForCustomer
-                          ? () =>
-                              onStartRequirementsForCustomer({
-                                id: rec.customerId,
-                                name: rec.customerName,
-                              })
-                          : undefined
-                      }
-                      onDraftOutreach={() =>
-                        setOutreachTarget({
-                          customerId: rec.customerId,
-                          customerName: rec.customerName,
-                          sku: rec.productSku,
-                          expectedDate: rec.expectedNextPurchaseDate,
-                          contextLabel: `Reorder · ${rec.productSku}`,
-                        })
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-
-              <PaginationControls
-                page={replenishmentPage.page}
-                pageCount={replenishmentPage.pageCount}
-                pageSize={replenishmentPage.pageSize}
-                totalItems={replenishmentPage.totalItems}
-                onPageChange={replenishmentPage.setPage}
-                label="repeat purchases"
-              />
-            </section>
-          )}
         </>
       )}
 
@@ -1034,7 +954,7 @@ function CustomerDetail({
                 className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
               >
                 <Wrench className="h-3.5 w-3.5" />
-                Equipment &amp; Service
+                Warranties &amp; Service
               </button>
             )}
           </div>
@@ -1169,80 +1089,6 @@ function CustomerDetail({
         }
       />
     </div>
-  );
-}
-
-function ReplenishmentCard({
-  recommendation,
-  onOpenCustomer,
-  canDraftOutreach,
-  onStartSolution,
-  onDraftOutreach,
-}: {
-  recommendation: ReplenishmentRecommendation;
-  onOpenCustomer: (customerId: string) => void;
-  canDraftOutreach: boolean;
-  onStartSolution?: () => void;
-  onDraftOutreach: () => void;
-}) {
-  return (
-    <article className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-4">
-      <div className="space-y-2">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <button
-              type="button"
-              onClick={() => onOpenCustomer(recommendation.customerId)}
-              className="text-sm font-semibold text-ink hover:text-brand hover:underline"
-            >
-              {recommendation.customerName}
-            </button>
-            <div className="mt-0.5 text-xs text-copy">{recommendation.productName}</div>
-            <div className="font-mono text-[11px] text-muted">{recommendation.productSku}</div>
-          </div>
-          <StatusBadge tone={priorityTone(recommendation.priority)}>
-            {recommendation.priority}
-          </StatusBadge>
-        </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
-          <span>Last order: {recommendation.lastPurchaseDate}</span>
-          <span>Every ~{recommendation.historicalIntervalDays} days</span>
-          <span>Next due: <strong className="text-ink">{recommendation.expectedNextPurchaseDate}</strong></span>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-end gap-1.5 border-t border-mist pt-3">
-        <button
-          type="button"
-          onClick={() => onOpenCustomer(recommendation.customerId)}
-          title="View customer"
-          aria-label={`View ${recommendation.customerName}`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
-        >
-          <Eye className="h-3.5 w-3.5" />
-        </button>
-        {canDraftOutreach && (
-          <button
-            type="button"
-            onClick={onDraftOutreach}
-            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
-          >
-            <Mail className="h-3.5 w-3.5" />
-            Message
-          </button>
-        )}
-        {onStartSolution && (
-          <button
-            type="button"
-            onClick={onStartSolution}
-            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
-          >
-            Prepare Solution
-            <ArrowRight className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-    </article>
   );
 }
 

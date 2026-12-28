@@ -2735,6 +2735,10 @@ export function registerSecuredApiRoutes(
         const scopedSavedOpps = allSavedOpps.filter((o) =>
           isBranchAuthorized(req.authContext!, o.branchId),
         );
+        const allInteractions = await getSalesWorkflowPersistence().interactions.listInteractions();
+        const scopedInteractions = allInteractions.filter((note) =>
+          isBranchAuthorized(req.authContext!, note.branchId),
+        );
 
         const notifications = computeWorkspaceNotifications({
           authContext: req.authContext,
@@ -2746,6 +2750,7 @@ export function registerSecuredApiRoutes(
           branches: scopedDataset.branches,
           knowledgeDocs: docs,
           savedOpportunities: scopedSavedOpps,
+          interactions: scopedInteractions,
         });
 
         res.json({
@@ -3557,8 +3562,8 @@ export function registerSecuredApiRoutes(
           diagnostics.configPresent &&
           diagnostics.connectionStatus === 'connected';
         const message = odooConnected
-          ? 'Handoff confirmed in AMU and queued for Odoo 18 customer creation. Write endpoint is pending connector enablement.'
-          : 'Handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 connector is not reachable from this runtime — no official Odoo customer was created.';
+          ? 'Saved and queued for your main customer list (Odoo). Automatic sync will be turned on shortly.'
+          : 'Saved and waiting to sync with your main customer list (not connected right now).';
 
         const updated: CustomerIntakeRecord = {
           ...existing,
@@ -4683,8 +4688,9 @@ export function registerSecuredApiRoutes(
       }
       if (owner && owner !== specialist.key) {
         const target = profiles.find(p => p.key === owner && p.enabled && assigned(ctx, p.key));
-        res.json({reply: target ? 'Please switch to ' + target.name + ' for ' + SPECIALISTS[owner].title.toLowerCase() + '.'
-          : 'This task is outside my role. The required specialist is unavailable for your account.',
+        res.json({reply: target
+          ? `I can't answer that — ${SPECIALISTS[owner].title.toLowerCase()} is ${target.name}'s specialty! Please switch over to ${target.name} and ask them there.`
+          : `I can't answer that because it's outside my role, and the teammate who handles ${SPECIALISTS[owner].title.toLowerCase()} is unavailable for your account.`,
           agent: specialist.key, toolCalls: [], citations: [], pendingProposals: []});
         return;
       }
@@ -4869,6 +4875,7 @@ export function registerSecuredApiRoutes(
         aiClientOverride: deps.aiClientOverride,
         knowledgeRetriever: knowledgeSvc,
         workflowContext,
+        teamDirectory: profiles.map((p) => ({ key: p.key, name: p.name, title: SPECIALISTS[p.key].title })),
       });
       res.json({ ...response, agent: specialist.key });
     } catch (error: unknown) {

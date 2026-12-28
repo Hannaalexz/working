@@ -437,6 +437,7 @@ export function PaginationControls({
   totalItems,
   onPageChange,
   label = 'items',
+  compact = false,
 }: {
   page: number;
   pageCount: number;
@@ -444,8 +445,43 @@ export function PaginationControls({
   totalItems: number;
   onPageChange: (page: number) => void;
   label?: string;
+  compact?: boolean;
 }) {
   if (totalItems === 0) return null;
+
+  if (compact) {
+    if (pageCount <= 1) return null;
+    return (
+      <nav
+        aria-label={`${label} pagination`}
+        className="flex items-center justify-between gap-2 px-1 py-0.5"
+      >
+        <button
+          type="button"
+          aria-label={`Previous ${label} page`}
+          title="Previous page"
+          onClick={() => onPageChange(Math.max(0, page - 1))}
+          disabled={page === 0}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-copy transition-colors hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </button>
+        <span className="text-[11px] font-medium tabular-nums text-muted" aria-live="polite">
+          {page + 1} / {pageCount}
+        </span>
+        <button
+          type="button"
+          aria-label={`Next ${label} page`}
+          title="Next page"
+          onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}
+          disabled={page >= pageCount - 1}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface text-copy transition-colors hover:bg-mist disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
+      </nav>
+    );
+  }
 
   const firstItem = totalItems === 0 ? 0 : page * pageSize + 1;
   const lastItem = Math.min(totalItems, (page + 1) * pageSize);
@@ -486,6 +522,79 @@ export function PaginationControls({
         </div>
       )}
     </nav>
+  );
+}
+
+export function DetailModal({
+  title,
+  subtitle,
+  icon,
+  badges,
+  onClose,
+  footer,
+  children,
+  maxWidth = 'max-w-4xl',
+  titleId,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  icon?: ReactNode;
+  badges?: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+  maxWidth?: string;
+  titleId?: string;
+}) {
+  const generatedId = useId();
+  const headingId = titleId ?? generatedId;
+
+  return (
+    <div
+      className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-[90vh] w-full ${maxWidth} flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl`}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-6 py-4">
+          <div className="flex min-w-0 items-start gap-3">
+            {icon && (
+              <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                {icon}
+              </span>
+            )}
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 id={headingId} className="break-words text-base font-bold text-ink">
+                  {title}
+                </h3>
+                {badges}
+              </div>
+              {subtitle && <p className="text-xs text-muted">{subtitle}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-edge bg-surface text-muted transition-colors hover:bg-mist hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        {footer && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-wash px-6 py-3.5">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 

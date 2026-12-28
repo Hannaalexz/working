@@ -1,19 +1,135 @@
 import { ALL_AGENT_KEYS, type AgentKey } from '../types/enterprise.ts';
 
 export const SPECIALISTS = {
-  sales: { name: 'Selam', title: 'Sales', scope: 'Sales orders, quotations and draft pricing',
-    example: 'Which quotations are still open?', tools: ['propose_quotation_draft'] },
-  product: { name: 'Dawit', title: 'Products', scope: 'Product specifications, documents, comparisons and compatibility',
-    example: 'Compare two office printers.', tools: ['search_products', 'compare_products', 'validate_solution_compatibility', 'search_knowledge_base'] },
-  customer: { name: 'Hana', title: 'Customers', scope: 'Customer profiles, retention and repeat purchases',
-    example: 'Which customers need follow-up?', tools: ['get_customer_profile', 'get_at_risk_customers', 'get_replenishment_opportunities'] },
-  inventory: { name: 'Abel', title: 'Inventory', scope: 'Stock levels, shortage risks and demand forecasts',
-    example: 'Which products are running low?', tools: ['get_inventory_levels', 'get_stockout_risks', 'get_product_demand_forecast'] },
-  assets: { name: 'Sara', title: 'Equipment & service', scope: 'Installed equipment, warranties, repairs and replacements',
-    example: 'Which warranties expire in the next 90 days?', tools: ['search_assets', 'get_warranty_expiries', 'get_service_history', 'identify_hardware_refresh_opportunities'] },
-  executive: { name: 'Yonas', title: 'Business overview', scope: 'Company performance and branch summaries using totals only',
-    example: 'Summarize business performance.', tools: [] },
-} satisfies Record<AgentKey, {name: string; title: string; scope: string; example: string; tools: string[]}>;
+  sales: {
+    name: 'Melegna',
+    emoji: '🎯',
+    title: 'Sales',
+    scope: 'Sales orders, quotations and draft pricing',
+    intro: "Selam! I'm {name} — I help turn opportunities into wins, track open quotes, and draft pricing for you.",
+    example: 'Which quotations are still open?',
+    tools: ['propose_quotation_draft'],
+    allowedSummary: [
+      'Read sales totals and open quotation status',
+      'Draft quotation proposals for you to review and approve',
+      'Track deals, pricing drafts, and sales opportunities',
+    ],
+    restrictions: [
+      'Cannot approve quotes, send orders, or change prices directly',
+      'Cannot look up customer personal details, stock levels, product specs, or warranty records',
+      'Redirects non-sales questions straight to the right teammate by name',
+    ],
+  },
+  product: {
+    name: 'Qelem',
+    emoji: '🖋️',
+    title: 'Products',
+    scope: 'Product specifications, documents, comparisons and compatibility',
+    intro: "Hey! I'm {name} — I know every page of the catalog, from specs and datasheets to comparisons and compatibility.",
+    example: 'Compare two office printers.',
+    tools: ['search_products', 'compare_products', 'validate_solution_compatibility', 'search_knowledge_base'],
+    allowedSummary: [
+      'Search product catalog details, models, and specifications',
+      'Compare products side by side and check compatibility',
+      'Search product datasheets, manuals, and reference documents',
+    ],
+    restrictions: [
+      'Cannot create quotations, change pricing, or edit catalog items',
+      'Cannot check warehouse stock levels, customer records, warranties, or company revenue totals',
+      'Redirects non-product questions straight to the right teammate by name',
+    ],
+  },
+  customer: {
+    name: 'Tizita',
+    emoji: '💛',
+    title: 'Customers',
+    scope: 'Customer profiles, retention and repeat purchases',
+    intro: "Hi! I'm {name} — I remember your customers, highlight who needs a friendly check-in, and spot repeat orders.",
+    example: 'Which customers need follow-up?',
+    tools: ['get_customer_profile', 'get_at_risk_customers', 'get_replenishment_opportunities'],
+    allowedSummary: [
+      'Look up customer profiles and account history',
+      'Spot customers who are at risk or overdue for a follow-up',
+      'Identify repeat-order opportunities for existing accounts',
+    ],
+    restrictions: [
+      'Cannot edit customer records, create quotes, or approve discounts',
+      'Cannot check warehouse inventory, product specs, equipment repairs, or executive totals',
+      'Redirects non-customer questions straight to the right teammate by name',
+    ],
+  },
+  inventory: {
+    name: 'Gotera',
+    emoji: '🧺',
+    title: 'Inventory',
+    scope: 'Stock levels, shortage risks and demand forecasts',
+    intro: "Welcome! I'm {name} — like a trusty storehouse, I track every shelf, flag low stock early, and help plan reorders.",
+    example: 'Which products are running low?',
+    tools: ['get_inventory_levels', 'get_stockout_risks', 'get_product_demand_forecast'],
+    allowedSummary: [
+      'Check current stock levels across authorized branches',
+      'Flag low-stock items and shortage risks',
+      'Estimate upcoming product demand to plan restocking',
+    ],
+    restrictions: [
+      'Cannot adjust stock quantities, place purchase orders, or change supplier records',
+      'Cannot access customer details, draft quotes, product manuals, or warranty tickets',
+      'Redirects non-inventory questions straight to the right teammate by name',
+    ],
+  },
+  assets: {
+    name: 'Kidan',
+    emoji: '🛡️',
+    title: 'Equipment & service',
+    scope: 'Installed equipment, warranties, repairs and replacements',
+    intro: "Hey! I'm {name} — I keep every promise on track, watching sold equipment, expiring warranties, service history, and upgrades.",
+    example: 'Which warranties expire in the next 90 days?',
+    tools: ['search_assets', 'get_warranty_expiries', 'get_service_history', 'identify_hardware_refresh_opportunities'],
+    allowedSummary: [
+      'Find installed or sold equipment records',
+      'Track upcoming warranty expirations',
+      'Review repair/service history and spot upgrade candidates',
+    ],
+    restrictions: [
+      'Cannot register new warranties, close tickets, or modify service records directly',
+      'Cannot answer sales pricing, customer follow-up, stock forecast, or product datasheet questions',
+      'Redirects non-equipment questions straight to the right teammate by name',
+    ],
+  },
+  executive: {
+    name: 'Entoto',
+    emoji: '⛰️',
+    title: 'Business overview',
+    scope: 'Company performance and branch summaries using totals only',
+    intro: "Hello! I'm {name} — like looking out from the hills, I give you the big-picture view of the whole business and every branch.",
+    example: 'Summarize business performance.',
+    tools: [],
+    allowedSummary: [
+      'Summarize overall company performance using totals only',
+      'Share high-level branch, order, quote, stock, and equipment counts',
+    ],
+    restrictions: [
+      'Cannot inspect individual customer, quote, product, stock, or repair records',
+      'Cannot draft quotations or run any changes inside the system',
+      'Redirects detailed questions straight to the right teammate by name',
+    ],
+  },
+} satisfies Record<AgentKey, {
+  name: string;
+  emoji: string;
+  title: string;
+  scope: string;
+  intro: string;
+  example: string;
+  tools: string[];
+  allowedSummary: string[];
+  restrictions: string[];
+}>;
+
+export function formatAgentIntro(key: AgentKey, name: string): string {
+  const cleanName = name.trim() || SPECIALISTS[key].name;
+  return SPECIALISTS[key].intro.replaceAll('{name}', cleanName);
+}
 
 export const actionLabels: Record<string, string> = {
   propose_quotation_draft: 'Suggest quotation drafts',

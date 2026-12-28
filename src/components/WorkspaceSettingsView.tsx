@@ -35,6 +35,7 @@ interface WorkspaceSettingsViewProps {
   authContext: AuthContext;
   initialTab?: WorkspaceSettingsTab;
   onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
+  onThemeChange?: (next: Theme) => void;
 }
 
 const SOURCE_TYPES: Array<{ value: ExternalOpportunitySourceType; label: string }> = [
@@ -54,6 +55,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
   authContext,
   initialTab = 'company',
   onPreferencesUpdated,
+  onThemeChange,
 }) => {
   const [activeTab, setActiveTab] = useState<WorkspaceSettingsTab>(initialTab);
   const [settings, setSettings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings());
@@ -585,7 +587,13 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
           className="space-y-5 rounded-xl border border-line bg-surface p-4 sm:p-6"
         >
           <h2 className="amu-form-heading"><SlidersHorizontal />Workspace defaults</h2>
-          <ThemePicker value={theme} onChange={setTheme} />
+          <ThemePicker
+            value={theme}
+            onChange={(next) => {
+              setTheme(next);
+              onThemeChange?.(next);
+            }}
+          />
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="space-y-1.5 text-xs font-medium text-copy">
               Default Branch

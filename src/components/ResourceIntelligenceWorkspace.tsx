@@ -1854,11 +1854,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             onClick={() => setExpandedDocId(null)}
           >
             <div
-              className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
+              className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal header */}
-              <div className="flex items-start justify-between gap-4 border-b border-mist px-6 py-4">
+              <div className="flex items-start justify-between gap-4 border-b border-line bg-wash px-6 py-4">
                 <div className="min-w-0 space-y-1">
                   <h2 id="doc-details-modal-title" className="text-base font-semibold text-ink">
                     {doc.title}

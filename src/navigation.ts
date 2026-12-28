@@ -201,17 +201,17 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
       { key: 'customers-directory', title: 'Customer Directory', icon: Users },
       {
         key: 'customers-intake',
-        title: 'Leads & Intake',
+        title: 'Add Customers',
         icon: UserPlus,
       },
       {
         key: 'customers-retention',
-        title: 'Retention & Pipeline',
+        title: 'Customer Follow-ups',
         icon: Activity,
       },
       {
         key: 'service-warranty',
-        title: 'Equipment & Service',
+        title: 'Warranties & Service',
         icon: Wrench,
         agent: 'assets',
         permission: 'manageAssetsAndService',
@@ -399,9 +399,9 @@ const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
 
 const CONTEXTUAL_TITLES: Partial<Record<NavigationKey, string>> = {
   'home-notifications': 'Notifications',
-  'service-warranty': 'Equipment & Service',
-  'hardware-assets': 'Installed Equipment',
-  'warranty-lifecycle': 'Warranty & Lifecycle',
+  'service-warranty': 'Warranties & Service',
+  'hardware-assets': 'Sold Warranties',
+  'warranty-lifecycle': 'Warranties & Service',
   'service-history': 'Service History',
   'executive-reports': 'Reports & Exports',
 };

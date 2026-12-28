@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Express, RequestHandler } from 'express';
-import { PRODUCT_CATEGORIES, type Product, type InventoryItem, type AuthContext } from '../types/enterprise.ts';
+import {
+  PRODUCT_CATEGORIES,
+  type Asset,
+  type AuthContext,
+  type InventoryItem,
+  type Product,
+} from '../types/enterprise.ts';
 import { isBranchAuthorized, type AuthRequest } from './authMiddleware.ts';
 import type { DomainDataSource } from './domainDataSource.ts';
 
@@ -28,6 +34,14 @@ function readCatalog(source: DomainDataSource): Entry[] {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
 }
 
+function warrantiesPath(source: DomainDataSource) {
+  return join(workspaceDirectory(), 'warranties-' + encodeURIComponent(source.sourceId) + '.json');
+}
+function readWarranties(source: DomainDataSource): Asset[] {
+  const file = warrantiesPath(source);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+}
+
 export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
   const load = async (ctx: AuthContext) => {
       const base = await source.loadDomainDataset(ctx);
@@ -35,8 +49,19 @@ export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
       const entries = readCatalog(source).filter(({ product, stock }) =>
         !existing.has(product.sku) && isBranchAuthorized(ctx, stock.branchId) &&
         base.branches.some(branch => branch.id === stock.branchId));
-      return { ...base, products: [...entries.map(e => e.product), ...base.products],
-        inventory: [...entries.map(e => e.stock), ...base.inventory] };
+      const existingAssetIds = new Set(base.assets.map((a) => a.id));
+      const localAssets = readWarranties(source).filter(
+        (asset) =>
+          !existingAssetIds.has(asset.id) &&
+          isBranchAuthorized(ctx, asset.branchId) &&
+          base.branches.some((branch) => branch.id === asset.branchId),
+      );
+      return {
+        ...base,
+        products: [...entries.map(e => e.product), ...base.products],
+        inventory: [...entries.map(e => e.stock), ...base.inventory],
+        assets: [...localAssets, ...base.assets],
+      };
   };
   // Keep diagnostics and the original connector instance available.
   return new Proxy(source, {
@@ -106,6 +131,116 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
       res.status(201).json({ id, sku, branchId });
     } catch {
       res.status(500).json({ error: 'Could not save this product. Check the catalogue connection and storage.' });
+    }
+  });
+
+  app.post('/api/catalog/warranties', auth, async (req: AuthRequest, res) => {
+    const ctx = req.authContext;
+    const canManageWarranties =
+      ctx &&
+      ctx.active &&
+      ctx.permissions.manageAssetsAndService &&
+      (!ctx.allowedAgents || ctx.allowedAgents.includes('assets'));
+    if (!ctx || !canManageWarranties) {
+      res.status(403).json({ error: 'Warranty and service management access required.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const text = (key: string) => (typeof body[key] === 'string' ? body[key].trim() : '');
+    const productId = text('productId');
+    const customerId = text('customerId');
+    const customCustomerName = text('customerName');
+    const serialNumber = text('serialNumber').toUpperCase();
+    const purchaseDate = text('purchaseDate');
+    const location = text('location') || 'Customer site';
+    const branchId = text('branchId');
+    const warrantyMonths = Number(body.warrantyMonths);
+
+    if (!isBranchAuthorized(ctx, branchId)) {
+      res.status(403).json({ error: 'Choose an authorized branch.' });
+      return;
+    }
+    if (
+      !serialNumber ||
+      serialNumber.length > 80 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) ||
+      !Number.isInteger(warrantyMonths) ||
+      warrantyMonths < 0 ||
+      warrantyMonths > 600 ||
+      location.length > 160
+    ) {
+      res.status(400).json({
+        error: 'Check the serial number, purchase date (YYYY-MM-DD), warranty length (months), and location.',
+      });
+      return;
+    }
+
+    const start = new Date(`${purchaseDate}T00:00:00Z`);
+    if (Number.isNaN(start.getTime())) {
+      res.status(400).json({ error: 'Enter a valid purchase date.' });
+      return;
+    }
+    const expiry = new Date(start.getTime());
+    expiry.setUTCMonth(expiry.getUTCMonth() + warrantyMonths);
+    const warrantyExpiry = expiry.toISOString().slice(0, 10);
+
+    try {
+      const source = resolve();
+      const data = await source.loadDomainDataset(ctx);
+      if (!data.branches.some((b) => b.id === branchId)) {
+        res.status(400).json({ error: 'Unknown branch.' });
+        return;
+      }
+
+      const product = data.products.find((p) => p.id === productId);
+      const model = product ? product.name : text('model');
+      const sku = product ? product.sku : text('sku').toUpperCase();
+      const brand = product ? product.brand : text('brand');
+      if (!model || model.length > 140) {
+        res.status(400).json({ error: 'Select a product or enter a product name.' });
+        return;
+      }
+
+      const customer = data.customers.find((c) => c.id === customerId);
+      const resolvedCustomerName = customer ? customer.name : customCustomerName;
+      if (!resolvedCustomerName || resolvedCustomerName.length > 160) {
+        res.status(400).json({ error: 'Select a customer or enter a customer name.' });
+        return;
+      }
+
+      const existing = readWarranties(source);
+      const duplicateSerial = [...existing, ...data.assets].some(
+        (a) => a.serialNumber.trim().toUpperCase() === serialNumber,
+      );
+      if (duplicateSerial) {
+        res.status(409).json({ error: 'A warranty record with this serial number already exists.' });
+        return;
+      }
+
+      const assetId = 'war_' + randomUUID();
+      const asset: Asset = {
+        id: assetId,
+        assetTag: `WTY-${serialNumber.slice(0, 12)}`,
+        serialNumber,
+        productId: product?.id || '',
+        sku,
+        brand,
+        model,
+        customerId: customer?.id || '',
+        customerName: resolvedCustomerName,
+        branchId,
+        installationLocation: location,
+        installationDate: purchaseDate,
+        warrantyStart: purchaseDate,
+        warrantyExpiry,
+        status: 'Active',
+        createdByUid: ctx.uid,
+      };
+      writeRecord(warrantiesPath(source), [asset, ...existing]);
+      res.status(201).json({ asset });
+    } catch {
+      res.status(500).json({ error: 'Could not save this warranty record.' });
     }
   });
 }

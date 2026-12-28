@@ -3,6 +3,7 @@ import type {
   Asset,
   AuthContext,
   Customer,
+  CustomerInteractionRecord,
   DiscoveredOpportunityRecord,
   InventoryItem,
   KnowledgeDoc,
@@ -25,6 +26,7 @@ export interface NotificationComputationInput {
   tenders?: TenderOpportunityRecord[];
   savedOpportunities?: SavedOpportunityRecord[];
   discoveredOpportunities?: DiscoveredOpportunityRecord[];
+  interactions?: CustomerInteractionRecord[];
   referenceDate?: string;
 }
 
@@ -282,6 +284,35 @@ export function computeWorkspaceNotifications(
         destination: 'sales-opportunities',
         entityId: disc.id,
         createdAt: disc.discoveredAt || nowIso,
+      });
+    }
+  }
+
+  // 9. Customer & lead notes with follow-up reminder dates
+  if (canSeeAgent(authContext, 'customer') && perms.viewCustomerPii && input.interactions) {
+    const customerNameById = new Map(input.customers.map((c) => [c.id, c.name]));
+    for (const note of input.interactions) {
+      if (note.followUpCompleted) continue;
+      if (!note.followUpDueDate) continue;
+      const days = daysBetween(note.followUpDueDate, safeRefDate);
+      if (days === null || days > 30) continue;
+      const who = note.customerId ? customerNameById.get(note.customerId) : undefined;
+      const whenText =
+        days < 0
+          ? `Overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'}`
+          : days === 0
+            ? 'Due today'
+            : `Due in ${days} day${days === 1 ? '' : 's'}`;
+      notifications.push({
+        id: `notif_note_${note.id}`,
+        severity: days < 0 ? 'warning' : 'info',
+        category: 'customer',
+        title: `Note reminder: ${note.title.slice(0, 56)}`,
+        summary: `${whenText} (${note.followUpDueDate})${who ? ` · ${who}` : ''}.`,
+        destination: note.intakeId ? 'customers-intake' : 'customers-directory',
+        entityId: note.customerId || note.intakeId || note.id,
+        branchId: note.branchId,
+        createdAt: note.updatedAt || note.createdAt || nowIso,
       });
     }
   }

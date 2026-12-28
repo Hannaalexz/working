@@ -1,15 +1,31 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, RequestHandler } from 'express';
-import { defaultProfiles, SPECIALISTS, isAgentKey, type AgentProfile } from '../lib/agents.ts';
+import { defaultProfiles, formatAgentIntro, SPECIALISTS, isAgentKey, type AgentProfile } from '../lib/agents.ts';
 import type { AgentKey, AuthContext } from '../types/enterprise.ts';
 import type { AuthRequest } from './authMiddleware.ts';
 import { workspaceDirectory, writeRecord } from './localCatalog.ts';
 
+const LEGACY_DEFAULT_NAMES: Record<AgentKey, string[]> = {
+  sales: ['Selam', 'Ziggy', 'Buna'],
+  product: ['Dawit', 'Pixel', 'Fidel'],
+  customer: ['Hana', 'Sunny'],
+  inventory: ['Abel', 'Stash', 'Mesob'],
+  assets: ['Sara', 'Sparky', 'Walia'],
+  executive: ['Yonas', 'Nova'],
+};
+
 const location = () => join(workspaceDirectory(), 'specialists.json');
 export function readProfiles(): AgentProfile[] {
   const file = location();
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : defaultProfiles;
+  if (!existsSync(file)) return defaultProfiles;
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as AgentProfile[];
+  return saved.map((profile) => {
+    if (isAgentKey(profile.key) && LEGACY_DEFAULT_NAMES[profile.key].includes(profile.name)) {
+      return { ...profile, name: SPECIALISTS[profile.key].name };
+    }
+    return profile;
+  });
 }
 
 export function assigned(ctx: AuthContext, key: AgentKey) {
@@ -29,7 +45,7 @@ export function registerAgentDirectory(app: Express, auth: RequestHandler) {
   app.get('/api/agents', auth, (req: AuthRequest, res) => {
     const ctx = req.authContext;
     if (!ctx?.active) { res.sendStatus(403); return; }
-    res.json(readProfiles().map(p => ({...p, assigned: assigned(ctx, p.key)})));
+    res.json(readProfiles().map(p => ({ ...p, assigned: assigned(ctx, p.key), intro: formatAgentIntro(p.key, p.name) })));
   });
   app.put('/api/agents/:key', auth, (req: AuthRequest, res) => {
     const ctx = req.authContext;

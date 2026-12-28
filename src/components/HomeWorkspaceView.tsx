@@ -209,7 +209,7 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
       list.push({
         id: 'warranty',
         title: `${warrantyAttentionCount} service item${warrantyAttentionCount === 1 ? '' : 's'}`,
-        detail: 'Equipment & Service',
+        detail: 'Warranties & Service',
         priority: 'Medium',
         dest: 'service-warranty',
       });
