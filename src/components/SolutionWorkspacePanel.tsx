@@ -853,30 +853,17 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 1: START A SOLUTION */}
         {step === 'start' && (
           <div className="space-y-4">
-            {/* Compact 3-Workflow AI Solution Preparation Card */}
+            {/* Compact AI Solution Preparation Card */}
             {onPrepareWithAi && (
               <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
-                      <Sparkles className="h-4 w-4 text-brand" />
-                      AI Solution Preparation
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-copy">
-                      Let AI prepare a catalog-grounded draft solution instead of picking products manually — then review, edit, or approve.
-                    </p>
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
+                    <Sparkles className="h-4 w-4 text-brand" />
+                    AI Solution Preparation
                   </div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
-                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
-                      1. RFP Upload → Checklist → Bid Doc (No Quote)
-                    </span>
-                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
-                      2. Tender → Attached Solution → Bid Doc (No Quote)
-                    </span>
-                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
-                      3. Text Request → Compliance → Quote
-                    </span>
-                  </div>
+                  <p className="mt-0.5 text-[11px] text-copy">
+                    Let AI prepare a catalog-grounded draft solution instead of picking products manually — then review, edit, or approve.
+                  </p>
                 </div>
                 <textarea
                   rows={2}
