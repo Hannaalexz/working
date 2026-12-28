@@ -5,13 +5,16 @@ import {
   BookmarkCheck,
   ExternalLink,
   Eye,
+  FileText,
   Filter,
   Globe,
+  Link2,
   RefreshCw,
   Search,
   Settings,
   Sparkles,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
@@ -24,6 +27,7 @@ import {
 import {
   SAVED_OPPORTUNITY_STATUSES,
   type DiscoveredOpportunityRecord,
+  type KnowledgeDoc,
   type OpportunityAiAssessment,
   type OpportunityPriority,
   type SavedOpportunityRecord,
@@ -32,6 +36,7 @@ import {
 } from '../types/enterprise.ts';
 import {
   EmptyState,
+  FilePickerField,
   PaginationControls,
   StatusBadge,
   type BadgeTone,
@@ -223,6 +228,13 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [preparingSolutionId, setPreparingSolutionId] = useState<string | null>(null);
+
+  // Attached RFP docs & extra tender details inside Saved Tender modal
+  const [rfpLibraryDocs, setRfpLibraryDocs] = useState<KnowledgeDoc[]>([]);
+  const [rfpLinkDocId, setRfpLinkDocId] = useState('');
+  const [uploadingTenderRfp, setUploadingTenderRfp] = useState(false);
+  const [tenderRfpError, setTenderRfpError] = useState('');
+  const [tenderExtraDetails, setTenderExtraDetails] = useState('');
 
   // Modals
   const [selectedDiscovered, setSelectedDiscovered] = useState<DiscoveredOpportunityRecord | null>(
@@ -535,16 +547,142 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
     }
   }
 
-  async function handlePrepareAndAttachSolutionForSaved(item: SavedOpportunityRecord) {
+  const loadRfpLibraryDocs = useCallback(async () => {
+    try {
+      const res = await apiRequestJson<{ documents: KnowledgeDoc[] }>(
+        '/api/knowledge/documents?resourceGroup=customer-requirements',
+        { method: 'GET' },
+      );
+      setRfpLibraryDocs(Array.isArray(res.documents) ? res.documents.filter((d) => !d.isArchived) : []);
+    } catch {
+      // Non-fatal: keep existing list
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSaved) return;
+    setTenderExtraDetails(selectedSaved.followUpNotes || '');
+    setTenderRfpError('');
+    setRfpLinkDocId('');
+    void loadRfpLibraryDocs();
+  }, [selectedSaved?.id, loadRfpLibraryDocs]);
+
+  function getTenderRefKey(item: SavedOpportunityRecord): string {
+    return (item.referenceNumber || item.id).trim();
+  }
+
+  function getAttachedRfpDocsForTender(item: SavedOpportunityRecord): KnowledgeDoc[] {
+    const refKey = getTenderRefKey(item).toLowerCase();
+    const idKey = item.id.toLowerCase();
+    return rfpLibraryDocs.filter((d) => {
+      const docRef = (d.linkedOpportunityRef || '').trim().toLowerCase();
+      return docRef && (docRef === refKey || docRef === idKey);
+    });
+  }
+
+  async function handleUploadTenderRfpFile(item: SavedOpportunityRecord, file: File) {
+    setTenderRfpError('');
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setTenderRfpError('RFP file exceeds the 5 MB PostgreSQL storage limit.');
+      return;
+    }
+    setUploadingTenderRfp(true);
+    try {
+      const fileBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Could not read file.'));
+        reader.onerror = () => reject(new Error('Could not read file in browser.'));
+        reader.readAsDataURL(file);
+      });
+      const refKey = getTenderRefKey(item);
+      const baseTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      const uploaded = await apiRequestJson<{ document: KnowledgeDoc }>(
+        '/api/knowledge/documents',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: `${cleanDisplayText(item.title).slice(0, 50)} — ${baseTitle || 'RFP'}`,
+            category: 'Customer RFP',
+            resourceGroup: 'customer-requirements',
+            linkedOpportunityRef: refKey,
+            sourceFilename: file.name,
+            mimeType: file.type || 'application/pdf',
+            fileBase64,
+          }),
+        },
+      );
+      setRfpLibraryDocs((prev) => [uploaded.document, ...prev.filter((d) => d.id !== uploaded.document.id)]);
+      setNotice(`Attached RFP "${uploaded.document.title}" to this tender. Click Regenerate with Attached RFP to update the solution.`);
+    } catch (err) {
+      setTenderRfpError(err instanceof Error ? err.message : 'Failed to upload RFP document.');
+    } finally {
+      setUploadingTenderRfp(false);
+    }
+  }
+
+  async function handleLinkExistingRfp(item: SavedOpportunityRecord, docId: string) {
+    if (!docId) return;
+    setTenderRfpError('');
+    try {
+      const refKey = getTenderRefKey(item);
+      const res = await apiRequestJson<{ document: KnowledgeDoc }>(
+        `/api/knowledge/documents/${encodeURIComponent(docId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ linkedOpportunityRef: refKey }),
+        },
+      );
+      setRfpLibraryDocs((prev) => prev.map((d) => (d.id === docId ? res.document : d)));
+      setRfpLinkDocId('');
+      setNotice(`Linked RFP "${res.document.title}" to this tender.`);
+    } catch (err) {
+      setTenderRfpError(err instanceof Error ? err.message : 'Could not link existing RFP document.');
+    }
+  }
+
+  async function handleUnlinkRfp(docId: string) {
+    setTenderRfpError('');
+    try {
+      const res = await apiRequestJson<{ document: KnowledgeDoc }>(
+        `/api/knowledge/documents/${encodeURIComponent(docId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ linkedOpportunityRef: '' }),
+        },
+      );
+      setRfpLibraryDocs((prev) => prev.map((d) => (d.id === docId ? res.document : d)));
+    } catch (err) {
+      setTenderRfpError(err instanceof Error ? err.message : 'Could not unlink RFP document.');
+    }
+  }
+
+  async function handlePrepareAndAttachSolutionForSaved(
+    item: SavedOpportunityRecord,
+    options?: { extraDetails?: string; extraDocIds?: string[] },
+  ) {
     setPreparingSolutionId(item.id);
     setError('');
+    setTenderRfpError('');
     setNotice('');
     try {
+      const effectiveNotes =
+        options?.extraDetails !== undefined ? options.extraDetails : item.followUpNotes || '';
+      if (options?.extraDetails !== undefined && options.extraDetails !== (item.followUpNotes || '')) {
+        await handleUpdateSaved(item.id, { followUpNotes: options.extraDetails });
+      }
+      const attachedDocs = getAttachedRfpDocsForTender(item);
+      const sourceDocumentIds = Array.from(
+        new Set([...attachedDocs.map((d) => d.id), ...(options?.extraDocIds ?? [])]),
+      );
       const requestText = [
         cleanDisplayText(item.title),
         cleanDisplayText(item.description),
         item.extractedRequirements.length > 0 ? `Requirements:\n${item.extractedRequirements.join('\n')}` : '',
-        item.followUpNotes ? `Notes: ${item.followUpNotes}` : '',
+        effectiveNotes ? `Additional RFP / Tender Details:\n${effectiveNotes}` : '',
         item.category ? `Category: ${item.category}` : '',
       ]
         .filter(Boolean)
@@ -559,9 +697,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
           opportunityId: item.id,
           title: cleanDisplayText(item.title),
           organization: item.procuringOrganization,
-          reference: item.referenceNumber || item.id,
+          reference: getTenderRefKey(item),
           deadline: item.deadline,
           requestText,
+          sourceDocumentIds: sourceDocumentIds.length > 0 ? sourceDocumentIds : undefined,
           branchId: item.branchId || branchFilter,
         }),
       });
@@ -570,7 +709,9 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
         setSelectedSaved(res.opportunity);
         onSavedChanged?.();
         setNotice(
-          `Solution prepared and attached to "${cleanDisplayText(item.title)}" (documented only — no quotation created).`,
+          sourceDocumentIds.length > 0
+            ? `Regenerated tender solution using ${sourceDocumentIds.length} attached RFP document(s) (no quotation created).`
+            : `Solution prepared and attached to "${cleanDisplayText(item.title)}" (documented only — no quotation created).`,
         );
       } else {
         setNotice('Solution prepared for tender.');
@@ -1507,7 +1648,11 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                           <button
                             type="button"
                             disabled={preparingSolutionId === item.id}
-                            onClick={() => void handlePrepareAndAttachSolutionForSaved(item)}
+                            onClick={() =>
+                              void handlePrepareAndAttachSolutionForSaved(item, {
+                                extraDetails: tenderExtraDetails,
+                              })
+                            }
                             className="inline-flex items-center gap-1 rounded-md border border-brand/40 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-brand hover:bg-brand-soft disabled:opacity-60"
                           >
                             <RefreshCw className={`h-3 w-3 ${preparingSolutionId === item.id ? 'animate-spin' : ''}`} />
@@ -1524,6 +1669,133 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                           )}
                         </div>
                       </div>
+
+                      {/* ATTACH RFP DOCUMENT & EXTRA TENDER DETAILS */}
+                      {(() => {
+                        const attachedDocs = getAttachedRfpDocsForTender(item);
+                        const attachedIds = new Set(attachedDocs.map((d) => d.id));
+                        const linkableDocs = rfpLibraryDocs.filter((d) => !attachedIds.has(d.id));
+                        return (
+                          <div className="rounded-lg border border-line bg-surface p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+                                <FileText className="h-3.5 w-3.5 text-brand" />
+                                Attached Tender RFP &amp; Extra Details ({attachedDocs.length})
+                              </span>
+                              <span className="text-[10px] text-muted">
+                                Ref: <span className="font-mono">{getTenderRefKey(item)}</span>
+                              </span>
+                            </div>
+
+                            {tenderRfpError && (
+                              <div className="rounded-md border border-danger/30 bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
+                                {tenderRfpError}
+                              </div>
+                            )}
+
+                            {attachedDocs.length > 0 && (
+                              <ul className="divide-y divide-mist rounded-md border border-line bg-wash/60">
+                                {attachedDocs.map((doc) => (
+                                  <li
+                                    key={doc.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-medium text-ink">{doc.title}</span>
+                                      <span className="ml-1.5 text-[10px] text-muted">
+                                        {doc.pageCount ? `${doc.pageCount}p · ` : ''}
+                                        {doc.extractedRequirements?.length ?? 0} checklist item(s)
+                                      </span>
+                                    </div>
+                                    {canManageSaved && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleUnlinkRfp(doc.id)}
+                                        className="inline-flex items-center gap-1 text-[10px] font-medium text-muted hover:text-danger"
+                                      >
+                                        <Unlink className="h-3 w-3" />
+                                        Unlink
+                                      </button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {canManageSaved && (
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                <FilePickerField
+                                  accept=".pdf,.txt,.md,.markdown,.html,.htm"
+                                  disabled={uploadingTenderRfp}
+                                  hint={
+                                    uploadingTenderRfp
+                                      ? 'Uploading & extracting RFP…'
+                                      : 'Upload RFP (PDF, TXT, MD, HTML · max 5 MB)'
+                                  }
+                                  onFileSelect={(file) => {
+                                    void handleUploadTenderRfpFile(item, file);
+                                  }}
+                                />
+                                <div className="flex items-end gap-1.5">
+                                  <select
+                                    value={rfpLinkDocId}
+                                    onChange={(e) => setRfpLinkDocId(e.target.value)}
+                                    aria-label="Link existing RFP document"
+                                    className="min-w-0 flex-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] text-ink"
+                                  >
+                                    <option value="">Or link existing RFP…</option>
+                                    {linkableDocs.map((doc) => (
+                                      <option key={doc.id} value={doc.id}>
+                                        {doc.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={!rfpLinkDocId}
+                                    onClick={() => void handleLinkExistingRfp(item, rfpLinkDocId)}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:bg-mist disabled:opacity-50"
+                                  >
+                                    <Link2 className="h-3 w-3" />
+                                    Link
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <label className="block space-y-1 text-[11px] font-medium text-muted">
+                              Additional RFP specs, quantities, or clarifications
+                              <textarea
+                                rows={2}
+                                value={tenderExtraDetails}
+                                onChange={(e) => setTenderExtraDetails(e.target.value)}
+                                placeholder="Paste extra tender requirements, quantities, specs, or amendments here before regenerating…"
+                                className="w-full rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-normal text-ink"
+                              />
+                            </label>
+
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={preparingSolutionId === item.id || uploadingTenderRfp}
+                                onClick={() =>
+                                  void handlePrepareAndAttachSolutionForSaved(item, {
+                                    extraDetails: tenderExtraDetails,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark disabled:opacity-60"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                {preparingSolutionId === item.id
+                                  ? 'Regenerating from RFP & Details…'
+                                  : attachedDocs.length > 0
+                                    ? `Regenerate Solution with ${attachedDocs.length} RFP(s)`
+                                    : 'Save Details & Regenerate Solution'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {attached && (
                         <>

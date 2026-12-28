@@ -284,6 +284,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     ? WORKFLOW_TABS.filter((t) => t.id !== 'quotation')
     : WORKFLOW_TABS;
   const [aiRequestInput, setAiRequestInput] = useState('');
+  const [returnStep, setReturnStep] = useState<SolutionWorkflowStep | null>(null);
+
+  // Wrapper that always clears inline detail/edit states when switching workflow steps
+  function goToStep(target: SolutionWorkflowStep, rememberFrom?: SolutionWorkflowStep) {
+    if (rememberFrom) {
+      setReturnStep(rememberFrom);
+    } else if (target === 'compliance' || target === 'review') {
+      setReturnStep(null);
+    }
+    setDetailProductId(null);
+    setEditingReqId(null);
+    setEditingGroupName(null);
+    setStep(target);
+  }
 
   // Step 2: Requirements state
   const [newReqText, setNewReqText] = useState('');
@@ -714,6 +728,26 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!showSavedSolutions && step !== 'compliance' && (
+              <button
+                type="button"
+                onClick={() => goToStep('compliance')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-brand/35 bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand-dark hover:opacity-90 whitespace-nowrap"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
+                Test Compliance
+              </button>
+            )}
+            {!showSavedSolutions && returnStep && step !== returnStep && (
+              <button
+                type="button"
+                onClick={() => goToStep(returnStep)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-mist whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {returnStep === 'compliance' ? 'Back to Compliance' : 'Back to Review'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowSavedSolutions((v) => !v)}
@@ -732,7 +766,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               {savingSolution ? 'Saving…' : 'Save solution'}
             </button>
             <button
-              onClick={() => { setShowSavedSolutions(false); onNewDraft(); }}
+              onClick={() => { setShowSavedSolutions(false); setReturnStep(null); onNewDraft(); }}
               type="button"
               className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-mist whitespace-nowrap"
             >
@@ -742,20 +776,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
         </div>
 
-        {!showSavedSolutions && <>
-        <select
-          aria-label="Solution step"
-          className="w-full rounded-lg border border-edge bg-surface p-2 text-sm text-ink xl:hidden"
-          value={step}
-          onChange={(e) => setStep(e.target.value as SolutionWorkflowStep)}
-        >
-          {visibleWorkflowTabs.map(tab => (
-            <option key={tab.id} value={tab.id}>{tab.num} of {visibleWorkflowTabs.length} - {tab.title}</option>
-          ))}
-        </select>
+        {!showSavedSolutions && (
         <nav
           aria-label="Solution workspace steps"
-          className="hidden flex-wrap gap-1 border-t border-line pt-3 xl:flex"
+          className="flex flex-wrap gap-1 border-t border-line pt-3"
         >
           {visibleWorkflowTabs.map((tab) => {
             const active = tab.id === step;
@@ -772,7 +796,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 key={tab.id}
                 type="button"
                 aria-current={active ? 'step' : undefined}
-                onClick={() => setStep(tab.id)}
+                onClick={() => goToStep(tab.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-brand text-white'
@@ -796,7 +820,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             );
           })}
         </nav>
-        </>}
+        )}
       </div>
 
       {solutionDraftError && (
@@ -825,8 +849,35 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         />
       )}
       <div hidden={showSavedSolutions} className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5 space-y-4">
+        {/* Always-visible return banner while editing products/requirements/quantities */}
+        {returnStep && step !== returnStep && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/30 bg-brand-soft/60 px-3.5 py-2 text-xs text-brand-dark">
+            <span>
+              Editing solution. When done, return directly to{' '}
+              <strong>{returnStep === 'compliance' ? 'Compliance Testing' : 'Review'}</strong>.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => goToStep('compliance')}
+                className="inline-flex items-center gap-1 rounded-md border border-brand/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-brand-soft"
+              >
+                Test Compliance
+              </button>
+              <button
+                type="button"
+                onClick={() => goToStep(returnStep)}
+                className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-dark"
+              >
+                <X className="h-3 w-3" />
+                Done Editing
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="hidden text-sm font-bold text-ink xl:block">{activeStepMeta.title}</h3>
+          <h3 className="text-sm font-bold text-ink">{activeStepMeta.title}</h3>
           <div className="flex flex-wrap items-center gap-1.5">
             {isTenderNoQuote && (
               <StatusBadge tone="info">
@@ -2528,7 +2579,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setStep('products')}
+                      onClick={() => goToStep('products', 'review')}
                       className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-mist"
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -2850,7 +2901,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           {prevStep ? (
             <button
               type="button"
-              onClick={() => setStep(prevStep.id)}
+              onClick={() => goToStep(prevStep.id)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-medium text-brand hover:bg-mist"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -2862,7 +2913,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           {nextStep ? (
             <button
               type="button"
-              onClick={() => setStep(nextStep.id)}
+              onClick={() => goToStep(nextStep.id)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               Next &middot; {nextStep.shortLabel}
