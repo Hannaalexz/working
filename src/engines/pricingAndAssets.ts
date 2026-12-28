@@ -26,7 +26,7 @@ export interface QuotationCalculation {
 }
 
 export function calculateQuotationDeterministic(
-  requestedItems: Array<{ productId: string; quantity: number }>,
+  requestedItems: Array<{ productId: string; quantity: number; unitPrice?: number }>,
   products: Array<Product | FilteredProduct>,
   inventory: InventoryItem[],
   branchId: string,
@@ -48,7 +48,14 @@ export function calculateQuotationDeterministic(
     const product = products.find((p) => p.id === req.productId);
     if (!product) continue;
     const qty = Math.max(1, Math.floor(req.quantity));
-    const lineTotal = Math.round(product.sellingPrice * qty * 100) / 100;
+    const effectiveUnitPrice =
+      typeof req.unitPrice === 'number' &&
+      Number.isFinite(req.unitPrice) &&
+      req.unitPrice >= 0 &&
+      req.unitPrice <= 1_000_000_000
+        ? Math.round(req.unitPrice * 100) / 100
+        : product.sellingPrice;
+    const lineTotal = Math.round(effectiveUnitPrice * qty * 100) / 100;
     subtotal += lineTotal;
     if (!product.costUnknown && typeof product.costPrice === 'number') {
       totalCost += product.costPrice * qty;
@@ -90,7 +97,7 @@ export function calculateQuotationDeterministic(
       sku: product.sku,
       name: product.name,
       quantity: qty,
-      unitPrice: product.sellingPrice,
+      unitPrice: effectiveUnitPrice,
       lineTotal,
     });
   }
@@ -108,7 +115,7 @@ export function calculateQuotationDeterministic(
     approvalReasons.push(`Discount of ${safeDiscount}% exceeds representative self-approval limit (5%).`);
   }
   if (totalAmount >= 15000) {
-    approvalReasons.push(`Quotation total ($${totalAmount.toLocaleString()}) requires manager sign-off.`);
+    approvalReasons.push(`Quotation total (ETB ${totalAmount.toLocaleString()}) requires manager sign-off.`);
   }
   if (estimatedMarginPct !== undefined && estimatedMarginPct < 15 && subtotal > 0) {
     approvalReasons.push(`Net margin (${estimatedMarginPct}%) is below enterprise floor (15%).`);

@@ -168,7 +168,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
   const [deliveryFee, setDeliveryFee] = useState<number>(0);
   const [paymentTerms, setPaymentTerms] = useState('Net 30 Corporate PO');
   const [notes, setNotes] = useState('');
-  const [lineItems, setLineItems] = useState<Array<{ productId: string; quantity: number }>>([]);
+  const [lineItems, setLineItems] = useState<Array<{ productId: string; quantity: number; unitPrice?: number }>>([]);
   const [savedDrafts, setSavedDrafts] = useState<FilteredQuotation[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
   const [draftsError, setDraftsError] = useState('');
@@ -252,9 +252,15 @@ export const SalesQuotationsView: React.FC<Props> = ({
         const match =
           data.products.find((p) => p.id === item.productId) ??
           data.products.find((p) => p.sku === item.sku);
-        return match ? { productId: match.id, quantity: Math.max(1, Math.min(500, item.quantity)) } : null;
+        return match
+          ? {
+              productId: match.id,
+              quantity: Math.max(1, Math.min(500, item.quantity)),
+              unitPrice: typeof match.sellingPrice === 'number' && Number.isFinite(match.sellingPrice) ? match.sellingPrice : undefined,
+            }
+          : null;
       })
-      .filter((entry): entry is { productId: string; quantity: number } => Boolean(entry));
+      .filter((entry): entry is { productId: string; quantity: number; unitPrice: number | undefined } => Boolean(entry));
 
     setLineItems(validItems);
     setDiscountPct(0);
@@ -308,7 +314,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
     if (!prod) return;
     setLineItems((prev) => prev.some((line) => line.productId === prod.id)
       ? prev.map((line) => line.productId === prod.id ? { ...line, quantity: Math.min(500, line.quantity + 1) } : line)
-      : [...prev, { productId: prod.id, quantity: 1 }]);
+      : [...prev, {
+          productId: prod.id,
+          quantity: 1,
+          unitPrice: typeof prod.sellingPrice === 'number' && Number.isFinite(prod.sellingPrice) ? prod.sellingPrice : undefined,
+        }]);
   }
 
   function buildDraftPreview(): FilteredQuotation | null {
@@ -375,6 +385,9 @@ export const SalesQuotationsView: React.FC<Props> = ({
             items: lineItems.map((item) => ({
               productId: item.productId,
               quantity: Math.max(1, Math.min(500, Math.round(item.quantity))),
+              ...(typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+                ? { unitPrice: Math.max(0, Number(item.unitPrice.toFixed(2))) }
+                : {}),
             })),
             discountPct: Math.max(0, Math.min(50, discountPct)),
             deliveryFee: Math.max(0, deliveryFee),
@@ -424,7 +437,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       if (!effectiveUid) {
         setSavedDrafts((prev) => [draftRecord, ...prev.filter((d) => d.id !== draftRecord.id)]);
         setDraftsError('Signed-in user ID unavailable — draft could not be persisted across reloads.');
-        setFeedback(`Estimate ${draftRecord.quoteNumber} created for this session only.`);
+        setFeedback(`Quotation ${draftRecord.quoteNumber} created for this session only.`);
         return;
       }
 
@@ -440,7 +453,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
           const rest = prev.filter((item) => item.id !== draftRecord.id);
           return [draftRecord, ...rest];
         });
-        // Keep warnings visible and update the same estimate on the next save.
+        // Keep warnings visible and update the same quotation on the next save.
         if (serverDraft.requiresApproval || serverDraft.stockWarnings?.length) {
           setEditingDraftId(draftId);
           setEditingDraftNumber(draftNumber);
@@ -454,17 +467,17 @@ export const SalesQuotationsView: React.FC<Props> = ({
         setListTab('estimates');
         setSearch('');
         setFeedback(
-          `Estimate ${draftRecord.quoteNumber} saved.`,
+          `Quotation ${draftRecord.quoteNumber} saved.`,
         );
       } catch (persistErr) {
         setDraftsError(
           persistErr instanceof Error
-            ? `Could not save this estimate: ${persistErr.message}`
-            : 'Could not save this estimate. Please try again.',
+            ? `Could not save this quotation: ${persistErr.message}`
+            : 'Could not save this quotation. Please try again.',
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the estimate.');
+      setError(err instanceof Error ? err.message : 'Could not save the quotation.');
     } finally {
       setSavingDraft(false);
     }
@@ -484,6 +497,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       draft.items.map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
+        unitPrice: typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice) ? item.unitPrice : undefined,
       })),
     );
     setShowBuilder(true);
@@ -507,7 +521,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
         setEditingDraftNumber(null);
         setEditingDraftVersion(1);
       }
-      setFeedback(`Deleted estimate ${draft.quoteNumber}.`);
+      setFeedback(`Deleted quotation ${draft.quoteNumber}.`);
     } catch (deleteErr) {
       setDraftsError(
         deleteErr instanceof Error
@@ -538,7 +552,13 @@ export const SalesQuotationsView: React.FC<Props> = ({
       }>('/api/pricing/calculate', {
         method: 'POST',
         body: JSON.stringify({
-          requestedItems: lineItems.map((l) => ({ productId: l.productId, quantity: l.quantity })),
+          requestedItems: lineItems.map((l) => ({
+            productId: l.productId,
+            quantity: l.quantity,
+            ...(typeof l.unitPrice === 'number' && Number.isFinite(l.unitPrice)
+              ? { unitPrice: Math.max(0, Number(l.unitPrice.toFixed(2))) }
+              : {}),
+          })),
           branchId: effectiveBranchId,
           discountPct,
           deliveryFee,
@@ -550,7 +570,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
       setServerPolicyState({
         loading: false,
         ok: true,
-        message: `Price checked ($${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
+        message: `Price checked (ETB ${payload.totalAmount.toLocaleString()}). ${approvalNote}`,
       });
     } catch (err) {
       setServerPolicyState({
@@ -581,7 +601,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
   const isSyntheticData = Boolean(data.provenance?.isSynthetic);
 
   const pageTitle = showBuilder
-    ? editingDraftNumber ? `Edit estimate ${editingDraftNumber}` : 'New estimate'
+    ? editingDraftNumber ? `Edit quotation ${editingDraftNumber}` : 'New quotation'
     : 'Quotations';
 
   return (
@@ -589,10 +609,9 @@ export const SalesQuotationsView: React.FC<Props> = ({
       <PageHeader
         icon={<FileText />}
         title={pageTitle}
-        subtitle={showBuilder ? 'Check prices before preparing a formal quotation.' : undefined}
         actions={showBuilder ? (
           <button type="button" onClick={() => { setShowBuilder(false); setListTab('estimates'); setFeedback(''); setError(''); }}
-            className="rounded-lg border bg-surface px-3 py-2 text-xs">Back to estimates</button>
+            className="rounded-lg border bg-surface px-3 py-2 text-xs">Back to quotations</button>
         ) : undefined}
       />
       {!showBuilder && (
@@ -606,7 +625,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
               { id: 'drafts', label: 'Drafts' },
               { id: 'followups', label: 'Follow-ups', badge: followUpQuotes.length },
               { id: 'official', label: 'Official quotes', badge: data.quotations.length },
-              { id: 'estimates', label: 'Estimates', badge: savedDrafts.length },
+              { id: 'estimates', label: 'Prepared quotations', badge: savedDrafts.length },
             ]}
           />
           {listTab !== 'drafts' && (
@@ -625,7 +644,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
         <SystemNotice tone="error" title="Quotation action failed">{error}</SystemNotice>
       )}
       {(showBuilder || listTab === 'estimates') && draftsError && (
-        <SystemNotice tone="error" title="Estimate unavailable">{draftsError}</SystemNotice>
+        <SystemNotice tone="error" title="Quotation unavailable">{draftsError}</SystemNotice>
       )}
       {feedback && (
         <SystemNotice tone="success">{feedback}</SystemNotice>
@@ -651,94 +670,111 @@ export const SalesQuotationsView: React.FC<Props> = ({
       </div>
 
       {!showBuilder && listTab === 'estimates' && (
-        <div>
-          <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">
-                  Saved estimates
-                </h2>
-                <p className="text-xs text-muted">For price checks only. Use Drafts to submit a quote for review.</p>
-              </div>
-              <button type="button" onClick={() => {
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-wash px-4 py-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-ink">Prepared quotations</h2>
+              {draftsLoading && (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted" aria-label="Loading quotations" />
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
                 setEditingDraftId(null); setEditingDraftNumber(null); setEditingDraftVersion(1);
                 setCustomerId(''); setLineItems([]); setNotes(''); setDeliveryFee(0); setDiscountPct(0);
                 setPaymentTerms('Net 30 Corporate PO'); setHandoffBanner(''); setFeedback(''); setError('');
                 setShowBuilder(true);
               }}
-                className="rounded-lg bg-brand px-3 py-2 text-xs text-white">New estimate</button>
-              {draftsLoading && (
-                <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Loading drafts…
-                </span>
-              )}
-            </div>
-            {visibleEstimates.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-line bg-wash px-3 py-3 text-xs text-slate-500">
-                {search ? 'No matching estimates.' : 'No estimates yet.'}
-              </p>
-            ) : (
-              <>
-                <div className="divide-y divide-line">
-                  {draftPage.pageItems.map((d) => (
-                    <div key={d.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2 font-semibold text-ink">
-                          <span className="font-mono">{d.quoteNumber}</span>
-                          <span>· {d.customerName}</span>
-
-                        </div>
-                        <div className="text-slate-600 mt-0.5">
-                          {d.items.map((i) => `${i.quantity}× ${i.sku}`).join(' · ')} · Est. Total{' '}
-                          <span className="font-mono font-semibold">${d.totalAmount.toLocaleString()}</span>
-                          <span className="ml-2 text-slate-400">{data.branches.find((b) => b.id === d.branchId)?.name}</span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleEditSavedDraft(d)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-brand bg-brand-soft hover:bg-slate-200/70 border border-edge rounded-md"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            exportQuotationPdf(d, {
-                              isDraftProposal: true,
-                              isSynthetic: data.provenance?.isSynthetic,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-brand-soft hover:bg-slate-200 rounded-md"
-                        >
-                          <Download className="w-3 h-3" />
-                          Draft PDF
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { if (window.confirm('Delete this estimate?')) void handleDeleteSavedDraft(d); }}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-500 hover:text-danger"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <PaginationControls
-                  page={draftPage.page}
-                  pageCount={draftPage.pageCount}
-                  pageSize={draftPage.pageSize}
-                  totalItems={draftPage.totalItems}
-                  onPageChange={draftPage.setPage}
-                  label="estimates"
-                />
-              </>
-            )}
+              className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
+            >
+              New quotation
+            </button>
           </div>
+
+          {visibleEstimates.length === 0 ? (
+            <p className="p-6 text-center text-xs text-muted">
+              {search ? 'No matching quotations.' : 'No prepared quotations yet.'}
+            </p>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-line bg-wash text-muted">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Quote #</th>
+                      <th className="px-3 py-2.5 font-semibold">Customer</th>
+                      <th className="px-3 py-2.5 font-semibold">Items</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Total (ETB)</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {draftPage.pageItems.map((d) => (
+                      <tr key={d.id} className="hover:bg-wash/70">
+                        <td className="px-4 py-3 font-mono font-semibold text-ink whitespace-nowrap">
+                          {d.quoteNumber}
+                        </td>
+                        <td className="px-3 py-3 font-medium text-ink">
+                          {d.customerName}
+                        </td>
+                        <td className="px-3 py-3 text-muted whitespace-nowrap">
+                          {d.items.length} item{d.items.length === 1 ? '' : 's'}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono font-semibold text-ink tabular-nums whitespace-nowrap">
+                          ETB {d.totalAmount.toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleEditSavedDraft(d)}
+                              className="rounded-md border border-edge bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand hover:bg-mist"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                exportQuotationPdf(d, {
+                                  isDraftProposal: true,
+                                  isSynthetic: data.provenance?.isSynthetic,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-mist"
+                            >
+                              <Download className="h-3 w-3" />
+                              PDF
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Delete quotation"
+                              onClick={() => { if (window.confirm('Delete this quotation?')) void handleDeleteSavedDraft(d); }}
+                              className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {draftPage.pageCount > 1 && (
+                <div className="border-t border-line px-4 py-2">
+                  <PaginationControls
+                    page={draftPage.page}
+                    pageCount={draftPage.pageCount}
+                    pageSize={draftPage.pageSize}
+                    totalItems={draftPage.totalItems}
+                    onPageChange={draftPage.setPage}
+                    label="quotations"
+                  />
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -751,7 +787,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 <span className="font-semibold text-ink">{listTab === 'followups' ? 'Open quotes' : 'Official quotes'}</span>
                 <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'odoo-data'} />
               </div>
-              <span className="text-slate-500">{listTab === 'followups' ? "Total: $" + visibleQuotes.reduce((sum, q) => sum + q.totalAmount, 0).toLocaleString() : "Edit in Odoo"}</span>
+              <span className="text-slate-500">{listTab === 'followups' ? 'Total: ETB ' + visibleQuotes.reduce((sum, q) => sum + q.totalAmount, 0).toLocaleString() : 'Edit in Odoo'}</span>
             </div>
             <div className="overflow-x-auto">
               <table className="amu-quote-list w-full text-left border-collapse text-xs">
@@ -785,7 +821,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums">{q.discountPct}%</td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-ink">
-                          ${q.totalAmount.toLocaleString()}
+                          ETB {q.totalAmount.toLocaleString()}
                         </td>
                         <td className="py-3 px-3">
                           <span
@@ -808,7 +844,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                               type="button"
                               onClick={() =>
                                 onOpenAiWithPrompt(
-                                  `Draft a concise, polite follow-up message for quotation ${q.quoteNumber} (${q.customerName}, status: ${q.status}, total: USD ${q.totalAmount.toLocaleString()}).`,
+                                  `Draft a concise, polite follow-up message for quotation ${q.quoteNumber} (${q.customerName}, status: ${q.status}, total: ETB ${q.totalAmount.toLocaleString()}).`,
                                   { activeCustomerId: q.customerId, label: 'Quotation Follow-up' },
                                 )
                               }
@@ -853,37 +889,32 @@ export const SalesQuotationsView: React.FC<Props> = ({
         <div className="space-y-4">
           {!perms.createQuotations && (
             <div className="rounded-lg border border-warning/25 bg-warning-soft p-3 text-xs text-warning">
-              You can check prices but cannot save estimates.
+              You can check prices but cannot save quotations.
             </div>
           )}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="min-w-0 space-y-4 rounded-xl border border-line bg-surface p-4 lg:col-span-2">
-              {/* Customer & Addresses */}
+              {/* Customer & Branch */}
               <div className="grid grid-cols-1 gap-4 text-xs md:grid-cols-2">
                 <div>
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="font-semibold text-ink">Customer</label>
-                    <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'odoo-data'} />
-                  </div>
+                  <label className="mb-1 block font-semibold text-ink">Customer</label>
                   <select
                     value={effectiveCustomerId}
                     onChange={(e) => setCustomerId(e.target.value)}
                     className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
                   >
-                    <option value="">Choose a customer...</option>
+                    <option value="">Choose a customer…</option>
                     {data.customers.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} ({c.segment})
+                        {c.name}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="font-semibold text-ink">Delivery Branch</label>
-                  </div>
+                  <label className="mb-1 block font-semibold text-ink">Branch</label>
                   <select
                     value={effectiveBranchId}
                     onChange={(e) => setQuoteBranchId(e.target.value)}
@@ -896,23 +927,18 @@ export const SalesQuotationsView: React.FC<Props> = ({
                     ))}
                   </select>
                 </div>
-
               </div>
 
               {/* Products Table */}
               <div className="space-y-3 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-ink">Products</h3>
-                    {onOpenProductCatalog && <button type="button" onClick={onOpenProductCatalog}
-                      className="text-xs text-brand hover:underline">Browse catalogue</button>}
-                  </div>
+                  <h3 className="text-sm font-semibold text-ink">Products</h3>
                   <select
                     aria-label="Add product" value=""
                     onChange={(e) => addLineItem(data.products.find((p) => p.id === e.target.value))}
                     className="max-w-full rounded-lg border border-edge bg-wash px-3 py-2 text-xs sm:max-w-72"
                   >
-                    <option value="">Add product...</option>
+                    <option value="">+ Add product…</option>
                     {data.products.map((product) => (
                       <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>
                     ))}
@@ -923,9 +949,9 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-line text-slate-600">
-                        <th className="py-2 pr-3 font-semibold">Products</th>
-                        <th className="py-2 px-2 font-semibold text-right w-20">Quantity</th>
-                        <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Unit Price</th>
+                        <th className="py-2 pr-3 font-semibold">Product</th>
+                        <th className="py-2 px-2 font-semibold text-right w-20">Qty</th>
+                        <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Unit Price (ETB)</th>
                         <th className="py-2 pl-2 font-semibold text-right whitespace-nowrap">Subtotal</th>
                         <th className="py-2 pl-2 w-8" />
                       </tr>
@@ -940,18 +966,33 @@ export const SalesQuotationsView: React.FC<Props> = ({
                       ) : (
                         lineItems.map((line, idx) => {
                           const prod = data.products.find((p) => p.id === line.productId);
-                          const unitPrice = prod?.sellingPrice ?? 0;
-                          const lineSubtotal = unitPrice * line.quantity;
+                          const unitPrice =
+                            typeof line.unitPrice === 'number' && Number.isFinite(line.unitPrice)
+                              ? line.unitPrice
+                              : (prod?.sellingPrice ?? 0);
+                          const lineSubtotal = Math.round(unitPrice * line.quantity * 100) / 100;
                           return (
                             <tr key={idx}>
                               <td className="py-2.5 pr-3 min-w-[220px]">
                                 <select
                                   value={line.productId}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextProd = data.products.find((p) => p.id === e.target.value);
                                     setLineItems((prev) =>
-                                      prev.map((l, i) => (i === idx ? { ...l, productId: e.target.value } : l)),
-                                    )
-                                  }
+                                      prev.map((l, i) =>
+                                        i === idx
+                                          ? {
+                                              ...l,
+                                              productId: e.target.value,
+                                              unitPrice:
+                                                typeof nextProd?.sellingPrice === 'number' && Number.isFinite(nextProd.sellingPrice)
+                                                  ? nextProd.sellingPrice
+                                                  : undefined,
+                                            }
+                                          : l,
+                                      ),
+                                    );
+                                  }}
                                   className="w-full max-w-64 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
                                 >
                                   {data.products.filter((p) => p.id === line.productId || !lineItems.some((l) => l.productId === p.id)).map((p) => (
@@ -979,11 +1020,26 @@ export const SalesQuotationsView: React.FC<Props> = ({
                                   className="w-18 rounded-md border border-line bg-surface px-2 py-1.5 text-right font-mono text-xs tabular-nums text-ink"
                                 />
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-ink whitespace-nowrap">
-                                ${unitPrice.toLocaleString()}
+                              <td className="py-2.5 px-2 text-right">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.01"
+                                  aria-label={`Unit price ETB for ${prod?.name || 'product'}`}
+                                  value={line.unitPrice ?? ''}
+                                  placeholder={prod?.sellingPrice ? String(prod.sellingPrice) : '0'}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const parsed = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                    setLineItems((prev) =>
+                                      prev.map((l, i) => (i === idx ? { ...l, unitPrice: parsed } : l)),
+                                    );
+                                  }}
+                                  className="w-28 rounded-md border border-line bg-surface px-2 py-1.5 text-right font-mono text-xs tabular-nums text-ink"
+                                />
                               </td>
                               <td className="py-2.5 pl-2 text-right font-mono font-semibold tabular-nums text-ink whitespace-nowrap">
-                                ${lineSubtotal.toLocaleString()}
+                                ETB {lineSubtotal.toLocaleString()}
                               </td>
                               <td className="py-2.5 pl-2 text-right">
                                 <button
@@ -1004,102 +1060,97 @@ export const SalesQuotationsView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <details className="amu-options" key={editingDraftId ?? handoffBanner} open={Boolean(editingDraftId || handoffBanner)}>
-                <summary>Discount, delivery, payment and notes</summary>
-                <label className="block text-xs font-semibold text-copy">Payment terms
-                  <input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)}
-                    className="mt-1 block w-full rounded-lg border border-line p-2 font-normal" />
-                </label>
-              <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 text-xs md:grid-cols-2">
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="font-semibold text-ink">Discount (%)</label>
+              <details className="amu-options" key={editingDraftId ?? 'new'}>
+                <summary>Discount, delivery &amp; notes</summary>
+                <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block font-semibold text-ink">Discount (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      step={0.5}
+                      value={discountPct}
+                      onChange={(e) => setDiscountPct(Number(e.target.value) || 0)}
+                      className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
+                    />
                   </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={50}
-                    step={0.5}
-                    value={discountPct}
-                    onChange={(e) => setDiscountPct(Number(e.target.value) || 0)}
-                    className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="font-semibold text-ink">Delivery Fee ($)</label>
+                  <div>
+                    <label className="mb-1 block font-semibold text-ink">Delivery (ETB)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={deliveryFee}
+                      onChange={(e) => setDeliveryFee(Number(e.target.value) || 0)}
+                      className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
+                    />
                   </div>
-                  <input
-                    type="number"
-                    min={0}
-                    value={deliveryFee}
-                    onChange={(e) => setDeliveryFee(Number(e.target.value) || 0)}
-                    className="w-full rounded-md border border-line bg-surface px-3 py-2 font-mono text-sm tabular-nums text-ink"
-                  />
+                  <div>
+                    <label className="mb-1 block font-semibold text-ink">Payment terms</label>
+                    <input
+                      value={paymentTerms}
+                      onChange={(e) => setPaymentTerms(e.target.value)}
+                      className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-ink">Notes &amp; Warranty Conditions</label>
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-semibold text-ink">Notes</label>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Warranty, delivery, or installation notes…"
+                    className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                  />
                 </div>
-                <textarea
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Include delivery schedule, installation scope, warranty terms, or reminders for Odoo entry..."
-                  className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
-                />
-              </div>
               </details>
             </div>
 
-            {/* Summary & Policy Check Sidebar */}
+            {/* Summary Sidebar */}
             <aside className="self-start rounded-xl border border-line bg-surface p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  <FileText className="h-4 w-4 text-brand" />
-                  Summary
-                </div>
-                <ProvenanceLabel kind={isSyntheticData ? 'demo-data' : 'verified'} detail={isSyntheticData ? 'Sample pricing' : 'Catalog pricing'} />
+              <div className="flex items-center gap-2 border-b border-line pb-3 text-sm font-semibold text-ink">
+                <FileText className="h-4 w-4 text-brand" />
+                Summary
               </div>
 
               <div className="space-y-2 text-sm tabular-nums">
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal</span>
-                  <span className="font-mono text-ink">${calc.subtotal.toLocaleString()}</span>
+                  <span className="font-mono text-ink">ETB {calc.subtotal.toLocaleString()}</span>
                 </div>
                 {calc.discountAmount > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>Discount ({calc.discountPct}%)</span>
-                  <span className="font-mono text-danger">-${calc.discountAmount.toLocaleString()}</span>
+                  <span className="font-mono text-danger">-ETB {calc.discountAmount.toLocaleString()}</span>
                 </div>
                 )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Taxes (Est. 15% VAT)</span>
-                  <span className="font-mono text-ink">${calc.taxAmount.toLocaleString()}</span>
+                  <span>VAT (15%)</span>
+                  <span className="font-mono text-ink">ETB {calc.taxAmount.toLocaleString()}</span>
                 </div>
                 {calc.deliveryFee > 0 && (
                 <div className="flex justify-between text-slate-600">
                   <span>Delivery</span>
-                  <span className="font-mono text-ink">${calc.deliveryFee.toLocaleString()}</span>
+                  <span className="font-mono text-ink">ETB {calc.deliveryFee.toLocaleString()}</span>
                 </div>
                 )}
                 <div className="flex justify-between border-t border-line pt-2.5 text-base font-bold text-ink">
-                  <span>Estimated total</span>
-                  <span className="font-mono">${calc.totalAmount.toLocaleString()}</span>
+                  <span>Total</span>
+                  <span className="font-mono">ETB {calc.totalAmount.toLocaleString()}</span>
                 </div>
                 {perms.viewCostsAndMargins && calc.estimatedMarginPct !== undefined && (
                   <div className="flex justify-between pt-1 text-xs text-slate-500">
-                    <span>Estimated Gross Margin</span>
+                    <span>Margin</span>
                     <span className="font-mono">{calc.estimatedMarginPct}%</span>
                   </div>
                 )}
               </div>
 
               {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).length > 0 && (
-                <div className="rounded-md border border-warning/25 bg-warning-soft p-3 text-xs text-warning space-y-1">
-                  <div className="font-semibold">Stock check notes</div>
+                <div className="rounded-md border border-warning/25 bg-warning-soft p-2.5 text-xs text-warning space-y-1">
+                  <div className="font-semibold">Low stock</div>
                   {(serverDraftWarnings?.stockWarnings ?? calc.stockWarnings).map((w, i) => (
                     <div key={i}>{w}</div>
                   ))}
@@ -1107,7 +1158,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
               )}
 
               {(serverDraftWarnings?.requiresApproval ?? calc.requiresApproval) && (
-                <div className="rounded-md border border-line bg-wash p-3 text-xs text-copy space-y-1">
+                <div className="rounded-md border border-line bg-wash p-2.5 text-xs text-copy space-y-1">
                   <div className="font-semibold text-ink">Approval required</div>
                   {(serverDraftWarnings?.approvalReasons ?? calc.approvalReasons).map((r, i) => (
                     <div key={i}>· {r}</div>
@@ -1126,60 +1177,38 @@ export const SalesQuotationsView: React.FC<Props> = ({
                   {savingDraft
                     ? 'Saving…'
                     : editingDraftId
-                      ? 'Update estimate'
-                      : 'Save estimate'}
+                      ? 'Update quotation'
+                      : 'Save quotation'}
                 </button>
-                <button
-                  type="button"
-                  disabled={!perms.createQuotations || calc.items.length === 0 || serverPolicyState.loading}
-                  onClick={() => void handleVerifyPricingOnServer()}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-surface px-4 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {serverPolicyState.loading ? 'Checking Rules...' : 'Check prices'}
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!perms.createQuotations || calc.items.length === 0 || serverPolicyState.loading}
+                    onClick={() => void handleVerifyPricingOnServer()}
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {serverPolicyState.loading ? 'Checking…' : 'Check'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!perms.createQuotations || !effectiveCustomerId || calc.items.length === 0}
+                    onClick={handleDownloadCurrentDraftPdf}
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-wash px-3 py-2 text-xs font-medium text-ink hover:bg-mist disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    PDF
+                  </button>
+                </div>
 
                 {serverPolicyState.message && (
                   <SystemNotice tone={serverPolicyState.ok ? 'success' : 'error'}>
                     {serverPolicyState.message}
                   </SystemNotice>
                 )}
-                <button
-                  type="button"
-                  disabled={!perms.createQuotations || !effectiveCustomerId || calc.items.length === 0}
-                  onClick={handleDownloadCurrentDraftPdf}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-wash px-4 py-2 text-xs font-medium text-ink hover:bg-mist disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download PDF
-                </button>
-                <p className="text-[11px] leading-relaxed text-slate-500">
-                  {serverDraftWarnings?.disclaimer ||
-                    'Only Odoo can issue an official quote.'}
-                </p>
               </div>
             </aside>
           </div>
-      {references.length > 0 && onOpenDocument && (
-        <details className="rounded-xl border border-line bg-surface px-4 py-3 text-xs">
-          <summary className="cursor-pointer font-semibold text-copy">Pricing and product guides ({references.length})</summary>
-          <div className="mt-3 flex max-h-36 flex-wrap gap-2 overflow-auto">
-            {references.map((doc) => (
-                <button
-                  key={doc.id}
-                  type="button"
-                  onClick={() => onOpenDocument(doc)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-wash px-2.5 py-1.5 text-[11px] font-medium text-brand-dark transition-colors hover:bg-brand-soft"
-                >
-                  <FileText className="h-3 w-3 shrink-0 text-brand-dark" />
-                  <span className="max-w-52 truncate">{doc.title}</span>
-                  <span className="text-slate-400">· {doc.category}</span>
-                </button>
-              ))}
-          </div>
-        </details>
-      )}
-
         </div>
       )}
     </div>

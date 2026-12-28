@@ -147,29 +147,29 @@ export function exportQuotationPdf(
     doc.text(item.sku, 40, y);
     doc.text(item.name.slice(0, 36), 140, y);
     doc.text(String(item.quantity), 370, y);
-    doc.text(`$${item.unitPrice.toLocaleString()}`, 420, y);
-    doc.text(`$${item.lineTotal.toLocaleString()}`, 500, y);
+    doc.text(`ETB ${item.unitPrice.toLocaleString()}`, 415, y);
+    doc.text(`ETB ${item.lineTotal.toLocaleString()}`, 495, y);
     y += 20;
   }
 
   y += 12;
   doc.line(340, y, 555, y);
   y += 20;
-  doc.text(`Subtotal: $${quotation.subtotal.toLocaleString()}`, 400, y);
+  doc.text(`Subtotal: ETB ${quotation.subtotal.toLocaleString()}`, 390, y);
   y += 16;
   doc.text(
-    `Discount (${quotation.discountPct}%): -$${((quotation.subtotal * quotation.discountPct) / 100).toFixed(2)}`,
-    400,
+    `Discount (${quotation.discountPct}%): -ETB ${((quotation.subtotal * quotation.discountPct) / 100).toFixed(2)}`,
+    390,
     y,
   );
   y += 16;
-  doc.text(`Tax (15%): $${quotation.taxAmount.toLocaleString()}`, 400, y);
+  doc.text(`Tax (15%): ETB ${quotation.taxAmount.toLocaleString()}`, 390, y);
   y += 16;
-  doc.text(`Delivery: $${(quotation.deliveryFee ?? 0).toLocaleString()}`, 400, y);
+  doc.text(`Delivery: ETB ${(quotation.deliveryFee ?? 0).toLocaleString()}`, 390, y);
   y += 18;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(`EST. TOTAL: $${quotation.totalAmount.toLocaleString()}`, 400, y);
+  doc.text(`EST. TOTAL: ETB ${quotation.totalAmount.toLocaleString()}`, 390, y);
 
   if (quotation.notes) {
     y += 34;

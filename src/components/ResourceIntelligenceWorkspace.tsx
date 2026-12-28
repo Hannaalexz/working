@@ -249,6 +249,14 @@ interface Props {
   onSetNotice: (msg: string) => void;
   onSetError: (msg: string) => void;
   onBuildSolutionFromRfp?: (doc: KnowledgeDoc) => void;
+  buildSolutionButtonLabel?: string;
+  documentFilter?: (doc: KnowledgeDoc) => boolean;
+  uploadCategoryDefault?: KnowledgeCategory;
+  uploadButtonLabel?: string;
+  headerSummaryLabel?: string;
+  hideUploadButton?: boolean;
+  hideHeaderSummary?: boolean;
+  hideFilters?: boolean;
   fallbackDocs: KnowledgeDoc[];
 }
 
@@ -276,6 +284,14 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   onSetNotice,
   onSetError,
   onBuildSolutionFromRfp,
+  buildSolutionButtonLabel,
+  documentFilter,
+  uploadCategoryDefault,
+  uploadButtonLabel,
+  headerSummaryLabel,
+  hideUploadButton = false,
+  hideHeaderSummary = false,
+  hideFilters = false,
   fallbackDocs,
 }) => {
   const effectiveTabs = useMemo<ResourceWorkspaceTab[]>(
@@ -361,14 +377,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   useEffect(() => {
     const nextTab = effectiveTabs.includes(initialTab) ? initialTab : effectiveTabs[0];
     setSubTab(nextTab);
-    if (nextTab === 'customer-requirements') {
+    if (uploadCategoryDefault) {
+      setUploadCategory(uploadCategoryDefault);
+    } else if (nextTab === 'customer-requirements') {
       setUploadCategory('Customer RFP');
     } else if (nextTab === 'commercial-resources') {
       setUploadCategory('Sales Playbook');
     } else if (nextTab === 'product-docs') {
       setUploadCategory('Product Datasheet');
     }
-  }, [initialTab, effectiveTabs]);
+  }, [initialTab, effectiveTabs, uploadCategoryDefault]);
 
   useEffect(() => {
     if (!expandedDocId && !editingMetaDocId) return;
@@ -388,11 +406,18 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
 
   const rawDocs = kbData?.documents ?? fallbackDocs;
   const allDocs = useMemo(() => {
-    if (!allowedTabs || allowedTabs.length === 0) return rawDocs;
-    const allowedGroups = new Set(allowedTabs.filter((t) => t !== 'search'));
-    if (allowedGroups.size === 0) return rawDocs;
-    return rawDocs.filter((d) => allowedGroups.has(getDocGroup(d)));
-  }, [rawDocs, allowedTabs]);
+    let scoped = rawDocs;
+    if (allowedTabs && allowedTabs.length > 0) {
+      const allowedGroups = new Set(allowedTabs.filter((t) => t !== 'search'));
+      if (allowedGroups.size > 0) {
+        scoped = scoped.filter((d) => allowedGroups.has(getDocGroup(d)));
+      }
+    }
+    if (documentFilter) {
+      scoped = scoped.filter(documentFilter);
+    }
+    return scoped;
+  }, [rawDocs, allowedTabs, documentFilter]);
   const visibleDocs = useMemo(() => {
     if (subTab === 'search') return allDocs;
     return allDocs.filter((d) => getDocGroup(d) === subTab);
@@ -985,18 +1010,19 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       {kbError && (
-        <div className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
+        <div className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{kbError}</span>
         </div>
       )}
       {kbNotice && (
-        <div className="rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
+        <div className="rounded-lg border border-success/35 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
           {kbNotice}
         </div>
       )}
 
       {/* Sub-navigation */}
+      {(effectiveTabs.length > 1 || !hideHeaderSummary || (canUploadOnCurrentTab && !hideUploadButton)) && (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2.5">
         {effectiveTabs.length > 1 ? (
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Document views">
@@ -1028,18 +1054,22 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 );
               })}
           </div>
+        ) : hideHeaderSummary ? (
+          <div />
         ) : (
           <div className="px-1 text-xs font-medium text-copy">
-            {subTab === 'customer-requirements'
-              ? `Uploaded RFP & requirement files (${counts.reqs})`
-              : subTab === 'commercial-resources'
-                ? `Sales & commercial resources (${counts.commercial})`
-                : `Product datasheets & technical documents (${counts.productDocs})`}
+            {headerSummaryLabel
+              ? `${headerSummaryLabel} (${counts.reqs})`
+              : subTab === 'customer-requirements'
+                ? `Uploaded RFP & requirement files (${counts.reqs})`
+                : subTab === 'commercial-resources'
+                  ? `Sales & commercial resources (${counts.commercial})`
+                  : `Product datasheets & technical documents (${counts.productDocs})`}
           </div>
         )}
 
         <div className="flex items-center gap-2">
-          {canUploadOnCurrentTab && (
+          {canUploadOnCurrentTab && !hideUploadButton && (
             <button
               type="button"
               onClick={() => {
@@ -1051,13 +1081,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               {showUploadForm ? <X className="h-3.5 w-3.5" /> : <FileUp className="h-3.5 w-3.5" />}
               {showUploadForm
                 ? 'Close form'
-                : subTab === 'customer-requirements'
-                  ? 'Upload RFP / Requirements'
-                  : 'Upload Datasheet / Doc'}
+                : uploadButtonLabel
+                  ? uploadButtonLabel
+                  : subTab === 'customer-requirements'
+                    ? 'Upload RFP Document'
+                    : 'Upload Datasheet / Doc'}
             </button>
           )}
         </div>
       </div>
+      )}
 
       {indexStatus?.embeddingErrorSummary && (
         <div className="rounded-lg border border-warning/25 bg-warning-soft px-4 py-2.5 text-xs text-warning">
@@ -1435,6 +1468,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
           >
             {kbLoading ? 'Searching…' : 'Search'}
           </button>
+          {!hideFilters && (
           <button
             type="button"
             onClick={() => setShowFilters((prev) => !prev)}
@@ -1447,9 +1481,10 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
+          )}
         </form>
 
-        {showFilters && (
+        {!hideFilters && showFilters && (
           <div className="space-y-2.5 border-t border-mist pt-3">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <FilterSelect
@@ -1679,8 +1714,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <BookOpen className="h-4 w-4 shrink-0 text-muted" />
                         <span className="text-sm font-semibold text-ink">{doc.title}</span>
-                        {hasIssue && (
-                          <StatusBadge tone="warning">
+                        {(hasIssue || plainStatus.tone === 'success') && (
+                          <StatusBadge
+                            tone={
+                              plainStatus.tone === 'danger'
+                                ? 'danger'
+                                : plainStatus.tone === 'success'
+                                  ? 'success'
+                                  : 'warning'
+                            }
+                          >
                             {formatStatusDisplayLabel(plainStatus.label)}
                           </StatusBadge>
                         )}
@@ -1731,7 +1774,13 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         </div>
                       )}
                       {plainStatus.detail && hasIssue && (
-                        <p className="pl-6 text-[11px] text-warning">{plainStatus.detail}</p>
+                        <p
+                          className={`pl-6 text-[11px] ${
+                            plainStatus.tone === 'danger' ? 'text-danger' : 'text-warning'
+                          }`}
+                        >
+                          {plainStatus.detail}
+                        </p>
                       )}
                     </div>
 
@@ -1744,7 +1793,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                             onClick={() => onBuildSolutionFromRfp(doc)}
                             className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-dark"
                           >
-                            Use in solution
+                            {buildSolutionButtonLabel || 'Build solution'}
                           </button>
                         )}
                       <button
@@ -1753,7 +1802,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                         className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-mist"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        {getDocGroup(doc) === 'customer-requirements' ? 'Review requirements' : 'Details'}
+                        {getDocGroup(doc) === 'customer-requirements' ? 'Checklist' : 'Details'}
                       </button>
                       {canManageKb && !doc.isArchived && (
                         <>
@@ -1771,7 +1820,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                                 type="button"
                                 disabled={retryingEmbDocId === doc.id}
                                 onClick={() => void handleRetryEmbedding(doc)}
-                                className="rounded-md border border-warning/25 bg-warning-soft px-2 py-1 text-xs font-semibold text-warning hover:bg-warning-soft disabled:opacity-50"
+                                className={`rounded-md border px-2 py-1 text-xs font-semibold disabled:opacity-50 ${
+                                  doc.embeddingStatus === 'failed'
+                                    ? 'border-danger/35 bg-danger-soft text-danger hover:opacity-90'
+                                    : 'border-warning/25 bg-warning-soft text-warning hover:bg-warning-soft'
+                                }`}
                               >
                                 {retryingEmbDocId === doc.id ? 'Retrying…' : 'Retry smart search'}
                               </button>
@@ -1939,7 +1992,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 )}
 
                 {doc.embeddingError && (
-                  <div className="rounded-md border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] text-warning">
+                  <div className="rounded-md border border-danger/35 bg-danger-soft px-3 py-2 text-[11px] text-danger">
                     <strong>Search update note:</strong> {doc.embeddingError}
                   </div>
                 )}

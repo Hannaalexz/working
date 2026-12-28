@@ -13,6 +13,7 @@ import type {
   SolutionComplianceAssessment,
   SolutionWorkflowSourceType,
 } from '../types/enterprise.ts';
+import type { SubmissionDocument } from '../lib/submissionPackage.ts';
 
 export type CompatibilityOverallStatus =
   | 'Compatible'
@@ -188,6 +189,7 @@ export interface SolutionDraft {
     evaluatedAt: string;
     fingerprint: string;
   };
+  submissionDocuments?: SubmissionDocument[];
   advisoryOnly: true;
 }
 
@@ -814,14 +816,34 @@ export function validateSolutionCompatibility(
     });
   }
 
-  // 3. Consumables & explicit compatibility cross-check
+  // 3. Cross-product model, consumable, maintenance kit & interface compatibility check
   const hardwareSkus = resolvedItems
     .filter((i) => i.norm.productType === 'Hardware' || i.norm.productType === 'Infrastructure')
     .map((i) => i.product.sku);
 
+  const resolvedPairKeys = new Set<string>();
+  const registerPair = (a: string, b: string) => {
+    const [first, second] = [a, b].sort();
+    resolvedPairKeys.add(`${first}::${second}`);
+  };
+  const hasPair = (a: string, b: string) => {
+    const [first, second] = [a, b].sort();
+    return resolvedPairKeys.has(`${first}::${second}`);
+  };
+
   for (const item of resolvedItems) {
-    if (item.norm.productType === 'Consumable') {
-      const refs = getAllCompatibleSkuRefs(item.product);
+    const refs = getAllCompatibleSkuRefs(item.product);
+    const isConsumable = item.norm.productType === 'Consumable';
+    const isMaintKit =
+      item.product.category === 'Maintenance Kit' ||
+      /maintenance kit|fuser|drum|roller/i.test(`${item.product.name} ${item.product.subcategory ?? ''}`);
+    const isAccessory =
+      !isConsumable &&
+      !isMaintKit &&
+      (item.product.category === 'Accessories & Peripherals' ||
+        /dock|adapter|charger|mount|rail|transceiver/i.test(`${item.product.name} ${item.product.subcategory ?? ''}`));
+
+    if (isConsumable) {
       if (refs.length === 0) {
         checks.push({
           id: `chk_cons_unknown_${item.product.sku}`,
@@ -831,21 +853,162 @@ export function validateSolutionCompatibility(
           detail: `${item.product.name} lacks compatible host SKU metadata.`,
           affectedSkus: [item.product.sku],
         });
-      } else if (hardwareSkus.length > 0 && !refs.some((sku) => selectedSkuSet.has(sku))) {
-        const printerPresent = resolvedItems.some(
-          (h) =>
-            h.product.category === 'Multifunction Printer' ||
-            h.product.category === 'Office Printer',
+      } else {
+        const matchedHosts = refs.filter((sku) => selectedSkuSet.has(sku));
+        if (matchedHosts.length > 0) {
+          for (const h of matchedHosts) registerPair(item.product.sku, h);
+          const matchedLabels = matchedHosts.map((sku) => {
+            const p = bySku.get(sku);
+            return p ? `${sku} (${p.name})` : sku;
+          });
+          checks.push({
+            id: `chk_cons_match_${item.product.sku}`,
+            dimension: 'Required Accessories & Consumables',
+            status: 'Compatible',
+            title: `${item.product.sku} matches ${matchedHosts.join(', ')}`,
+            detail: `${item.product.name} is rated as compatible with ${matchedLabels.join(', ')}.`,
+            affectedSkus: [item.product.sku, ...matchedHosts],
+          });
+        } else if (hardwareSkus.length > 0) {
+          const printerPresent = resolvedItems.some(
+            (h) =>
+              h.product.category === 'Multifunction Printer' ||
+              h.product.category === 'Office Printer',
+          );
+          checks.push({
+            id: `chk_cons_mismatch_${item.product.sku}`,
+            dimension: 'Required Accessories & Consumables',
+            status: printerPresent ? 'Incompatible' : 'Requires Manual Verification',
+            title: printerPresent
+              ? `Consumable ${item.product.sku} does not match selected printer(s)`
+              : `Host hardware ${refs.join(' / ')} not present for ${item.product.sku}`,
+            detail: `${item.product.sku} (${item.product.name}) is rated only for ${refs.join(', ')}.`,
+            affectedSkus: [item.product.sku, ...hardwareSkus],
+          });
+        }
+      }
+    } else if (isMaintKit || isAccessory || refs.length > 0) {
+      if (refs.length === 0) continue;
+      const matchedHosts = refs.filter((sku) => selectedSkuSet.has(sku));
+      if (matchedHosts.length > 0) {
+        // Only emit one positive check per pair to avoid duplicate reverse confirmations
+        const newHosts = matchedHosts.filter((h) => !hasPair(item.product.sku, h));
+        if (newHosts.length > 0) {
+          for (const h of newHosts) registerPair(item.product.sku, h);
+          const matchedLabels = newHosts.map((sku) => {
+            const p = bySku.get(sku);
+            return p ? `${sku} (${p.name})` : sku;
+          });
+          checks.push({
+            id: `chk_model_match_${item.product.sku}`,
+            dimension: 'Required Accessories & Consumables',
+            status: 'Compatible',
+            title: `${item.product.sku} works with ${newHosts.join(', ')}`,
+            detail: `Catalog model compatibility confirms ${item.product.name} works with ${matchedLabels.join(', ')}.`,
+            affectedSkus: [item.product.sku, ...newHosts],
+          });
+        }
+      } else if (isMaintKit || isAccessory) {
+        const refCategories = new Set(
+          refs
+            .map((sku) => bySku.get(sku)?.category)
+            .filter((c): c is FilteredProduct['category'] => Boolean(c)),
         );
+        const competingHosts = resolvedItems.filter(
+          (other) =>
+            other.product.id !== item.product.id &&
+            (refCategories.has(other.product.category) ||
+              (isMaintKit &&
+                (other.product.category === 'Multifunction Printer' ||
+                  other.product.category === 'Office Printer'))),
+        );
+        if (competingHosts.length > 0) {
+          checks.push({
+            id: `chk_model_mismatch_${item.product.sku}`,
+            dimension: 'Required Accessories & Consumables',
+            status: 'Incompatible',
+            title: `${item.product.sku} does not match selected ${competingHosts.map((c) => c.product.sku).join(', ')}`,
+            detail: `${item.product.sku} (${item.product.name}) lists compatibility only for ${refs.join(', ')}. Verify model fit with ${competingHosts.map((c) => `${c.product.sku} (${c.product.name})`).join(', ')}.`,
+            affectedSkus: [item.product.sku, ...competingHosts.map((c) => c.product.sku)],
+          });
+        }
+      }
+    }
+  }
+
+  // 3b. Cross-product interface/port compatibility (docks & monitors vs laptops/desktops)
+  const extractInterfaceTokens = (product: FilteredProduct): Map<string, string> => {
+    const raw = [
+      ...(product.specifications?.interfaces ?? []),
+      ...(product.specifications?.connectivity ?? []),
+      ...Object.keys(product.specifications?.ports ?? {}),
+    ]
+      .join(' ')
+      .toLowerCase();
+    const found = new Map<string, string>();
+    const patterns: Array<[string, string, RegExp]> = [
+      ['thunderbolt', 'Thunderbolt', /thunderbolt|\btb[34]\b/],
+      ['usb-c', 'USB-C', /usb[\s-]?c|type[\s-]?c/],
+      ['displayport', 'DisplayPort', /display\s?port|\bdp\s?\d|\bdp mst\b/],
+      ['hdmi', 'HDMI', /\bhdmi\b/],
+      ['vga', 'VGA', /\bvga\b/],
+      ['rj45', 'Ethernet RJ45', /rj[\s-]?45|1gbe|10gbe|ethernet/],
+      ['usb-a', 'USB-A', /usb[\s-]?a|usb\s?3\.\d/],
+    ];
+    for (const [key, label, regex] of patterns) {
+      if (regex.test(raw)) found.set(key, label);
+    }
+    return found;
+  };
+
+  const computeHosts = resolvedItems.filter((i) =>
+    /laptop|notebook|desktop|workstation|client|pc/i.test(
+      `${i.product.category} ${i.product.subcategory ?? ''} ${i.product.name}`,
+    ),
+  );
+  const peripherals = resolvedItems.filter((i) =>
+    /dock|monitor|display/i.test(
+      `${i.product.category} ${i.product.subcategory ?? ''} ${i.product.name}`,
+    ),
+  );
+
+  for (const host of computeHosts) {
+    const hostPorts = extractInterfaceTokens(host.product);
+    if (hostPorts.size === 0) continue;
+    for (const periph of peripherals) {
+      if (host.product.id === periph.product.id) continue;
+      if (hasPair(host.product.sku, periph.product.sku)) continue;
+      const periphPorts = extractInterfaceTokens(periph.product);
+      if (periphPorts.size === 0) continue;
+
+      const isDock = /dock/i.test(`${periph.product.name} ${periph.product.subcategory ?? ''}`);
+      const relevantKeys = isDock
+        ? ['thunderbolt', 'usb-c']
+        : ['thunderbolt', 'usb-c', 'displayport', 'hdmi', 'vga'];
+      const sharedLabels = relevantKeys
+        .filter((k) => hostPorts.has(k) && periphPorts.has(k))
+        .map((k) => hostPorts.get(k)!);
+
+      registerPair(host.product.sku, periph.product.sku);
+      if (sharedLabels.length > 0) {
         checks.push({
-          id: `chk_cons_mismatch_${item.product.sku}`,
+          id: `chk_iface_match_${host.product.sku}_${periph.product.sku}`,
           dimension: 'Required Accessories & Consumables',
-          status: printerPresent ? 'Incompatible' : 'Requires Manual Verification',
-          title: printerPresent
-            ? `Consumable ${item.product.sku} does not match selected printer(s)`
-            : `Host hardware ${refs.join(' / ')} not present for ${item.product.sku}`,
-          detail: `${item.product.sku} (${item.product.name}) is rated only for ${refs.join(', ')}.`,
-          affectedSkus: [item.product.sku, ...hardwareSkus],
+          status: 'Compatible',
+          title: `${periph.product.sku} connects with ${host.product.sku} (${sharedLabels.join(', ')})`,
+          detail: `Shared interface(s) confirmed: ${sharedLabels.join(', ')} between ${host.product.name} and ${periph.product.name}.`,
+          affectedSkus: [host.product.sku, periph.product.sku],
+        });
+      } else {
+        const hostList = Array.from(hostPorts.values()).join(', ');
+        const periphList = Array.from(periphPorts.values()).join(', ');
+        checks.push({
+          id: `chk_iface_mismatch_${host.product.sku}_${periph.product.sku}`,
+          dimension: 'Required Accessories & Consumables',
+          status: 'Incompatible',
+          title: `Port mismatch between ${periph.product.sku} and ${host.product.sku}`,
+          detail: `${host.product.sku} lists [${hostList}], while ${periph.product.sku} lists [${periphList}]. Confirm adapter or select a compatible model.`,
+          affectedSkus: [host.product.sku, periph.product.sku],
         });
       }
     }

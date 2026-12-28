@@ -41,6 +41,7 @@ interface Props {
   canReviewSignOff: boolean;
   isOutdated?: boolean;
   onAssessmentUpdated?: (assessment: SolutionComplianceAssessment | null) => void;
+  onRequirementsChange?: (next: SolutionRequirementEntry[]) => void;
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
 }
 
@@ -51,6 +52,12 @@ function complianceTone(status: ComplianceStatus): 'success' | 'warning' | 'dang
     return 'warning';
   }
   return 'info';
+}
+
+function compatibilityStatusLabel(status: ComplianceStatus): string {
+  if (status === 'Compliant') return 'Compatible';
+  if (status === 'Non-compliant') return 'Incompatible';
+  return 'Needs check';
 }
 
 function mapEntryToReq(entry: SolutionRequirementEntry) {
@@ -85,6 +92,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
   canReviewSignOff,
   isOutdated = false,
   onAssessmentUpdated,
+  onRequirementsChange,
   onOpenDocument,
 }) => {
   const [requirements, setRequirements] = useState<
@@ -316,8 +324,41 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
   const pendingConfirmCount = assessment
     ? assessment.matrixRows.filter((row) => !confirmedFindingIds[row.id]).length
     : 0;
+  const unconfirmedReqCount = requirements.filter((r) => r.reviewStatus === 'needs-review').length;
 
-  const resultsPage = usePaginatedItems(assessment?.matrixRows ?? [], 6);
+  const commitRequirements = (
+    updater: (prev: typeof requirements) => typeof requirements,
+  ) => {
+    setRequirements((prev) => {
+      const next = updater(prev);
+      if (onRequirementsChange) {
+        onRequirementsChange(
+          next.map((r) => ({
+            id: r.id,
+            requirementCode: r.requirementCode,
+            title: r.title,
+            specification: r.specification,
+            category: r.category,
+            mandatory: r.mandatory,
+            source: r.source ?? 'user-input',
+            reviewStatus: r.reviewStatus ?? 'confirmed',
+            sourceDocumentId: r.sourceDocumentId,
+            sourceDocumentTitle: r.sourceDocumentTitle,
+            sourcePage: r.sourcePage,
+          })),
+        );
+      }
+      return next;
+    });
+  };
+
+  const compatRows = (assessment?.matrixRows ?? []).filter(
+    (row) => row.requirementCode === 'COMPAT',
+  );
+  const requirementRows = (assessment?.matrixRows ?? []).filter(
+    (row) => row.requirementCode !== 'COMPAT',
+  );
+  const resultsPage = usePaginatedItems(requirementRows, 6);
 
   return (
     <section className="space-y-3" aria-label={TERMS.solutionComplianceCheck}>
@@ -325,10 +366,10 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
         <div className="space-y-1">
           <h3 className="flex items-center gap-2 text-base font-bold text-ink">
             <ClipboardCheck className="h-4 w-4 text-brand" />
-            Check products against customer requirements
+            Check requirements &amp; product compatibility
           </h3>
           <p className="max-w-2xl text-xs leading-relaxed text-slate-600">
-            Check the evidence before confirming each result.
+            Checks customer requirements and confirms whether selected product models work together.
           </p>
         </div>
         <button
@@ -367,119 +408,162 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
       )}
 
       {/* Requirement controls */}
-      <details className="rounded-lg border border-line p-3 space-y-3">
-        <summary className="cursor-pointer text-xs font-semibold text-brand">
-          {requirements.length ? 'Manage requirements (' + requirements.length + ')' : 'Add requirements'}
+      <details
+        open={unconfirmedReqCount > 0}
+        className="rounded-lg border border-line p-3 space-y-3"
+      >
+        <summary className="cursor-pointer flex flex-wrap items-center gap-2 text-xs font-semibold text-brand">
+          <span>
+            {requirements.length ? `Requirements (${requirements.length})` : 'Add requirements'}
+          </span>
+          {unconfirmedReqCount > 0 && (
+            <span className="text-[11px] font-medium text-warning">
+              · {unconfirmedReqCount} pending
+            </span>
+          )}
         </summary>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="compliance-rfp-select" className="text-xs font-semibold text-ink">
-              Import from customer document
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-1.5">
+            <label htmlFor="compliance-rfp-select" className="block text-xs font-semibold text-ink">
+              Import from uploaded document
             </label>
-            <ProvenanceLabel kind="document" />
+            <select
+              id="compliance-rfp-select"
+              value={selectedRfpDocId}
+              onChange={(e) => loadRequirementsFromRfpDoc(e.target.value)}
+              className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+            >
+              <option value="">Choose an uploaded RFP or requirements document…</option>
+              {rfpDocs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.title} ({d.extractedRequirements?.length ?? 0} requirements)
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            id="compliance-rfp-select"
-            value={selectedRfpDocId}
-            onChange={(e) => loadRequirementsFromRfpDoc(e.target.value)}
-            className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-          >
-            <option value="">Choose an uploaded RFP or requirements document…</option>
-            {rfpDocs.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.title} ({d.extractedRequirements?.length ?? 0} requirements)
-              </option>
-            ))}
-          </select>
-        </div>
 
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="compliance-custom-req" className="text-xs font-semibold text-ink">
+          <div className="space-y-1.5">
+            <label htmlFor="compliance-custom-req" className="block text-xs font-semibold text-ink">
               Add a requirement manually
             </label>
-            <ProvenanceLabel kind="user-input" />
-          </div>
-          <div className="flex gap-2">
-            <input
-              id="compliance-custom-req"
-              type="text"
-              value={customReqInput}
-              onChange={(e) => setCustomReqInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  addCustomRequirement();
-                }
-              }}
-              placeholder="e.g. Dual monitors with USB-C dock, 2-year warranty"
-              className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-            />
-            <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-slate-600">
+            <div className="flex gap-2">
               <input
-                type="checkbox"
-                checked={customReqMandatory}
-                onChange={(e) => setCustomReqMandatory(e.target.checked)}
-                className="rounded border-edge"
+                id="compliance-custom-req"
+                type="text"
+                value={customReqInput}
+                onChange={(e) => setCustomReqInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addCustomRequirement();
+                  }
+                }}
+                placeholder="e.g. Dual monitors with USB-C dock, 2-year warranty"
+                className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
               />
-              Required
-            </label>
-            <button
-              type="button"
-              onClick={addCustomRequirement}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {requirements.length > 0 ? (
-        <div className="divide-y divide-line border-y border-line">
-          {requirements.map((req) => (
-            <div key={req.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-xs">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-mono text-[11px] font-semibold text-brand">
-                    {req.requirementCode}
-                  </span>
-                  <span className="font-medium text-ink">{req.specification}</span>
-                  {req.mandatory && (
-                    <span className="text-[11px] font-medium text-danger">· Required</span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                  <ProvenanceLabel
-                    kind={req.source === 'extracted-document' ? 'document' : req.source === 'ai-suggestion' ? 'ai-suggestion' : 'user-input'}
-                  />
-                  {req.reviewStatus === 'needs-review' ? (
-                    <ProvenanceLabel kind="needs-review" />
-                  ) : (
-                    <ProvenanceLabel kind="verified" detail="Confirmed by user" />
-                  )}
-                  {req.sourceDocumentTitle && (
-                    <span className="text-[11px] text-slate-500">
-                      Source: {req.sourceDocumentTitle}
-                      {req.sourcePage ? `, p.${req.sourcePage}` : ''}
-                    </span>
-                  )}
-                </div>
-              </div>
+              <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={customReqMandatory}
+                  onChange={(e) => setCustomReqMandatory(e.target.checked)}
+                  className="rounded border-edge"
+                />
+                Required
+              </label>
               <button
                 type="button"
-                onClick={() => setRequirements((prev) => prev.filter((r) => r.id !== req.id))}
-                aria-label={`Remove ${req.requirementCode}`}
-                className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
+                onClick={addCustomRequirement}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5" />
+                Add
               </button>
             </div>
-          ))}
+          </div>
         </div>
-      ) : null}
+
+        {requirements.length > 0 ? (
+          <div className="space-y-2">
+            {unconfirmedReqCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/25 bg-warning-soft/60 px-3 py-2 text-xs">
+                <span className="text-warning font-medium">
+                  Extracted from your document — confirm the items that apply or remove any that don&rsquo;t.
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitRequirements((prev) =>
+                      prev.map((r) => ({ ...r, reviewStatus: 'confirmed' })),
+                    )
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-success px-3 py-1 text-[11px] font-semibold text-white hover:bg-success-dark"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Confirm all ({unconfirmedReqCount})
+                </button>
+              </div>
+            )}
+            <div className="divide-y divide-line border-y border-line">
+              {requirements.map((req) => (
+                <div key={req.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="font-mono text-[11px] font-semibold text-brand shrink-0">
+                        {req.requirementCode}
+                      </span>
+                      <span className="font-medium text-ink">{req.specification}</span>
+                      {req.mandatory && (
+                        <span className="text-[11px] font-medium text-danger">Required</span>
+                      )}
+                      {req.source !== 'extracted-document' && (
+                        <span className="text-[11px] text-muted">
+                          ({req.source === 'ai-suggestion' ? 'Suggested' : 'Manual'})
+                        </span>
+                      )}
+                      {req.sourcePage ? (
+                        <span className="text-[11px] text-muted">p.{req.sourcePage}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {req.reviewStatus === 'needs-review' ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitRequirements((prev) =>
+                            prev.map((r) =>
+                              r.id === req.id ? { ...r, reviewStatus: 'confirmed' } : r,
+                            ),
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success-soft px-2.5 py-1 text-[11px] font-semibold text-success-dark hover:opacity-90"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        Confirm
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-success-dark">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Confirmed
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitRequirements((prev) => prev.filter((r) => r.id !== req.id))
+                      }
+                      aria-label={`Remove ${req.requirementCode}`}
+                      title={`Remove ${req.requirementCode}`}
+                      className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-danger-soft hover:text-danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </details>
       {!requirements.length && items.length > 0 && <p className="text-xs text-muted">Without requirements, only product compatibility is checked.</p>}
 
@@ -524,12 +608,148 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="overflow-x-auto border-y border-line">
-            <table className="w-full solution-table min-w-[740px] text-left text-xs">
-              <thead>
-                <tr className="bg-mist text-ink">
-                  <th className="px-3 py-2.5 font-semibold">Requirement</th>
-                  <th className="px-3 py-2.5 font-semibold">Matched products</th>
+          {/* Cross-product compatibility section */}
+          {compatRows.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h4 className="text-xs font-bold text-ink">
+                    Cross-product compatibility ({compatRows.length})
+                  </h4>
+                  {assessment.compatibilitySummary && (
+                    <p className="text-[11px] text-muted">{assessment.compatibilitySummary}</p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                  <StatusBadge tone="success">
+                    {compatRows.filter((r) => r.overallStatus === 'Compliant').length} compatible
+                  </StatusBadge>
+                  {compatRows.some((r) => r.overallStatus === 'Non-compliant') && (
+                    <StatusBadge tone="danger">
+                      {compatRows.filter((r) => r.overallStatus === 'Non-compliant').length} incompatible
+                    </StatusBadge>
+                  )}
+                  {compatRows.some(
+                    (r) => r.overallStatus !== 'Compliant' && r.overallStatus !== 'Non-compliant',
+                  ) && (
+                    <StatusBadge tone="warning">
+                      {
+                        compatRows.filter(
+                          (r) =>
+                            r.overallStatus !== 'Compliant' && r.overallStatus !== 'Non-compliant',
+                        ).length
+                      }{' '}
+                      needs check
+                    </StatusBadge>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-line">
+                <table className="w-full solution-table min-w-[680px] text-left text-xs">
+                  <thead>
+                    <tr className="bg-mist text-ink">
+                      <th className="px-3 py-2 font-semibold">Compatibility check</th>
+                      <th className="px-3 py-2 font-semibold">Products checked</th>
+                      <th className="px-3 py-2 font-semibold">Result</th>
+                      <th className="px-3 py-2 font-semibold">Details</th>
+                      <th className="px-3 py-2 font-semibold text-right">Confirmed</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line bg-surface">
+                    {compatRows.map((row) => {
+                      const isConfirmed = Boolean(confirmedFindingIds[row.id]);
+                      return (
+                        <tr key={row.id} className="align-top hover:bg-wash">
+                          <td className="max-w-[260px] px-3 py-2.5">
+                            <div className="font-semibold text-ink">{row.requirementTitle}</div>
+                            <span className="text-[10px] font-medium text-muted">
+                              Model &amp; spec rule check
+                            </span>
+                          </td>
+                          <td data-label="Products" className="px-3 py-2.5">
+                            {row.matchedSkus.length > 0 ? (
+                              <div className="flex flex-wrap gap-1 font-mono text-[11px] text-ink">
+                                {row.matchedSkus.map((sku) => (
+                                  <span
+                                    key={sku}
+                                    className="rounded bg-mist px-1.5 py-0.5 text-[10px] font-medium"
+                                  >
+                                    {sku}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-muted">—</span>
+                            )}
+                          </td>
+                          <td data-label="Result" className="whitespace-nowrap px-3 py-2.5">
+                            <StatusBadge tone={complianceTone(row.overallStatus)}>
+                              {compatibilityStatusLabel(row.overallStatus)}
+                            </StatusBadge>
+                          </td>
+                          <td data-label="Details" className="max-w-[300px] space-y-1 px-3 py-2.5 text-[11px] text-slate-700">
+                            <p>{row.explanation}</p>
+                            {row.overallStatus !== 'Compliant' && row.recommendedAction && (
+                              <p
+                                className={
+                                  row.overallStatus === 'Non-compliant'
+                                    ? 'font-medium text-danger'
+                                    : 'text-warning'
+                                }
+                              >
+                                {row.recommendedAction}
+                              </p>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink">
+                              <input
+                                type="checkbox"
+                                checked={isConfirmed}
+                                onChange={(e) =>
+                                  setConfirmedFindingIds((prev) => ({
+                                    ...prev,
+                                    [row.id]: e.target.checked,
+                                  }))
+                                }
+                                className="rounded border-edge text-brand"
+                              />
+                              <span>{isConfirmed ? 'Confirmed' : 'Review'}</span>
+                            </label>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {assessment.missingComponents && assessment.missingComponents.length > 0 && (
+                <div className="rounded-lg border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-[11px] text-warning">
+                  <div className="font-semibold">Missing or related items to confirm:</div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    {assessment.missingComponents.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Customer requirement compliance section */}
+          {requirementRows.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-ink">
+                Requirement compliance ({requirementRows.length})
+              </h4>
+              <div className="overflow-x-auto border-y border-line">
+                <table className="w-full solution-table min-w-[740px] text-left text-xs">
+                  <thead>
+                    <tr className="bg-mist text-ink">
+                      <th className="px-3 py-2.5 font-semibold">Requirement</th>
+                      <th className="px-3 py-2.5 font-semibold">Matched products</th>
                   <th className="px-3 py-2.5 font-semibold">Result</th>
                   <th className="px-3 py-2.5 font-semibold">Evidence &amp; notes</th>
                   <th className="px-3 py-2.5 font-semibold text-right">Confirmed</th>
@@ -670,10 +890,12 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-          {resultsPage.pageCount > 1 && <PaginationControls {...resultsPage} onPageChange={resultsPage.setPage} label="results" />}
+                  </tbody>
+                </table>
+              </div>
+              {resultsPage.pageCount > 1 && <PaginationControls {...resultsPage} onPageChange={resultsPage.setPage} label="results" />}
+            </div>
+          )}
 
           {/* Human Reviewer Sign-Off */}
           {canReviewSignOff && (
@@ -709,7 +931,7 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
                         : ACTION_HINTS.approveTechnicalReview
                     }
                     onClick={() => void handleReviewerSignOff('approved')}
-                    className="rounded-lg bg-success-dark px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#094e49] disabled:opacity-50 whitespace-nowrap"
+                    className="rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white hover:bg-success-dark disabled:opacity-50 whitespace-nowrap"
                   >
                     {ACTIONS.approveTechnicalReview}
                   </button>

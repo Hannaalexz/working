@@ -15,6 +15,7 @@ import {
 import { apiRequestJson } from '../lib/firebase.ts';
 import {
   WORKSPACE_SETTINGS_EVENT,
+  isNotificationVisible,
   loadWorkspaceSettings,
   type NotificationSettings,
 } from '../lib/workspaceSettings.ts';
@@ -166,17 +167,7 @@ export const NotificationCenter: React.FC<Props> = ({
   }, [fetchNotifications]);
 
   const enabledNotifications = useMemo(
-    () =>
-      notifications.filter((n) => {
-        if (n.category === 'stock') return notifSettings.stockAlerts;
-        if (n.category === 'customer') return notifSettings.customerAlerts;
-        if (n.category === 'warranty') return notifSettings.warrantyAlerts;
-        if (n.category === 'quotation') return notifSettings.quotationAlerts;
-        if (n.category === 'tender' || n.category === 'opportunity' || n.category === 'requirement') {
-          return notifSettings.tenderAlerts;
-        }
-        return true;
-      }),
+    () => notifications.filter((n) => isNotificationVisible(n, notifSettings)),
     [notifications, notifSettings],
   );
 

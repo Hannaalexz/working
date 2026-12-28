@@ -142,7 +142,7 @@ export function derivePlainProcessingStatus(
   if (doc.embeddingStatus === 'failed') {
     return {
       label: 'Keyword Search Only',
-      tone: 'warning',
+      tone: 'danger',
       detail: doc.embeddingError
         ? `Embeddings failed (${doc.embeddingError}). Keyword search still works; retry embeddings safely.`
         : 'Embedding generation failed; keyword search still works.',

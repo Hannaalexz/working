@@ -8,12 +8,18 @@ export interface ConfiguredTenderWebsite {
   enabled: boolean;
 }
 
+export type NotificationRetentionDays = 0 | 7 | 30 | 60 | 90 | 180 | 365;
+
 export interface NotificationSettings {
   stockAlerts: boolean;
   customerAlerts: boolean;
   tenderAlerts: boolean;
   warrantyAlerts: boolean;
   quotationAlerts: boolean;
+  /** Hide notifications older than this many days (0 = keep all). */
+  retentionDays: NotificationRetentionDays;
+  /** ISO timestamp from manual "Clear older now" action. */
+  clearedBeforeIso?: string;
 }
 
 export interface WorkspaceSettings {
@@ -66,6 +72,7 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
     tenderAlerts: true,
     warrantyAlerts: true,
     quotationAlerts: true,
+    retentionDays: 90,
   },
 };
 
@@ -103,6 +110,15 @@ export function loadWorkspaceSettings(): WorkspaceSettings {
         tenderAlerts: parsed.notifications?.tenderAlerts ?? true,
         warrantyAlerts: parsed.notifications?.warrantyAlerts ?? true,
         quotationAlerts: parsed.notifications?.quotationAlerts ?? true,
+        retentionDays: ([0, 7, 30, 60, 90, 180, 365] as NotificationRetentionDays[]).includes(
+          parsed.notifications?.retentionDays as NotificationRetentionDays,
+        )
+          ? (parsed.notifications!.retentionDays as NotificationRetentionDays)
+          : 90,
+        ...(typeof parsed.notifications?.clearedBeforeIso === 'string' &&
+        !Number.isNaN(Date.parse(parsed.notifications.clearedBeforeIso))
+          ? { clearedBeforeIso: parsed.notifications.clearedBeforeIso }
+          : {}),
       },
     };
   } catch {
@@ -137,4 +153,36 @@ export function formatSourceTypeLabel(type: ExternalOpportunitySourceType): stri
     default:
       return 'Public Portal';
   }
+}
+
+export function isNotificationVisible(
+  notification: { category: string; createdAt?: string },
+  settings: NotificationSettings,
+  nowMs = Date.now(),
+): boolean {
+  if (notification.category === 'stock' && !settings.stockAlerts) return false;
+  if (notification.category === 'customer' && !settings.customerAlerts) return false;
+  if (notification.category === 'warranty' && !settings.warrantyAlerts) return false;
+  if (notification.category === 'quotation' && !settings.quotationAlerts) return false;
+  if (
+    (notification.category === 'tender' ||
+      notification.category === 'opportunity' ||
+      notification.category === 'requirement') &&
+    !settings.tenderAlerts
+  ) {
+    return false;
+  }
+
+  const createdMs = notification.createdAt ? Date.parse(notification.createdAt) : NaN;
+  if (!Number.isNaN(createdMs)) {
+    if (settings.retentionDays > 0) {
+      const cutoffMs = nowMs - settings.retentionDays * 24 * 60 * 60 * 1000;
+      if (createdMs < cutoffMs) return false;
+    }
+    if (settings.clearedBeforeIso) {
+      const clearedMs = Date.parse(settings.clearedBeforeIso);
+      if (!Number.isNaN(clearedMs) && createdMs < clearedMs) return false;
+    }
+  }
+  return true;
 }

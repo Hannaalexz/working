@@ -92,6 +92,7 @@ import {
 
 interface Props {
   mode: 'catalog' | 'solutions';
+  solutionMode?: 'rfp' | 'tender' | 'rfq';
   hideHeader?: boolean;
   data: WorkspaceDataset;
   role: EnterpriseRole;
@@ -104,6 +105,7 @@ interface Props {
   solutionPrefill?: SolutionPrefillPayload | null;
   onClearSolutionPrefill?: () => void;
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
+  onOpenOpportunities?: () => void;
   onManageDocumentsForProduct?: (product: FilteredProduct) => void;
   onStartSolutionWithProduct?: (product: FilteredProduct) => void;
   onStartSolutionWithProducts?: (items: Array<{ productId: string; quantity: number }>) => void;
@@ -127,8 +129,21 @@ function makeStableSolutionId(): string {
   return `sol_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function createEmptyDraft(targetBranchId: string, ownerName?: string): SolutionDraft {
+function createEmptyDraft(
+  targetBranchId: string,
+  ownerName?: string,
+  solutionMode?: 'rfp' | 'tender' | 'rfq',
+): SolutionDraft {
   const now = new Date().toISOString();
+  const workflowSourceType =
+    solutionMode === 'rfp'
+      ? 'rfp'
+      : solutionMode === 'tender'
+        ? 'tender'
+        : solutionMode === 'rfq'
+          ? 'text-request'
+          : undefined;
+  const allowQuotation = solutionMode === 'rfp' || solutionMode === 'tender' ? false : true;
   return {
     id: makeStableSolutionId(),
     title: '',
@@ -141,6 +156,8 @@ function createEmptyDraft(targetBranchId: string, ownerName?: string): SolutionD
     items: [],
     requirements: [],
     requirementsNotes: '',
+    workflowSourceType,
+    allowQuotation,
     createdAt: now,
     updatedAt: now,
     ownerName: ownerName || undefined,
@@ -225,6 +242,7 @@ function getLifecycleBadgeClass(status: ProductLifecycleStatus): string {
 
 export const ProductIntelligenceView: React.FC<Props> = ({
   mode,
+  solutionMode,
   hideHeader = false,
   data,
   role,
@@ -237,6 +255,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   solutionPrefill,
   onClearSolutionPrefill,
   onOpenDocument,
+  onOpenOpportunities,
   onManageDocumentsForProduct,
   onStartSolutionWithProduct,
   onStartSolutionWithProducts,
@@ -373,7 +392,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
   // Solution Builder persisted draft state (AdvisoryDraftRepository — never written to Odoo)
   const currentUserLabel = authContext?.displayName || authContext?.email || 'Current user';
-  const [draft, setDraft] = useState<SolutionDraft>(() => createEmptyDraft(branchFilter, currentUserLabel));
+  const [draft, setDraft] = useState<SolutionDraft>(() =>
+    createEmptyDraft(branchFilter, currentUserLabel, solutionMode),
+  );
   const [linkedCustomerId, setLinkedCustomerId] = useState<string>('');
   const [linkedIntakeId, setLinkedIntakeId] = useState<string>('');
   const [availableIntakes, setAvailableIntakes] = useState<CustomerIntakeRecord[]>([]);
@@ -391,8 +412,19 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     };
   }, [branchFilter]);
   const [savedSolutions, setSavedSolutions] = useState<AdvisoryDraftRecord[]>([]);
-  const [showSavedSolutions, setShowSavedSolutions] = useState(false);
+  const [showSavedSolutions, setShowSavedSolutions] = useState<boolean>(
+    Boolean(solutionMode && !solutionPrefill),
+  );
   const [solutionStage, setSolutionStage] = useState<SolutionWorkflowStep>('start');
+
+  // When switching between the dedicated RFP / Tender / RFQ menus without a prefill,
+  // land cleanly on that menu's saved list.
+  useEffect(() => {
+    if (solutionMode && !solutionPrefill) {
+      setShowSavedSolutions(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [solutionMode]);
   const [inactivityThresholdDays, setInactivityThresholdDays] = useState<number>(90);
   const [editingGroupName, setEditingGroupName] = useState<string | null>(null);
   const [editingGroupDraft, setEditingGroupDraft] = useState<string>('');
@@ -670,6 +702,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       };
     });
 
+    // Always open the editor when launching from a prefill (RFP, Tender, RFQ, Chat, or Cart)
+    setShowSavedSolutions(false);
     // Jump straight to Review when tender already has an attached solution; jump to Requirements when imported; Groups for Cart
     if (solutionPrefill.attachedSolution) {
       setSolutionStage('review');
@@ -679,7 +713,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       (solutionPrefill.sourceType === 'cart' || solutionPrefill.sourceType === 'compatibility') &&
       incomingItems.length > 0
     ) {
-      setSolutionStage('groups');
+      setSolutionStage('products');
     } else {
       setSolutionStage('start');
     }
@@ -1107,7 +1141,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
   function handleLoadSolutionDraft(
     record: AdvisoryDraftRecord,
-    targetStage: SavedSolutionTargetStage = 'start',
+    targetStage?: SavedSolutionTargetStage,
   ) {
     setSolutionDraftError('');
     setSolutionDraftNotice('');
@@ -1117,8 +1151,22 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         setSolutionDraftError('Saved solution draft payload could not be parsed.');
         return;
       }
-      const mappedStage: SolutionWorkflowStep =
-        targetStage === 'context'
+      const isTenderOrRfp =
+        parsed.workflowSourceType === 'tender' ||
+        parsed.workflowSourceType === 'rfp' ||
+        Boolean(parsed.linkedOpportunityId) ||
+        parsed.allowQuotation === false;
+      const defaultStage: SolutionWorkflowStep =
+        parsed.items.length === 0
+          ? 'products'
+          : isTenderOrRfp
+            ? Array.isArray(parsed.submissionDocuments) && parsed.submissionDocuments.length > 0
+              ? 'submission-review'
+              : 'compliance'
+            : 'review';
+      const mappedStage: SolutionWorkflowStep = !targetStage
+        ? defaultStage
+        : targetStage === 'context'
           ? 'start'
           : targetStage === 'compatibility'
             ? 'compliance'
@@ -1135,6 +1183,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         items: parsed.items,
         requirements: Array.isArray(parsed.requirements) ? parsed.requirements : [],
         requirementsNotes: parsed.requirementsNotes || '',
+        submissionDocuments: Array.isArray(parsed.submissionDocuments) ? parsed.submissionDocuments : undefined,
         createdAt:
           parsed.createdAt ||
           (typeof record.createdAt === 'string'
@@ -1733,7 +1782,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           </span>
                           <span className="text-base font-bold text-ink">
                             {selectedNormalized.product.sellingPrice > 0
-                              ? (selectedNormalized.provenance.isSynthetic ? '$' : 'ETB ') + selectedNormalized.product.sellingPrice.toLocaleString()
+                              ? `ETB ${selectedNormalized.product.sellingPrice.toLocaleString()}`
                               : 'Not available'}
                           </span>
                         </div>
@@ -1747,7 +1796,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                             <div className="flex items-center justify-between gap-2 border-t border-line pt-2 text-[11px] font-semibold text-success-dark">
                               <span>Cost (authorized)</span>
                               <span>
-                                ${selectedNormalized.product.costPrice.toLocaleString()} · Margin{' '}
+                                ETB {selectedNormalized.product.costPrice.toLocaleString()} · Margin{' '}
                                 {selectedNormalized.product.grossMarginPct ?? 0}%
                               </span>
                             </div>
@@ -2580,7 +2629,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                       )}
                                       {p.sellingPrice > 0 && (
                                         <div className="text-[10px] font-medium text-ink tabular-nums">
-                                          {item.provenance.isSynthetic ? '$' : 'ETB '}{p.sellingPrice.toLocaleString()}
+                                          ETB {p.sellingPrice.toLocaleString()}
                                           {item.provenance.isSynthetic ? ' ref.' : ''}
                                         </div>
                                       )}
@@ -2871,6 +2920,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           savedSolutions={savedSolutions}
           showSavedSolutions={showSavedSolutions}
           setShowSavedSolutions={setShowSavedSolutions}
+          lockedSourceTab={solutionMode}
+          onOpenOpportunities={onOpenOpportunities}
           inactivityThresholdDays={inactivityThresholdDays}
           currentUserLabel={currentUserLabel}
           savingSolution={savingSolution}
@@ -2883,13 +2934,14 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           setShowMarkdownPreview={setShowMarkdownPreview}
           onSaveDraft={() => void handleSaveSolutionDraft()}
           onNewDraft={() => {
-            setDraft(createEmptyDraft(branchFilter, currentUserLabel));
+            setDraft(createEmptyDraft(branchFilter, currentUserLabel, solutionMode));
             setLinkedCustomerId('');
             setLinkedIntakeId('');
             setRequireBackupPower(true);
             setRequireRackEnclosure(false);
             setLatestCompliance(null);
             setSolutionStage('start');
+            setShowSavedSolutions(false);
             setSolutionDraftNotice('Started a new solution draft.');
           }}
           onLoadDraft={(record, stage) => handleLoadSolutionDraft(record, stage)}

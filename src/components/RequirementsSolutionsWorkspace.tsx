@@ -1,24 +1,21 @@
-import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
-import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
 import { ClipboardList } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
-  FileSearch,
+  FileSpreadsheet,
   FileText,
+  Globe,
+  Sparkles,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
-import { ACTIONS, TERMS } from '../lib/terminology.ts';
 import type { NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
   AiWorkflowLaunchContext,
   AuthContext,
   EnterpriseRole,
-  ExtractedRequirementItem,
   KnowledgeDoc,
-  RequirementReviewStatus,
   RolePermissions,
   SolutionQuotationHandoff,
   TenderPreparedSolution,
@@ -32,12 +29,8 @@ import {
   type ResourceSearchParams,
 } from './ResourceIntelligenceWorkspace.tsx';
 import {
-  EmptyState,
   PageHeader,
-  SearchField,
-  StatusBadge,
   ViewTabs,
-  type BadgeTone,
 } from './ui/WorkspacePrimitives.tsx';
 
 export type RequirementsSection =
@@ -46,6 +39,9 @@ export type RequirementsSection =
   | 'extracted'
   | 'matching'
   | 'solution-builder'
+  | 'rfp-solutions'
+  | 'tender-solutions'
+  | 'rfq-solutions'
   | 'compliance'
   | 'intakes';
 
@@ -90,19 +86,6 @@ interface RequirementsSolutionsWorkspaceProps {
   onOpenAiWithPrompt: (prompt: string, context?: AiWorkflowLaunchContext) => void;
 }
 
-function reviewStatusTone(status: RequirementReviewStatus): BadgeTone {
-  switch (status) {
-    case 'approved':
-      return 'success';
-    case 'edited':
-      return 'info';
-    case 'rejected':
-      return 'danger';
-    default:
-      return 'warning';
-  }
-}
-
 export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorkspaceProps> = ({
   data,
   role,
@@ -125,10 +108,16 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   const isRfpWorkspace =
     section === 'rfps' || section === 'extracted' || (!section && initialStep === 'requirements');
   const isIntakeMode = section === 'intakes' || (!section && initialStep === 'intakes');
+  const solutionMode: 'rfp' | 'tender' | 'rfq' | undefined =
+    section === 'rfp-solutions'
+      ? 'rfp'
+      : section === 'tender-solutions'
+        ? 'tender'
+        : section === 'rfq-solutions'
+          ? 'rfq'
+          : undefined;
 
-  const [rfpTab, setRfpTab] = useState<'documents' | 'extracted'>(
-    section === 'extracted' ? 'extracted' : 'documents',
-  );
+  const [docTab, setDocTab] = useState<'rfp' | 'rfq'>('rfp');
   const [kbData, setKbData] = useState<KnowledgeApiPayload | null>(null);
   const [kbLoading, setKbLoading] = useState(false);
   const [kbError, setKbError] = useState('');
@@ -136,13 +125,6 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   const [reprocessingDocId, setReprocessingDocId] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
-  const [reqSearch, setReqSearch] = useState('');
-  const [reqStatusFilter, setReqStatusFilter] = useState<string>('all');
-
-  useEffect(() => {
-    if (section === 'extracted') setRfpTab('extracted');
-    else if (section === 'rfps') setRfpTab('documents');
-  }, [section]);
 
   const fetchRfpDocs = useCallback(
     async (params?: Partial<ResourceSearchParams>) => {
@@ -175,7 +157,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         );
         setKbData(payload);
       } catch (err) {
-        setKbError(err instanceof Error ? err.message : 'Unable to load customer requirements.');
+        setKbError(err instanceof Error ? err.message : 'Unable to load RFP & RFQ documents.');
       } finally {
         setKbLoading(false);
       }
@@ -191,7 +173,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
 
   const docsSource = kbData?.documents ?? data.knowledgeDocs;
 
-  const rfpDocs = useMemo(
+  const customerReqDocs = useMemo(
     () =>
       docsSource.filter(
         (d) =>
@@ -203,31 +185,13 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
     [docsSource],
   );
 
-  const extractedRows = useMemo(() => {
-    const rows: Array<{ doc: KnowledgeDoc; req: ExtractedRequirementItem }> = [];
-    for (const doc of rfpDocs) {
-      for (const req of doc.extractedRequirements ?? []) {
-        rows.push({ doc, req });
-      }
-    }
-    return rows;
-  }, [rfpDocs]);
+  const isRfqDoc = useCallback((d: KnowledgeDoc) => d.category === 'Customer RFQ', []);
+  const rfpDocs = useMemo(() => customerReqDocs.filter((d) => !isRfqDoc(d)), [customerReqDocs, isRfqDoc]);
+  const rfqDocs = useMemo(() => customerReqDocs.filter(isRfqDoc), [customerReqDocs, isRfqDoc]);
 
-  const filteredExtractedRows = useMemo(() => {
-    const q = reqSearch.trim().toLowerCase();
-    return extractedRows.filter(({ doc, req }) => {
-      if (reqStatusFilter !== 'all' && req.reviewStatus !== reqStatusFilter) return false;
-      if (!q) return true;
-      return `${req.requirementCode} ${req.title} ${req.specification} ${req.category} ${doc.title}`
-        .toLowerCase()
-        .includes(q);
-    });
-  }, [extractedRows, reqSearch, reqStatusFilter]);
-
-  const reviewPage = usePaginatedItems(filteredExtractedRows, 6);
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
 
-  function buildPrefillFromRfp(doc: KnowledgeDoc): SolutionPrefillPayload {
+  function buildPrefillFromDoc(doc: KnowledgeDoc, mode: 'rfp' | 'rfq'): SolutionPrefillPayload {
     const matchedCustomer = doc.linkedCustomerId
       ? data.customers.find((c) => c.id === doc.linkedCustomerId)
       : undefined;
@@ -249,8 +213,8 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         ? doc.contentText.replace(/\s+/g, ' ').trim().slice(0, 600)
         : undefined;
     return {
-      sourceType: 'rfp',
-      allowQuotation: false,
+      sourceType: mode === 'rfq' ? 'text-request' : 'rfp',
+      allowQuotation: mode === 'rfq',
       autoPrepareWithAi: true,
       title: doc.title,
       customerId: doc.linkedCustomerId,
@@ -262,12 +226,13 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
     };
   }
 
-  function handleUseRfpInSolution(doc: KnowledgeDoc) {
-    const payload = buildPrefillFromRfp(doc);
+  function handleUseDocInSolution(doc: KnowledgeDoc) {
+    const mode = doc.category === 'Customer RFQ' ? 'rfq' : 'rfp';
+    const payload = buildPrefillFromDoc(doc, mode);
     if (onLaunchSolutionWithPrefill) {
       onLaunchSolutionWithPrefill(payload);
     } else {
-      onSelectSection?.('requirements-solution-design');
+      onSelectSection?.(mode === 'rfq' ? 'requirements-rfq-solutions' : 'requirements-rfp-solutions');
     }
   }
 
@@ -293,26 +258,75 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
   return (
     <div className="space-y-4">
       <PageHeader
-        icon={<ClipboardList />}
-        title={isRfpWorkspace ? `${TERMS.customerRequestRfp}s` : 'Solution Design & Compliance'}
+        icon={
+          solutionMode === 'tender' ? (
+            <Globe />
+          ) : solutionMode === 'rfq' ? (
+            <FileSpreadsheet />
+          ) : solutionMode === 'rfp' ? (
+            <ClipboardCheck />
+          ) : (
+            <ClipboardList />
+          )
+        }
+        title={
+          isRfpWorkspace
+            ? 'RFP & RFQ Documents'
+            : solutionMode === 'rfp'
+              ? 'RFP Solutions'
+              : solutionMode === 'tender'
+                ? 'Tender Solutions'
+                : solutionMode === 'rfq'
+                  ? 'RFQ Solutions'
+                  : 'Solutions'
+        }
+        subtitle={
+          isRfpWorkspace
+            ? 'Upload customer RFPs (checklist & bid documents, no quotation). For RFQs, attach the file in Ask AMU chat and it will be saved automatically under RFQ Documents.'
+            : solutionMode === 'rfp'
+              ? 'Uploaded RFP documents — review the checklist, check compliance, and download bid submission documents (no quotation).'
+              : solutionMode === 'tender'
+                ? 'Live tenders from Opportunities — check compliance and attach bid submission documents back to the tender (no quotation).'
+                : solutionMode === 'rfq'
+                  ? 'Customer requests & RFQs — pick products in your solution cart and prepare an editable ETB quotation.'
+                  : 'Manage your saved solutions by source: RFP Documents, Live Tenders, or Customer RFQs.'
+        }
         actions={
           isRfpWorkspace ? (
             <button
               type="button"
-              onClick={() => onSelectSection?.('requirements-solution-design')}
+              onClick={() =>
+                onSelectSection?.(
+                  docTab === 'rfq' ? 'requirements-rfq-solutions' : 'requirements-rfp-solutions',
+                )
+              }
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               <ClipboardCheck className="h-3.5 w-3.5" />
-              {ACTIONS.openSolutionBuilder}
+              {docTab === 'rfq' ? 'Open RFQ Solutions' : 'Open RFP Solutions'}
+            </button>
+          ) : solutionMode === 'tender' ? (
+            <button
+              type="button"
+              onClick={() => onSelectSection?.('opportunities')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-copy hover:bg-mist"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Open Opportunities
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => onSelectSection?.('requirements-rfps')}
+              onClick={() => {
+                setDocTab(solutionMode === 'rfq' ? 'rfq' : 'rfp');
+                onSelectSection?.('requirements-rfps');
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-copy hover:bg-mist"
             >
               <FileText className="h-3.5 w-3.5" />
-              {TERMS.customerRequestRfp}s ({rfpDocs.length})
+              {solutionMode === 'rfq'
+                ? `RFQ Documents (${rfqDocs.length})`
+                : `RFP Documents (${rfpDocs.length})`}
             </button>
           )
         }
@@ -342,12 +356,12 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
       {isRfpWorkspace ? (
         <div className="space-y-4">
           <ViewTabs
-            label="RFPs & Customer Requirements tabs"
-            activeId={rfpTab}
-            onChange={setRfpTab}
+            label="RFP & RFQ Document tabs"
+            activeId={docTab}
+            onChange={setDocTab}
             items={[
               {
-                id: 'documents',
+                id: 'rfp',
                 label: (
                   <>
                     <FileText className="h-3.5 w-3.5" />
@@ -356,208 +370,157 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
                 ),
               },
               {
-                id: 'extracted',
+                id: 'rfq',
                 label: (
                   <>
-                    <FileSearch className="h-3.5 w-3.5" />
-                    {TERMS.requirementsToReview} ({extractedRows.length})
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    RFQ Documents ({rfqDocs.length})
                   </>
                 ),
               },
             ]}
           />
 
-          {rfpTab === 'documents' ? (
-            <ResourceIntelligenceWorkspace
-              initialTab="customer-requirements"
-              allowedTabs={['customer-requirements']}
-              products={data.products}
-              customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
-              branchFilter={branchFilter}
-              canManageKb={Boolean(canManageKb)}
-              canViewCostsAndMargins={Boolean(permissions.viewCostsAndMargins)}
-              kbData={kbData}
-              kbLoading={kbLoading}
-              kbError={kbError}
-              kbNotice={kbNotice}
-              fallbackDocs={data.knowledgeDocs}
-              reprocessingDocId={reprocessingDocId}
-              reindexing={reindexing}
-              uploadingDoc={uploadingDoc}
-              onSearch={fetchRfpDocs}
-              onUploadDoc={async (body) => {
-                setUploadingDoc(true);
-                setKbError('');
-                setKbNotice('');
-                try {
-                  const res = await apiRequestJson<{
-                    document: KnowledgeDoc;
-                    chunksCreated: number;
-                    warnings: string[];
-                  }>('/api/knowledge/documents', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body),
-                  });
-                  setKbNotice(
-                    `Uploaded "${res.document.title}".${
-                      res.warnings?.length ? ` ${res.warnings[0]}` : ''
-                    }`,
-                  );
-                  await fetchRfpDocs();
-                  await onRefreshData();
-                  if (onLaunchSolutionWithPrefill) {
-                    onLaunchSolutionWithPrefill(buildPrefillFromRfp(res.document));
-                  }
-                  return true;
-                } catch (err) {
-                  setKbError(err instanceof Error ? err.message : 'Upload failed.');
-                  return false;
-                } finally {
-                  setUploadingDoc(false);
-                }
-              }}
-              onReprocessDoc={async (docId) => {
-                setReprocessingDocId(docId);
-                try {
-                  await apiRequestJson(
-                    `/api/knowledge/documents/${encodeURIComponent(docId)}/reprocess`,
-                    { method: 'POST' },
-                  );
-                  await fetchRfpDocs();
-                  await onRefreshData();
-                } catch (err) {
-                  setKbError(err instanceof Error ? err.message : 'Reprocess failed.');
-                } finally {
-                  setReprocessingDocId(null);
-                }
-              }}
-              onDeleteDoc={async (docId) => {
-                try {
-                  await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(docId)}`, {
-                    method: 'DELETE',
-                  });
-                  await fetchRfpDocs();
-                  await onRefreshData();
-                } catch (err) {
-                  setKbError(err instanceof Error ? err.message : 'Delete failed.');
-                }
-              }}
-              onReindex={async () => {
-                setReindexing(true);
-                try {
-                  await apiRequestJson('/api/knowledge/reindex', { method: 'POST' });
-                  await fetchRfpDocs();
-                } catch (err) {
-                  setKbError(err instanceof Error ? err.message : 'Could not update search.');
-                } finally {
-                  setReindexing(false);
-                }
-              }}
-              onRefresh={() => fetchRfpDocs()}
-              onAskWithResults={(promptText) =>
-                onOpenAiWithPrompt(promptText, { label: 'RFP Analysis' })
-              }
-              onBuildSolutionFromRfp={handleUseRfpInSolution}
-              onSetNotice={setKbNotice}
-              onSetError={setKbError}
-            />
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-line bg-surface">
-              <div className="flex flex-wrap items-center gap-3 border-b border-mist p-4">
-                <SearchField
-                  label="Search extracted requirements"
-                  value={reqSearch}
-                  onChange={setReqSearch}
-                  placeholder="Search code, title, specification, or document"
-                  className="min-w-52 flex-1"
-                />
-                <select
-                  value={reqStatusFilter}
-                  onChange={(e) => setReqStatusFilter(e.target.value)}
-                  aria-label="Filter by review status"
-                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink"
-                >
-                  <option value="all">All review statuses</option>
-                  <option value="pending-review">Pending review</option>
-                  <option value="approved">Approved</option>
-                  <option value="edited">Edited</option>
-                  <option value="rejected">Rejected</option>
-                </select>
+          {docTab === 'rfq' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/25 bg-brand-soft/45 px-4 py-3 text-xs">
+              <div className="space-y-0.5">
+                <div className="font-bold text-brand-dark">Customer price request (RFQ)?</div>
+                <p className="text-copy">
+                  Attach the RFQ file in <strong>Ask AMU</strong> chat and it will be saved here automatically. From there you can review its checklist or build an editable <strong>ETB</strong> quotation.
+                </p>
               </div>
-
-              {kbLoading && extractedRows.length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted">
-                  Loading extracted requirements…
-                </div>
-              ) : filteredExtractedRows.length === 0 ? (
-                <div className="p-6">
-                  <EmptyState>
-                    {extractedRows.length === 0
-                      ? 'No extracted requirements found yet. Upload a customer document first.'
-                      : 'No extracted requirements match the current search or filter.'}
-                  </EmptyState>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="solution-table w-full min-w-[720px] text-left text-xs">
-                    <thead className="bg-wash text-copy">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Code</th>
-                        <th className="px-3 py-3 font-medium">Requirement</th>
-                        <th className="px-3 py-3 font-medium">Category</th>
-                        <th className="px-3 py-3 font-medium">Source Document</th>
-                        <th className="px-4 py-3 font-medium">Review Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-mist">
-                      {reviewPage.pageItems.map(({ doc, req }) => (
-                        <tr key={`${doc.id}:${req.id}`} className="hover:bg-wash">
-                          <td data-label="Code" className="px-4 py-3 font-mono text-[11px] font-semibold text-ink">
-                            {req.requirementCode}
-                          </td>
-                          <td className="px-3 py-3">
-                            <div className="font-semibold text-ink">{req.title}</div>
-                            <div className="mt-0.5 line-clamp-2 text-[11px] text-muted">
-                              {req.specification}
-                            </div>
-                          </td>
-                          <td data-label="Category" className="px-3 py-3 capitalize text-copy">
-                            {req.category}
-                            {req.mandatory && (
-                              <span className="ml-1.5 text-[10px] font-semibold text-danger">
-                                Mandatory
-                              </span>
-                            )}
-                          </td>
-                          <td data-label="Document" className="px-3 py-3">
-                            <button
-                              type="button"
-                              onClick={() => onOpenDocument(doc, req.sourcePage)}
-                              className="text-left font-medium text-brand hover:underline"
-                            >
-                              {doc.title}
-                              {req.sourcePage ? ` · p.${req.sourcePage}` : ''}
-                            </button>
-                          </td>
-                          <td data-label="Status" className="px-4 py-3">
-                            <StatusBadge tone={reviewStatusTone(req.reviewStatus)}>
-                              {req.reviewStatus.replace('-', ' ')}
-                            </StatusBadge>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {reviewPage.pageCount > 1 && <PaginationControls {...reviewPage} onPageChange={reviewPage.setPage} label="requirements" />}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAiWithPrompt('I have a customer RFQ. Please help me pick what to sell and prepare an editable ETB quotation.', {
+                    label: 'RFQ & Quote Help',
+                  })
+                }
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Open in Ask AMU Chat
+              </button>
             </div>
           )}
+
+          <ResourceIntelligenceWorkspace
+            key={docTab}
+            initialTab="customer-requirements"
+            allowedTabs={['customer-requirements']}
+            documentFilter={docTab === 'rfq' ? isRfqDoc : (d) => !isRfqDoc(d)}
+            uploadCategoryDefault={docTab === 'rfq' ? 'Customer RFQ' : 'Customer RFP'}
+            hideUploadButton={docTab === 'rfq'}
+            hideHeaderSummary={docTab === 'rfq'}
+            hideFilters={true}
+            uploadButtonLabel={docTab === 'rfq' ? undefined : 'Upload RFP Document'}
+            headerSummaryLabel={
+              docTab === 'rfq'
+                ? undefined
+                : 'RFP & tender files (open Checklist inside each file to review & approve)'
+            }
+            buildSolutionButtonLabel={docTab === 'rfq' ? 'Build Solution & Quote' : 'Build Bid Solution'}
+            products={data.products}
+            customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
+            branchFilter={branchFilter}
+            canManageKb={Boolean(canManageKb)}
+            canViewCostsAndMargins={Boolean(permissions.viewCostsAndMargins)}
+            kbData={kbData}
+            kbLoading={kbLoading}
+            kbError={kbError}
+            kbNotice={kbNotice}
+            fallbackDocs={data.knowledgeDocs}
+            reprocessingDocId={reprocessingDocId}
+            reindexing={reindexing}
+            uploadingDoc={uploadingDoc}
+            onSearch={fetchRfpDocs}
+            onUploadDoc={async (body) => {
+              setUploadingDoc(true);
+              setKbError('');
+              setKbNotice('');
+              try {
+                const payloadBody = {
+                  ...body,
+                  category: body.category || (docTab === 'rfq' ? 'Customer RFQ' : 'Customer RFP'),
+                };
+                const res = await apiRequestJson<{
+                  document: KnowledgeDoc;
+                  chunksCreated: number;
+                  warnings: string[];
+                }>('/api/knowledge/documents', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payloadBody),
+                });
+                setKbNotice(
+                  `Uploaded "${res.document.title}".${
+                    res.warnings?.length ? ` ${res.warnings[0]}` : ''
+                  }`,
+                );
+                await fetchRfpDocs();
+                await onRefreshData();
+                if (onLaunchSolutionWithPrefill) {
+                  const targetMode = res.document.category === 'Customer RFQ' ? 'rfq' : 'rfp';
+                  onLaunchSolutionWithPrefill(buildPrefillFromDoc(res.document, targetMode));
+                }
+                return true;
+              } catch (err) {
+                setKbError(err instanceof Error ? err.message : 'Upload failed.');
+                return false;
+              } finally {
+                setUploadingDoc(false);
+              }
+            }}
+            onReprocessDoc={async (docId) => {
+              setReprocessingDocId(docId);
+              try {
+                await apiRequestJson(
+                  `/api/knowledge/documents/${encodeURIComponent(docId)}/reprocess`,
+                  { method: 'POST' },
+                );
+                await fetchRfpDocs();
+                await onRefreshData();
+              } catch (err) {
+                setKbError(err instanceof Error ? err.message : 'Reprocess failed.');
+              } finally {
+                setReprocessingDocId(null);
+              }
+            }}
+            onDeleteDoc={async (docId) => {
+              try {
+                await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(docId)}`, {
+                  method: 'DELETE',
+                });
+                await fetchRfpDocs();
+                await onRefreshData();
+              } catch (err) {
+                setKbError(err instanceof Error ? err.message : 'Delete failed.');
+              }
+            }}
+            onReindex={async () => {
+              setReindexing(true);
+              try {
+                await apiRequestJson('/api/knowledge/reindex', { method: 'POST' });
+                await fetchRfpDocs();
+              } catch (err) {
+                setKbError(err instanceof Error ? err.message : 'Could not update search.');
+              } finally {
+                setReindexing(false);
+              }
+            }}
+            onRefresh={() => fetchRfpDocs()}
+            onAskWithResults={(promptText) =>
+              onOpenAiWithPrompt(promptText, { label: docTab === 'rfq' ? 'RFQ Analysis' : 'RFP Analysis' })
+            }
+            onBuildSolutionFromRfp={handleUseDocInSolution}
+            onSetNotice={setKbNotice}
+            onSetError={setKbError}
+          />
         </div>
       ) : (
         <ProductIntelligenceView
           mode="solutions"
+          solutionMode={solutionMode}
           hideHeader={true}
           data={data}
           role={role}
@@ -568,6 +531,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
           solutionPrefill={solutionPrefill}
           onClearSolutionPrefill={onClearSolutionPrefill}
           onOpenDocument={onOpenDocument}
+          onOpenOpportunities={onSelectSection ? () => onSelectSection('opportunities') : undefined}
           onSendSolutionToQuotation={onSendSolutionToQuotation}
           onOpenAiWithPrompt={(prompt) =>
             onOpenAiWithPrompt(prompt, { label: 'Solution & Compliance Review' })

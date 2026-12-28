@@ -18,9 +18,9 @@ export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 
 const BADGE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'bg-mist text-copy border-line',
   info: 'bg-brand-soft text-brand-dark border-brand-line',
-  success: 'bg-success-soft text-success border-line',
+  success: 'bg-success-soft text-success-dark border-success/35',
   warning: 'bg-warning-soft text-warning border-line',
-  danger: 'bg-danger-soft text-danger border-line',
+  danger: 'bg-danger-soft text-danger border-danger/35',
   coral: 'bg-brand-soft text-brand border-brand-line',
 };
 
@@ -243,8 +243,8 @@ export function LoadingPanel({ label = 'Loading…' }: { label?: string }) {
 const NOTICE_STYLES: Record<'info' | 'warning' | 'error' | 'success', string> = {
   info: 'bg-mist border-line text-copy',
   warning: 'bg-warning-soft border-edge text-warning',
-  error: 'bg-danger-soft border-line text-danger',
-  success: 'bg-success-soft border-line text-success-dark',
+  error: 'bg-danger-soft border-danger/35 text-danger',
+  success: 'bg-success-soft border-success/35 text-success-dark',
 };
 
 export function SystemNotice({

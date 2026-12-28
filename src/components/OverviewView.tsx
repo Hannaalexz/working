@@ -464,8 +464,8 @@ export const OverviewView: React.FC<Props> = ({
           },
           {
             key: 'solutions',
-            label: 'Solutions & Compliance',
-            subtitle: 'Build & verify matrix',
+            label: 'RFQ & RFP Solutions',
+            subtitle: 'Build & review solutions',
             navCheck: 'solution-builder',
             icon: <Layers className="h-4 w-4 text-brand-dark" />,
             tone: 'bg-success-soft border-edge',

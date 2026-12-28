@@ -35,6 +35,12 @@ import {
   subscribeReadNotificationChanges,
 } from '../lib/notificationReadState.ts';
 import { TERMS } from '../lib/terminology.ts';
+import {
+  WORKSPACE_SETTINGS_EVENT,
+  isNotificationVisible,
+  loadWorkspaceSettings,
+  type NotificationSettings,
+} from '../lib/workspaceSettings.ts';
 import { canNavigateTo, type AgentKey, type NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
 import type {
@@ -320,6 +326,9 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   const [readIds, setReadIds] = useState<Set<string>>(() =>
     loadReadNotificationIds(authContext.uid),
   );
+  const [notifSettings, setNotifSettings] = useState<NotificationSettings>(
+    () => loadWorkspaceSettings().notifications,
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
   const [readFilter, setReadFilter] = useState<ReadFilter>('all');
@@ -333,6 +342,12 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
       setReadIds(nextIds);
     });
   }, [authContext.uid]);
+
+  useEffect(() => {
+    const syncSettings = () => setNotifSettings(loadWorkspaceSettings().notifications);
+    window.addEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
+    return () => window.removeEventListener(WORKSPACE_SETTINGS_EVENT, syncSettings);
+  }, []);
 
   const loadNotifications = useCallback(async () => {
     setLoading(true);
@@ -455,26 +470,31 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
     });
   }, [authContext.uid, notifications]);
 
+  const visibleNotifications = useMemo(
+    () => notifications.filter((item) => isNotificationVisible(item, notifSettings)),
+    [notifications, notifSettings],
+  );
+
   const counts = useMemo(() => {
     let unread = 0;
     let critical = 0;
     let warning = 0;
-    for (const item of notifications) {
+    for (const item of visibleNotifications) {
       if (!readIds.has(item.id)) unread += 1;
       if (item.severity === 'critical') critical += 1;
       if (item.severity === 'warning') warning += 1;
     }
     return {
-      total: notifications.length,
+      total: visibleNotifications.length,
       unread,
       critical,
       warning,
     };
-  }, [notifications, readIds]);
+  }, [visibleNotifications, readIds]);
 
   const filteredNotifications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return notifications.filter((item) => {
+    return visibleNotifications.filter((item) => {
       if (severityFilter !== 'all' && item.severity !== severityFilter) return false;
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       const isRead = readIds.has(item.id);
@@ -487,7 +507,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
       }
       return true;
     });
-  }, [notifications, severityFilter, categoryFilter, readFilter, readIds, searchQuery, branchNameMap]);
+  }, [visibleNotifications, severityFilter, categoryFilter, readFilter, readIds, searchQuery, branchNameMap]);
 
   // Honor notification selected from the header bell dropdown
   useEffect(() => {
@@ -1087,8 +1107,8 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           {CATEGORY_FILTER_ORDER.map((chip) => {
             const count =
               chip.id === 'all'
-                ? notifications.length
-                : notifications.filter((n) => n.category === chip.id).length;
+                ? visibleNotifications.length
+                : visibleNotifications.filter((n) => n.category === chip.id).length;
             if (chip.id !== 'all' && count === 0) return null;
             const active = categoryFilter === chip.id;
             return (
@@ -1124,7 +1144,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
         </div>
       ) : filteredNotifications.length === 0 ? (
         <EmptyState title="No notifications match">
-          {notifications.length === 0
+          {visibleNotifications.length === 0
             ? 'You are all caught up. There are no active alerts in your authorized branch scope.'
             : 'Try clearing your search or filters to view other notifications.'}
         </EmptyState>
@@ -1139,7 +1159,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           >
             <div className="flex items-center justify-between border-b border-line bg-wash px-4 py-2.5 text-xs">
               <span className="font-bold text-ink">
-                Showing {filteredNotifications.length} of {notifications.length}
+                Showing {filteredNotifications.length} of {visibleNotifications.length}
               </span>
               <span className="text-[11px] text-slate-500">Select an item for full detail</span>
             </div>

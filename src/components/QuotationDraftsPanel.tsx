@@ -63,10 +63,9 @@ function statusBadgeTone(status: QuotationWorkflowStatus): BadgeTone {
   }
 }
 
-function formatMoney(value: number | null, currency: string): string {
+function formatMoney(value: number | null, _currency = 'ETB'): string {
   if (value === null || !Number.isFinite(value)) return 'Unavailable';
-  const label = currency === 'ETB' ? 'ETB ' : '$';
-  return `${label}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  return `ETB ${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
 export const QuotationDraftsPanel: React.FC<Props> = ({
@@ -110,7 +109,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   const [requirementsSnapshot, setRequirementsSnapshot] = useState('');
   const [notes, setNotes] = useState('');
   const [builderLines, setBuilderLines] = useState<
-    Array<{ productId: string; quantity: number; compatibilityNote?: string }>
+    Array<{ productId: string; quantity: number; unitPrice?: number; compatibilityNote?: string }>
   >([]);
   const [pickProductId, setPickProductId] = useState('');
   const [pickQty, setPickQty] = useState(1);
@@ -118,6 +117,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
 
   // Edit active draft line items & commercial fields
   const [editingQty, setEditingQty] = useState<Record<string, number>>({});
+  const [editingUnitPrice, setEditingUnitPrice] = useState<Record<string, number | undefined>>({});
   const [addExistingProductId, setAddExistingProductId] = useState('');
   const [showCommercialEditor, setShowCommercialEditor] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -198,11 +198,15 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       setRequirementsSnapshot(handoff.requirementsNotes || '');
       setNotes(`Compatibility: ${handoff.compatibilityStatus} — ${handoff.compatibilitySummary}`);
       setBuilderLines(
-        handoff.items.map((item) => ({
-          productId: item.productId,
-          quantity: item.quantity,
-          compatibilityNote: handoff.compatibilityStatus,
-        })),
+        handoff.items.map((item) => {
+          const prod = products.find((p) => p.id === item.productId);
+          return {
+            productId: item.productId,
+            quantity: item.quantity,
+            unitPrice: typeof prod?.sellingPrice === 'number' && Number.isFinite(prod.sellingPrice) ? prod.sellingPrice : undefined,
+            compatibilityNote: handoff.compatibilityStatus,
+          };
+        }),
       );
       setShowBuilder(canCreate);
       onClearHandoff?.();
@@ -221,10 +225,13 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
     setShowHistory(false);
     if (activeDraft) {
       const qMap: Record<string, number> = {};
+      const pMap: Record<string, number | undefined> = {};
       for (const line of activeDraft.lines) {
         qMap[line.productId] = line.quantity;
+        pMap[line.productId] = typeof line.unitPrice === 'number' && Number.isFinite(line.unitPrice) ? line.unitPrice : undefined;
       }
       setEditingQty(qMap);
+      setEditingUnitPrice(pMap);
       setEditTitle(activeDraft.title);
       setEditPaymentTerms(activeDraft.paymentTerms);
       setEditDiscountPct(activeDraft.discountPct);
@@ -247,6 +254,11 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   const handleAddBuilderLine = () => {
     const pid = pickProductId;
     if (!pid) return;
+    const prod = products.find((p) => p.id === pid);
+    const defaultPrice =
+      typeof prod?.sellingPrice === 'number' && Number.isFinite(prod.sellingPrice) && prod.sellingPrice > 0
+        ? prod.sellingPrice
+        : undefined;
     setBuilderLines((prev) => {
       const existing = prev.find((l) => l.productId === pid);
       if (existing) {
@@ -254,7 +266,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
           l.productId === pid ? { ...l, quantity: l.quantity + Math.max(1, pickQty) } : l,
         );
       }
-      return [...prev, { productId: pid, quantity: Math.max(1, pickQty) }];
+      return [...prev, { productId: pid, quantity: Math.max(1, pickQty), unitPrice: defaultPrice }];
     });
     setPickQty(1);
     setPickProductId('');
@@ -313,7 +325,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   };
 
   const handlePersistLineEdits = async (
-    nextLines: Array<{ productId: string; quantity: number; compatibilityNote?: string }>,
+    nextLines: Array<{ productId: string; quantity: number; unitPrice?: number; compatibilityNote?: string }>,
     nextStatus?: 'AMU Advisory Draft' | 'Pending Review',
     includeCommercialFields = false,
   ) => {
@@ -411,8 +423,42 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   };
 
   const hasLocalProducts = activeDraft?.lines.some(line => line.priceProvenance === 'amu-local');
-  const hasUnsavedEdits = activeDraft !== null && (showCommercialEditor || activeDraft.lines.some((line) =>
-    (editingQty[line.productId] ?? line.quantity) !== line.quantity));
+  const hasUnsavedEdits = activeDraft !== null && (showCommercialEditor || activeDraft.lines.some((line) => {
+    const qtyChanged = (editingQty[line.productId] ?? line.quantity) !== line.quantity;
+    const editedPrice = editingUnitPrice[line.productId];
+    const priceChanged =
+      editedPrice !== undefined &&
+      (line.unitPrice === null || Math.abs(editedPrice - line.unitPrice) > 0.009);
+    return qtyChanged || priceChanged;
+  }));
+
+  const builderPreviewSubtotal = builderLines.reduce((sum, line) => {
+    const prod = products.find((p) => p.id === line.productId);
+    const price = line.unitPrice ?? (typeof prod?.sellingPrice === 'number' ? prod.sellingPrice : 0);
+    return sum + Math.max(0, price) * line.quantity;
+  }, 0);
+  const builderPreviewTotal = Math.max(
+    0,
+    builderPreviewSubtotal * (1 - Math.max(0, Math.min(50, Number(discountPct) || 0)) / 100) +
+      Math.max(0, Number(deliveryFee) || 0),
+  );
+
+  const activePreviewSubtotal = activeDraft
+    ? activeDraft.lines.reduce((sum, line) => {
+        const qty = editingQty[line.productId] ?? line.quantity;
+        const unit = editingUnitPrice[line.productId] ?? line.unitPrice ?? 0;
+        const lineDisc = line.discountPct ?? 0;
+        return sum + Math.max(0, unit) * qty * (1 - lineDisc / 100);
+      }, 0)
+    : 0;
+  const activeDiscPct = activeDraft
+    ? (showCommercialEditor ? Math.max(0, Math.min(50, Number(editDiscountPct) || 0)) : activeDraft.discountPct)
+    : 0;
+  const activeDelivery = activeDraft
+    ? (showCommercialEditor ? Math.max(0, Number(editDeliveryFee) || 0) : activeDraft.deliveryFee)
+    : 0;
+  const activePreviewDiscount = activePreviewSubtotal * (activeDiscPct / 100);
+  const activePreviewTotal = Math.max(0, activePreviewSubtotal - activePreviewDiscount + activeDelivery);
 
   const statusLabel = (status: QuotationWorkflowStatus) => {
     if (status === 'AMU Advisory Draft') return 'Draft';
@@ -539,7 +585,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   <option value="">Choose a product...</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.sku} — {p.name} ({typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? `${isSynthetic ? '$' : 'ETB '}${p.sellingPrice.toLocaleString()}` : 'Price Unavailable'})
+                      {p.sku} — {p.name} ({typeof p.sellingPrice === 'number' && p.sellingPrice > 0 ? `ETB ${p.sellingPrice.toLocaleString()}` : 'Price Unavailable'})
                     </option>
                   ))}
                 </select>
@@ -566,40 +612,84 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
             </div>
 
             {builderLines.length > 0 && (
-              <div className="mt-3 divide-y divide-edge rounded-lg border border-edge bg-line">
-                {builderLines.map((line) => {
-                  const prod = products.find((p) => p.id === line.productId);
-                  return (
-                    <div key={line.productId} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                      <span className="min-w-0 break-words font-medium text-slate-800">
-                        {prod?.sku || line.productId} — {prod?.name || 'Product'}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={5000}
-                          value={line.quantity}
-                          onChange={(e) => {
-                            const val = Math.max(1, Number(e.target.value) || 1);
-                            setBuilderLines((prev) =>
-                              prev.map((l) => (l.productId === line.productId ? { ...l, quantity: val } : l)),
-                            );
-                          }}
-                          className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          aria-label="Remove product"
-                          onClick={() => setBuilderLines((prev) => prev.filter((l) => l.productId !== line.productId))}
-                          className="text-slate-400 hover:text-danger"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="mt-3 overflow-x-auto rounded-lg border border-edge bg-surface">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-line bg-wash text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Product</th>
+                      <th className="px-2 py-2 text-right font-semibold">Qty</th>
+                      <th className="px-2 py-2 text-right font-semibold whitespace-nowrap">Unit Price (ETB)</th>
+                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">Line Total</th>
+                      <th className="px-2 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {builderLines.map((line) => {
+                      const prod = products.find((p) => p.id === line.productId);
+                      const unitVal = line.unitPrice ?? (typeof prod?.sellingPrice === 'number' ? prod.sellingPrice : 0);
+                      return (
+                        <tr key={line.productId}>
+                          <td className="px-3 py-2 font-medium text-ink">
+                            {prod?.sku || line.productId} — {prod?.name || 'Product'}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              aria-label="Quantity"
+                              value={line.quantity}
+                              onChange={(e) => {
+                                const val = Math.max(1, Number(e.target.value) || 1);
+                                setBuilderLines((prev) =>
+                                  prev.map((l) => (l.productId === line.productId ? { ...l, quantity: val } : l)),
+                                );
+                              }}
+                              className="w-16 rounded border border-edge bg-wash px-2 py-1 text-right text-xs tabular-nums"
+                            />
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              aria-label="Unit Price (ETB)"
+                              value={line.unitPrice ?? ''}
+                              placeholder={prod?.sellingPrice ? String(prod.sellingPrice) : '0'}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const parsed = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                setBuilderLines((prev) =>
+                                  prev.map((l) => (l.productId === line.productId ? { ...l, unitPrice: parsed } : l)),
+                                );
+                              }}
+                              className="w-28 rounded border border-edge bg-wash px-2 py-1 text-right text-xs tabular-nums"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums text-ink whitespace-nowrap">
+                            {formatMoney(Math.max(0, unitVal) * line.quantity, 'ETB')}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <button
+                              type="button"
+                              aria-label="Remove product"
+                              onClick={() => setBuilderLines((prev) => prev.filter((l) => l.productId !== line.productId))}
+                              className="text-slate-400 hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-wash px-3 py-2 text-xs">
+                  <span className="text-muted">You can adjust any unit price in ETB before saving the draft.</span>
+                  <span className="font-bold text-ink tabular-nums">
+                    Total: {formatMoney(builderPreviewTotal, 'ETB')}
+                  </span>
+                </div>
               </div>
             )}
           </div>
@@ -699,7 +789,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     </span>
                     <span><StatusBadge tone={statusBadgeTone(draft.status)}>{statusLabel(draft.status)}</StatusBadge></span>
                     <span className="font-semibold tabular-nums sm:text-right">
-                      {formatMoney(draft.estimatedTotal, draft.isSynthetic ? 'USD' : 'ETB')}
+                      {formatMoney(draft.estimatedTotal, 'ETB')}
                       {!draft.pricingComplete && <span className="ml-1 text-warning">(Partial)</span>}
                     </span>
                     <ArrowRight size={15} className="justify-self-end text-brand" />
@@ -775,6 +865,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                 activeDraft.lines.map((l) => ({
                                   productId: l.productId,
                                   quantity: editingQty[l.productId] ?? l.quantity,
+                                  unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
                                   compatibilityNote: l.compatibilityNote,
                                 })),
                                 'Pending Review',
@@ -815,7 +906,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {hasLocalProducts && <p className="mt-2 text-xs text-warning">Choose matching Odoo products before sending this draft. Local products are available in AMU only.</p>}
+                {hasLocalProducts && <p className="mt-2 text-xs text-warning">Custom ETB prices or local items stay in AMU drafts until confirmed with matching Odoo products.</p>}
                 {hasUnsavedEdits && <p className="mt-2 text-xs text-warning">Save your changes before sending to Odoo.</p>}
                 <details className="amu-options mt-3">
                   <summary>Addresses, dates and notes</summary>
@@ -962,7 +1053,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       <tr className="border-b border-line text-slate-600">
                         <th className="py-2 pr-3 font-semibold">Products</th>
                         <th className="py-2 pr-3 text-right font-semibold">Quantity</th>
-                        <th className="py-2 pr-3 text-right font-semibold whitespace-nowrap">Unit Price</th>
+                        <th className="py-2 pr-3 text-right font-semibold whitespace-nowrap">Unit Price (ETB)</th>
                         <th className="py-2 pr-3 font-semibold">Stock</th>
                         <th className="py-2 text-right font-semibold">Subtotal</th>
                         {canCreate && activeDraft.status !== 'Official Odoo Quotation' && <th className="py-2 pl-2" />}
@@ -974,7 +1065,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                           <td className="py-2.5 pr-3">
                             <div className="font-medium text-ink">{line.productName}</div>
                             <div className="text-[11px] text-muted">{line.sku} &middot; {line.uomName || 'Unit'}</div>
-                            {line.priceProvenance === 'amu-local' && <span className="text-xs text-warning">AMU local price</span>}
+                            {line.priceProvenance === 'amu-local' && <span className="text-xs text-warning">Custom / local ETB price</span>}
                             {line.priceProvenance === 'synthetic-demo' && !activeDraft.isSynthetic && <span className="text-xs text-warning">Sample price</span>}
                             {line.taxLabel && <div className="text-[11px] text-muted">{line.taxLabel}</div>}
                           </td>
@@ -991,20 +1082,52 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                     [line.productId]: Math.max(1, Number(e.target.value) || 1),
                                   }))
                                 }
-                                className="w-16 rounded border border-line px-1.5 py-0.5 text-right text-xs tabular-nums"
+                                className="w-16 rounded border border-line bg-wash px-1.5 py-0.5 text-right text-xs tabular-nums"
                               />
                             ) : (
                               line.quantity
                             )}
                           </td>
                           <td className="py-2.5 pr-3 text-right tabular-nums">
-                            {formatMoney(line.unitPrice, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                            {canCreate && activeDraft.status !== 'Official Odoo Quotation' ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                aria-label={`Unit price ETB for ${line.productName}`}
+                                value={editingUnitPrice[line.productId] ?? ''}
+                                placeholder={line.unitPrice !== null ? String(line.unitPrice) : '0'}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const parsed = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                  setEditingUnitPrice((prev) => ({
+                                    ...prev,
+                                    [line.productId]: parsed,
+                                  }));
+                                }}
+                                className="w-28 rounded border border-line bg-wash px-2 py-0.5 text-right text-xs tabular-nums"
+                              />
+                            ) : (
+                              formatMoney(line.unitPrice, 'ETB')
+                            )}
                           </td>
                           <td className="py-2.5 pr-3 text-[11px] text-slate-600">
                             {line.stockStatus || 'Unknown'}
                           </td>
-                          <td className="py-2.5 text-right font-semibold tabular-nums text-ink">
-                            {formatMoney(line.lineTotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                          <td className="py-2.5 text-right font-semibold tabular-nums text-ink whitespace-nowrap">
+                            {formatMoney(
+                              (editingUnitPrice[line.productId] ?? line.unitPrice) !== null &&
+                                (editingUnitPrice[line.productId] ?? line.unitPrice) !== undefined
+                                ? Number(
+                                    (
+                                      (editingUnitPrice[line.productId] ?? line.unitPrice ?? 0) *
+                                      (editingQty[line.productId] ?? line.quantity) *
+                                      (1 - (line.discountPct ?? 0) / 100)
+                                    ).toFixed(2),
+                                  )
+                                : null,
+                              'ETB',
+                            )}
                           </td>
                           {canCreate && activeDraft.status !== 'Official Odoo Quotation' && (
                             <td className="py-2.5 pl-2 text-right">
@@ -1019,6 +1142,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                         .map((l) => ({
                                           productId: l.productId,
                                           quantity: editingQty[l.productId] ?? l.quantity,
+                                          unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
                                           compatibilityNote: l.compatibilityNote,
                                         })),
                                     )
@@ -1057,9 +1181,10 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         disabled={!addExistingProductId || updatingDraft}
                         onClick={() => {
                           if (!addExistingProductId) return;
-                          const merged: Array<{ productId: string; quantity: number; compatibilityNote?: string }> = activeDraft.lines.map((l) => ({
+                          const merged: Array<{ productId: string; quantity: number; unitPrice?: number; compatibilityNote?: string }> = activeDraft.lines.map((l) => ({
                             productId: l.productId,
                             quantity: editingQty[l.productId] ?? l.quantity,
+                            unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
                             compatibilityNote: l.compatibilityNote,
                           }));
                           const found = merged.find((m) => m.productId === addExistingProductId);
@@ -1089,6 +1214,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             activeDraft.lines.map((l) => ({
                               productId: l.productId,
                               quantity: editingQty[l.productId] ?? l.quantity,
+                              unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
                               compatibilityNote: l.compatibilityNote,
                             })),
                             undefined,
@@ -1116,14 +1242,14 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                     <div className="text-slate-600">
                       Subtotal:{' '}
                       <span className="font-medium text-ink">
-                        {formatMoney(activeDraft.subtotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                        {formatMoney(hasUnsavedEdits ? activePreviewSubtotal : activeDraft.subtotal, 'ETB')}
                       </span>
                     </div>
-                    {activeDraft.discountPct > 0 && (
+                    {activeDiscPct > 0 && (
                       <div className="text-slate-600">
-                        Discount ({activeDraft.discountPct}%):{' '}
+                        Discount ({activeDiscPct}%):{' '}
                         <span className="font-medium text-ink">
-                          -{formatMoney(activeDraft.discountAmount, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                          -{formatMoney(hasUnsavedEdits ? activePreviewDiscount : activeDraft.discountAmount, 'ETB')}
                         </span>
                       </div>
                     )}
@@ -1131,21 +1257,21 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       <div className="text-slate-600">
                         Taxes (Odoo):{' '}
                         <span className="font-medium text-ink">
-                          {formatMoney(activeDraft.estimatedTaxAmount, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                          {formatMoney(activeDraft.estimatedTaxAmount, 'ETB')}
                         </span>
                       </div>
                     )}
-                    {activeDraft.deliveryFee > 0 && (
+                    {activeDelivery > 0 && (
                       <div className="text-slate-600">
                         Delivery:{' '}
                         <span className="font-medium text-ink">
-                          {formatMoney(activeDraft.deliveryFee, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                          {formatMoney(hasUnsavedEdits ? activeDelivery : activeDraft.deliveryFee, 'ETB')}
                         </span>
                       </div>
                     )}
                     <div className="text-sm font-bold text-ink">
-                      {activeDraft.officialOdooQuoteRef ? 'Official total: ' : 'Estimated total: '}
-                      {formatMoney(activeDraft.estimatedTotal, activeDraft.isSynthetic ? 'USD' : 'ETB')}
+                      {activeDraft.officialOdooQuoteRef ? 'Official total: ' : 'Quotation total: '}
+                      {formatMoney(hasUnsavedEdits ? activePreviewTotal : activeDraft.estimatedTotal, 'ETB')}
                     </div>
                   </div>
                 </div>

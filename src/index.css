@@ -17,13 +17,13 @@
   --color-brand-dark: #392da4;
   --color-brand-soft: #eeedff;
   --color-brand-line: #cdc9fd;
-  --color-success: #087961;
-  --color-success-dark: #065b4b;
-  --color-success-soft: #def7ef;
+  --color-success: #15803d;
+  --color-success-dark: #166534;
+  --color-success-soft: #dcfce7;
   --color-warning: #a4540b;
   --color-warning-soft: #fff3d9;
-  --color-danger: #bb304b;
-  --color-danger-soft: #fff0f3;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fee2e2;
   --radius-md: 7px;
   --radius-lg: 9px;
   --radius-xl: 14px;
@@ -120,13 +120,29 @@ button:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl):is(.border, .bg-brand
   font-weight: 600;
   transition: background-color 150ms, border-color 150ms, box-shadow 150ms;
 }
-button:is(.bg-brand, .bg-brand-dark, .bg-ink, .bg-success, .bg-success-dark).text-white:enabled {
+button:is(.bg-brand, .bg-brand-dark, .bg-ink).text-white:enabled {
   background-color: var(--color-brand);
   border-color: var(--color-brand);
   box-shadow: inset 0 1px #ffffff26, 0 2px 4px #33268b20;
 }
-button:is(.bg-brand, .bg-brand-dark, .bg-ink, .bg-success, .bg-success-dark).text-white:enabled:hover {
+button:is(.bg-brand, .bg-brand-dark, .bg-ink).text-white:enabled:hover {
   background-color: var(--color-brand-dark);
+}
+button:is(.bg-success, .bg-success-dark).text-white:enabled {
+  background-color: var(--color-success);
+  border-color: var(--color-success);
+  box-shadow: inset 0 1px #ffffff26, 0 2px 4px #15803d24;
+}
+button:is(.bg-success, .bg-success-dark).text-white:enabled:hover {
+  background-color: var(--color-success-dark);
+}
+button.bg-danger.text-white:enabled {
+  background-color: var(--color-danger);
+  border-color: var(--color-danger);
+  box-shadow: inset 0 1px #ffffff26, 0 2px 4px #b91c1c24;
+}
+button.bg-danger.text-white:enabled:hover {
+  background-color: #991b1b;
 }
 button:is(.inline-flex, .rounded-md, .rounded-lg):is(.px-3, .px-4, .px-3\.5):is(.border, .text-white),
 :is(select, input).border:is(.py-1\.5, .py-2) { min-height: 32px; }

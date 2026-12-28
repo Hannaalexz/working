@@ -17,6 +17,7 @@ import {
   makeWebsiteId,
   saveWorkspaceSettings,
   type ConfiguredTenderWebsite,
+  type NotificationRetentionDays,
   type WorkspaceSettings,
 } from '../lib/workspaceSettings.ts';
 import { loadUserPreferences, saveUserPreferences } from '../services/enterpriseData.ts';
@@ -178,7 +179,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
     );
   }
 
-  function handleToggleNotification(key: keyof WorkspaceSettings['notifications']) {
+  function handleToggleNotification(key: 'stockAlerts' | 'tenderAlerts' | 'customerAlerts' | 'quotationAlerts' | 'warrantyAlerts') {
     updateSettings({
       ...settings,
       notifications: {
@@ -186,6 +187,46 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
         [key]: !settings.notifications[key],
       },
     });
+  }
+
+  function handleChangeRetentionDays(days: NotificationRetentionDays) {
+    updateSettings(
+      {
+        ...settings,
+        notifications: {
+          ...settings.notifications,
+          retentionDays: days,
+        },
+      },
+      days === 0 ? 'Keeping all notifications.' : `Auto-clearing notifications older than ${days} days.`,
+    );
+  }
+
+  function handleClearOlderNow() {
+    const days = settings.notifications.retentionDays;
+    if (days <= 0) return;
+    const cutoffIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    updateSettings(
+      {
+        ...settings,
+        notifications: {
+          ...settings.notifications,
+          clearedBeforeIso: cutoffIso,
+        },
+      },
+      `Cleared notifications older than ${days} days.`,
+    );
+  }
+
+  function handleResetClearedHistory() {
+    const { clearedBeforeIso: _ignored, ...rest } = settings.notifications;
+    updateSettings(
+      {
+        ...settings,
+        notifications: rest,
+      },
+      'Cleared history filter reset.',
+    );
   }
 
   async function handleSavePreferences(e: React.FormEvent) {
@@ -518,65 +559,115 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
 
       {/* NOTIFICATIONS */}
       {activeTab === 'notifications' && (
-        <div className="overflow-hidden rounded-xl border border-line bg-surface">
-          <div className="border-b border-line bg-wash px-6 py-4">
-            <h2 className="amu-form-heading"><Bell />Alert categories</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Choose which updates appear in your Notifications bell.
-            </p>
+        <div className="space-y-4">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
+            <div className="border-b border-line bg-wash px-6 py-4">
+              <h2 className="amu-form-heading"><Bell />Alert categories</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                Choose which updates appear in your Notifications bell.
+              </p>
+            </div>
+            <ul className="divide-y divide-mist">
+              {(
+                [
+                  {
+                    key: 'stockAlerts',
+                    title: 'Low stock alerts',
+                    description: 'Notify when products run low or out of stock.',
+                  },
+                  {
+                    key: 'tenderAlerts',
+                    title: 'Tenders & opportunities',
+                    description: 'Upcoming deadlines and new opportunity reminders.',
+                  },
+                  {
+                    key: 'customerAlerts',
+                    title: 'Customer follow-ups',
+                    description: 'Quiet accounts and scheduled outreach reminders.',
+                  },
+                  {
+                    key: 'quotationAlerts',
+                    title: 'Quotation updates',
+                    description: 'Draft quotes awaiting review or customer response.',
+                  },
+                  {
+                    key: 'warrantyAlerts',
+                    title: 'Warranty reminders',
+                    description: 'Expiring warranties and hardware refresh notices.',
+                  },
+                ] as const
+              ).map((item) => (
+                <li key={item.key} className="flex items-center justify-between gap-4 px-6 py-4 hover:bg-wash">
+                  <div>
+                    <div className="text-sm font-medium text-ink">{item.title}</div>
+                    <div className="text-xs text-muted">{item.description}</div>
+                  </div>
+                  <label className="relative inline-flex cursor-pointer items-center">
+                    <input
+                      type="checkbox"
+                      aria-label={item.title}
+                      checked={settings.notifications[item.key]}
+                      onChange={() => handleToggleNotification(item.key)}
+                      className="peer sr-only"
+                    />
+                    <div className="peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 h-5 w-9 rounded-full bg-edge transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
+                  </label>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="divide-y divide-mist">
-            {(
-              [
-                {
-                  key: 'stockAlerts',
-                  title: 'Low stock alerts',
-                  description: 'Notify when products run low or out of stock.',
-                },
-                {
-                  key: 'tenderAlerts',
-                  title: 'Tenders & opportunities',
-                  description: 'Upcoming deadlines and new opportunity reminders.',
-                },
-                {
-                  key: 'customerAlerts',
-                  title: 'Customer follow-ups',
-                  description: 'Quiet accounts and scheduled outreach reminders.',
-                },
-                {
-                  key: 'quotationAlerts',
-                  title: 'Quotation updates',
-                  description: 'Draft quotes awaiting review or customer response.',
-                },
-                {
-                  key: 'warrantyAlerts',
-                  title: 'Warranty reminders',
-                  description: 'Expiring warranties and hardware refresh notices.',
-                },
-              ] as Array<{
-                key: keyof WorkspaceSettings['notifications'];
-                title: string;
-                description: string;
-              }>
-            ).map((item) => (
-              <li key={item.key} className="flex items-center justify-between gap-4 px-6 py-4 hover:bg-wash">
-                <div>
-                  <div className="text-sm font-medium text-ink">{item.title}</div>
-                  <div className="text-xs text-muted">{item.description}</div>
-                </div>
-                <label className="relative inline-flex cursor-pointer items-center">
-                  <input
-                    type="checkbox"
-                    aria-label={item.title}
-                    checked={settings.notifications[item.key]}
-                    onChange={() => handleToggleNotification(item.key)}
-                    className="peer sr-only"
-                  />
-                  <div className="peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 h-5 w-9 rounded-full bg-edge transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
-                </label>
-              </li>
-            ))}
-          </ul>
+
+          <div className="rounded-xl border border-line bg-surface p-5 sm:p-6 space-y-4">
+            <div>
+              <h2 className="amu-form-heading"><Trash2 />Clear old notifications</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                Automatically hide older alerts from your bell and Notifications page.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="space-y-1.5 text-xs font-medium text-copy">
+                Clear notifications older than
+                <select
+                  value={settings.notifications.retentionDays}
+                  onChange={(e) =>
+                    handleChangeRetentionDays(Number(e.target.value) as NotificationRetentionDays)
+                  }
+                  className="block min-w-[190px] rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                >
+                  <option value={7}>7 days</option>
+                  <option value={30}>30 days</option>
+                  <option value={60}>60 days</option>
+                  <option value={90}>90 days</option>
+                  <option value={180}>180 days</option>
+                  <option value={365}>1 year (365 days)</option>
+                  <option value={0}>Never (keep all)</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={settings.notifications.retentionDays === 0}
+                onClick={handleClearOlderNow}
+                className="rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-copy hover:bg-mist disabled:opacity-50"
+              >
+                Clear older now
+              </button>
+              {settings.notifications.clearedBeforeIso && (
+                <button
+                  type="button"
+                  onClick={handleResetClearedHistory}
+                  className="px-2 py-2 text-xs font-medium text-brand hover:underline"
+                >
+                  Reset cleared filter
+                </button>
+              )}
+            </div>
+            {settings.notifications.clearedBeforeIso && (
+              <p className="text-[11px] text-muted">
+                Hiding notifications dated before{' '}
+                {new Date(settings.notifications.clearedBeforeIso).toLocaleDateString()}.
+              </p>
+            )}
+          </div>
         </div>
       )}
 

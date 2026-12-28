@@ -146,7 +146,15 @@ function AmuWorkspace() {
   const [productsSubView, setProductsSubView] = useState<'catalog' | 'references'>('catalog');
   const [productsInitialSection, setProductsInitialSection] = useState<'catalogue' | 'documents' | 'compatibility'>('catalogue');
   const [requirementsStep, setRequirementsStep] = useState<'requirements' | 'intakes' | 'solution'>('solution');
-  const [requirementsInitialSection, setRequirementsInitialSection] = useState<'rfps' | 'extracted' | 'matching' | 'solution-builder'>('rfps');
+  const [requirementsInitialSection, setRequirementsInitialSection] = useState<
+    | 'rfps'
+    | 'extracted'
+    | 'matching'
+    | 'solution-builder'
+    | 'rfp-solutions'
+    | 'tender-solutions'
+    | 'rfq-solutions'
+  >('rfps');
   const [opportunityInitialSection, setOpportunityInitialSection] = useState<'discover' | 'saved' | 'pipeline' | 'followups'>('discover');
   const [quotationInitialSection, setQuotationInitialSection] = useState<'overview' | 'prepare' | 'drafts' | 'official' | 'followups'>('overview');
   const [inventoryInitialSection, setInventoryInitialSection] = useState<'availability' | 'warehouse' | 'risks' | 'forecast'>('availability');
@@ -294,8 +302,8 @@ function AmuWorkspace() {
     });
     setSolutionCartItems([]);
     setRequirementsStep('solution');
-    setRequirementsInitialSection('solution-builder');
-    handleSelectNav('requirements-solution-design');
+    setRequirementsInitialSection('rfq-solutions');
+    handleSelectNav('requirements-rfq-solutions');
   }, [solutionCartItems]);
 
   const loadDataForContext = useCallback(
@@ -714,12 +722,21 @@ function AmuWorkspace() {
         setRequirementsStep('solution');
         setRequirementsInitialSection('matching');
         break;
+      case 'requirements-rfp-solutions':
+        setRequirementsStep('solution');
+        setRequirementsInitialSection('rfp-solutions');
+        break;
+      case 'requirements-tender-solutions':
+        setRequirementsStep('solution');
+        setRequirementsInitialSection('tender-solutions');
+        break;
       case 'solution-builder':
+      case 'requirements-rfq-solutions':
       case 'requirements-solution-design':
       case 'requirements-solution-builder':
       case 'requirements-compliance':
         setRequirementsStep('solution');
-        setRequirementsInitialSection('solution-builder');
+        setRequirementsInitialSection('rfq-solutions');
         break;
       case 'customer-intakes':
         setRequirementsStep('intakes');
@@ -1524,8 +1541,8 @@ function AmuWorkspace() {
                   customerId: customer.id,
                 });
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('solution-builder');
-                handleSelectNav('requirements-solution-design');
+                setRequirementsInitialSection('rfq-solutions');
+                handleSelectNav('requirements-rfq-solutions');
               }}
               onViewCustomerAssets={(customerName) => {
                 setFocusedAssetSearch(customerName);
@@ -1582,8 +1599,8 @@ function AmuWorkspace() {
                   notes: `Starting from SKU ${product.sku}.`,
                 });
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('solution-builder');
-                handleSelectNav('requirements-solution-design');
+                setRequirementsInitialSection('rfq-solutions');
+                handleSelectNav('requirements-rfq-solutions');
               }}
               solutionCartItems={solutionCartItems}
               onToggleCartProduct={handleToggleCartProduct}
@@ -1596,8 +1613,8 @@ function AmuWorkspace() {
                 });
                 setSolutionCartItems([]);
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('solution-builder');
-                handleSelectNav('requirements-solution-design');
+                setRequirementsInitialSection('rfq-solutions');
+                handleSelectNav('requirements-rfq-solutions');
               }}
               onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
@@ -1648,8 +1665,8 @@ function AmuWorkspace() {
                   productIds: payload.productIds,
                 });
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('solution-builder');
-                handleSelectNav('requirements-solution-design');
+                setRequirementsInitialSection('tender-solutions');
+                handleSelectNav('requirements-tender-solutions');
               }}
               onOpenCustomer={(customerId) => {
                 setFocusedCustomerId(customerId);
@@ -1668,6 +1685,9 @@ function AmuWorkspace() {
 
           {(safeNav === 'requirements-solutions' ||
             safeNav === 'requirements-rfps' ||
+            safeNav === 'requirements-rfp-solutions' ||
+            safeNav === 'requirements-tender-solutions' ||
+            safeNav === 'requirements-rfq-solutions' ||
             safeNav === 'requirements-solution-design' ||
             safeNav === 'requirements-extracted' ||
             safeNav === 'requirements-matching' ||
@@ -1681,22 +1701,28 @@ function AmuWorkspace() {
               authContext={authContext}
               branchFilter={branchFilter}
               section={
-                safeNav === 'requirements-solution-design'
-                  ? requirementsInitialSection === 'matching'
-                    ? 'matching'
-                    : 'solution-builder'
-                  : safeNav === 'requirements-rfps'
-                    ? requirementsInitialSection === 'extracted'
-                      ? 'extracted'
-                      : 'rfps'
-                    : safeNav === 'requirements-extracted'
-                      ? 'extracted'
-                      : safeNav === 'requirements-matching'
-                        ? 'matching'
-                        : safeNav === 'requirements-solution-builder' ||
-                            safeNav === 'requirements-compliance'
-                          ? 'solution-builder'
-                          : requirementsInitialSection
+                safeNav === 'requirements-rfp-solutions'
+                  ? 'rfp-solutions'
+                  : safeNav === 'requirements-tender-solutions'
+                    ? 'tender-solutions'
+                    : safeNav === 'requirements-rfq-solutions'
+                      ? 'rfq-solutions'
+                      : safeNav === 'requirements-solution-design'
+                        ? requirementsInitialSection === 'matching'
+                          ? 'matching'
+                          : 'rfq-solutions'
+                        : safeNav === 'requirements-rfps'
+                          ? requirementsInitialSection === 'extracted'
+                            ? 'extracted'
+                            : 'rfps'
+                          : safeNav === 'requirements-extracted'
+                            ? 'extracted'
+                            : safeNav === 'requirements-matching'
+                              ? 'matching'
+                              : safeNav === 'requirements-solution-builder' ||
+                                  safeNav === 'requirements-compliance'
+                                ? 'rfq-solutions'
+                                : requirementsInitialSection
               }
               hideStepper={true}
               onSelectSection={handleSelectNav}
@@ -1706,8 +1732,20 @@ function AmuWorkspace() {
               onLaunchSolutionWithPrefill={(payload) => {
                 setSolutionPrefill(payload);
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('solution-builder');
-                handleSelectNav('requirements-solution-design');
+                const targetNav =
+                  payload.sourceType === 'tender' || payload.sourceType === 'opportunity'
+                    ? 'requirements-tender-solutions'
+                    : payload.sourceType === 'rfp'
+                      ? 'requirements-rfp-solutions'
+                      : 'requirements-rfq-solutions';
+                const targetSection =
+                  payload.sourceType === 'tender' || payload.sourceType === 'opportunity'
+                    ? 'tender-solutions'
+                    : payload.sourceType === 'rfp'
+                      ? 'rfp-solutions'
+                      : 'rfq-solutions';
+                setRequirementsInitialSection(targetSection);
+                handleSelectNav(targetNav);
               }}
               onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
               onSendSolutionToQuotation={(handoff) => {
@@ -1867,7 +1905,7 @@ function AmuWorkspace() {
                   customers: 'customers-directory',
                   products: 'products-catalogue',
                   opportunities: 'opportunities-discover',
-                  solutions: 'requirements-solution-design',
+                  solutions: 'requirements-rfq-solutions',
                   quotations: 'quotations-official',
                   sales: 'insights-sales',
                   inventory: 'inventory-availability',
@@ -1902,6 +1940,23 @@ function AmuWorkspace() {
                 setProductsSubView('references');
                 setProductsInitialSection('documents');
                 handleSelectNav('products-documents');
+              }}
+              onBuildSolutionFromChat={(payload) => {
+                setSolutionPrefill({
+                  sourceType: 'text-request',
+                  allowQuotation: true,
+                  autoPrepareWithAi: true,
+                  title: payload.title,
+                  notes: payload.notes,
+                  sourceDocumentIds: payload.sourceDocumentIds,
+                  requirements: payload.requirements?.map((r) => ({
+                    ...r,
+                    category: r.category as import('./engines/productIntelligence.ts').SolutionRequirementEntry['category'],
+                  })),
+                });
+                setRequirementsStep('solution');
+                setRequirementsInitialSection('rfq-solutions');
+                handleSelectNav('requirements-rfq-solutions');
               }}
             />
           )}

@@ -27,6 +27,7 @@ import {
   AiConfigError,
   analyzeOpportunityIntelligence,
   prepareSolutionWithAi,
+  generateSubmissionDocumentsWithAi,
   generateExecutiveBriefing,
   generatePersonalizedOutreach,
   resolvePrimaryModelId,
@@ -1295,7 +1296,6 @@ export function registerSecuredApiRoutes(
   app.post(
     '/api/knowledge/documents',
     authMiddleware,
-    requirePermission('manageUsersAndIntegrations'),
     async (req: AuthRequest, res) => {
       try {
         if (!req.authContext) {
@@ -1304,6 +1304,17 @@ export function registerSecuredApiRoutes(
         }
         if (!isPlainObject(req.body)) {
           res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const isCustomerRfqUpload =
+          req.body.category === 'Customer RFQ' &&
+          (req.body.resourceGroup === undefined || req.body.resourceGroup === 'customer-requirements');
+        const perms = req.authContext.permissions;
+        const allowedToUpload = perms.manageUsersAndIntegrations || (isCustomerRfqUpload && Boolean(perms.createQuotations));
+        if (!allowedToUpload) {
+          res.status(403).json({
+            error: 'Forbidden: Missing permission to upload this document.',
+          });
           return;
         }
         const unexpected = findUnexpectedFields(req.body, [
@@ -2526,6 +2537,146 @@ export function registerSecuredApiRoutes(
     },
   );
 
+  // Step 6: Generate Tender / RFP Submission Documents (Technical Proposal, Compliance Matrix, Architecture, Cover Letter, BOQ)
+  app.post(
+    '/api/solutions/generate-submission-documents',
+    authMiddleware,
+    aiLimiterMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const targetBranch =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim() && req.body.branchId.toLowerCase() !== 'all'
+            ? req.body.branchId.trim()
+            : req.authContext.branchId;
+        if (!isBranchAuthorized(req.authContext, targetBranch)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, targetBranch);
+          res.status(403).json({ error: `Forbidden: Branch '${targetBranch}' is outside your authorized scope.` });
+          return;
+        }
+
+        const rawSourceType = String(req.body.sourceType || 'tender').trim();
+        const sourceType: 'rfp' | 'tender' | 'text-request' =
+          rawSourceType === 'rfp' || rawSourceType === 'text-request' ? rawSourceType : 'tender';
+
+        const validDocTypes = [
+          'technical-proposal',
+          'compliance-matrix',
+          'solution-architecture',
+          'cover-letter',
+          'boq-schedule',
+        ] as const;
+        type ValidDocType = (typeof validDocTypes)[number];
+
+        const requestedTypes: ValidDocType[] | undefined = Array.isArray(req.body.requestedTypes)
+          ? req.body.requestedTypes
+              .map((v: unknown) => String(v || '').trim())
+              .filter((v: string): v is ValidDocType => (validDocTypes as readonly string[]).includes(v))
+          : undefined;
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const filtered = filterWorkspaceDataset(dataset, req.authContext);
+        const productById = new Map(filtered.products.map((p) => [p.id, p]));
+
+        const items = Array.isArray(req.body.items)
+          ? req.body.items
+              .slice(0, 80)
+              .filter((it: unknown): it is Record<string, unknown> => isPlainObject(it))
+              .map((it) => {
+                const pid = String(it.productId || '').trim();
+                const cat = productById.get(pid);
+                if (!cat) return null;
+                const qty = Number(it.quantity);
+                return {
+                  productId: cat.id,
+                  sku: cat.sku,
+                  name: cat.name,
+                  brand: cat.brand,
+                  model: cat.model,
+                  category: cat.category,
+                  quantity: Number.isFinite(qty) && qty >= 1 ? Math.min(500, Math.floor(qty)) : 1,
+                  groupName: typeof it.groupName === 'string' && it.groupName.trim() ? it.groupName.trim().slice(0, 60) : 'Main Equipment',
+                  isOptional: it.isOptional === true,
+                  warrantyMonths: cat.warrantyMonths,
+                  specsSummary: cat.specsSummary,
+                  notes: typeof it.notes === 'string' ? it.notes.trim().slice(0, 300) : undefined,
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+          : [];
+
+        const requirements = Array.isArray(req.body.requirements)
+          ? req.body.requirements
+              .slice(0, 50)
+              .filter((r: unknown): r is Record<string, unknown> => isPlainObject(r))
+              .map((r, idx) => ({
+                code: String(r.code || r.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`).slice(0, 24),
+                title: String(r.title || 'Requirement').slice(0, 120),
+                specification: String(r.specification || r.title || '').trim().slice(0, 800),
+                mandatory: r.mandatory !== false,
+                reviewStatus: typeof r.reviewStatus === 'string' ? r.reviewStatus : undefined,
+                sourceDocumentTitle: typeof r.sourceDocumentTitle === 'string' ? r.sourceDocumentTitle.slice(0, 160) : undefined,
+              }))
+              .filter((r) => r.specification.length > 0)
+          : [];
+
+        const supportingDocTitles = Array.isArray(req.body.supportingDocTitles)
+          ? req.body.supportingDocTitles.map((v: unknown) => String(v || '').trim()).filter(Boolean).slice(0, 20)
+          : [];
+
+        const existingDocs = Array.isArray(req.body.existingDocs)
+          ? req.body.existingDocs.filter((d: unknown): d is Record<string, unknown> => isPlainObject(d)).slice(0, 10)
+          : undefined;
+
+        const result = await generateSubmissionDocumentsWithAi({
+          sourceType,
+          title: typeof req.body.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 160) : 'Tender Submission Solution',
+          organization: typeof req.body.organization === 'string' ? req.body.organization.trim().slice(0, 160) : '',
+          reference: typeof req.body.reference === 'string' ? req.body.reference.trim().slice(0, 80) : undefined,
+          deadline: typeof req.body.deadline === 'string' ? req.body.deadline.trim().slice(0, 40) : undefined,
+          preparedByName: req.authContext.displayName || req.authContext.email,
+          complianceStatus: typeof req.body.complianceStatus === 'string' ? req.body.complianceStatus.slice(0, 80) : undefined,
+          compatibilityStatus: typeof req.body.compatibilityStatus === 'string' ? req.body.compatibilityStatus.slice(0, 80) : undefined,
+          powerSummary: typeof req.body.powerSummary === 'string' ? req.body.powerSummary.slice(0, 300) : undefined,
+          rackSummary: typeof req.body.rackSummary === 'string' ? req.body.rackSummary.slice(0, 300) : undefined,
+          items,
+          requirements,
+          supportingDocTitles,
+          notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 1500) : undefined,
+          isSynthetic: dataset.provenance.isSynthetic,
+          requestedTypes: requestedTypes && requestedTypes.length > 0 ? requestedTypes : undefined,
+          existingDocs: existingDocs as unknown as Parameters<typeof generateSubmissionDocumentsWithAi>[0]['existingDocs'],
+        });
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'SYSTEM',
+          action: 'SUBMISSION_DOCUMENTS_GENERATED',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: typeof req.body.solutionId === 'string' ? req.body.solutionId.slice(0, 80) : undefined,
+          branchId: targetBranch,
+          detail: `Generated ${result.documents.length} submission document draft(s) (mode=${result.analysisMode}, sourceType=${sourceType}).`,
+        });
+
+        res.json(result);
+      } catch (error) {
+        console.error('Failed to generate submission documents:', error);
+        res.status(500).json({ error: 'Failed to generate submission documents.' });
+      }
+    },
+  );
+
   // External Public Tender & Opportunity Discovery (no separate ALTA tender app required)
   app.get(
     '/api/opportunities/sources',
@@ -3207,7 +3358,7 @@ export function registerSecuredApiRoutes(
           return;
         }
 
-        const requestedItems: Array<{ productId: string; sku: string; quantity: number }> = [];
+        const requestedItems: Array<{ productId: string; sku: string; quantity: number; unitPrice?: number }> = [];
         for (const item of req.body.items) {
           if (!isPlainObject(item)) {
             res.status(400).json({ error: 'Each quotation item must be an object.' });
@@ -3224,7 +3375,18 @@ export function registerSecuredApiRoutes(
             res.status(400).json({ error: 'Each quotation quantity must be an integer from 1 to 500.' });
             return;
           }
-          requestedItems.push({ productId, sku, quantity });
+          const unitPrice =
+            item.unitPrice === undefined || item.unitPrice === null || item.unitPrice === ''
+              ? undefined
+              : Number(item.unitPrice);
+          if (
+            unitPrice !== undefined &&
+            (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1_000_000_000)
+          ) {
+            res.status(400).json({ error: 'Each quotation unitPrice must be a valid ETB amount between 0 and 1,000,000,000.' });
+            return;
+          }
+          requestedItems.push({ productId, sku, quantity, unitPrice });
         }
 
         const discountPct = req.body.discountPct === undefined ? 0 : Number(req.body.discountPct);
@@ -3256,7 +3418,7 @@ export function registerSecuredApiRoutes(
             (candidate: (typeof scoped.products)[number]) => candidate.id === item.productId ||
               (!!item.sku && candidate.sku.toLowerCase() === item.sku.toLowerCase()),
           );
-          return product ? { productId: product.id, quantity: item.quantity } : null;
+          return product ? { productId: product.id, quantity: item.quantity, unitPrice: item.unitPrice } : null;
         });
         if (normalizedItems.some((item) => item === null)) {
           res.status(400).json({ error: 'One or more products are outside the authorized catalog.' });
@@ -3264,7 +3426,7 @@ export function registerSecuredApiRoutes(
         }
 
         const calculation = calculateQuotationDeterministic(
-          normalizedItems as Array<{ productId: string; quantity: number }>,
+          normalizedItems as Array<{ productId: string; quantity: number; unitPrice?: number }>,
           scoped.products,
           scoped.inventory,
           branchId,
@@ -3327,6 +3489,7 @@ export function registerSecuredApiRoutes(
       productId?: string;
       sku?: string;
       quantity: number;
+      unitPrice?: number;
       discountPct?: number;
       description?: string;
       compatibilityNote?: string;
@@ -3367,17 +3530,30 @@ export function registerSecuredApiRoutes(
         raw.discountPct !== undefined && Number.isFinite(raw.discountPct)
           ? Math.max(0, Math.min(50, raw.discountPct))
           : 0;
-      const hasValidPrice = typeof product.sellingPrice === 'number' && Number.isFinite(product.sellingPrice) && product.sellingPrice > 0;
-      const unitPrice = hasValidPrice ? product.sellingPrice : null;
+      const catalogHasValidPrice = typeof product.sellingPrice === 'number' && Number.isFinite(product.sellingPrice) && product.sellingPrice > 0;
+      const hasCustomOverride =
+        typeof raw.unitPrice === 'number' &&
+        Number.isFinite(raw.unitPrice) &&
+        raw.unitPrice >= 0 &&
+        raw.unitPrice <= 1_000_000_000 &&
+        (!catalogHasValidPrice || Math.abs(raw.unitPrice - product.sellingPrice) > 0.009);
+      const unitPrice = hasCustomOverride
+        ? Number(raw.unitPrice!.toFixed(2))
+        : catalogHasValidPrice
+          ? product.sellingPrice
+          : null;
+      const hasValidPrice = unitPrice !== null;
       const lineTotal =
         unitPrice !== null
           ? Number((unitPrice * raw.quantity * (1 - lineDiscountPct / 100)).toFixed(2))
           : null;
-      const priceProvenance: AmuQuotationDraftLine['priceProvenance'] = hasValidPrice
-        ? product.localBranchId ? 'amu-local' : isSynthetic
-          ? 'synthetic-demo'
-          : 'official-odoo'
-        : 'unavailable';
+      const priceProvenance: AmuQuotationDraftLine['priceProvenance'] = hasCustomOverride
+        ? 'amu-local'
+        : hasValidPrice
+          ? product.localBranchId ? 'amu-local' : isSynthetic
+            ? 'synthetic-demo'
+            : 'official-odoo'
+          : 'unavailable';
 
       if (lineTotal !== null) {
         runningSubtotal += lineTotal;
@@ -4009,6 +4185,7 @@ export function registerSecuredApiRoutes(
           productId?: string;
           sku?: string;
           quantity: number;
+          unitPrice?: number;
           discountPct?: number;
           description?: string;
           compatibilityNote?: string;
@@ -4029,6 +4206,17 @@ export function registerSecuredApiRoutes(
             res.status(400).json({ error: 'Each line requires productId or sku.' });
             return;
           }
+          const lineUnitPrice =
+            item.unitPrice === undefined || item.unitPrice === null || item.unitPrice === ''
+              ? undefined
+              : Number(item.unitPrice);
+          if (
+            lineUnitPrice !== undefined &&
+            (!Number.isFinite(lineUnitPrice) || lineUnitPrice < 0 || lineUnitPrice > 1_000_000_000)
+          ) {
+            res.status(400).json({ error: 'Line unitPrice must be a valid ETB amount between 0 and 1,000,000,000.' });
+            return;
+          }
           const lineDisc = item.discountPct === undefined ? undefined : Number(item.discountPct);
           if (lineDisc !== undefined && (!Number.isFinite(lineDisc) || lineDisc < 0 || lineDisc > 50)) {
             res.status(400).json({ error: 'Line discountPct must be between 0 and 50.' });
@@ -4038,6 +4226,7 @@ export function registerSecuredApiRoutes(
             productId: pid,
             sku,
             quantity: qty,
+            unitPrice: lineUnitPrice,
             discountPct: lineDisc,
             description: typeof item.description === 'string' ? item.description.trim().slice(0, 500) : undefined,
             compatibilityNote: typeof item.compatibilityNote === 'string' ? item.compatibilityNote.trim().slice(0, 300) : undefined,
@@ -4189,7 +4378,7 @@ export function registerSecuredApiRoutes(
           pickingPolicy: req.body.pickingPolicy === 'one' ? 'one' : 'direct',
           paymentMethodType: req.body.paymentMethodType === 'credit' ? 'credit' : 'cash',
           idempotencyKey: `amu_draft_${draftId}`,
-          currency: scoped.provenance.isSynthetic ? 'USD (Demo)' : 'ETB',
+          currency: 'ETB',
           provenanceLabel: scoped.provenance.label,
           isSynthetic: scoped.provenance.isSynthetic,
           paymentTerms:
@@ -4301,7 +4490,7 @@ export function registerSecuredApiRoutes(
             res.status(400).json({ error: 'lines must contain 1 to 40 items.' });
             return;
           }
-          const parsedLines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }> = [];
+          const parsedLines: Array<{ productId?: string; sku?: string; quantity: number; unitPrice?: number; compatibilityNote?: string }> = [];
           for (const item of req.body.lines) {
             if (!isPlainObject(item)) {
               res.status(400).json({ error: 'Each line must be an object.' });
@@ -4312,10 +4501,22 @@ export function registerSecuredApiRoutes(
               res.status(400).json({ error: 'Line quantity must be an integer between 1 and 5000.' });
               return;
             }
+            const lineUnitPrice =
+              item.unitPrice === undefined || item.unitPrice === null || item.unitPrice === ''
+                ? undefined
+                : Number(item.unitPrice);
+            if (
+              lineUnitPrice !== undefined &&
+              (!Number.isFinite(lineUnitPrice) || lineUnitPrice < 0 || lineUnitPrice > 1_000_000_000)
+            ) {
+              res.status(400).json({ error: 'Line unitPrice must be a valid ETB amount between 0 and 1,000,000,000.' });
+              return;
+            }
             parsedLines.push({
               productId: typeof item.productId === 'string' && item.productId.trim() ? item.productId.trim() : undefined,
               sku: typeof item.sku === 'string' && item.sku.trim() ? item.sku.trim() : undefined,
               quantity: qty,
+              unitPrice: lineUnitPrice,
               compatibilityNote: typeof item.compatibilityNote === 'string' ? item.compatibilityNote.trim().slice(0, 300) : undefined,
             });
           }
@@ -4723,14 +4924,14 @@ export function registerSecuredApiRoutes(
         }
 
         const scopedDataset = filterDatasetByBranchScope(dataset, req.authContext, targetBranch);
-        const resolvedItems: Array<{ productId: string; quantity: number }> = [];
+        const resolvedItems: Array<{ productId: string; quantity: number; unitPrice?: number }> = [];
 
         for (const rawItem of requestedItems) {
           if (!isPlainObject(rawItem)) {
             res.status(400).json({ error: 'Each requested item must be an object.' });
             return;
           }
-          const badItemFields = findUnexpectedFields(rawItem, ['productId', 'sku', 'quantity']);
+          const badItemFields = findUnexpectedFields(rawItem, ['productId', 'sku', 'quantity', 'unitPrice']);
           if (badItemFields.length > 0) {
             res.status(400).json({
               error: `Unsupported line item field(s): ${badItemFields.join(', ')}.`,
@@ -4740,6 +4941,17 @@ export function registerSecuredApiRoutes(
           const qty = Number(rawItem.quantity);
           if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
             res.status(400).json({ error: 'Item quantity must be an integer between 1 and 10000.' });
+            return;
+          }
+          const unitPrice =
+            rawItem.unitPrice === undefined || rawItem.unitPrice === null || rawItem.unitPrice === ''
+              ? undefined
+              : Number(rawItem.unitPrice);
+          if (
+            unitPrice !== undefined &&
+            (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1_000_000_000)
+          ) {
+            res.status(400).json({ error: 'Item unitPrice must be a valid ETB amount between 0 and 1,000,000,000.' });
             return;
           }
 
@@ -4753,7 +4965,7 @@ export function registerSecuredApiRoutes(
             res.status(404).json({ error: 'Requested product not found in server catalog.' });
             return;
           }
-          resolvedItems.push({ productId: prod.id, quantity: qty });
+          resolvedItems.push({ productId: prod.id, quantity: qty, unitPrice });
         }
 
         const rawCalc = calculateQuotationDeterministic(

@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
+  Globe,
   Home,
   Layers,
   Lightbulb,
@@ -47,7 +48,9 @@ export type CustomersSubKey =
 
 export type RequirementsSubKey =
   | 'requirements-rfps'
-  | 'requirements-solution-design';
+  | 'requirements-rfp-solutions'
+  | 'requirements-tender-solutions'
+  | 'requirements-rfq-solutions';
 
 export type AdminNavigationKey =
   | 'admin-users'
@@ -85,6 +88,7 @@ export type NavigationKey =
   | 'opportunities-saved'
   | 'opportunities-followups'
   | 'requirements-extracted'
+  | 'requirements-solution-design'
   | 'requirements-matching'
   | 'requirements-solution-builder'
   | 'requirements-compliance'
@@ -239,13 +243,23 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
     children: [
       {
         key: 'requirements-rfps',
-        title: 'RFPs & Customer Requirements',
+        title: 'RFP & RFQ Documents',
         icon: FileText,
       },
       {
-        key: 'requirements-solution-design',
-        title: 'Solution Design & Compliance',
+        key: 'requirements-rfp-solutions',
+        title: 'RFP Solutions',
         icon: ClipboardCheck,
+      },
+      {
+        key: 'requirements-tender-solutions',
+        title: 'Tender Solutions',
+        icon: Globe,
+      },
+      {
+        key: 'requirements-rfq-solutions',
+        title: 'RFQ Solutions',
+        icon: FileSpreadsheet,
       },
     ],
   },
@@ -357,10 +371,11 @@ const LEGACY_TO_CANONICAL: Partial<Record<NavigationKey, NavigationKey>> = {
   'opportunities-followups': 'opportunities',
   // Requirements & Solutions
   'requirements-extracted': 'requirements-rfps',
-  'requirements-matching': 'requirements-solution-design',
-  'requirements-solution-builder': 'requirements-solution-design',
-  'requirements-compliance': 'requirements-solution-design',
-  'solution-builder': 'requirements-solution-design',
+  'requirements-solution-design': 'requirements-rfq-solutions',
+  'requirements-matching': 'requirements-rfq-solutions',
+  'requirements-solution-builder': 'requirements-rfq-solutions',
+  'requirements-compliance': 'requirements-rfq-solutions',
+  'solution-builder': 'requirements-rfq-solutions',
   // Quotations
   'sales-quotations': 'quotations',
   'quotations-workspace': 'quotations',
@@ -595,6 +610,10 @@ export function canNavigateTo(
     case 'products-compatibility':
       return canAccessAgent('product', permissions, allowedAgents);
     case 'solution-builder':
+    case 'requirements-solution-design':
+    case 'requirements-rfp-solutions':
+    case 'requirements-tender-solutions':
+    case 'requirements-rfq-solutions':
     case 'requirements-extracted':
     case 'requirements-matching':
     case 'requirements-solution-builder':

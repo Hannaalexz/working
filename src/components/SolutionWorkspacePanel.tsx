@@ -17,10 +17,12 @@ import {
   FolderOpen,
   Layers,
   List,
+  Minus,
   Pencil,
   Plus,
   Save,
   Search,
+  ShoppingCart,
   Sparkles,
   Trash2,
   Upload,
@@ -54,6 +56,8 @@ import type {
 import { PRODUCT_CATEGORIES } from '../types/enterprise.ts';
 import { MultiProductCompliancePanel } from './MultiProductCompliancePanel.tsx';
 import { SavedSolutionsList, type SavedSolutionTargetStage } from './SavedSolutionsList.tsx';
+import { SubmissionDocumentsPanel } from './SubmissionDocumentsPanel.tsx';
+import { getSubmissionPackageSummary } from '../lib/submissionPackage.ts';
 import {
   ProvenanceLabel,
   complianceLabelTone,
@@ -67,6 +71,9 @@ export type SolutionWorkflowStep =
   | 'products'
   | 'groups'
   | 'compliance'
+  | 'documents'
+  | 'submission-review'
+  | 'download'
   | 'review'
   | 'quotation';
 
@@ -79,13 +86,22 @@ export const BUSINESS_GROUP_PRESETS = [
 ] as const;
 
 const WORKFLOW_TABS: Array<{ id: SolutionWorkflowStep; num: number; shortLabel: string; title: string }> = [
-  { id: 'start', num: 1, shortLabel: 'Details', title: 'Solution details' },
-  { id: 'requirements', num: 2, shortLabel: 'Requirements', title: 'Add customer requirements' },
-  { id: 'products', num: 3, shortLabel: 'Products', title: 'Find suitable products' },
-  { id: 'groups', num: 4, shortLabel: 'Quantities', title: 'Quantities and groups' },
-  { id: 'compliance', num: 5, shortLabel: 'Compliance', title: 'Compliance' },
-  { id: 'review', num: 6, shortLabel: 'Review', title: 'Review the solution' },
-  { id: 'quotation', num: 7, shortLabel: 'Quotation', title: 'Quotation' },
+  { id: 'start', num: 1, shortLabel: 'Start', title: 'Start solution' },
+  { id: 'requirements', num: 2, shortLabel: 'Checklist', title: 'Customer requirements' },
+  { id: 'products', num: 3, shortLabel: 'Products', title: 'Products & quantities' },
+  { id: 'compliance', num: 4, shortLabel: 'Check', title: 'Check compatibility & compliance' },
+  { id: 'review', num: 5, shortLabel: 'Review', title: 'Review solution' },
+  { id: 'quotation', num: 6, shortLabel: 'Quotation (ETB)', title: 'Quotation in ETB' },
+];
+
+const TENDER_WORKFLOW_TABS: Array<{ id: SolutionWorkflowStep; num: number; shortLabel: string; title: string }> = [
+  { id: 'start', num: 1, shortLabel: 'Start', title: 'Start solution' },
+  { id: 'requirements', num: 2, shortLabel: 'Checklist', title: 'Tender checklist' },
+  { id: 'products', num: 3, shortLabel: 'Products', title: 'Products & quantities' },
+  { id: 'compliance', num: 4, shortLabel: 'Compliance', title: 'Validate compliance' },
+  { id: 'documents', num: 5, shortLabel: 'Bid Docs', title: 'Prepare bid documents' },
+  { id: 'submission-review', num: 6, shortLabel: 'Approve', title: 'Review, edit and approve' },
+  { id: 'download', num: 7, shortLabel: 'Download', title: 'Download submission package' },
 ];
 
 function formatDependencyPlain(cls: DependencyClassification): string {
@@ -172,6 +188,8 @@ export interface SolutionWorkspacePanelProps {
   savedSolutions: AdvisoryDraftRecord[];
   showSavedSolutions: boolean;
   setShowSavedSolutions: React.Dispatch<React.SetStateAction<boolean>>;
+  lockedSourceTab?: 'rfp' | 'tender' | 'rfq';
+  onOpenOpportunities?: () => void;
   inactivityThresholdDays: number;
   currentUserLabel: string;
   savingSolution: boolean;
@@ -243,6 +261,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   savedSolutions,
   showSavedSolutions,
   setShowSavedSolutions,
+  lockedSourceTab,
+  onOpenOpportunities,
   inactivityThresholdDays,
   currentUserLabel,
   savingSolution,
@@ -281,8 +301,19 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     draft.allowQuotation === false;
   const isRfpBid = draft.workflowSourceType === 'rfp';
   const visibleWorkflowTabs = isTenderNoQuote
-    ? WORKFLOW_TABS.filter((t) => t.id !== 'quotation')
+    ? TENDER_WORKFLOW_TABS
     : WORKFLOW_TABS;
+  const effectiveStep: SolutionWorkflowStep =
+    step === 'groups'
+      ? 'products'
+      : isTenderNoQuote && (step === 'review' || step === 'quotation')
+        ? 'submission-review'
+        : step;
+  const submissionDocs = draft.submissionDocuments ?? [];
+  const submissionSummary = useMemo(
+    () => getSubmissionPackageSummary(submissionDocs),
+    [submissionDocs],
+  );
   const [aiRequestInput, setAiRequestInput] = useState('');
   const [returnStep, setReturnStep] = useState<SolutionWorkflowStep | null>(null);
 
@@ -290,7 +321,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   function goToStep(target: SolutionWorkflowStep, rememberFrom?: SolutionWorkflowStep) {
     if (rememberFrom) {
       setReturnStep(rememberFrom);
-    } else if (target === 'compliance' || target === 'review') {
+    } else if (
+      target === 'compliance' ||
+      target === 'review' ||
+      target === 'documents' ||
+      target === 'submission-review' ||
+      target === 'download'
+    ) {
       setReturnStep(null);
     }
     setDetailProductId(null);
@@ -482,9 +519,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     return sum + price * item.quantity;
   }, 0);
   const canShowPrices = !isSynthetic || true;
-  const currencyPrefix = isSynthetic ? '$' : 'ETB ';
+  const currencyPrefix = 'ETB ';
 
-  const currentStepIdx = visibleWorkflowTabs.findIndex((t) => t.id === step);
+  const currentStepIdx = visibleWorkflowTabs.findIndex((t) => t.id === effectiveStep);
   const prevStep = currentStepIdx > 0 ? visibleWorkflowTabs[currentStepIdx - 1] : null;
   const nextStep =
     currentStepIdx >= 0 && currentStepIdx < visibleWorkflowTabs.length - 1
@@ -701,9 +738,49 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   const catalogPage = usePaginatedItems(filteredCatalog, 6);
   const needsPage = usePaginatedItems(requirements, 6);
 
+  function handleRemoveProductFromSolution(productId: string) {
+    setDraft((prev) => ({
+      ...prev,
+      items: prev.items.filter((i) => i.productId !== productId),
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  function handleSetProductQuantity(productId: string, nextQty: number) {
+    if (nextQty <= 0) {
+      handleRemoveProductFromSolution(productId);
+      return;
+    }
+    setDraft((prev) => ({
+      ...prev,
+      items: prev.items.map((i) =>
+        i.productId === productId ? { ...i, quantity: nextQty } : i,
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  const backToListLabel =
+    lockedSourceTab === 'rfp'
+      ? 'Back to RFP Solutions'
+      : lockedSourceTab === 'tender'
+        ? 'Back to Tender Solutions'
+        : lockedSourceTab === 'rfq'
+          ? 'Back to RFQ Solutions'
+          : `Saved (${savedSolutions.length})`;
+
+  const newSolutionLabel =
+    lockedSourceTab === 'rfp'
+      ? 'New RFP Solution'
+      : lockedSourceTab === 'tender'
+        ? 'New Tender Solution'
+        : lockedSourceTab === 'rfq'
+          ? 'New RFQ Solution'
+          : 'New Solution';
+
   return (
     <div className="min-w-0 space-y-3">
-      <div className="rounded-xl border border-line bg-surface px-4 py-4 sm:px-5 space-y-4">
+      <div hidden={showSavedSolutions && Boolean(lockedSourceTab)} className="rounded-xl border border-line bg-surface px-4 py-4 sm:px-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -728,14 +805,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!showSavedSolutions && step !== 'compliance' && (
+            {!showSavedSolutions && step !== 'start' && (
               <button
                 type="button"
-                onClick={() => goToStep('compliance')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-brand/35 bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand-dark hover:opacity-90 whitespace-nowrap"
+                onClick={() => goToStep('start')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-copy hover:bg-mist whitespace-nowrap"
               >
-                <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
-                Test Compliance
+                <Pencil className="h-3.5 w-3.5" />
+                Rename / Details
               </button>
             )}
             {!showSavedSolutions && returnStep && step !== returnStep && (
@@ -753,8 +830,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               onClick={() => setShowSavedSolutions((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist whitespace-nowrap"
             >
-              <FolderOpen className="h-3.5 w-3.5" />
-              {showSavedSolutions ? 'Back to editor' : 'Saved (' + savedSolutions.length + ')'}
+              {lockedSourceTab ? (
+                <ArrowLeft className="h-3.5 w-3.5" />
+              ) : (
+                <FolderOpen className="h-3.5 w-3.5" />
+              )}
+              {showSavedSolutions ? 'Back to editor' : backToListLabel}
             </button>
             <button
               type="button"
@@ -781,8 +862,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           aria-label="Solution workspace steps"
           className="flex flex-wrap gap-1 border-t border-line pt-3"
         >
-          {visibleWorkflowTabs.map((tab) => {
-            const active = tab.id === step;
+          {visibleWorkflowTabs
+            .filter((tab) => tab.id !== 'start' || draft.items.length === 0 || effectiveStep === 'start')
+            .map((tab, idx) => {
+            const active = tab.id === effectiveStep;
             const badgeCount =
               tab.id === 'requirements'
                 ? activeRequirements.length
@@ -790,7 +873,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   ? draft.items.length
                   : tab.id === 'review'
                     ? warningCount
-                    : undefined;
+                    : tab.id === 'documents'
+                      ? submissionDocs.length
+                      : tab.id === 'submission-review'
+                        ? submissionSummary.included - submissionSummary.approved
+                        : tab.id === 'download'
+                          ? submissionSummary.approved
+                          : undefined;
             return (
               <button
                 key={tab.id}
@@ -804,7 +893,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 }`}
               >
                 <span className={`tabular-nums text-[11px] ${active ? 'text-white/80' : 'text-slate-400'}`}>
-                  {tab.num}.
+                  {idx + 1}.
                 </span>
                 <span>{tab.shortLabel}</span>
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
@@ -841,6 +930,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           currentUserLabel={currentUserLabel}
           branchNameById={branchNameById}
           inactivityThresholdDays={inactivityThresholdDays}
+          lockedSourceTab={lockedSourceTab}
+          onNewSolution={() => {
+            setShowSavedSolutions(false);
+            setReturnStep(null);
+            onNewDraft();
+          }}
+          newSolutionLabel={newSolutionLabel}
+          onOpenOpportunities={onOpenOpportunities}
           onOpen={(record, target) => onLoadDraft(record, target)}
           onDuplicate={onDuplicateDraft}
           onArchive={onArchiveDraft}
@@ -879,24 +976,33 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-ink">{activeStepMeta.title}</h3>
           <div className="flex flex-wrap items-center gap-1.5">
-            {isTenderNoQuote && (
+            {isTenderNoQuote ? (
               <StatusBadge tone="info">
-                {isRfpBid
-                  ? 'RFP Bid Solution · Checklist & Bid Doc (No Quotation)'
-                  : 'Tender Solution · Documented Only (No Quotation)'}
+                {draft.workflowSourceType === 'tender' || draft.linkedOpportunityId
+                  ? 'Live Tender · No Quote'
+                  : 'RFP Document · No Quote'}
               </StatusBadge>
-            )}
-            {draft.workflowSourceType === 'rfp' && (
-              <StatusBadge tone="neutral">Checklist Review</StatusBadge>
-            )}
-            {draft.workflowSourceType === 'text-request' && (
-              <StatusBadge tone="info">From Sales Request</StatusBadge>
+            ) : (
+              <StatusBadge tone="success">Customer RFQ · ETB Quotation</StatusBadge>
             )}
             {draft.approvalStatus === 'approved' && (
               <StatusBadge tone="success">Approved</StatusBadge>
             )}
             {draft.approvalStatus === 'needs-review' && draft.items.length > 0 && (
-              <StatusBadge tone="warning">Needs Review</StatusBadge>
+              <>
+                <StatusBadge tone="warning">Needs Review</StatusBadge>
+                {onApproveSolution && effectiveStep === 'compliance' && (
+                  <button
+                    type="button"
+                    onClick={onApproveSolution}
+                    disabled={savingToTender}
+                    className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark disabled:opacity-50"
+                  >
+                    <Check className="h-3 w-3" />
+                    Approve Solution
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1425,7 +1531,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                   updatedAt: new Date().toISOString(),
                                 }))
                               }
-                              className="inline-flex items-center gap-1 rounded-md border border-edge bg-success-soft px-2.5 py-1 text-[11px] font-semibold text-brand-dark hover:bg-success-soft"
+                              className="inline-flex items-center gap-1 rounded-md border border-success/35 bg-success-soft px-2.5 py-1 text-[11px] font-semibold text-success-dark hover:opacity-90"
                             >
                               <Check className="h-3 w-3" />
                               Confirm
@@ -1467,9 +1573,265 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
         )}
 
-        {/* STEP 3: FIND SUITABLE PRODUCTS */}
-        {step === 'products' && (
+        {/* STEP 3: UNIFIED PRODUCTS & QUANTITIES */}
+        {effectiveStep === 'products' && (
           <div className="space-y-4">
+            {/* Solution Cart: uniform aligned table for selected items, quantities, optional grouping, and removal */}
+            {draft.items.length > 0 && (
+              <div className="rounded-xl border border-brand/25 bg-brand-soft/30 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShoppingCart className="h-4 w-4 text-brand shrink-0" />
+                    <h4 className="text-xs font-bold text-ink">
+                      Selected products ({draft.items.length} item{draft.items.length === 1 ? '' : 's'} · {totalUnits} unit{totalUnits === 1 ? '' : 's'})
+                    </h4>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {canShowPrices && estimatedSubtotal > 0 && (
+                      <span className="text-xs font-bold text-ink tabular-nums">
+                        Total: {currencyPrefix}{estimatedSubtotal.toLocaleString()}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          items: [],
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      }
+                      className="text-[11px] font-medium text-danger hover:underline"
+                    >
+                      Clear all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goToStep('compliance')}
+                      className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
+                    >
+                      Next: Check Compliance
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+                  <table className="w-full min-w-[600px] text-left text-xs">
+                    <thead className="border-b border-line bg-wash text-muted">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Product</th>
+                        <th className="px-3 py-2 font-semibold w-24">Type</th>
+                        <th className="px-3 py-2 font-semibold w-32 text-center">Qty</th>
+                        {canShowPrices && (
+                          <th className="px-3 py-2 font-semibold w-28 text-right">Subtotal</th>
+                        )}
+                        <th className="px-3 py-2 font-semibold w-24 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {draft.items.map((item, idx) => {
+                        const p = productById.get(item.productId);
+                        const isCatalogMissing = !p;
+                        const displayName = p?.name || 'Item not in current catalog';
+                        const metaText = p
+                          ? [p.sku, p.brand].filter(Boolean).join(' · ')
+                          : item.productId;
+                        const unitPrice =
+                          typeof p?.sellingPrice === 'number' && Number.isFinite(p.sellingPrice)
+                            ? p.sellingPrice
+                            : 0;
+                        const lineTotal = unitPrice * item.quantity;
+                        return (
+                          <tr
+                            key={`${item.productId}_${idx}`}
+                            className={`align-middle ${isCatalogMissing ? 'bg-warning-soft/30' : ''}`}
+                          >
+                            <td className="px-3 py-2.5">
+                              <div className="font-semibold text-ink">
+                                {displayName}
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                <span className="font-mono">{metaText}</span>
+                                {isCatalogMissing && (
+                                  <span className="ml-1.5 font-medium text-warning">
+                                    — remove or replace from catalog below
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraft((prev) => ({
+                                    ...prev,
+                                    items: prev.items.map((it, i) =>
+                                      i === idx ? { ...it, isOptional: !it.isOptional } : it,
+                                    ),
+                                    updatedAt: new Date().toISOString(),
+                                  }))
+                                }
+                                className={`text-[11px] font-medium hover:underline ${
+                                  item.isOptional ? 'text-muted' : 'text-brand-dark'
+                                }`}
+                              >
+                                {item.isOptional ? 'Optional' : 'Required'}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="mx-auto inline-flex items-center rounded-md border border-edge bg-wash">
+                                <button
+                                  type="button"
+                                  aria-label={`Decrease quantity for ${p?.sku || item.productId}`}
+                                  onClick={() => handleSetProductQuantity(item.productId, item.quantity - 1)}
+                                  className="px-1.5 py-1 text-copy hover:bg-mist hover:text-ink rounded-l-md"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={item.quantity}
+                                  aria-label={`Quantity for ${p?.sku || item.productId}`}
+                                  onChange={(e) => {
+                                    const parsed = parseInt(e.target.value, 10);
+                                    if (Number.isFinite(parsed) && parsed > 0) {
+                                      handleSetProductQuantity(item.productId, parsed);
+                                    }
+                                  }}
+                                  className="w-12 border-x border-edge bg-surface py-0.5 text-center text-xs font-semibold text-ink tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Increase quantity for ${p?.sku || item.productId}`}
+                                  onClick={() => handleSetProductQuantity(item.productId, item.quantity + 1)}
+                                  className="px-1.5 py-1 text-copy hover:bg-mist hover:text-ink rounded-r-md"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </td>
+                            {canShowPrices && (
+                              <td className="px-3 py-2.5 text-right font-medium text-ink tabular-nums whitespace-nowrap">
+                                {unitPrice > 0 ? `${currencyPrefix}${lineTotal.toLocaleString()}` : '—'}
+                              </td>
+                            )}
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveProductFromSolution(item.productId)}
+                                aria-label={`Remove ${p?.name || item.productId} from solution`}
+                                className="inline-flex items-center gap-1 rounded-md border border-danger/25 bg-surface px-2 py-1 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {optionalSubtotal > 0 && canShowPrices && (
+                  <div className="text-right text-[11px] text-muted tabular-nums">
+                    Optional items (excluded from required total): {currencyPrefix}{optionalSubtotal.toLocaleString()}
+                  </div>
+                )}
+
+                <details className="pt-1">
+                  <summary className="cursor-pointer text-[11px] font-medium text-copy hover:text-ink">
+                    Optional: Organize items into groups or add notes
+                  </summary>
+                  <div className="mt-2.5 space-y-2.5 rounded-lg border border-line bg-surface p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            useProductGroups: !useGroups,
+                            groups: Array.from(new Set([...BUSINESS_GROUP_PRESETS, ...prev.groups])),
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-wash px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-mist"
+                      >
+                        <Layers className="h-3 w-3 text-brand" />
+                        {useGroups ? 'Switch to simple list' : 'Enable product groups'}
+                      </button>
+                      {useGroups && (
+                        <div className="flex flex-1 min-w-[200px] gap-1.5">
+                          <input
+                            type="text"
+                            value={newGroupName}
+                            onChange={(e) => setNewGroupName(e.target.value)}
+                            placeholder="New group name (e.g. Floor 2)"
+                            className="flex-1 rounded-md border border-edge bg-wash px-2.5 py-1 text-[11px] text-ink"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = newGroupName.trim();
+                              if (!trimmed) return;
+                              setDraft((prev) => ({
+                                ...prev,
+                                groups: prev.groups.includes(trimmed) ? prev.groups : [...prev.groups, trimmed],
+                                groupOrigins: { ...(prev.groupOrigins ?? {}), [trimmed]: 'user-defined' },
+                                updatedAt: new Date().toISOString(),
+                              }));
+                              setNewGroupName('');
+                            }}
+                            className="rounded-md border border-brand bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-mist"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="divide-y divide-line">
+                      {draft.items.map((item, idx) => {
+                        const p = productById.get(item.productId);
+                        return (
+                          <div key={`opt_${item.productId}_${idx}`} className="flex flex-wrap items-center gap-2 py-1.5 text-[11px]">
+                            <span className="min-w-[160px] flex-1 font-medium text-ink truncate">
+                              {p?.name || item.productId}
+                            </span>
+                            {useGroups && (
+                              <select
+                                aria-label={`Group for ${p?.sku || item.productId}`}
+                                value={item.groupName || draft.groups[0] || BUSINESS_GROUP_PRESETS[0]}
+                                onChange={(e) => onMoveItemGroup(idx, e.target.value)}
+                                className="rounded border border-edge bg-wash px-2 py-1 text-[11px] text-ink"
+                              >
+                                {draft.groups.map((g) => (
+                                  <option key={g} value={g}>{g}</option>
+                                ))}
+                              </select>
+                            )}
+                            <input
+                              type="text"
+                              value={item.notes || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((it, i) => (i === idx ? { ...it, notes: val } : it)),
+                                  updatedAt: new Date().toISOString(),
+                                }));
+                              }}
+                              placeholder="Optional note (e.g. Reception)"
+                              className="w-48 rounded border border-edge bg-wash px-2 py-1 text-[11px] text-ink"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </details>
+              </div>
+            )}
             {/* Recommendations section */}
             {suggestions.length > 0 && (
               <details className="space-y-3 rounded-lg border border-line p-3">
@@ -1699,7 +2061,10 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               </div>
             ) : (
               /* Search & Browse Catalog */
-              <div className="space-y-4">
+              <div className="space-y-3">
+                <div className="text-xs font-semibold text-ink">
+                  Browse full product catalog ({products.length})
+                </div>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -1810,28 +2175,38 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                                 >
                                   {inCompare ? 'Comparing' : 'Compare'}
                                 </button>
-                                <button
-                                  type="button"
-                                  title={inSolutionQty > 0 ? 'Add another to solution' : 'Add to solution'}
-                                  onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
-                                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                                    inSolutionQty > 0
-                                      ? 'border border-brand/40 bg-brand-soft text-brand hover:bg-brand-line'
-                                      : 'bg-brand text-white hover:bg-brand-dark'
-                                  }`}
-                                >
-                                  {inSolutionQty > 0 ? (
-                                    <>
-                                      <CheckCircle2 className="h-3 w-3" />
-                                      Add another
-                                    </>
-                                  ) : (
-                                    <>
+                                {inSolutionQty > 0 ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      title="Add one more to solution cart"
+                                      onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
+                                      className="inline-flex items-center gap-1 rounded-md border border-brand/40 bg-brand-soft px-2 py-1 text-[11px] font-semibold text-brand hover:bg-brand-line whitespace-nowrap"
+                                    >
                                       <Plus className="h-3 w-3" />
-                                      Add
-                                    </>
-                                  )}
-                                </button>
+                                      +1 ({inSolutionQty})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Remove from solution cart"
+                                      onClick={() => handleRemoveProductFromSolution(p.id)}
+                                      className="inline-flex items-center gap-1 rounded-md border border-danger/25 bg-surface px-2 py-1 text-[11px] font-semibold text-danger hover:bg-danger-soft whitespace-nowrap"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      Remove
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title="Add to solution cart"
+                                    onClick={() => onAddProduct(p, 1, inferBusinessGroup(p), { origin: 'user' })}
+                                    className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-dark whitespace-nowrap"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                    Add
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           );
@@ -1895,412 +2270,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
         )}
 
-        {/* STEP 4: PRODUCT GROUPS (OPTIONAL) */}
-        {step === 'groups' && (
-          <div className="space-y-5">
-            {/* Simple toggle: flat list vs grouped */}
-            <div className="flex flex-col gap-3 rounded-lg bg-canvas px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-xs text-slate-700">
-                Product layout
-              </div>
-              <div className="inline-flex shrink-0 rounded-lg border border-edge bg-surface p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setDraft((prev) => ({ ...prev, useProductGroups: false }))}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
-                    !useGroups ? 'bg-brand text-white' : 'text-slate-600 hover:text-ink'
-                  }`}
-                >
-                  <List className="h-3.5 w-3.5" />
-                  Simple list
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      useProductGroups: true,
-                      groups: Array.from(new Set([...BUSINESS_GROUP_PRESETS, ...prev.groups])),
-                    }))
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium whitespace-nowrap ${
-                    useGroups ? 'bg-brand text-white' : 'text-slate-600 hover:text-ink'
-                  }`}
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  Use groups
-                </button>
-              </div>
-            </div>
-
-            {useGroups && (
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newGroupName.trim()) {
-                      e.preventDefault();
-                      const trimmed = newGroupName.trim();
-                      setDraft((prev) => ({
-                        ...prev,
-                        groups: prev.groups.includes(trimmed) ? prev.groups : [...prev.groups, trimmed],
-                        groupOrigins: { ...(prev.groupOrigins ?? {}), [trimmed]: 'user-defined' },
-                        updatedAt: new Date().toISOString(),
-                      }));
-                      setNewGroupName('');
-                    }
-                  }}
-                  placeholder="Add a custom group (e.g. Branch Office Rollout, Training Room)"
-                  className="flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const trimmed = newGroupName.trim();
-                    if (!trimmed) return;
-                    setDraft((prev) => ({
-                      ...prev,
-                      groups: prev.groups.includes(trimmed) ? prev.groups : [...prev.groups, trimmed],
-                      groupOrigins: { ...(prev.groupOrigins ?? {}), [trimmed]: 'user-defined' },
-                      updatedAt: new Date().toISOString(),
-                    }));
-                    setNewGroupName('');
-                  }}
-                  className="rounded-lg border border-brand bg-surface px-3.5 py-2 text-xs font-semibold text-brand hover:bg-mist whitespace-nowrap"
-                >
-                  + Add group
-                </button>
-              </div>
-            )}
-
-            {draft.items.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-edge px-4 py-8 text-center text-xs text-slate-500">
-                No products selected yet.{' '}
-                <button
-                  type="button"
-                  onClick={() => setStep('products')}
-                  className="font-semibold text-brand underline"
-                >
-                  Add products
-                </button>
-                .
-              </div>
-            ) : !useGroups ? (
-              /* Flat Product List */
-              <div className="overflow-x-auto border-y border-line">
-                <table className="solution-table w-full min-w-[680px] text-left text-xs">
-                  <thead>
-                    <tr className="bg-mist text-ink">
-                      <th className="px-3 py-2.5 font-semibold">Product</th>
-                      <th className="px-3 py-2.5 font-semibold">Added by</th>
-                      <th className="px-3 py-2.5 font-semibold">Type</th>
-                      <th className="px-3 py-2.5 font-semibold text-right">Qty</th>
-                      <th className="px-3 py-2.5 font-semibold text-right">Est. subtotal</th>
-                      <th className="px-3 py-2.5 text-right" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line bg-surface">
-                    {draft.items.map((item, idx) => {
-                      const p = productById.get(item.productId);
-                      if (!p) return null;
-                      const unitPrice = typeof p.sellingPrice === 'number' ? p.sellingPrice : 0;
-                      return (
-                        <tr key={`${item.productId}_${idx}`} className="align-top">
-                          <td className="px-3 py-3">
-                            <div className="font-semibold text-ink">{p.name}</div>
-                            <div className="font-mono text-[11px] text-slate-500">{p.sku}</div>
-                            <input
-                              type="text"
-                              value={item.notes || ''}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  items: prev.items.map((it, i) => (i === idx ? { ...it, notes: val } : it)),
-                                  updatedAt: new Date().toISOString(),
-                                }));
-                              }}
-                              placeholder="Optional note (e.g. Floor 2 reception)"
-                              className="mt-1.5 w-full max-w-sm rounded border border-line bg-wash px-2 py-1 text-[11px] text-slate-700"
-                            />
-                          </td>
-                          <td data-label="Added by" className="px-3 py-3 whitespace-nowrap">
-                            <ProvenanceLabel
-                              kind={item.origin === 'ai-suggestion' ? 'ai-suggestion' : 'user-input'}
-                            />
-                          </td>
-                          <td data-label="Type" className="px-3 py-3 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  items: prev.items.map((it, i) =>
-                                    i === idx ? { ...it, isOptional: !it.isOptional } : it,
-                                  ),
-                                  updatedAt: new Date().toISOString(),
-                                }))
-                              }
-                              className="text-xs font-medium text-brand underline decoration-[#b7c9e2] underline-offset-2"
-                            >
-                              {item.isOptional ? 'Optional' : 'Required'}
-                            </button>
-                          </td>
-                          <td data-label="Quantity" className="px-3 py-3 text-right">
-                            <input
-                              type="number"
-                              min={1}
-                              max={500}
-                              value={item.quantity}
-                              aria-label={`Quantity for ${p.sku}`}
-                              onChange={(e) => {
-                                const qty = Math.max(1, Number(e.target.value) || 1);
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  items: prev.items.map((it, i) => (i === idx ? { ...it, quantity: qty } : it)),
-                                  updatedAt: new Date().toISOString(),
-                                }));
-                              }}
-                              className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
-                            />
-                          </td>
-                          <td data-label="Subtotal" className="px-3 py-3 text-right font-medium tabular-nums text-ink">
-                            {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : 'Unavailable'}
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <button
-                              type="button"
-                              aria-label={`Remove ${p.sku}`}
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  items: prev.items.filter((_, i) => i !== idx),
-                                  updatedAt: new Date().toISOString(),
-                                }))
-                              }
-                              className="rounded p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              /* Grouped Product List */
-              <div className="space-y-4">
-                {activeGroupsList.map((group) => {
-                  const groupItems = draft.items
-                    .map((item, idx) => ({ item, idx }))
-                    .filter(({ item }) => (item.groupName || 'Main Equipment') === group);
-                  if (groupItems.length === 0) return null;
-                  const groupQty = groupItems.reduce((s, { item }) => s + item.quantity, 0);
-                  const groupSubtotal = groupItems.reduce((s, { item }) => {
-                    const p = productById.get(item.productId);
-                    const price = typeof p?.sellingPrice === 'number' ? p.sellingPrice : 0;
-                    return s + price * item.quantity;
-                  }, 0);
-                  const origin = groupOrigins[group] || 'user-defined';
-
-                  return (
-                    <div key={group} className="overflow-hidden rounded-lg border border-line">
-                      <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas px-4 py-2.5 border-b border-line">
-                        {editingGroupName === group ? (
-                          <div className="flex flex-1 items-center gap-2">
-                            <input
-                              type="text"
-                              value={editingGroupDraft}
-                              onChange={(e) => setEditingGroupDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  onRenameGroup(group, editingGroupDraft);
-                                  setEditingGroupName(null);
-                                }
-                                if (e.key === 'Escape') setEditingGroupName(null);
-                              }}
-                              className="max-w-xs flex-1 rounded border border-edge bg-surface px-2.5 py-1 text-xs"
-                              autoFocus
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onRenameGroup(group, editingGroupDraft);
-                                setEditingGroupName(null);
-                              }}
-                              className="rounded bg-brand px-2.5 py-1 text-[11px] font-semibold text-white"
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingGroupName(null)}
-                              className="rounded border border-line bg-surface px-2.5 py-1 text-[11px] text-slate-600"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-bold text-ink">{group}</span>
-                            <ProvenanceLabel
-                              kind={origin === 'ai-suggested' ? 'ai-suggestion' : 'user-input'}
-                              detail={origin === 'ai-suggested' ? 'AI-suggested' : 'User-defined'}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingGroupName(group);
-                                setEditingGroupDraft(group);
-                              }}
-                              className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              Rename
-                            </button>
-                          </div>
-                        )}
-                        <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                          <strong>{groupQty}</strong> unit(s)
-                          {groupSubtotal > 0 && (
-                            <>
-                              {' '}
-                              · Est. subtotal{' '}
-                              <strong className="text-ink">
-                                {currencyPrefix}
-                                {groupSubtotal.toLocaleString()}
-                              </strong>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="divide-y divide-mist bg-surface">
-                        {groupItems.map(({ item, idx }) => {
-                          const p = productById.get(item.productId);
-                          if (!p) return null;
-                          const unitPrice = typeof p.sellingPrice === 'number' ? p.sellingPrice : 0;
-                          return (
-                            <div
-                              key={`${item.productId}_${idx}`}
-                              className="flex flex-col gap-2 px-4 py-3 text-xs md:flex-row md:items-center md:justify-between"
-                            >
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-x-2">
-                                  <span className="font-semibold text-ink">{p.name}</span>
-                                  <span className="font-mono text-[11px] text-slate-500">{p.sku}</span>
-                                  {item.isOptional && (
-                                    <span className="text-[11px] font-medium text-warning">· Optional</span>
-                                  )}
-                                </div>
-                                <input
-                                  type="text"
-                                  value={item.notes || ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      items: prev.items.map((it, i) => (i === idx ? { ...it, notes: val } : it)),
-                                      updatedAt: new Date().toISOString(),
-                                    }));
-                                  }}
-                                  placeholder="Optional configuration note for this item…"
-                                  className="w-full max-w-md rounded border border-line bg-wash px-2 py-1 text-[11px]"
-                                />
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                <select
-                                  aria-label={`Move ${p.sku} to group`}
-                                  value={item.groupName || 'Main Equipment'}
-                                  onChange={(e) => onMoveItemGroup(idx, e.target.value)}
-                                  className="rounded-md border border-edge bg-surface px-2 py-1 text-[11px]"
-                                >
-                                  {Array.from(
-                                    new Set([...BUSINESS_GROUP_PRESETS, ...draft.groups, item.groupName || 'Main Equipment']),
-                                  ).map((g) => (
-                                    <option key={g} value={g}>
-                                      Move to: {g}
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      items: prev.items.map((it, i) =>
-                                        i === idx ? { ...it, isOptional: !it.isOptional } : it,
-                                      ),
-                                      updatedAt: new Date().toISOString(),
-                                    }))
-                                  }
-                                  className="rounded-md border border-line px-2 py-1 text-[11px] font-medium text-brand hover:bg-mist"
-                                >
-                                  {item.isOptional ? 'Optional' : 'Required'}
-                                </button>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={500}
-                                  value={item.quantity}
-                                  aria-label={`Quantity for ${p.sku}`}
-                                  onChange={(e) => {
-                                    const qty = Math.max(1, Number(e.target.value) || 1);
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      items: prev.items.map((it, i) => (i === idx ? { ...it, quantity: qty } : it)),
-                                      updatedAt: new Date().toISOString(),
-                                    }));
-                                  }}
-                                  className="w-16 rounded border border-edge px-2 py-1 text-right text-xs tabular-nums"
-                                />
-                                <span className="min-w-[72px] text-right font-medium tabular-nums text-ink">
-                                  {unitPrice > 0 ? `${currencyPrefix}${(unitPrice * item.quantity).toLocaleString()}` : '—'}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${p.sku}`}
-                                  onClick={() =>
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      items: prev.items.filter((_, i) => i !== idx),
-                                      updatedAt: new Date().toISOString(),
-                                    }))
-                                  }
-                                  className="rounded p-1 text-slate-400 hover:bg-danger-soft hover:text-danger"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {draft.items.length > 0 && (
-              <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 border-t border-line pt-3 text-xs tabular-nums">
-                <span className="text-slate-600">
-                  Required total: <strong className="text-ink">{currencyPrefix}{estimatedSubtotal.toLocaleString()}</strong>
-                </span>
-                {optionalSubtotal > 0 && (
-                  <span className="text-slate-600">
-                    Optional items: <strong className="text-ink">{currencyPrefix}{optionalSubtotal.toLocaleString()}</strong>
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        {/* Quantities & optional groups are now merged into Products above */}
 
         {/* STEP 5: TECHNICAL COMPLIANCE REVIEW */}
         {step === 'compliance' && (
@@ -2323,6 +2293,13 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 perms.approveQuotations || perms.manageUsersAndIntegrations || perms.createQuotations,
               )}
               onAssessmentUpdated={onComplianceUpdated}
+              onRequirementsChange={(nextReqs) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  requirements: nextReqs,
+                  updatedAt: new Date().toISOString(),
+                }))
+              }
               onOpenDocument={onOpenDocument}
             />
 
@@ -2541,8 +2518,41 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           </div>
         )}
 
-        {/* STEP 6: REVIEW THE SOLUTION */}
-        {step === 'review' && (
+        {/* STEPS 6, 7, 8 (RFP & TENDER): SUBMISSION DOCUMENTS PIPELINE */}
+        {isTenderNoQuote &&
+          (effectiveStep === 'documents' ||
+            effectiveStep === 'submission-review' ||
+            effectiveStep === 'download') && (
+            <SubmissionDocumentsPanel
+              mode={
+                effectiveStep === 'documents'
+                  ? 'generate'
+                  : effectiveStep === 'submission-review'
+                    ? 'review'
+                    : 'download'
+              }
+              draft={draft}
+              setDraft={setDraft}
+              products={products}
+              supportingDocs={solutionSupportingDocs}
+              solutionValidation={solutionValidation}
+              complianceStatus={compliancePlain}
+              compatibilityStatus={compatibilityPlain}
+              branchId={draft.targetBranchId || branchFilter}
+              currentUserLabel={currentUserLabel}
+              isSynthetic={isSynthetic}
+              perms={perms}
+              onGoToStep={(target) => goToStep(target)}
+              onSaveDraft={onSaveDraft}
+              savingSolution={savingSolution}
+              onApproveSolution={onApproveSolution}
+              onSaveBackToTender={onSaveBackToTender}
+              savingToTender={savingToTender}
+            />
+          )}
+
+        {/* STEP 6: REVIEW THE SOLUTION (STANDARD QUOTE WORKFLOW) */}
+        {!isTenderNoQuote && effectiveStep === 'review' && (
           <div className="space-y-4">
             {/* AI Preparation Summary + Edit / Approve / Next-Action Bar */}
             {(draft.aiPreparationSummary || onApproveSolution || isTenderNoQuote) && (
@@ -2652,7 +2662,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 <dd className="text-[11px] text-slate-500">Compatibility: {compatibilityPlain}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Estimated total</dt>
+                <dt className="text-slate-500">Total (ETB)</dt>
                 <dd className="mt-1 text-lg font-bold text-ink">
                   {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Not available'}
                 </dd>
@@ -2664,7 +2674,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
 
             {/* Warnings & missing information */}
             {(isSolutionOutdated || solutionValidation.overallStatus !== 'Compatible' || needsReviewReqCount > 0) && (
-              <div className="space-y-1.5 rounded-lg bg-danger-soft px-4 py-3 text-xs text-warning">
+              <div className="space-y-1.5 rounded-lg border border-danger/35 bg-danger-soft px-4 py-3 text-xs text-danger">
                 <div className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Items to check before preparing a quotation
@@ -2853,7 +2863,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Estimated total (required items)</dt>
+                <dt className="text-slate-500">Total (required items)</dt>
                 <dd className="mt-0.5 font-semibold text-ink">
                   {estimatedSubtotal > 0 ? `${currencyPrefix}${estimatedSubtotal.toLocaleString()}` : 'Confirm in quotation'}
                 </dd>

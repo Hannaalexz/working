@@ -152,7 +152,7 @@ export async function createQuotationDraftApi(input: {
   compatibilitySummary?: string;
   notes?: string;
   status?: 'AMU Advisory Draft' | 'Pending Review';
-  lines: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }>;
+  lines: Array<{ productId?: string; sku?: string; quantity: number; unitPrice?: number; compatibilityNote?: string }>;
 }): Promise<{ draft: AmuQuotationDraft }> {
   return apiRequestJson('/api/quotation-drafts', {
     method: 'POST',
@@ -170,7 +170,7 @@ export async function updateQuotationDraftApi(
     requirementsSnapshot?: string;
     notes?: string;
     status?: 'AMU Advisory Draft' | 'Pending Review';
-    lines?: Array<{ productId?: string; sku?: string; quantity: number; compatibilityNote?: string }>;
+    lines?: Array<{ productId?: string; sku?: string; quantity: number; unitPrice?: number; compatibilityNote?: string }>;
   },
 ): Promise<{ draft: AmuQuotationDraft }> {
   return apiRequestJson(`/api/quotation-drafts/${encodeURIComponent(id)}`, {

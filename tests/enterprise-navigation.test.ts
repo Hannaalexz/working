@@ -74,7 +74,7 @@ test('primary navigation contains the exact 12 simplified business menus with on
   assert.equal(byKey.get('opportunities')?.children, undefined);
   assert.deepEqual(
     byKey.get('requirements-solutions')?.children?.map((c) => c.title),
-    ['RFPs & Customer Requirements', 'Solution Design & Compliance'],
+    ['RFP & RFQ Documents', 'RFP Solutions', 'Tender Solutions', 'RFQ Solutions'],
   );
   assert.equal(byKey.get('quotations')?.children, undefined);
   assert.equal(byKey.get('inventory')?.children, undefined);
@@ -156,7 +156,8 @@ test('submenu, contextual, and legacy destinations enforce parent-agent and feat
   assert.equal(resolveCanonicalNavigationKey('opportunities-workspace'), 'opportunities');
   assert.equal(resolveCanonicalNavigationKey('opportunities-saved'), 'opportunities');
   assert.equal(resolveCanonicalNavigationKey('requirements-extracted'), 'requirements-rfps');
-  assert.equal(resolveCanonicalNavigationKey('requirements-compliance'), 'requirements-solution-design');
+  assert.equal(resolveCanonicalNavigationKey('requirements-compliance'), 'requirements-rfq-solutions');
+  assert.equal(resolveCanonicalNavigationKey('requirements-solution-design'), 'requirements-rfq-solutions');
   assert.equal(resolveCanonicalNavigationKey('quotations-workspace'), 'quotations');
   assert.equal(resolveCanonicalNavigationKey('quotations-prepare'), 'quotations');
   assert.equal(resolveCanonicalNavigationKey('inventory-workspace'), 'inventory');
