@@ -21,6 +21,7 @@ import type {
   RequirementReviewStatus,
   RolePermissions,
   SolutionQuotationHandoff,
+  TenderPreparedSolution,
 } from '../types/enterprise.ts';
 import type { SolutionRequirementEntry } from '../engines/productIntelligence.ts';
 import { CustomerIntakePanel } from './CustomerIntakePanel.tsx';
@@ -49,7 +50,11 @@ export type RequirementsSection =
   | 'intakes';
 
 export interface SolutionPrefillPayload {
-  sourceType?: 'opportunity' | 'rfp' | 'product' | 'customer' | 'compatibility' | 'cart';
+  sourceType?: 'opportunity' | 'tender' | 'rfp' | 'text-request' | 'product' | 'customer' | 'compatibility' | 'cart';
+  opportunityId?: string;
+  allowQuotation?: boolean;
+  autoPrepareWithAi?: boolean;
+  attachedSolution?: TenderPreparedSolution;
   title?: string;
   organization?: string;
   customerId?: string;
@@ -245,6 +250,8 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         : undefined;
     return {
       sourceType: 'rfp',
+      allowQuotation: false,
+      autoPrepareWithAi: true,
       title: doc.title,
       customerId: doc.linkedCustomerId,
       organization: matchedCustomer?.name,

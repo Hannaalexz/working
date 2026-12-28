@@ -11,6 +11,7 @@ import type {
   ProductRecordProvenance,
   ProductType,
   SolutionComplianceAssessment,
+  SolutionWorkflowSourceType,
 } from '../types/enterprise.ts';
 
 export type CompatibilityOverallStatus =
@@ -163,6 +164,16 @@ export interface SolutionDraft {
   ownerName?: string;
   linkedCustomerId?: string;
   linkedIntakeId?: string;
+  linkedOpportunityId?: string;
+  linkedOpportunityRef?: string;
+  workflowSourceType?: SolutionWorkflowSourceType;
+  allowQuotation?: boolean;
+  approvalStatus?: 'draft' | 'needs-review' | 'approved';
+  approvedAt?: string;
+  approvedByName?: string;
+  aiPreparationSummary?: string;
+  aiPreparationMode?: 'gemini-live' | 'deterministic-fallback';
+  aiMissingInfo?: string[];
   requireBackupPower?: boolean;
   requireRackEnclosure?: boolean;
   lifecycleState?: 'active' | 'archived';

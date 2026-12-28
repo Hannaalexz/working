@@ -204,6 +204,11 @@ export interface SolutionWorkspacePanelProps {
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
   onPrepareQuotation?: () => void;
   onUploadRfpSuccess?: (doc: KnowledgeDoc) => void;
+  aiPreparing?: boolean;
+  savingToTender?: boolean;
+  onPrepareWithAi?: (requestText: string) => void;
+  onApproveSolution?: () => void;
+  onSaveBackToTender?: () => void;
 }
 
 export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
@@ -264,7 +269,22 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   onExplainValidationWithAi,
   onOpenDocument,
   onPrepareQuotation,
+  aiPreparing = false,
+  savingToTender = false,
+  onPrepareWithAi,
+  onApproveSolution,
+  onSaveBackToTender,
 }) => {
+  const isTenderNoQuote =
+    draft.workflowSourceType === 'tender' ||
+    draft.workflowSourceType === 'rfp' ||
+    draft.allowQuotation === false;
+  const isRfpBid = draft.workflowSourceType === 'rfp';
+  const visibleWorkflowTabs = isTenderNoQuote
+    ? WORKFLOW_TABS.filter((t) => t.id !== 'quotation')
+    : WORKFLOW_TABS;
+  const [aiRequestInput, setAiRequestInput] = useState('');
+
   // Step 2: Requirements state
   const [newReqText, setNewReqText] = useState('');
   const [newReqMandatory, setNewReqMandatory] = useState(true);
@@ -450,11 +470,14 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   const canShowPrices = !isSynthetic || true;
   const currencyPrefix = isSynthetic ? '$' : 'ETB ';
 
-  const currentStepIdx = WORKFLOW_TABS.findIndex((t) => t.id === step);
-  const prevStep = currentStepIdx > 0 ? WORKFLOW_TABS[currentStepIdx - 1] : null;
-  const nextStep = currentStepIdx < WORKFLOW_TABS.length - 1 ? WORKFLOW_TABS[currentStepIdx + 1] : null;
+  const currentStepIdx = visibleWorkflowTabs.findIndex((t) => t.id === step);
+  const prevStep = currentStepIdx > 0 ? visibleWorkflowTabs[currentStepIdx - 1] : null;
+  const nextStep =
+    currentStepIdx >= 0 && currentStepIdx < visibleWorkflowTabs.length - 1
+      ? visibleWorkflowTabs[currentStepIdx + 1]
+      : null;
 
-  const activeStepMeta = WORKFLOW_TABS[currentStepIdx] ?? WORKFLOW_TABS[0];
+  const activeStepMeta = visibleWorkflowTabs[currentStepIdx] ?? visibleWorkflowTabs[0];
 
   function addManualRequirement() {
     const text = newReqText.trim();
@@ -726,15 +749,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           value={step}
           onChange={(e) => setStep(e.target.value as SolutionWorkflowStep)}
         >
-          {WORKFLOW_TABS.map(tab => (
-            <option key={tab.id} value={tab.id}>{tab.num} of {WORKFLOW_TABS.length} - {tab.title}</option>
+          {visibleWorkflowTabs.map(tab => (
+            <option key={tab.id} value={tab.id}>{tab.num} of {visibleWorkflowTabs.length} - {tab.title}</option>
           ))}
         </select>
         <nav
           aria-label="Solution workspace steps"
           className="hidden flex-wrap gap-1 border-t border-line pt-3 xl:flex"
         >
-          {WORKFLOW_TABS.map((tab) => {
+          {visibleWorkflowTabs.map((tab) => {
             const active = tab.id === step;
             const badgeCount =
               tab.id === 'requirements'
@@ -802,11 +825,91 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         />
       )}
       <div hidden={showSavedSolutions} className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5 space-y-4">
-        <h3 className="hidden text-sm font-bold text-ink xl:block">{activeStepMeta.title}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="hidden text-sm font-bold text-ink xl:block">{activeStepMeta.title}</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isTenderNoQuote && (
+              <StatusBadge tone="info">
+                {isRfpBid
+                  ? 'RFP Bid Solution · Checklist & Bid Doc (No Quotation)'
+                  : 'Tender Solution · Documented Only (No Quotation)'}
+              </StatusBadge>
+            )}
+            {draft.workflowSourceType === 'rfp' && (
+              <StatusBadge tone="neutral">Checklist Review</StatusBadge>
+            )}
+            {draft.workflowSourceType === 'text-request' && (
+              <StatusBadge tone="info">From Sales Request</StatusBadge>
+            )}
+            {draft.approvalStatus === 'approved' && (
+              <StatusBadge tone="success">Approved</StatusBadge>
+            )}
+            {draft.approvalStatus === 'needs-review' && draft.items.length > 0 && (
+              <StatusBadge tone="warning">Needs Review</StatusBadge>
+            )}
+          </div>
+        </div>
 
         {/* STEP 1: START A SOLUTION */}
         {step === 'start' && (
           <div className="space-y-4">
+            {/* Compact 3-Workflow AI Solution Preparation Card */}
+            {onPrepareWithAi && (
+              <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
+                      <Sparkles className="h-4 w-4 text-brand" />
+                      AI Solution Preparation
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-copy">
+                      Let AI prepare a catalog-grounded draft solution instead of picking products manually — then review, edit, or approve.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
+                      1. RFP Upload → Checklist → Bid Doc (No Quote)
+                    </span>
+                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
+                      2. Tender → Attached Solution → Bid Doc (No Quote)
+                    </span>
+                    <span className="rounded-full border border-edge bg-surface px-2 py-0.5 text-copy">
+                      3. Text Request → Compliance → Quote
+                    </span>
+                  </div>
+                </div>
+                <textarea
+                  rows={2}
+                  value={aiRequestInput}
+                  onChange={(e) => setAiRequestInput(e.target.value)}
+                  placeholder='Describe what your customer needs — e.g. "My customer wants office equipment for 10 staff (laptops, monitors, printer, backup power). What should I sell?"'
+                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={aiPreparing || (!aiRequestInput.trim() && !draft.requirementsNotes.trim() && !(draft.requirements?.length))}
+                    onClick={() => onPrepareWithAi(aiRequestInput.trim() || draft.requirementsNotes.trim())}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {aiPreparing ? 'Preparing Solution with AI…' : 'Prepare Solution with AI'}
+                  </button>
+                  {isTenderNoQuote && onSaveBackToTender && (
+                    <button
+                      type="button"
+                      disabled={savingToTender}
+                      onClick={onSaveBackToTender}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2403,6 +2506,95 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 6: REVIEW THE SOLUTION */}
         {step === 'review' && (
           <div className="space-y-4">
+            {/* AI Preparation Summary + Edit / Approve / Next-Action Bar */}
+            {(draft.aiPreparationSummary || onApproveSolution || isTenderNoQuote) && (
+              <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
+                        <Sparkles className="h-3.5 w-3.5 text-brand" />
+                        {draft.aiPreparationMode === 'gemini-live'
+                          ? 'AI-Prepared Solution (Gemini)'
+                          : draft.aiPreparationMode === 'deterministic-fallback'
+                            ? 'AI-Prepared Solution (Catalog Match)'
+                            : 'Solution Review & Approval'}
+                      </span>
+                      <StatusBadge tone={draft.approvalStatus === 'approved' ? 'success' : 'warning'}>
+                        {draft.approvalStatus === 'approved' ? 'Approved' : 'Needs Review'}
+                      </StatusBadge>
+                      {isTenderNoQuote && (
+                        <StatusBadge tone="neutral">
+                          {isRfpBid ? 'RFP · Bid Doc Only (No Quotation)' : 'Tender · Documented Only (No Quotation)'}
+                        </StatusBadge>
+                      )}
+                    </div>
+                    {draft.aiPreparationSummary && (
+                      <p className="text-xs text-copy">{draft.aiPreparationSummary}</p>
+                    )}
+                    {draft.aiMissingInfo && draft.aiMissingInfo.length > 0 && (
+                      <p className="text-[11px] text-warning">
+                        <strong>Check before approval:</strong> {draft.aiMissingInfo.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStep('products')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-mist"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit Products
+                    </button>
+                    {onApproveSolution && draft.approvalStatus !== 'approved' && (
+                      <button
+                        type="button"
+                        onClick={onApproveSolution}
+                        disabled={draft.items.length === 0 || savingToTender}
+                        className="inline-flex items-center gap-1 rounded-lg bg-success px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-success-dark disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Approve Solution
+                      </button>
+                    )}
+                    {isTenderNoQuote && onSaveBackToTender && (
+                      <button
+                        type="button"
+                        onClick={onSaveBackToTender}
+                        disabled={savingToTender}
+                        className="inline-flex items-center gap-1 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
+                      </button>
+                    )}
+                    {isRfpBid && (
+                      <button
+                        type="button"
+                        onClick={onDownloadMarkdown}
+                        className="inline-flex items-center gap-1 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Export Bid Report
+                      </button>
+                    )}
+                    {!isTenderNoQuote && perms.createQuotations && onPrepareQuotation && (
+                      <button
+                        type="button"
+                        onClick={onPrepareQuotation}
+                        disabled={draft.items.length === 0}
+                        className="inline-flex items-center gap-1 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+                      >
+                        Continue to Quotation
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <dl className="grid grid-cols-2 gap-4 border-b border-line pb-5 text-xs sm:grid-cols-4 tabular-nums">
               <div>
                 <dt className="text-slate-500">Customer requirements</dt>
@@ -2571,7 +2763,43 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 7: PREPARE QUOTATION */}
         {step === 'quotation' && (
           <div className="space-y-5">
-            <p className="text-xs text-muted">Your selections will open in Quotations. Nothing is sent to the customer.</p>
+            {isTenderNoQuote ? (
+              <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-5 space-y-3 text-xs">
+                <div className="font-bold text-brand-dark">
+                  {isRfpBid
+                    ? 'RFP solutions follow the checklist & bid document workflow — no quotation is generated.'
+                    : 'Tender solutions are documented only — no quotation is generated.'}
+                </div>
+                <p className="text-copy">
+                  {isRfpBid
+                    ? 'Review the extracted RFP Checklist, verify compliance, and export your bid/solution report instead of creating an AMU quotation draft.'
+                    : 'Save this solution back to the tender record in Opportunities so it stays attached in a noticeable place without creating an AMU quotation draft.'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onSaveBackToTender && (
+                    <button
+                      type="button"
+                      disabled={savingToTender}
+                      onClick={onSaveBackToTender}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onDownloadMarkdown}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-4 py-2 text-xs font-semibold text-brand hover:bg-mist"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export Bid / Solution Report
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-muted">Your selections will open in Quotations. Nothing is sent to the customer.</p>
 
             <dl className="grid grid-cols-1 gap-4 border-y border-line py-4 text-xs sm:grid-cols-3 tabular-nums">
               <div>
@@ -2624,6 +2852,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <p className="text-xs text-warning">
                 Add at least one product in Step 3 before preparing a quotation draft.
               </p>
+            )}
+              </>
             )}
           </div>
         )}

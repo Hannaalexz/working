@@ -26,6 +26,7 @@ import {
 import {
   AiConfigError,
   analyzeOpportunityIntelligence,
+  prepareSolutionWithAi,
   generateExecutiveBriefing,
   generatePersonalizedOutreach,
   resolvePrimaryModelId,
@@ -2332,6 +2333,195 @@ export function registerSecuredApiRoutes(
       } catch (error) {
         console.error('Failed to record compliance review:', error);
         res.status(500).json({ error: 'Failed to record compliance review.' });
+      }
+    },
+  );
+
+  // AI-Assisted Solution Preparation (3 workflows: rfp -> edit/approve -> quote, tender -> attach doc only / NO quote, text-request -> edit/approve -> quote)
+  app.post(
+    '/api/solutions/prepare-with-ai',
+    authMiddleware,
+    aiLimiterMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const rawSourceType = String(req.body.sourceType || 'text-request').trim();
+        if (rawSourceType !== 'rfp' && rawSourceType !== 'tender' && rawSourceType !== 'text-request') {
+          res.status(400).json({ error: 'sourceType must be rfp, tender, or text-request.' });
+          return;
+        }
+        const sourceType = rawSourceType as 'rfp' | 'tender' | 'text-request';
+        const targetBranch =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim() && req.body.branchId.toLowerCase() !== 'all'
+            ? req.body.branchId.trim()
+            : req.authContext.branchId;
+        if (!isBranchAuthorized(req.authContext, targetBranch)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, targetBranch);
+          res.status(403).json({ error: `Forbidden: Branch '${targetBranch}' is outside your authorized scope.` });
+          return;
+        }
+
+        const requestTextParts: string[] = [];
+        if (typeof req.body.requestText === 'string' && req.body.requestText.trim()) {
+          requestTextParts.push(req.body.requestText.trim().slice(0, 6000));
+        }
+
+        const incomingReqs: Array<{ code: string; title: string; specification: string; mandatory: boolean }> = [];
+        if (Array.isArray(req.body.requirements)) {
+          for (const [idx, r] of req.body.requirements.slice(0, 40).entries()) {
+            if (!isPlainObject(r)) continue;
+            const spec = String(r.specification || r.title || '').trim().slice(0, 800);
+            if (!spec) continue;
+            incomingReqs.push({
+              code: String(r.code || r.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`).slice(0, 24),
+              title: String(r.title || spec).slice(0, 120),
+              specification: spec,
+              mandatory: r.mandatory !== false,
+            });
+          }
+        }
+
+        // Pull authorized RFP/knowledge doc content when sourceDocumentIds are provided
+        if (Array.isArray(req.body.sourceDocumentIds) && req.body.sourceDocumentIds.length > 0) {
+          const svc = await resolveKnowledgeService();
+          for (const rawDocId of req.body.sourceDocumentIds.slice(0, 5)) {
+            const docId = String(rawDocId || '').trim();
+            if (!docId) continue;
+            const doc = await svc.repository.getDocumentById(docId);
+            if (!doc || !isDocumentAuthorized(doc, req.authContext)) continue;
+            if (doc.contentText) {
+              requestTextParts.push(`Document: ${doc.title}\n${doc.contentText.slice(0, 2500)}`);
+            }
+            if (incomingReqs.length === 0 && Array.isArray(doc.extractedRequirements)) {
+              for (const [idx, er] of doc.extractedRequirements.slice(0, 30).entries()) {
+                incomingReqs.push({
+                  code: er.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`,
+                  title: er.title || 'Requirement',
+                  specification: er.specification,
+                  mandatory: er.mandatory !== false,
+                });
+              }
+            }
+          }
+        }
+
+        const combinedRequestText = requestTextParts.join('\n\n').trim();
+        if (!combinedRequestText && incomingReqs.length === 0) {
+          res.status(400).json({ error: 'Provide requestText, requirements, or sourceDocumentIds.' });
+          return;
+        }
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const filtered = filterWorkspaceDataset(dataset, req.authContext);
+
+        const prepared = await prepareSolutionWithAi({
+          sourceType,
+          title: typeof req.body.title === 'string' ? req.body.title.trim().slice(0, 160) : undefined,
+          requestText: combinedRequestText,
+          organization: typeof req.body.organization === 'string' ? req.body.organization.trim().slice(0, 160) : undefined,
+          reference: typeof req.body.reference === 'string' ? req.body.reference.trim().slice(0, 80) : undefined,
+          deadline: typeof req.body.deadline === 'string' ? req.body.deadline.trim().slice(0, 40) : undefined,
+          requirements: incomingReqs,
+          catalog: filtered.products,
+          inventory: filtered.inventory,
+          branchId: targetBranch,
+          preparedByName: req.authContext.displayName || req.authContext.email,
+          isLiveOdooCatalog: dataset.provenance.source === 'odoo-live',
+        });
+
+        // For tender workflows with a saved opportunityId, attach and persist the prepared solution in PostgreSQL!
+        let updatedOpportunity: SavedOpportunityRecord | null = null;
+        if (sourceType === 'tender' && typeof req.body.opportunityId === 'string' && req.body.opportunityId.trim()) {
+          const oppId = req.body.opportunityId.trim();
+          const oppRepo = getSalesWorkflowPersistence().savedOpportunities;
+          const existingOpp = await oppRepo.getOpportunityById(oppId);
+          if (existingOpp && isBranchAuthorized(req.authContext, existingOpp.branchId) && prepared.tenderPreparedSolution) {
+            const baseAssessment: NonNullable<SavedOpportunityRecord['aiAssessment']> =
+              existingOpp.aiAssessment ?? {
+                summary: prepared.summary,
+                extractedRequirements: prepared.requirements.map((r) => `${r.code}: ${r.specification}`),
+                requestedProductsAndServices: prepared.recommendedItems.map((i) => `${i.productName} (${i.sku})`),
+                productMatches: prepared.recommendedItems.slice(0, 6).map((i) => ({
+                  productId: i.productId,
+                  sku: i.sku,
+                  productName: i.productName,
+                  category: i.category,
+                  fitLevel: 'Partial',
+                  matchBasis: i.reason,
+                  catalogSource: dataset.provenance.source === 'odoo-live' ? 'odoo-live' : 'synthetic-demo',
+                })),
+                complementarySolutions: [],
+                eligibilityRequirements: [],
+                requiredDocuments: [],
+                statedDeadline: existingOpp.deadline ?? null,
+                technicalFitSummary: prepared.compatibilityNotes[0] || prepared.summary,
+                missingProductInfo: prepared.missingInfo,
+                advisoryRelevance: 'Moderate Relevance',
+                advisoryExplanation: prepared.summary,
+                evidenceSnippets: [],
+                analysisMode: prepared.analysisMode,
+                analyzedAt: prepared.preparedAt,
+                disclaimer: prepared.disclaimer,
+              };
+            updatedOpportunity = await oppRepo.saveOpportunity({
+              ...existingOpp,
+              extractedRequirements:
+                existingOpp.extractedRequirements.length > 0
+                  ? existingOpp.extractedRequirements
+                  : prepared.requirements.map((r) => `${r.code}: ${r.specification}`),
+              relevantProductMatches:
+                existingOpp.relevantProductMatches.length > 0
+                  ? existingOpp.relevantProductMatches
+                  : prepared.recommendedItems.slice(0, 6).map((i) => ({
+                      productId: i.productId,
+                      sku: i.sku,
+                      productName: i.productName,
+                      category: i.category,
+                      fitLevel: 'Partial',
+                      matchBasis: i.reason,
+                      catalogSource: dataset.provenance.source === 'odoo-live' ? 'odoo-live' : 'synthetic-demo',
+                    })),
+              aiAssessment: {
+                ...baseAssessment,
+                attachedSolution: prepared.tenderPreparedSolution,
+              },
+              internalStatus:
+                existingOpp.internalStatus === 'New' || existingOpp.internalStatus === 'Under Evaluation'
+                  ? 'Preparing Response'
+                  : existingOpp.internalStatus,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+
+        await recordSecurityAuditEvent({
+          actorUid: req.authContext.uid,
+          actorEmail: req.authContext.email,
+          actorRole: req.authContext.role,
+          category: 'SYSTEM',
+          action: 'SOLUTION_AI_PREPARED',
+          outcome: 'SUCCESS',
+          path: req.originalUrl || req.path,
+          resourceId: updatedOpportunity?.id ?? prepared.id,
+          branchId: targetBranch,
+          detail: `AI prepared ${sourceType} solution "${prepared.title}" (${prepared.recommendedItems.length} item(s), mode=${prepared.analysisMode}, allowQuotation=${prepared.allowQuotation}).`,
+        });
+
+        res.json({
+          solution: prepared,
+          opportunity: updatedOpportunity,
+        });
+      } catch (error) {
+        console.error('Failed to prepare solution with AI:', error);
+        res.status(500).json({ error: 'Failed to prepare solution with AI.' });
       }
     },
   );

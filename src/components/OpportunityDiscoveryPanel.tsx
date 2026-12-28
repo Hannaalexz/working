@@ -28,6 +28,7 @@ import {
   type OpportunityPriority,
   type SavedOpportunityRecord,
   type SavedOpportunityStatus,
+  type TenderPreparedSolution,
 } from '../types/enterprise.ts';
 import {
   EmptyState,
@@ -46,6 +47,11 @@ interface Props {
   onSavedChanged?: () => void;
   onOpenAiWithPrompt?: (prompt: string) => void;
   onStartRequirements?: (payload: {
+    sourceType?: 'opportunity' | 'tender';
+    opportunityId?: string;
+    allowQuotation?: boolean;
+    autoPrepareWithAi?: boolean;
+    attachedSolution?: TenderPreparedSolution;
     title: string;
     organization: string;
     reference?: string;
@@ -216,6 +222,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
   const [assessments, setAssessments] = useState<Record<string, OpportunityAiAssessment>>({});
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [preparingSolutionId, setPreparingSolutionId] = useState<string | null>(null);
 
   // Modals
   const [selectedDiscovered, setSelectedDiscovered] = useState<DiscoveredOpportunityRecord | null>(
@@ -496,6 +503,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
       assignedOwnerName?: string;
       followUpDate?: string;
       followUpNotes?: string;
+      aiAssessment?: OpportunityAiAssessment;
     },
   ) {
     try {
@@ -527,6 +535,138 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
     }
   }
 
+  async function handlePrepareAndAttachSolutionForSaved(item: SavedOpportunityRecord) {
+    setPreparingSolutionId(item.id);
+    setError('');
+    setNotice('');
+    try {
+      const requestText = [
+        cleanDisplayText(item.title),
+        cleanDisplayText(item.description),
+        item.extractedRequirements.length > 0 ? `Requirements:\n${item.extractedRequirements.join('\n')}` : '',
+        item.followUpNotes ? `Notes: ${item.followUpNotes}` : '',
+        item.category ? `Category: ${item.category}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      const res = await apiRequestJson<{
+        solution: { tenderPreparedSolution?: TenderPreparedSolution };
+        opportunity: SavedOpportunityRecord | null;
+      }>('/api/solutions/prepare-with-ai', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceType: 'tender',
+          opportunityId: item.id,
+          title: cleanDisplayText(item.title),
+          organization: item.procuringOrganization,
+          reference: item.referenceNumber || item.id,
+          deadline: item.deadline,
+          requestText,
+          branchId: item.branchId || branchFilter,
+        }),
+      });
+      if (res.opportunity) {
+        setSaved((prev) => prev.map((s) => (s.id === res.opportunity!.id ? res.opportunity! : s)));
+        setSelectedSaved(res.opportunity);
+        onSavedChanged?.();
+        setNotice(
+          `Solution prepared and attached to "${cleanDisplayText(item.title)}" (documented only — no quotation created).`,
+        );
+      } else {
+        setNotice('Solution prepared for tender.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare solution for tender.');
+    } finally {
+      setPreparingSolutionId(null);
+    }
+  }
+
+  async function handlePrepareAndAttachSolutionForDiscovered(opp: DiscoveredOpportunityRecord) {
+    if (!canManageSaved) {
+      launchSolutionFromDiscovered(opp);
+      return;
+    }
+    setPreparingSolutionId(opp.id);
+    setError('');
+    setNotice('');
+    try {
+      // Find existing saved record for this tender URL or save it first so the solution persists in PostgreSQL
+      let savedRecord = saved.find((s) => s.originalLink === opp.originalLink);
+      if (!savedRecord) {
+        const saveRes = await apiRequestJson<{ opportunity: SavedOpportunityRecord }>(
+          '/api/opportunities/saved',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              opportunity: opp,
+              branchId: branchFilter && branchFilter.toLowerCase() !== 'all' ? branchFilter : undefined,
+              aiAssessment: assessments[opp.id],
+              internalStatus: 'Preparing Response',
+              priority: 'Medium',
+            }),
+          },
+        );
+        savedRecord = saveRes.opportunity;
+        setSaved((prev) => [savedRecord!, ...prev.filter((s) => s.id !== savedRecord!.id)]);
+      }
+
+      const requestText = [
+        cleanDisplayText(opp.title),
+        cleanDisplayText(opp.description),
+        opp.rawSourceText ? opp.rawSourceText.slice(0, 2500) : '',
+        opp.category ? `Category: ${opp.category}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const res = await apiRequestJson<{
+        opportunity: SavedOpportunityRecord | null;
+      }>('/api/solutions/prepare-with-ai', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceType: 'tender',
+          opportunityId: savedRecord.id,
+          title: cleanDisplayText(opp.title),
+          organization: opp.procuringOrganization,
+          reference: opp.referenceNumber || savedRecord.id,
+          deadline: opp.deadline,
+          requestText,
+          branchId: savedRecord.branchId || branchFilter,
+        }),
+      });
+      const updated = res.opportunity ?? savedRecord;
+      setSaved((prev) => [updated, ...prev.filter((s) => s.id !== updated.id)]);
+      onSavedChanged?.();
+      setSelectedDiscovered(null);
+      setSelectedSaved(updated);
+      setSubTab('saved');
+      setNotice(
+        `Tender saved with AI-prepared solution attached to "${cleanDisplayText(updated.title)}" (documented only — no quotation created).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare and attach tender solution.');
+    } finally {
+      setPreparingSolutionId(null);
+    }
+  }
+
+  async function handleApproveTenderSolution(item: SavedOpportunityRecord) {
+    const attached = item.aiAssessment?.attachedSolution;
+    if (!attached || !item.aiAssessment) return;
+    const nextAssessment: OpportunityAiAssessment = {
+      ...item.aiAssessment,
+      attachedSolution: {
+        ...attached,
+        approvalStatus: 'approved',
+        approvedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    await handleUpdateSaved(item.id, { aiAssessment: nextAssessment });
+    setNotice(`Approved attached solution for "${cleanDisplayText(item.title)}" (no quotation generated).`);
+  }
+
   function launchSolutionFromDiscovered(opp: DiscoveredOpportunityRecord) {
     if (!onStartRequirements) return;
     const assessment = assessments[opp.id];
@@ -541,6 +681,9 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
     ].filter(Boolean);
     setSelectedDiscovered(null);
     onStartRequirements({
+      sourceType: 'tender',
+      allowQuotation: false,
+      autoPrepareWithAi: !assessment?.productMatches?.length,
       title: cleanDisplayText(opp.title),
       organization: opp.procuringOrganization,
       reference: opp.referenceNumber || opp.id,
@@ -556,24 +699,33 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
 
   function launchSolutionFromSaved(item: SavedOpportunityRecord) {
     if (!onStartRequirements) return;
+    const attached = item.aiAssessment?.attachedSolution;
     const noteParts = [
       cleanDisplayText(item.description),
+      attached?.summary ? `Prepared Solution Summary: ${attached.summary}` : '',
       item.followUpNotes ? `Notes: ${item.followUpNotes}` : '',
       item.category ? `Category: ${item.category}` : '',
       item.deadline ? `Deadline: ${item.deadline}` : '',
     ].filter(Boolean);
     setSelectedSaved(null);
     onStartRequirements({
-      title: cleanDisplayText(item.title),
+      sourceType: 'tender',
+      opportunityId: item.id,
+      allowQuotation: false,
+      autoPrepareWithAi: !attached,
+      attachedSolution: attached,
+      title: attached?.title || cleanDisplayText(item.title),
       organization: item.procuringOrganization,
       reference: item.referenceNumber || item.id,
       deadline: item.deadline,
       category: item.category,
       notes: noteParts.join('\n\n'),
-      productIds: item.relevantProductMatches?.slice(0, 6).map((m) => ({
-        productId: m.productId,
-        quantity: 1,
-      })),
+      productIds: attached
+        ? attached.recommendedItems.map((m) => ({ productId: m.productId, quantity: m.quantity }))
+        : item.relevantProductMatches?.slice(0, 6).map((m) => ({
+            productId: m.productId,
+            quantity: 1,
+          })),
     });
   }
 
@@ -878,16 +1030,15 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
-                          {onStartRequirements && (
-                            <button
-                              type="button"
-                              onClick={() => launchSolutionFromDiscovered(opp)}
-                              className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
-                            >
-                              Prepare Solution
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            disabled={preparingSolutionId === opp.id}
+                            onClick={() => void handlePrepareAndAttachSolutionForDiscovered(opp)}
+                            className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark disabled:opacity-60"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            {preparingSolutionId === opp.id ? 'Preparing…' : 'AI Solution & Attach'}
+                          </button>
                         </div>
                       </div>
                     </article>
@@ -965,16 +1116,33 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                         return (
                           <tr key={item.id} className="hover:bg-wash">
                             <td className="px-4 py-3">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedSaved(item)}
-                                className="text-left font-semibold text-ink hover:text-brand hover:underline"
-                              >
-                                {cleanDisplayText(item.title)}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedSaved(item)}
+                                  className="text-left font-semibold text-ink hover:text-brand hover:underline"
+                                >
+                                  {cleanDisplayText(item.title)}
+                                </button>
+                                {item.aiAssessment?.attachedSolution && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedSaved(item)}
+                                    className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand-dark hover:opacity-90"
+                                  >
+                                    <Sparkles className="h-2.5 w-2.5 text-brand" />
+                                    Solution Attached ·{' '}
+                                    {item.aiAssessment.attachedSolution.approvalStatus === 'approved'
+                                      ? 'Approved'
+                                      : 'Needs Review'}{' '}
+                                    ({item.aiAssessment.attachedSolution.recommendedItems.length})
+                                  </button>
+                                )}
+                              </div>
                               <div className="mt-0.5 text-[11px] text-muted">
                                 {item.procuringOrganization}
                                 {item.assignedOwnerName ? ` · ${item.assignedOwnerName}` : ''}
+                                {item.aiAssessment?.attachedSolution ? ' · Documented only (no quotation)' : ''}
                               </div>
                             </td>
                             <td className="px-3 py-3 whitespace-nowrap text-muted">
@@ -996,16 +1164,28 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                 </button>
-                                {onStartRequirements && (
-                                  <button
-                                    type="button"
-                                    onClick={() => launchSolutionFromSaved(item)}
-                                    className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
-                                  >
-                                    Prepare Solution
-                                    <ArrowRight className="h-3 w-3" />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={preparingSolutionId === item.id}
+                                  onClick={() =>
+                                    item.aiAssessment?.attachedSolution
+                                      ? setSelectedSaved(item)
+                                      : void handlePrepareAndAttachSolutionForSaved(item)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark disabled:opacity-60"
+                                >
+                                  {item.aiAssessment?.attachedSolution ? (
+                                    <>
+                                      View Solution
+                                      <ArrowRight className="h-3 w-3" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Sparkles className="h-3 w-3" />
+                                      {preparingSolutionId === item.id ? 'Preparing…' : 'AI Solution'}
+                                    </>
+                                  )}
+                                </button>
                                 {link && (
                                   <a
                                     href={link}
@@ -1236,16 +1416,15 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                       {isSaved ? 'Saved' : 'Save'}
                     </button>
                   )}
-                  {onStartRequirements && (
-                    <button
-                      type="button"
-                      onClick={() => launchSolutionFromDiscovered(opp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
-                    >
-                      Prepare Solution
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={preparingSolutionId === opp.id}
+                    onClick={() => void handlePrepareAndAttachSolutionForDiscovered(opp)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {preparingSolutionId === opp.id ? 'Preparing & Attaching…' : 'AI Prepare & Attach Solution'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -1293,6 +1472,118 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               </div>
 
               <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
+                {/* NOTICEABLE ATTACHED PREPARED SOLUTION CARD (DOCUMENTED ONLY — NO QUOTATION) */}
+                {(() => {
+                  const attached = item.aiAssessment?.attachedSolution;
+                  return (
+                    <section className="rounded-xl border-2 border-brand/35 bg-brand-soft/45 p-4 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-brand-dark">
+                              <Sparkles className="h-3.5 w-3.5 text-brand" />
+                              Attached Tender Solution
+                            </span>
+                            {attached && (
+                              <StatusBadge
+                                tone={attached.approvalStatus === 'approved' ? 'success' : 'warning'}
+                              >
+                                {attached.approvalStatus === 'approved' ? 'Approved' : 'Needs Review'}
+                              </StatusBadge>
+                            )}
+                            <StatusBadge tone="neutral">Documented only · No quotation</StatusBadge>
+                          </div>
+                          {attached ? (
+                            <p className="text-[11px] text-copy">
+                              {attached.summary}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-muted">
+                              No solution is attached to this tender yet. Generate an AI-prepared solution documented directly on this tender (no quotation is created).
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={preparingSolutionId === item.id}
+                            onClick={() => void handlePrepareAndAttachSolutionForSaved(item)}
+                            className="inline-flex items-center gap-1 rounded-md border border-brand/40 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-brand hover:bg-brand-soft disabled:opacity-60"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${preparingSolutionId === item.id ? 'animate-spin' : ''}`} />
+                            {attached ? 'Regenerate with AI' : 'AI Prepare & Attach'}
+                          </button>
+                          {attached && attached.approvalStatus !== 'approved' && canManageSaved && (
+                            <button
+                              type="button"
+                              onClick={() => void handleApproveTenderSolution(item)}
+                              className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
+                            >
+                              Approve Solution
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {attached && (
+                        <>
+                          <div className="text-[10px] font-medium text-muted">
+                            Prepared via {attached.analysisMode === 'gemini-live' ? 'Gemini AI' : 'Catalog-grounded match'} ·{' '}
+                            {new Date(attached.updatedAt).toLocaleString()}
+                            {attached.approvedAt ? ` · Approved ${new Date(attached.approvedAt).toLocaleDateString()}` : ''}
+                          </div>
+
+                          {attached.recommendedItems.length > 0 && (
+                            <div className="overflow-hidden rounded-lg border border-line bg-surface">
+                              <table className="w-full text-left text-[11px]">
+                                <thead className="bg-wash text-muted">
+                                  <tr>
+                                    <th className="px-3 py-1.5 font-medium">Product</th>
+                                    <th className="px-2 py-1.5 font-medium">SKU</th>
+                                    <th className="px-2 py-1.5 font-medium">Qty</th>
+                                    <th className="px-3 py-1.5 font-medium">Reason</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-mist">
+                                  {attached.recommendedItems.map((it) => (
+                                    <tr key={it.productId}>
+                                      <td className="px-3 py-1.5 font-medium text-ink">
+                                        {it.productName}
+                                        {it.stockStatus && (
+                                          <span className="ml-1.5 text-[10px] font-normal text-muted">
+                                            ({it.stockStatus})
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="px-2 py-1.5 font-mono text-muted">{it.sku}</td>
+                                      <td className="px-2 py-1.5 font-semibold text-ink tabular-nums">{it.quantity}</td>
+                                      <td className="px-3 py-1.5 text-copy">{it.reason}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+
+                          {attached.compatibilityNotes.length > 0 && (
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-copy">
+                              {attached.compatibilityNotes.map((n, i) => (
+                                <li key={i}>{n}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {attached.missingInfo.length > 0 && (
+                            <div className="rounded-md border border-warning/30 bg-warning-soft/70 px-3 py-2 text-[11px] text-warning">
+                              <strong className="font-semibold">Needs review: </strong>
+                              {attached.missingInfo.join(' · ')}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  );
+                })()}
+
                 <div className="space-y-1.5">
                   <h4 className="font-semibold text-ink">Summary</h4>
                   <p className="leading-relaxed text-copy">
@@ -1434,7 +1725,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                       onClick={() => launchSolutionFromSaved(item)}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                     >
-                      Prepare Solution
+                      {item.aiAssessment?.attachedSolution ? 'Edit Solution in Builder' : 'Open in Solutions'}
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   )}

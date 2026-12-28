@@ -399,6 +399,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
   const [solutionDraftError, setSolutionDraftError] = useState<string>('');
   const [solutionDraftNotice, setSolutionDraftNotice] = useState<string>('');
   const [savingSolution, setSavingSolution] = useState(false);
+  const [aiPreparing, setAiPreparing] = useState(false);
+  const [savingToTender, setSavingToTender] = useState(false);
   const [requireBackupPower, setRequireBackupPower] = useState(true);
   const [requireRackEnclosure, setRequireRackEnclosure] = useState(false);
   const [quickAddProductId, setQuickAddProductId] = useState<string>(
@@ -514,9 +516,24 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
     const isFreshContext =
       solutionPrefill.sourceType === 'opportunity' ||
+      solutionPrefill.sourceType === 'tender' ||
       solutionPrefill.sourceType === 'rfp' ||
+      solutionPrefill.sourceType === 'text-request' ||
       solutionPrefill.sourceType === 'compatibility' ||
       solutionPrefill.sourceType === 'cart';
+
+    const isNoQuoteSource =
+      solutionPrefill.sourceType === 'tender' ||
+      solutionPrefill.sourceType === 'rfp' ||
+      solutionPrefill.allowQuotation === false;
+    const workflowSourceType =
+      solutionPrefill.sourceType === 'rfp'
+        ? 'rfp'
+        : solutionPrefill.sourceType === 'tender' || solutionPrefill.sourceType === 'opportunity'
+          ? 'tender'
+          : solutionPrefill.sourceType === 'text-request'
+            ? 'text-request'
+            : 'manual';
 
     // Match customer by explicit ID or organization name
     const matchedCustomer = solutionPrefill.customerId
@@ -631,6 +648,16 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         customerName: matchedCustomer?.name || solutionPrefill.organization || base.customerName,
         customerContext: contextParts.join(' · ') || base.customerContext,
         linkedCustomerId: matchedCustomer?.id || solutionPrefill.customerId || base.linkedCustomerId,
+        linkedOpportunityId: solutionPrefill.opportunityId || (isFreshContext ? undefined : base.linkedOpportunityId),
+        linkedOpportunityRef: solutionPrefill.reference || (isFreshContext ? undefined : base.linkedOpportunityRef),
+        workflowSourceType,
+        allowQuotation: !isNoQuoteSource,
+        approvalStatus: solutionPrefill.attachedSolution?.approvalStatus ?? (isFreshContext ? 'needs-review' : base.approvalStatus),
+        approvedAt: solutionPrefill.attachedSolution?.approvedAt,
+        approvedByName: solutionPrefill.attachedSolution?.approvedByName,
+        aiPreparationSummary: solutionPrefill.attachedSolution?.summary,
+        aiPreparationMode: solutionPrefill.attachedSolution?.analysisMode,
+        aiMissingInfo: solutionPrefill.attachedSolution?.missingInfo,
         requirementsNotes: solutionPrefill.notes
           ? isFreshContext
             ? solutionPrefill.notes
@@ -643,8 +670,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       };
     });
 
-    // Jump straight to Requirements step when requirements were imported; jump straight to Groups when coming from Solution Cart
-    if (importedReqs.length > 0) {
+    // Jump straight to Review when tender already has an attached solution; jump to Requirements when imported; Groups for Cart
+    if (solutionPrefill.attachedSolution) {
+      setSolutionStage('review');
+    } else if (importedReqs.length > 0) {
       setSolutionStage('requirements');
     } else if (
       (solutionPrefill.sourceType === 'cart' || solutionPrefill.sourceType === 'compatibility') &&
@@ -670,8 +699,8 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     const sourceName =
       solutionPrefill.sourceType === 'rfp'
         ? 'RFP'
-        : solutionPrefill.sourceType === 'opportunity'
-          ? 'Opportunity'
+        : solutionPrefill.sourceType === 'tender' || solutionPrefill.sourceType === 'opportunity'
+          ? 'Tender (Documented Only — No Quotation)'
           : solutionPrefill.sourceType === 'cart'
             ? 'Solution Cart'
             : solutionPrefill.sourceType === 'compatibility'
@@ -685,6 +714,30 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           ? `Loaded from ${sourceName}: "${solutionPrefill.title || solutionPrefill.organization || 'Untitled'}" (${summaryBits.join(', ')} included).`
           : `Loaded from ${sourceName}: "${solutionPrefill.title || solutionPrefill.organization || 'Untitled'}".`,
     );
+
+    if (
+      solutionPrefill.autoPrepareWithAi &&
+      (solutionPrefill.sourceType === 'rfp' ||
+        solutionPrefill.sourceType === 'tender' ||
+        solutionPrefill.sourceType === 'text-request')
+    ) {
+      void handlePrepareSolutionWithAi({
+        sourceType: solutionPrefill.sourceType,
+        requestText: solutionPrefill.notes || solutionPrefill.title || '',
+        title: solutionPrefill.title,
+        organization: solutionPrefill.organization,
+        reference: solutionPrefill.reference,
+        deadline: solutionPrefill.deadline,
+        opportunityId: solutionPrefill.opportunityId,
+        sourceDocumentIds: matchedDocIds,
+        requirements: importedReqs.map((r) => ({
+          code: r.requirementCode,
+          title: r.title,
+          specification: r.specification,
+          mandatory: r.mandatory,
+        })),
+      });
+    }
 
     onClearSolutionPrefill?.();
   }, [solutionPrefill, data.customers, data.knowledgeDocs, data.products, branchFilter, currentUserLabel, onClearSolutionPrefill]);
@@ -1231,8 +1284,251 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     }
   }
 
+  async function handlePrepareSolutionWithAi(params: {
+    sourceType: 'rfp' | 'tender' | 'text-request';
+    requestText: string;
+    title?: string;
+    organization?: string;
+    reference?: string;
+    deadline?: string;
+    opportunityId?: string;
+    sourceDocumentIds?: string[];
+    requirements?: Array<{ code: string; title: string; specification: string; mandatory: boolean }>;
+  }) {
+    const cleanText = params.requestText.trim();
+    if (!cleanText && !(params.sourceDocumentIds?.length) && !(params.requirements?.length)) {
+      setSolutionDraftError('Describe what your customer needs or select an RFP document first.');
+      return;
+    }
+    setAiPreparing(true);
+    setSolutionDraftError('');
+    setSolutionDraftNotice(
+      params.sourceType === 'rfp'
+        ? 'AI is preparing a draft solution from your uploaded RFP requirements…'
+        : params.sourceType === 'tender'
+          ? 'AI is preparing and documenting a tender solution (no quotation)…'
+          : 'AI is preparing a recommended solution from your request…',
+    );
+    try {
+      const res = await apiRequestJson<{
+        solution: {
+          id: string;
+          sourceType: 'rfp' | 'tender' | 'text-request';
+          title: string;
+          summary: string;
+          allowQuotation: boolean;
+          analysisMode: 'gemini-live' | 'deterministic-fallback';
+          preparedAt: string;
+          requirements: Array<{ code: string; title: string; specification: string; mandatory: boolean }>;
+          recommendedItems: Array<{
+            productId: string;
+            sku: string;
+            productName: string;
+            category: string;
+            quantity: number;
+            groupName: string;
+            reason: string;
+            stockStatus?: string;
+            isOptional?: boolean;
+            addressedRequirementCode?: string;
+          }>;
+          compatibilityNotes: string[];
+          missingInfo: string[];
+          disclaimer: string;
+        };
+      }>('/api/solutions/prepare-with-ai', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceType: params.sourceType,
+          requestText: cleanText,
+          title: params.title,
+          organization: params.organization,
+          reference: params.reference,
+          deadline: params.deadline,
+          opportunityId: params.opportunityId,
+          sourceDocumentIds: params.sourceDocumentIds,
+          requirements: params.requirements,
+          branchId: draft.targetBranchId || (branchFilter && branchFilter !== 'ALL' ? branchFilter : undefined),
+        }),
+      });
+
+      const sol = res.solution;
+      const now = new Date().toISOString();
+      setDraft((prev) => ({
+        ...prev,
+        title: sol.title || prev.title,
+        workflowSourceType: sol.sourceType,
+        allowQuotation: sol.allowQuotation,
+        approvalStatus: 'needs-review',
+        approvedAt: undefined,
+        approvedByName: undefined,
+        aiPreparationSummary: sol.summary,
+        aiPreparationMode: sol.analysisMode,
+        aiMissingInfo: sol.missingInfo,
+        requirementsNotes: params.sourceType === 'text-request' ? cleanText : prev.requirementsNotes || cleanText,
+        requirements:
+          sol.requirements.length > 0
+            ? sol.requirements.map((r, idx) => ({
+                id: `req_ai_${idx + 1}_${Date.now().toString(36)}`,
+                requirementCode: r.code,
+                title: r.title,
+                specification: r.specification,
+                category: 'general',
+                mandatory: r.mandatory,
+                source: params.sourceType === 'rfp' ? 'extracted-document' : 'ai-suggestion',
+                reviewStatus: 'needs-review',
+              }))
+            : prev.requirements,
+        items: sol.recommendedItems.map((it) => ({
+          productId: it.productId,
+          quantity: Math.max(1, it.quantity),
+          groupName: it.groupName || prev.groups[0] || DEFAULT_GROUPS[0],
+          origin: 'ai-suggestion',
+          isOptional: it.isOptional,
+          recommendationReason: it.reason,
+          addressedRequirementCode: it.addressedRequirementCode,
+        })),
+        updatedAt: now,
+      }));
+      setSolutionStage('review');
+      setSolutionDraftNotice(
+        `AI prepared ${sol.recommendedItems.length} product recommendation(s) via ${
+          sol.analysisMode === 'gemini-live' ? 'Gemini AI' : 'catalog-grounded matching'
+        }. Review, edit items or quantities, then ${
+          sol.allowQuotation
+            ? 'approve and continue to quotation.'
+            : sol.sourceType === 'rfp'
+              ? 'review the Checklist & compliance for bid document preparation (no quotation).'
+              : 'attach to the tender for bid document preparation (no quotation).'
+        }`
+      );
+    } catch (err) {
+      setSolutionDraftError(err instanceof Error ? err.message : 'Unable to prepare solution with AI.');
+    } finally {
+      setAiPreparing(false);
+    }
+  }
+
+  async function handleSaveBackToTender(overrideApproval?: 'approved' | 'needs-review') {
+    if (!draft.linkedOpportunityId) return;
+    setSavingToTender(true);
+    setSolutionDraftError('');
+    try {
+      const oppRes = await apiRequestJson<{ opportunity: { id: string; aiAssessment?: Record<string, unknown> } }>(
+        `/api/opportunities/saved/${encodeURIComponent(draft.linkedOpportunityId)}`,
+        { method: 'GET' },
+      ).catch(() => null);
+      const now = new Date().toISOString();
+      const approvalStatus = overrideApproval ?? draft.approvalStatus ?? 'needs-review';
+      const attachedSolution = {
+        id: draft.id,
+        title: draft.title || 'Tender Solution',
+        summary: draft.aiPreparationSummary || solutionValidation.summary,
+        sourceType: 'tender' as const,
+        approvalStatus,
+        analysisMode: draft.aiPreparationMode ?? 'deterministic-fallback',
+        preparedAt: draft.createdAt || now,
+        updatedAt: now,
+        preparedByName: currentUserLabel,
+        approvedAt: approvalStatus === 'approved' ? draft.approvedAt || now : undefined,
+        approvedByName: approvalStatus === 'approved' ? draft.approvedByName || currentUserLabel : undefined,
+        requirements: (draft.requirements ?? []).map((r) => ({
+          code: r.requirementCode,
+          title: r.title,
+          specification: r.specification,
+          mandatory: r.mandatory,
+        })),
+        recommendedItems: draft.items
+          .map((it) => {
+            const p = productById.get(it.productId);
+            if (!p) return null;
+            return {
+              productId: p.id,
+              sku: p.sku,
+              productName: p.name,
+              category: p.category,
+              quantity: it.quantity,
+              groupName: it.groupName || 'Main Equipment',
+              reason: it.recommendationReason || 'Selected in Solution Builder',
+              stockStatus: getProductStockSummary(p, data.inventory, draft.targetBranchId || branchFilter).stockStatus,
+              isOptional: it.isOptional,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+        compatibilityNotes: [
+          `Deterministic check: ${solutionValidation.overallStatus}`,
+          ...solutionValidation.missingComponents.slice(0, 4).map((m) => `Consider adding ${m.name}: ${m.reason}`),
+        ],
+        missingInfo: draft.aiMissingInfo ?? [],
+        noQuotation: true as const,
+      };
+      const baseAssessment = oppRes?.opportunity?.aiAssessment ?? {
+        summary: attachedSolution.summary,
+        extractedRequirements: attachedSolution.requirements.map((r) => `${r.code}: ${r.specification}`),
+        requestedProductsAndServices: attachedSolution.recommendedItems.map((i) => `${i.productName} (${i.sku})`),
+        productMatches: [],
+        complementarySolutions: [],
+        eligibilityRequirements: [],
+        requiredDocuments: [],
+        statedDeadline: null,
+        technicalFitSummary: solutionValidation.summary,
+        missingProductInfo: attachedSolution.missingInfo,
+        advisoryRelevance: 'Moderate Relevance',
+        advisoryExplanation: attachedSolution.summary,
+        evidenceSnippets: [],
+        analysisMode: attachedSolution.analysisMode,
+        analyzedAt: now,
+        disclaimer: 'Tender solution draft — documented only. No quotation is generated.',
+      };
+      await apiRequestJson(`/api/opportunities/saved/${encodeURIComponent(draft.linkedOpportunityId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          aiAssessment: {
+            ...baseAssessment,
+            attachedSolution,
+          },
+        }),
+      });
+      setSolutionDraftNotice('Saved solution back to the tender record in Opportunities (no quotation created).');
+    } catch (err) {
+      setSolutionDraftError(err instanceof Error ? err.message : 'Could not save solution back to tender.');
+    } finally {
+      setSavingToTender(false);
+    }
+  }
+
+  async function handleApproveSolution() {
+    const now = new Date().toISOString();
+    setDraft((prev) => ({
+      ...prev,
+      approvalStatus: 'approved',
+      approvedAt: now,
+      approvedByName: currentUserLabel,
+      updatedAt: now,
+    }));
+    if (draft.workflowSourceType === 'tender' && draft.linkedOpportunityId) {
+      await handleSaveBackToTender('approved');
+    } else {
+      setSolutionDraftNotice(
+        draft.allowQuotation === false
+          ? 'Solution approved (documented only — no quotation created).'
+          : 'Solution approved! You can now continue to prepare an AMU quotation draft.',
+      );
+    }
+  }
+
   function handleHandoffToQuotation() {
     if (!onSendSolutionToQuotation || draft.items.length === 0) return;
+    if (
+      draft.workflowSourceType === 'tender' ||
+      draft.workflowSourceType === 'rfp' ||
+      draft.allowQuotation === false
+    ) {
+      setSolutionDraftError(
+        'RFP and tender solutions follow the bid document & checklist workflow and do not generate a quotation draft.',
+      );
+      return;
+    }
     const mappedItems = draft.items
       .map((entry) => {
         const product = productById.get(entry.productId);
@@ -2592,7 +2888,36 @@ export const ProductIntelligenceView: React.FC<Props> = ({
           onExplainValidationWithAi={handleExplainValidationWithAi}
           onOpenDocument={onOpenDocument}
           onPrepareQuotation={
-            onSendSolutionToQuotation ? () => handleHandoffToQuotation() : undefined
+            onSendSolutionToQuotation &&
+            draft.workflowSourceType !== 'tender' &&
+            draft.workflowSourceType !== 'rfp' &&
+            draft.allowQuotation !== false
+              ? () => handleHandoffToQuotation()
+              : undefined
+          }
+          aiPreparing={aiPreparing}
+          savingToTender={savingToTender}
+          onPrepareWithAi={(requestText) =>
+            void handlePrepareSolutionWithAi({
+              sourceType: draft.workflowSourceType === 'tender' ? 'tender' : draft.workflowSourceType === 'rfp' ? 'rfp' : 'text-request',
+              requestText,
+              title: draft.title || undefined,
+              organization: draft.customerName || undefined,
+              opportunityId: draft.linkedOpportunityId,
+              sourceDocumentIds: draft.supportingDocIds,
+              requirements: (draft.requirements ?? []).map((r) => ({
+                code: r.requirementCode,
+                title: r.title,
+                specification: r.specification,
+                mandatory: r.mandatory,
+              })),
+            })
+          }
+          onApproveSolution={() => void handleApproveSolution()}
+          onSaveBackToTender={
+            draft.workflowSourceType === 'tender' && draft.linkedOpportunityId
+              ? () => void handleSaveBackToTender()
+              : undefined
           }
         />
       )}

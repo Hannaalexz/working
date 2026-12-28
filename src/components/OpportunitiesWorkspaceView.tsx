@@ -8,6 +8,7 @@ import type {
   AuthContext,
   RolePermissions,
   SavedOpportunityRecord,
+  TenderPreparedSolution,
 } from '../types/enterprise.ts';
 import { OpportunityDiscoveryPanel } from './OpportunityDiscoveryPanel.tsx';
 import { KpiCard, PageHeader, ViewTabs } from './ui/WorkspacePrimitives.tsx';
@@ -29,6 +30,11 @@ interface OpportunitiesWorkspaceViewProps {
   onSelectSection?: (key: NavigationKey) => void;
   onOpenSettings?: (tab?: 'company' | 'websites' | 'notifications' | 'preferences') => void;
   onStartRequirements: (payload: {
+    sourceType?: 'opportunity' | 'tender';
+    opportunityId?: string;
+    allowQuotation?: boolean;
+    autoPrepareWithAi?: boolean;
+    attachedSolution?: TenderPreparedSolution;
     title: string;
     organization: string;
     customerId?: string;

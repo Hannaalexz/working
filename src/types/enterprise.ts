@@ -1039,6 +1039,44 @@ export interface OpportunityEvidenceSnippet {
   sourceUrl?: string;
 }
 
+export type SolutionWorkflowSourceType = 'rfp' | 'tender' | 'text-request' | 'manual';
+
+export interface TenderPreparedSolutionItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  category: string;
+  quantity: number;
+  groupName: string;
+  reason: string;
+  stockStatus?: string;
+  isOptional?: boolean;
+}
+
+export interface TenderPreparedSolution {
+  id: string;
+  title: string;
+  summary: string;
+  sourceType: 'tender';
+  approvalStatus: 'draft' | 'needs-review' | 'approved';
+  analysisMode: 'gemini-live' | 'deterministic-fallback';
+  preparedAt: string;
+  updatedAt: string;
+  preparedByName?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  requirements: Array<{
+    code: string;
+    title: string;
+    specification: string;
+    mandatory: boolean;
+  }>;
+  recommendedItems: TenderPreparedSolutionItem[];
+  compatibilityNotes: string[];
+  missingInfo: string[];
+  noQuotation: true;
+}
+
 export interface OpportunityAiAssessment {
   summary: string;
   extractedRequirements: string[];
@@ -1060,6 +1098,7 @@ export interface OpportunityAiAssessment {
   analysisMode: 'gemini-live' | 'deterministic-fallback';
   analyzedAt: string;
   disclaimer: string;
+  attachedSolution?: TenderPreparedSolution;
 }
 
 export interface DiscoveredOpportunityRecord {

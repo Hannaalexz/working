@@ -1632,7 +1632,11 @@ function AmuWorkspace() {
               }}
               onStartRequirements={(payload) => {
                 setSolutionPrefill({
-                  sourceType: 'opportunity',
+                  sourceType: payload.sourceType ?? 'tender',
+                  opportunityId: payload.opportunityId,
+                  allowQuotation: payload.allowQuotation ?? false,
+                  autoPrepareWithAi: payload.autoPrepareWithAi,
+                  attachedSolution: payload.attachedSolution,
                   title: payload.title,
                   organization: payload.organization,
                   customerId: payload.customerId,

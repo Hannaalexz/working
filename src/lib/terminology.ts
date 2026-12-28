@@ -8,7 +8,7 @@
 export const TERMS = {
   customerRequestRfp: 'Customer Request (RFP)',
   salesOpportunity: 'Sales Opportunity',
-  requirementsToReview: 'Requirements to Review',
+  requirementsToReview: 'Checklist',
   buildSolution: 'Build a Solution',
   solutionComplianceCheck: 'Solution Compliance Check',
   productCompatibilityCheck: 'Product Compatibility Check',
