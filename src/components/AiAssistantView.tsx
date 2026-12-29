@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequestJson, auth } from '../lib/firebase.ts';
+import { classifyRfpOrRfq } from '../lib/documentMetadata.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
   appendAiConversationMessage,
@@ -73,6 +74,7 @@ interface Props {
   onBuildSolutionFromChat?: (payload: {
     title: string;
     notes: string;
+    documentCategory?: 'Customer RFP' | 'Customer RFQ';
     sourceDocumentIds?: string[];
     requirements?: Array<{
       id: string;
@@ -269,6 +271,9 @@ export const AiAssistantView: React.FC<Props> = ({
     filename: string;
     title: string;
     docId?: string;
+    docCategory: 'Customer RFP' | 'Customer RFQ';
+    targetMenu: 'RFP Documents' | 'RFQ Documents';
+    classificationReason?: string;
     extractedText: string;
     extractedRequirements?: Array<{
       id: string;
@@ -285,6 +290,7 @@ export const AiAssistantView: React.FC<Props> = ({
     prompt: string;
     title: string;
     docId?: string;
+    docCategory?: 'Customer RFP' | 'Customer RFQ';
     requirements?: Array<{
       id: string;
       requirementCode: string;
@@ -622,20 +628,28 @@ export const AiAssistantView: React.FC<Props> = ({
     const isPdf = lower.endsWith('.pdf');
     const isText = lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.csv');
     if (!isPdf && !isText) {
-      setError('Attach a PDF, TXT, MD, or CSV RFQ file.');
+      setError('Attach a PDF, TXT, MD, or CSV RFP/RFQ file.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setError('RFQ file is too large (max 10 MB).');
+      setError('File is too large (max 10 MB).');
       return;
     }
     setUploadingRfq(true);
     setError('');
     setDraftNotice('');
     try {
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Customer RFQ';
+      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Customer Document';
+      let resolvedCategory: 'Customer RFP' | 'Customer RFQ' = 'Customer RFQ';
+      let resolvedMenu: 'RFP Documents' | 'RFQ Documents' = 'RFQ Documents';
+      let resolvedReason = '';
+
       if (isText) {
         const text = (await file.text()).slice(0, 12000);
+        const preClass = classifyRfpOrRfq(text, file.name);
+        resolvedCategory = preClass.category;
+        resolvedMenu = preClass.targetMenu;
+        resolvedReason = preClass.reason;
         let savedDocId: string | undefined;
         let savedReqs: Array<{
           id: string;
@@ -648,13 +662,17 @@ export const AiAssistantView: React.FC<Props> = ({
         }> | undefined;
         let saveWarning = '';
         try {
-          const uploaded = await apiRequestJson<{ document: KnowledgeDoc }>('/api/knowledge/documents', {
+          const uploaded = await apiRequestJson<{
+            document: KnowledgeDoc;
+            classification?: { category: 'Customer RFP' | 'Customer RFQ'; targetMenu: 'RFP Documents' | 'RFQ Documents'; reason: string };
+          }>('/api/knowledge/documents', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               title: cleanTitle,
-              category: 'Customer RFQ',
+              category: preClass.category,
               resourceGroup: 'customer-requirements',
+              autoClassifyRfpOrRfq: true,
               sourceFilename: file.name,
               mimeType: 'text/plain',
               textContent: text,
@@ -662,41 +680,62 @@ export const AiAssistantView: React.FC<Props> = ({
           });
           savedDocId = uploaded.document.id;
           savedReqs = uploaded.document.extractedRequirements;
+          if (uploaded.classification) {
+            resolvedCategory = uploaded.classification.category;
+            resolvedMenu = uploaded.classification.targetMenu;
+            resolvedReason = uploaded.classification.reason;
+          } else if (uploaded.document.category === 'Customer RFP') {
+            resolvedCategory = 'Customer RFP';
+            resolvedMenu = 'RFP Documents';
+          }
           void onRefreshData();
         } catch (saveErr) {
-          saveWarning = saveErr instanceof Error ? saveErr.message : 'Could not save to RFQ Documents.';
+          saveWarning = saveErr instanceof Error ? saveErr.message : `Could not save to ${resolvedMenu}.`;
         }
         setAttachedRfq({
           filename: file.name,
           title: cleanTitle,
           docId: savedDocId,
+          docCategory: resolvedCategory,
+          targetMenu: resolvedMenu,
+          classificationReason: resolvedReason,
           extractedText: text,
           extractedRequirements: savedReqs,
         });
         setDraftNotice(
           savedDocId
-            ? `Attached "${file.name}" and saved it to RFQ Documents.`
-            : `Attached "${file.name}" to your chat message (${saveWarning || 'not saved to RFQ Documents'}).`,
+            ? `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} (${resolvedReason}) — saved "${file.name}" to ${resolvedMenu}.`
+            : `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} — attached "${file.name}" (${saveWarning || `not saved to ${resolvedMenu}`}).`,
         );
       } else {
+        const preClass = classifyRfpOrRfq('', file.name);
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read PDF file.')));
           reader.onerror = () => reject(new Error('Could not read PDF file.'));
           reader.readAsDataURL(file);
         });
-        const uploaded = await apiRequestJson<{ document: KnowledgeDoc }>('/api/knowledge/documents', {
+        const uploaded = await apiRequestJson<{
+          document: KnowledgeDoc;
+          classification?: { category: 'Customer RFP' | 'Customer RFQ'; targetMenu: 'RFP Documents' | 'RFQ Documents'; reason: string };
+        }>('/api/knowledge/documents', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title: cleanTitle,
-            category: 'Customer RFQ',
+            category: preClass.category,
             resourceGroup: 'customer-requirements',
+            autoClassifyRfpOrRfq: true,
             sourceFilename: file.name,
             mimeType: 'application/pdf',
             fileBase64: dataUrl,
           }),
         });
+        resolvedCategory =
+          uploaded.classification?.category ??
+          (uploaded.document.category === 'Customer RFP' ? 'Customer RFP' : 'Customer RFQ');
+        resolvedMenu = resolvedCategory === 'Customer RFP' ? 'RFP Documents' : 'RFQ Documents';
+        resolvedReason = uploaded.classification?.reason || 'classified from extracted PDF text';
         const reqs = uploaded.document.extractedRequirements ?? [];
         const summary =
           reqs.length > 0
@@ -706,20 +745,60 @@ export const AiAssistantView: React.FC<Props> = ({
           filename: file.name,
           title: uploaded.document.title || cleanTitle,
           docId: uploaded.document.id,
+          docCategory: resolvedCategory,
+          targetMenu: resolvedMenu,
+          classificationReason: resolvedReason,
           extractedText: summary,
           extractedRequirements: reqs,
         });
-        setDraftNotice(`Uploaded "${file.name}" to RFQ Documents and extracted ${reqs.length} item(s).`);
+        setDraftNotice(
+          `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} (${resolvedReason}) — saved "${file.name}" to ${resolvedMenu} and extracted ${reqs.length} item(s).`,
+        );
         void onRefreshData();
       }
       if (!input.trim()) {
-        setInput('Here is a customer RFQ. What products should I sell, and please help me prepare an editable ETB quotation.');
+        setInput(
+          resolvedCategory === 'Customer RFP'
+            ? 'Here is a customer RFP. Please review the checklist requirements and build a bid solution (no quotation).'
+            : 'Here is a customer RFQ. What products should I sell, and please help me prepare an editable ETB quotation.',
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not attach RFQ file.');
+      setError(err instanceof Error ? err.message : 'Could not attach RFP/RFQ file.');
     } finally {
       setUploadingRfq(false);
     }
+  }
+
+  async function handleToggleAttachedDocType() {
+    if (!attachedRfq) return;
+    const nextCategory: 'Customer RFP' | 'Customer RFQ' =
+      attachedRfq.docCategory === 'Customer RFP' ? 'Customer RFQ' : 'Customer RFP';
+    const nextMenu: 'RFP Documents' | 'RFQ Documents' =
+      nextCategory === 'Customer RFP' ? 'RFP Documents' : 'RFQ Documents';
+    if (attachedRfq.docId) {
+      try {
+        await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(attachedRfq.docId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: nextCategory,
+            resourceGroup: 'customer-requirements',
+          }),
+        });
+        void onRefreshData();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : `Could not move document to ${nextMenu}.`);
+        return;
+      }
+    }
+    setAttachedRfq({
+      ...attachedRfq,
+      docCategory: nextCategory,
+      targetMenu: nextMenu,
+      classificationReason: 'manually selected',
+    });
+    setDraftNotice(`Moved "${attachedRfq.filename}" to ${nextMenu}.`);
   }
 
   async function handleSend(promptOverride?: string, suggestedAgent?: AgentProfile['key']) {
@@ -727,11 +806,14 @@ export const AiAssistantView: React.FC<Props> = ({
     const currentRfq = promptOverride ? null : attachedRfq;
     if ((!rawUserText && !currentRfq) || sending || loadingConversationId || !uid) return;
 
+    const docShortLabel = currentRfq?.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ';
     const baseText =
       rawUserText ||
-      'Please review this customer RFQ, recommend what I should sell from the catalog, and help prepare an editable ETB quotation.';
+      (docShortLabel === 'RFP'
+        ? 'Please review this customer RFP, extract checklist items, and build a bid solution (no quotation).'
+        : 'Please review this customer RFQ, recommend what I should sell from the catalog, and help prepare an editable ETB quotation.');
     const promptText = currentRfq
-      ? `${baseText}\n\n[Attached Customer RFQ: ${currentRfq.filename}]\n${currentRfq.extractedText.slice(0, 6000)}`
+      ? `${baseText}\n\n[Attached Customer ${docShortLabel}: ${currentRfq.filename}]\n${currentRfq.extractedText.slice(0, 6000)}`
       : baseText;
 
     const owner = suggestedAgent ?? questionOwner(promptText);
@@ -753,6 +835,7 @@ export const AiAssistantView: React.FC<Props> = ({
       prompt: baseText,
       title: currentRfq?.title || baseText.slice(0, 64),
       docId: currentRfq?.docId,
+      docCategory: currentRfq?.docCategory,
       requirements: currentRfq?.extractedRequirements,
     });
 
@@ -760,7 +843,9 @@ export const AiAssistantView: React.FC<Props> = ({
       id: makeId('msg'),
       ownerUid: capturedUid,
       role: 'user',
-      content: currentRfq ? `${baseText}\n\n📎 Attached RFQ: ${currentRfq.filename}` : promptText,
+      content: currentRfq
+        ? `${baseText}\n\n📎 Attached ${docShortLabel}: ${currentRfq.filename} (saved to ${currentRfq.targetMenu})`
+        : promptText,
     };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
@@ -1178,7 +1263,9 @@ export const AiAssistantView: React.FC<Props> = ({
                             ) && (
                               <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] text-muted">
-                                  Like these recommendations? Turn them into a solution and editable ETB quotation.
+                                  {lastChatRequest.docCategory === 'Customer RFP'
+                                    ? 'Detected as RFP — turn this into a Checklist & bid solution (no quotation).'
+                                    : 'Like these recommendations? Turn them into a solution and editable ETB quotation.'}
                                 </span>
                                 <button
                                   type="button"
@@ -1186,6 +1273,7 @@ export const AiAssistantView: React.FC<Props> = ({
                                     onBuildSolutionFromChat({
                                       title: lastChatRequest.title,
                                       notes: lastChatRequest.prompt,
+                                      documentCategory: lastChatRequest.docCategory,
                                       sourceDocumentIds: lastChatRequest.docId ? [lastChatRequest.docId] : undefined,
                                       requirements: lastChatRequest.requirements?.map((r) => ({
                                         id: r.id,
@@ -1313,20 +1401,31 @@ export const AiAssistantView: React.FC<Props> = ({
                     </div>
                   )}
                 {attachedRfq && (
-                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-brand/30 bg-surface px-3 py-1.5 text-xs text-ink">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/30 bg-surface px-3 py-1.5 text-xs text-ink">
                     <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                       <Paperclip className="h-3.5 w-3.5 shrink-0 text-brand" />
                       <strong className="truncate">{attachedRfq.filename}</strong>
-                      <span className="text-muted">ready to analyze</span>
+                      <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand-dark">
+                        Detected: {attachedRfq.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} → {attachedRfq.targetMenu}
+                      </span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setAttachedRfq(null)}
-                      aria-label="Remove attached RFQ"
-                      className="text-muted hover:text-ink"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAttachedDocType()}
+                        className="text-[11px] font-semibold text-brand hover:underline"
+                      >
+                        Switch to {attachedRfq.docCategory === 'Customer RFP' ? 'RFQ' : 'RFP'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAttachedRfq(null)}
+                        aria-label="Remove attached document"
+                        className="text-muted hover:text-ink"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
                 <input
@@ -1341,8 +1440,8 @@ export const AiAssistantView: React.FC<Props> = ({
                     type="button"
                     disabled={uploadingRfq || sending}
                     onClick={() => rfqInputRef.current?.click()}
-                    title="Attach customer RFQ (PDF, TXT, MD)"
-                    aria-label="Attach RFQ document"
+                    title="Attach customer RFP or RFQ (auto-sorted to the right menu)"
+                    aria-label="Attach RFP or RFQ document"
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-edge bg-surface text-copy transition-colors hover:bg-mist hover:text-brand disabled:opacity-50"
                   >
                     {uploadingRfq ? (
@@ -1362,7 +1461,7 @@ export const AiAssistantView: React.FC<Props> = ({
                       }
                     }}
                     aria-label="Ask AMU a question"
-                    placeholder='Ask what to sell (e.g. "office ICT setup for 10 staff") or attach an RFQ…'
+                    placeholder='Ask what to sell or attach an RFP / RFQ (auto-saved to the right menu)…'
                     className="max-h-36 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:ring-0"
                   />
                   <button
@@ -1375,7 +1474,7 @@ export const AiAssistantView: React.FC<Props> = ({
                   </button>
                 </div>
                 <p className="mt-2 text-center text-[11px] text-slate-600">
-                  Attach an RFQ or describe what the customer needs · Enter to send · Draft prices are editable in ETB
+                  Attach an RFP (saved to RFP Documents, no quote) or RFQ (saved to RFQ Documents, editable ETB quote) · Enter to send
                 </p>
               </div>
             </form>

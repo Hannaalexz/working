@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { classifyRfpOrRfq } from '../src/lib/documentMetadata.ts';
 import { prepareSolutionWithAi } from '../src/server/aiGateway.ts';
 import type { FilteredProduct, InventoryItem } from '../src/types/enterprise.ts';
 
@@ -199,4 +200,35 @@ test('Strict grounding: drops hallucinated SKUs returned by AI model', async () 
     ['PRT-MFP-45', 'ACC-KBM-WL'],
   );
   assert.deepEqual(result.missingInfo, ['Confirm monthly print volume']);
+});
+
+test('classifyRfpOrRfq routes RFP documents to RFP Documents and RFQ documents to RFQ Documents', () => {
+  const rfpByFile = classifyRfpOrRfq(
+    'Scope of supply with mandatory compliance checklist. Not an official quotation.',
+    'amu-demo-rfp-office-ict.txt',
+  );
+  assert.equal(rfpByFile.category, 'Customer RFP');
+  assert.equal(rfpByFile.targetMenu, 'RFP Documents');
+  assert.equal(rfpByFile.confidence, 'high');
+
+  const rfpByBody = classifyRfpOrRfq(
+    'Request for Proposal: Technical proposal submission and bid evaluation criteria for campus network.',
+    'scan-2027-01.pdf',
+  );
+  assert.equal(rfpByBody.category, 'Customer RFP');
+  assert.equal(rfpByBody.targetMenu, 'RFP Documents');
+
+  const rfqByFile = classifyRfpOrRfq(
+    'Requested line items: 4 printers and 8 ink packs. Delivery within 10 days.',
+    'amu-demo-rfq-branch-print.txt',
+  );
+  assert.equal(rfqByFile.category, 'Customer RFQ');
+  assert.equal(rfqByFile.targetMenu, 'RFQ Documents');
+
+  const rfqByBody = classifyRfpOrRfq(
+    'Request for Quotation: Provide unit price and proforma pricing schedule with quote validity of 15 days.',
+    'customer-doc.pdf',
+  );
+  assert.equal(rfqByBody.category, 'Customer RFQ');
+  assert.equal(rfqByBody.targetMenu, 'RFQ Documents');
 });

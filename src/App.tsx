@@ -1942,9 +1942,10 @@ function AmuWorkspace() {
                 handleSelectNav('products-documents');
               }}
               onBuildSolutionFromChat={(payload) => {
+                const isRfp = payload.documentCategory === 'Customer RFP';
                 setSolutionPrefill({
-                  sourceType: 'text-request',
-                  allowQuotation: true,
+                  sourceType: isRfp ? 'rfp' : 'text-request',
+                  allowQuotation: !isRfp,
                   autoPrepareWithAi: true,
                   title: payload.title,
                   notes: payload.notes,
@@ -1955,8 +1956,9 @@ function AmuWorkspace() {
                   })),
                 });
                 setRequirementsStep('solution');
-                setRequirementsInitialSection('rfq-solutions');
-                handleSelectNav('requirements-rfq-solutions');
+                const targetNav = isRfp ? 'requirements-rfp-solutions' : 'requirements-rfq-solutions';
+                setRequirementsInitialSection(isRfp ? 'rfp-solutions' : 'rfq-solutions');
+                handleSelectNav(targetNav);
               }}
             />
           )}

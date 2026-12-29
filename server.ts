@@ -135,6 +135,7 @@ import {
   evaluateMultiProductCompliance,
   validateSolutionCompatibility,
 } from './src/engines/productIntelligence.ts';
+import { classifyRfpOrRfq } from './src/lib/documentMetadata.ts';
 import { deriveResourceGroup } from './src/rag/documentIntelligence.ts';
 import { computeWorkspaceNotifications } from './src/engines/notifications.ts';
 import {
@@ -1306,11 +1307,11 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'Request body must be a JSON object.' });
           return;
         }
-        const isCustomerRfqUpload =
-          req.body.category === 'Customer RFQ' &&
+        const isCustomerReqUpload =
+          (req.body.category === 'Customer RFQ' || req.body.category === 'Customer RFP') &&
           (req.body.resourceGroup === undefined || req.body.resourceGroup === 'customer-requirements');
         const perms = req.authContext.permissions;
-        const allowedToUpload = perms.manageUsersAndIntegrations || (isCustomerRfqUpload && Boolean(perms.createQuotations));
+        const allowedToUpload = perms.manageUsersAndIntegrations || (isCustomerReqUpload && Boolean(perms.createQuotations));
         if (!allowedToUpload) {
           res.status(403).json({
             error: 'Forbidden: Missing permission to upload this document.',
@@ -1322,6 +1323,7 @@ export function registerSecuredApiRoutes(
           'title',
           'category',
           'resourceGroup',
+          'autoClassifyRfpOrRfq',
           'documentScope',
           'applicableCategories',
           'modelNumbers',
@@ -1510,6 +1512,23 @@ export function registerSecuredApiRoutes(
           allowedBranchIds: allowedBranchIds as string[] | undefined,
         });
 
+        const shouldAutoClassify = req.body.autoClassifyRfpOrRfq === true;
+        let finalResult = result;
+        let classification: ReturnType<typeof classifyRfpOrRfq> | undefined;
+        if (shouldAutoClassify) {
+          classification = classifyRfpOrRfq(
+            result.document.contentText,
+            result.document.sourceFilename || sourceFilename.trim(),
+          );
+          if (classification.category !== result.document.category) {
+            const reclassifiedDoc = await svc.updateDocumentMetadata(result.document.id, {
+              category: classification.category,
+              resourceGroup: 'customer-requirements',
+            });
+            finalResult = { ...result, document: reclassifiedDoc };
+          }
+        }
+
         await recordSecurityAuditEvent({
           actorUid: req.authContext.uid,
           actorEmail: req.authContext.email,
@@ -1518,12 +1537,12 @@ export function registerSecuredApiRoutes(
           action: 'KNOWLEDGE_DOCUMENT_INGEST',
           outcome: 'SUCCESS',
           path: req.originalUrl || req.path,
-          resourceId: result.document.id,
+          resourceId: finalResult.document.id,
           branchId: req.authContext.branchId,
-          detail: `Ingested knowledge document "${result.document.title}" (scope=${result.document.documentScope}, ${result.chunksCreated} chunks, ${result.vectorsCreated ?? 0} vectors, status=${result.status}, embedding=${result.document.embeddingStatus}).`,
+          detail: `Ingested knowledge document "${finalResult.document.title}" (category=${finalResult.document.category}, scope=${finalResult.document.documentScope}, ${finalResult.chunksCreated} chunks, ${finalResult.vectorsCreated ?? 0} vectors, status=${finalResult.status}, embedding=${finalResult.document.embeddingStatus}).`,
         });
 
-        res.status(201).json(result);
+        res.status(201).json(classification ? { ...finalResult, classification } : finalResult);
       } catch (error) {
         if (error instanceof DocumentValidationError) {
           res.status(400).json({ error: error.message });

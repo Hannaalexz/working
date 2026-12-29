@@ -174,3 +174,90 @@ export function derivePlainProcessingStatus(
   }
   return { label: 'Ready for Search', tone: 'info' };
 }
+
+export interface RfpRfqClassificationResult {
+  category: 'Customer RFP' | 'Customer RFQ';
+  targetMenu: 'RFP Documents' | 'RFQ Documents';
+  confidence: 'high' | 'medium' | 'fallback';
+  reason: string;
+}
+
+/**
+ * Classifies an uploaded customer procurement document as either Customer RFP
+ * (checklist & bid document preparation, no quotation) or Customer RFQ
+ * (editable quotation workflow) using both filename and extracted text.
+ */
+export function classifyRfpOrRfq(
+  text: string,
+  filename = '',
+): RfpRfqClassificationResult {
+  const cleanName = String(filename || '').toLowerCase();
+  const cleanText = String(text || '').slice(0, 8000).toLowerCase();
+
+  let rfpScore = 0;
+  let rfqScore = 0;
+  const rfpReasons: string[] = [];
+  const rfqReasons: string[] = [];
+
+  if (/\brfp\b|request[_\s-]*for[_\s-]*proposal/i.test(cleanName)) {
+    rfpScore += 8;
+    rfpReasons.push('filename mentions RFP');
+  }
+  if (/\brfq\b|request[_\s-]*for[_\s-]*quot/i.test(cleanName)) {
+    rfqScore += 8;
+    rfqReasons.push('filename mentions RFQ');
+  }
+
+  if (/\brequest\s+for\s+proposals?\b/.test(cleanText)) {
+    rfpScore += 6;
+    rfpReasons.push('contains "Request for Proposal"');
+  }
+  if (/\brequest\s+for\s+quot(?:ation|e)s?\b/.test(cleanText)) {
+    rfqScore += 6;
+    rfqReasons.push('contains "Request for Quotation"');
+  }
+  if (/\brfp\b/.test(cleanText)) {
+    rfpScore += 4;
+    if (!rfpReasons.length) rfpReasons.push('references RFP');
+  }
+  if (/\brfq\b/.test(cleanText)) {
+    rfqScore += 4;
+    if (!rfqReasons.length) rfqReasons.push('references RFQ');
+  }
+
+  if (/\b(?:technical\s+proposal|bid\s+(?:document|evaluation|submission|bond)|evaluation\s+criteria|terms\s+of\s+reference)\b/.test(cleanText)) {
+    rfpScore += 3;
+    rfpReasons.push('bid/proposal language');
+  }
+  if (/\b(?:mandatory\s+compliance|scope\s+of\s+supply|req-\d{2})\b/.test(cleanText)) {
+    rfpScore += 2;
+    if (!rfpReasons.length) rfpReasons.push('structured RFP requirements');
+  }
+  if (/\b(?:unit\s+price|proforma|price\s+quote|pricing\s+schedule|quote\s+validity|requested\s+line\s+items)\b/.test(cleanText)) {
+    rfqScore += 3;
+    rfqReasons.push('pricing/quotation line-item language');
+  }
+
+  if (rfpScore > rfqScore) {
+    return {
+      category: 'Customer RFP',
+      targetMenu: 'RFP Documents',
+      confidence: rfpScore >= 6 ? 'high' : 'medium',
+      reason: rfpReasons.slice(0, 2).join('; ') || 'Matched RFP indicators',
+    };
+  }
+  if (rfqScore > rfpScore) {
+    return {
+      category: 'Customer RFQ',
+      targetMenu: 'RFQ Documents',
+      confidence: rfqScore >= 6 ? 'high' : 'medium',
+      reason: rfqReasons.slice(0, 2).join('; ') || 'Matched RFQ indicators',
+    };
+  }
+  return {
+    category: 'Customer RFQ',
+    targetMenu: 'RFQ Documents',
+    confidence: 'fallback',
+    reason: 'No explicit RFP or RFQ keywords detected; defaulted to RFQ Documents (you can switch it anytime)',
+  };
+}
