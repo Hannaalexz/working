@@ -956,7 +956,7 @@ export const AiAssistantView: React.FC<Props> = ({
       deliveryFee: 0,
       totalAmount: Number(p.totalAmount ?? 0),
       paymentTerms: 'Net 30 Corporate',
-      notes: 'Prepared from AMU AI Copilot advisory draft (Draft Only — Execute in Odoo 18).',
+      notes: '',
       createdByUid: uid || 'session',
     };
     exportQuotationPdf(draftQuote, {

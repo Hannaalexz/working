@@ -421,7 +421,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
       deliveryFee: draft.deliveryFee,
       totalAmount: draft.estimatedTotal ?? 0,
       paymentTerms: draft.paymentTerms,
-      notes: `${draft.status} · ${draft.taxNote}${draft.notes ? `\n${draft.notes}` : ''}`,
+      notes: draft.notes || '',
       createdByUid: draft.ownerUid,
     });
   };

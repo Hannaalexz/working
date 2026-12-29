@@ -535,9 +535,11 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setError('');
     const draft = buildDraftPreview();
     if (!draft) return;
+    const branchName = data.branches.find((b) => b.id === draft.branchId)?.name;
     exportQuotationPdf(draft, {
       isDraftProposal: true,
       isSynthetic: data.provenance?.isSynthetic,
+      branchName,
     });
   }
 
@@ -736,6 +738,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                                 exportQuotationPdf(d, {
                                   isDraftProposal: true,
                                   isSynthetic: data.provenance?.isSynthetic,
+                                  branchName: data.branches.find((b) => b.id === d.branchId)?.name,
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-xs font-medium text-copy hover:bg-mist"
@@ -856,6 +859,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
                               exportQuotationPdf(q, {
                                 isDraftProposal: false,
                                 isSynthetic: data.provenance?.isSynthetic,
+                                branchName: data.branches.find((b) => b.id === q.branchId)?.name,
                               })
                             }
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-brand-soft hover:bg-slate-200 rounded-md"

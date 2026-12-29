@@ -1,4 +1,5 @@
 import { InventoryWarranties } from './InventoryWarranties.tsx';
+import { ForecastWorkbenchPanel } from './ForecastWorkbenchPanel.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
@@ -372,7 +373,13 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               {analysis && 'As of ' + analysis.referenceDate}
             </span>
           </div>
-      {effectiveSection === 'warranty' ? <InventoryWarranties data={data} branch={branchFilter} /> : <>
+      {effectiveSection === 'warranty' ? <InventoryWarranties data={data} branch={branchFilter} /> : effectiveSection === 'forecast' ? (
+        <ForecastWorkbenchPanel
+          branchFilter={branchFilter}
+          horizon={horizon}
+          onHorizonChange={setHorizon}
+        />
+      ) : <>
       {analysis?.provenance?.partialDataset && (
         <SystemNotice tone="warning">Incomplete records — some forecasts may be withheld due to incomplete history.</SystemNotice>
       )}
@@ -408,26 +415,6 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               </>
             )}
           </section>)}
-
-          {effectiveSection === 'forecast' && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <ViewTabs
-                label="Forecast breakdown"
-                activeId={tab}
-                onChange={setTab}
-                items={[
-                  { id: 'products', label: 'Product Demand' },
-                  { id: 'categories', label: 'By Category' },
-                ]}
-              />
-            <FilterSelect
-              label="Forecast horizon"
-              value={String(horizon)}
-              onChange={(value) => setHorizon(Number(value) as ForecastHorizon)}
-              options={HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }))}
-            />
-            </div>
-          )}
 
           {effectiveSection === 'warehouse' && warehouseSummary.length > 0 && (
             <div className="space-y-2">

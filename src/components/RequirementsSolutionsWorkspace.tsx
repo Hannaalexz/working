@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   FileText,
   Globe,
-  Sparkles,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { NavigationKey } from '../navigation.ts';
@@ -275,21 +274,21 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             : solutionMode === 'rfp'
               ? 'RFP Solutions'
               : solutionMode === 'tender'
-                ? 'Tender Solutions'
+                ? 'Website Tenders'
                 : solutionMode === 'rfq'
                   ? 'RFQ Solutions'
                   : 'Solutions'
         }
         subtitle={
           isRfpWorkspace
-            ? 'Upload customer RFPs (checklist & bid documents, no quotation). For RFQs, attach the file in Ask AMU chat and it will be saved automatically under RFQ Documents.'
+            ? 'Upload customer RFP and RFQ documents to review checklists, build solutions, or prepare quotes.'
             : solutionMode === 'rfp'
-              ? 'Uploaded RFP documents — review the checklist, check compliance, and download bid submission documents (no quotation).'
+              ? 'Uploaded RFP documents — review the checklist, check compliance, and download bid documents.'
               : solutionMode === 'tender'
-                ? 'Live tenders from Opportunities — check compliance and attach bid submission documents back to the tender (no quotation).'
+                ? 'Tenders saved from Opportunities — check compliance and attach bid documents back to the tender.'
                 : solutionMode === 'rfq'
-                  ? 'Customer requests & RFQs — pick products in your solution cart and prepare an editable ETB quotation.'
-                  : 'Manage your saved solutions by source: RFP Documents, Live Tenders, or Customer RFQs.'
+                  ? 'Customer requests & RFQs — pick products and prepare an editable ETB quotation.'
+                  : 'Manage your saved solutions: RFP Solutions, Website Tenders, or RFQ Solutions.'
         }
         actions={
           isRfpWorkspace ? (
@@ -381,50 +380,31 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             ]}
           />
 
-          {docTab === 'rfq' && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/25 bg-brand-soft/45 px-4 py-3 text-xs">
-              <div className="space-y-0.5">
-                <div className="font-bold text-brand-dark">Customer price request (RFQ)?</div>
-                <p className="text-copy">
-                  Attach the RFQ file in <strong>Ask AMU</strong> chat and it will be saved here automatically. From there you can review its checklist or build an editable <strong>ETB</strong> quotation.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenAiWithPrompt('I have a customer RFQ. Please help me pick what to sell and prepare an editable ETB quotation.', {
-                    label: 'RFQ & Quote Help',
-                  })
-                }
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Open in Ask AMU Chat
-              </button>
-            </div>
-          )}
-
           <ResourceIntelligenceWorkspace
             key={docTab}
             initialTab="customer-requirements"
             allowedTabs={['customer-requirements']}
             documentFilter={docTab === 'rfq' ? isRfqDoc : (d) => !isRfqDoc(d)}
             uploadCategoryDefault={docTab === 'rfq' ? 'Customer RFQ' : 'Customer RFP'}
-            hideUploadButton={docTab === 'rfq'}
-            hideHeaderSummary={docTab === 'rfq'}
+            hideUploadButton={false}
+            hideHeaderSummary={false}
             hideFilters={true}
             simplifiedUploadForm={true}
-            uploadButtonLabel={docTab === 'rfq' ? undefined : 'Upload RFP Document'}
+            uploadButtonLabel={docTab === 'rfq' ? 'Upload RFQ Document' : 'Upload RFP Document'}
             headerSummaryLabel={
               docTab === 'rfq'
-                ? undefined
-                : 'RFP & tender files (open Checklist inside each file to review & approve)'
+                ? 'Customer RFQ documents'
+                : 'RFP & tender documents'
             }
             buildSolutionButtonLabel={docTab === 'rfq' ? 'Build Solution & Quote' : 'Build Bid Solution'}
             products={data.products}
             customers={data.customers.map((c) => ({ id: c.id, name: c.name }))}
             branchFilter={branchFilter}
             canManageKb={Boolean(canManageKb)}
+            canUploadCustomerRequirements={
+              kbData?.canUploadCustomerRequirements ??
+              Boolean(permissions.createQuotations || permissions.manageUsersAndIntegrations)
+            }
             canViewCostsAndMargins={Boolean(permissions.viewCostsAndMargins)}
             kbData={kbData}
             kbLoading={kbLoading}

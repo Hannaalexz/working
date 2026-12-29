@@ -327,8 +327,8 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     commercial: '',
     management: '',
   });
+  const [requestingStage, setRequestingStage] = useState<SubmissionReviewStage | null>(null);
   const [commentInput, setCommentInput] = useState('');
-  const [commentStage, setCommentStage] = useState<SubmissionReviewStage>('technical');
 
   // Download state
   const [approvedOnlyExport, setApprovedOnlyExport] = useState(true);
@@ -578,6 +578,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     });
 
     setStageComments((prev) => ({ ...prev, [stage]: '' }));
+    setRequestingStage(null);
     setActionError('');
     const stageLabel = SUBMISSION_REVIEW_STAGES.find((s) => s.id === stage)?.label ?? stage;
     setActionNotice(
@@ -594,7 +595,6 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     const entry: SubmissionDocumentComment = {
       id: `cmt_${Date.now().toString(36)}`,
       authorName: currentUserLabel || 'Team member',
-      stage: commentStage,
       text,
       createdAt: new Date().toISOString(),
     };
@@ -668,6 +668,15 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
           <span>{actionError}</span>
         </div>
       )}
+      {actionNotice && !actionError && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark"
+        >
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{actionNotice}</span>
+        </div>
+      )}
     </>
   );
 
@@ -682,28 +691,11 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
                 <Sparkles className="h-4 w-4 text-brand" />
-                Prepare Your Bid Package Documents
+                Bid documents
               </div>
               <p className="text-xs text-copy">
-                Create ready-to-review drafts for each required bid document using only your selected products and confirmed requirements. Each document automatically scales from 1 page to 30+ pages based on the size of the RFP, with page numbers added in PDF export.
+                Generate drafts from your selected products and confirmed checklist items.
               </p>
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted">
-                <span>
-                  <strong className="text-ink">{draft.items.length}</strong> product(s)
-                </span>
-                <span>·</span>
-                <span>
-                  <strong className="text-ink">{(draft.requirements ?? []).filter((r) => r.reviewStatus !== 'rejected').length}</strong> requirement(s)
-                </span>
-                <span>·</span>
-                <span>Compliance: <strong className="text-ink">{complianceStatus}</strong></span>
-                {draft.linkedOpportunityRef && (
-                  <>
-                    <span>·</span>
-                    <span>Ref: <strong className="font-mono text-ink">{draft.linkedOpportunityRef}</strong></span>
-                  </>
-                )}
-              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {canGenerateOrEdit && (
@@ -783,11 +775,10 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
 
                   {doc && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11px] text-muted tabular-nums">
-                      <span>v{doc.version}</span>
                       <span>~{estimateDocumentPages(doc.content)} page{estimateDocumentPages(doc.content) === 1 ? '' : 's'}</span>
-                      <span>{countDocumentWords(doc.content)} words</span>
+                      <span>Updated {doc.updatedAt.slice(0, 10)}</span>
                       {doc.editedSinceApproval && (
-                        <span className="font-semibold text-warning">Edited — needs re-approval</span>
+                        <span className="font-semibold text-warning">Edited — needs approval</span>
                       )}
                     </div>
                   )}
@@ -913,15 +904,10 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     return (
       <div className="space-y-4">
         {/* Summary & Approval Progress Bar */}
-        <div className="rounded-xl border border-line bg-wash p-4 space-y-3">
+        <div className="rounded-xl border border-line bg-wash p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-xs font-bold text-ink">
-                Review Progress: {summary.approved} of {summary.included} included document(s) fully approved
-              </div>
-              <p className="text-[11px] text-muted">
-                Each included document requires Technical, Commercial, and Management sign-off. Editing a document resets its approvals automatically.
-              </p>
+            <div className="text-sm font-bold text-ink">
+              {summary.approved} of {summary.included} documents approved
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {onSaveDraft && (
@@ -932,7 +918,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                   className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-mist disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {savingSolution ? 'Saving…' : 'Save Progress'}
+                  {savingSolution ? 'Saving…' : 'Save'}
                 </button>
               )}
               {onApproveSolution && draft.approvalStatus !== 'approved' && (
@@ -954,7 +940,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                   className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {savingToTender ? 'Saving…' : 'Save Back to Tender'}
+                  {savingToTender ? 'Saving…' : 'Save Back'}
                 </button>
               )}
             </div>
@@ -966,12 +952,6 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <div className="flex flex-wrap gap-3 text-[11px] text-muted tabular-nums">
-            <span><strong className="text-success-dark">{summary.approved}</strong> approved</span>
-            <span><strong className="text-brand-dark">{summary.inReview}</strong> in review</span>
-            <span><strong className="text-danger">{summary.changesRequested}</strong> changes requested</span>
-            <span><strong className="text-ink">{summary.draft}</strong> draft</span>
-          </div>
         </div>
 
         {renderFeedback()}
@@ -982,6 +962,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
             {docs.map((doc) => {
               const selected = selectedDoc?.type === doc.type;
               const badge = overallStatusMeta(getSubmissionDocOverallStatus(doc));
+              const approvedCount = SUBMISSION_REVIEW_STAGES.filter(
+                (st) => doc.reviews[st.id].status === 'approved',
+              ).length;
               return (
                 <button
                   key={doc.id}
@@ -989,6 +972,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                   onClick={() => {
                     setSelectedDocType(doc.type);
                     setEditorText(doc.content);
+                    setRequestingStage(null);
                     setActionError('');
                     setActionNotice('');
                   }}
@@ -1002,30 +986,11 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                     <div className="min-w-0">
                       <div className="truncate text-xs font-bold text-ink">{doc.title}</div>
                       <div className="mt-0.5 text-[11px] text-muted tabular-nums">
-                        v{doc.version} · ~{estimateDocumentPages(doc.content)}p · {countDocumentWords(doc.content)} words
+                        {approvedCount}/3 signed off
                         {!doc.includedInPackage ? ' · Excluded' : ''}
                       </div>
                     </div>
                     <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                  </div>
-                  <div className="mt-2 flex items-center gap-1.5">
-                    {SUBMISSION_REVIEW_STAGES.map((st) => {
-                      const rev = doc.reviews[st.id];
-                      return (
-                        <StatusBadge
-                          key={st.id}
-                          tone={stageBadgeTone(rev.status)}
-                          className="px-2 py-0.5 text-[10px]"
-                        >
-                          {st.shortLabel}:{' '}
-                          {rev.status === 'approved'
-                            ? '✓'
-                            : rev.status === 'changes-requested'
-                              ? '!'
-                              : '·'}
-                        </StatusBadge>
-                      );
-                    })}
                   </div>
                 </button>
               );
@@ -1039,21 +1004,18 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                 <div className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    This document was edited after a previous approval. All three review lanes (Technical, Commercial, Management) must re-approve before it counts as final for download.
+                    This document was edited after approval. Please re-approve below before downloading the final copy.
                   </span>
                 </div>
               )}
 
               <div className="rounded-xl border border-line bg-surface overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-wash px-4 py-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-bold text-ink">{selectedDoc.title}</h4>
-                      <StatusBadge tone={overallStatusMeta(activeOverall).tone}>
-                        {overallStatusMeta(activeOverall).label}
-                      </StatusBadge>
-                      <span className="text-[11px] text-muted tabular-nums">v{selectedDoc.version}</span>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <h4 className="text-sm font-bold text-ink">{selectedDoc.title}</h4>
+                    <StatusBadge tone={overallStatusMeta(activeOverall).tone}>
+                      {overallStatusMeta(activeOverall).label}
+                    </StatusBadge>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -1098,7 +1060,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                           className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1 text-xs font-semibold text-white hover:bg-brand-dark"
                         >
                           <Save className="h-3.5 w-3.5" />
-                          Save Edits
+                          Save Changes
                         </button>
                       </>
                     )}
@@ -1108,24 +1070,20 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                 <div className="p-4 space-y-3">
                   {viewMode === 'preview' && (() => {
                     const docSections = extractDocumentSections(selectedDoc.content);
-                    if (docSections.length < 2) return null;
+                    if (docSections.length < 4) return null;
                     return (
-                      <details open={docSections.length <= 6} className="rounded-lg border border-line bg-wash px-3 py-2 text-xs">
-                        <summary className="cursor-pointer font-semibold text-ink">
-                          Jump to section ({docSections.length})
-                        </summary>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {docSections.map((sec) => (
-                            <a
-                              key={sec.id}
-                              href={`#${sec.id}`}
-                              className="rounded border border-edge bg-surface px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-mist"
-                            >
-                              {sec.title}
-                            </a>
-                          ))}
-                        </div>
-                      </details>
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-wash px-3 py-2 text-xs">
+                        <span className="mr-1 text-[11px] font-semibold text-muted">Sections:</span>
+                        {docSections.map((sec) => (
+                          <a
+                            key={sec.id}
+                            href={`#${sec.id}`}
+                            className="rounded border border-edge bg-surface px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-mist"
+                          >
+                            {sec.title}
+                          </a>
+                        ))}
+                      </div>
                     );
                   })()}
                   {viewMode === 'edit' ? (
@@ -1134,7 +1092,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                       value={editorText}
                       onChange={(e) => setEditorText(e.target.value)}
                       rows={18}
-                      className="w-full rounded-lg border border-edge bg-wash px-3.5 py-3 font-mono text-xs leading-relaxed text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                      className="w-full rounded-lg border border-edge bg-wash px-3.5 py-3 text-xs leading-relaxed text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                     />
                   ) : (
                     <div className="max-h-[540px] overflow-y-auto pr-1">
@@ -1144,16 +1102,12 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                 </div>
               </div>
 
-              {/* 3 Review Sign-off Lanes */}
+              {/* Clean 3-Stage Approvals */}
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                    <ShieldCheck className="h-4 w-4 text-brand" />
-                    Approvals (all 3 required before final download)
-                  </div>
-                  <p className="text-[11px] text-muted">
-                    Use <strong>Approve</strong> when ready, or <strong>Request Changes</strong> with a note if edits are needed.
-                  </p>
+                <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <ShieldCheck className="h-4 w-4 text-brand" />
+                  Sign-offs
+                  <span className="font-normal text-muted">(3 required for final download)</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   {SUBMISSION_REVIEW_STAGES.map((stage) => {
@@ -1163,22 +1117,24 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                       rev.status === 'approved'
                         ? 'Approved'
                         : rev.status === 'changes-requested'
-                          ? 'Changes requested'
+                          ? 'Needs edits'
                           : 'Pending';
+                    const isRequesting = requestingStage === stage.id;
 
                     return (
                       <div
                         key={stage.id}
-                        className="flex flex-col justify-between gap-2.5 rounded-xl border border-line bg-surface p-3.5"
+                        className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-3.5"
                       >
-                        <div className="space-y-1.5">
+                        <div className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-ink">{stage.label}</span>
+                            <span className="text-xs font-bold text-ink">
+                              {stage.label.replace(/\s+Review$/, '')}
+                            </span>
                             <StatusBadge tone={tone}>{statusLabel}</StatusBadge>
                           </div>
-                          <p className="text-[11px] text-muted">{stage.description}</p>
                           {rev.reviewerName && rev.reviewedAt && (
-                            <p className="text-[11px] text-copy">
+                            <p className="text-[11px] text-muted">
                               {rev.reviewerName} · {rev.reviewedAt.slice(0, 10)}
                             </p>
                           )}
@@ -1190,35 +1146,66 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                         </div>
 
                         {canGenerateOrEdit && (
-                          <div className="space-y-2 pt-1">
-                            <input
-                              type="text"
-                              value={stageComments[stage.id]}
-                              onChange={(e) =>
-                                setStageComments((prev) => ({ ...prev, [stage.id]: e.target.value }))
-                              }
-                              placeholder="Note (required to request changes)…"
-                              className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-[11px] text-ink"
-                            />
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleStageDecision(stage.id, 'approved')}
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
-                              >
-                                <Check className="h-3 w-3" />
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                title="Send this document back with a note describing what should be updated"
-                                onClick={() => handleStageDecision(stage.id, 'changes-requested')}
-                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-danger/35 bg-danger-soft px-2 py-1.5 text-[11px] font-semibold text-danger hover:opacity-90 whitespace-nowrap"
-                              >
-                                <XCircle className="h-3 w-3" />
-                                Request Changes
-                              </button>
-                            </div>
+                          <div className="space-y-2">
+                            {isRequesting && (
+                              <div className="space-y-1.5">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={stageComments[stage.id]}
+                                  onChange={(e) =>
+                                    setStageComments((prev) => ({
+                                      ...prev,
+                                      [stage.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="What needs to change?"
+                                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStageDecision(stage.id, 'changes-requested')}
+                                    className="inline-flex flex-1 items-center justify-center rounded-md bg-danger px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                  >
+                                    Send Back
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRequestingStage(null);
+                                      setActionError('');
+                                    }}
+                                    className="rounded-md border border-edge px-2 py-1.5 text-[11px] text-copy hover:bg-wash"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                            {!isRequesting && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStageDecision(stage.id, 'approved')}
+                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRequestingStage(stage.id);
+                                    setActionError('');
+                                  }}
+                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-danger/35 bg-danger-soft px-2 py-1.5 text-[11px] font-semibold text-danger hover:opacity-90 whitespace-nowrap"
+                                >
+                                  <XCircle className="h-3 w-3" />
+                                  Request Edits
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1227,14 +1214,14 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                 </div>
               </div>
 
-              {/* Comments Thread */}
+              {/* Single Clean Notes Thread */}
               <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
                   <MessageSquare className="h-4 w-4 text-brand" />
-                  Review Notes &amp; Comments ({selectedDoc.comments.length})
+                  Notes ({selectedDoc.comments.length})
                 </div>
 
-                {selectedDoc.comments.length > 0 ? (
+                {selectedDoc.comments.length > 0 && (
                   <ul className="space-y-2">
                     {selectedDoc.comments.map((cmt) => (
                       <li key={cmt.id} className="rounded-lg border border-line bg-wash px-3 py-2 text-xs">
@@ -1249,23 +1236,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <p className="text-xs text-muted">No comments yet for this document.</p>
                 )}
 
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <select
-                    aria-label="Comment lane"
-                    value={commentStage}
-                    onChange={(e) => setCommentStage(e.target.value as SubmissionReviewStage)}
-                    className="rounded-lg border border-edge bg-wash px-2.5 py-1.5 text-xs text-ink"
-                  >
-                    {SUBMISSION_REVIEW_STAGES.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.label}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex gap-2">
                   <input
                     type="text"
                     value={commentInput}
@@ -1273,8 +1246,8 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleAddComment();
                     }}
-                    placeholder="Add a note for reviewers…"
-                    className="flex-1 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs text-ink"
+                    placeholder="Add a note…"
+                    className="flex-1 rounded-lg border border-edge bg-wash px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1282,7 +1255,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                     disabled={!commentInput.trim()}
                     className="rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
                   >
-                    Post Note
+                    Post
                   </button>
                 </div>
               </div>
@@ -1322,15 +1295,15 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-bold text-ink">Submission Package Readiness</h4>
+              <h4 className="text-sm font-bold text-ink">Download Package</h4>
               <StatusBadge tone={summary.readyForFinalExport ? 'success' : 'warning'}>
                 {summary.readyForFinalExport
-                  ? 'Ready for final export'
+                  ? 'Ready'
                   : `${summary.approved}/${summary.included} approved`}
               </StatusBadge>
             </div>
             <p className="text-xs text-muted">
-              Export approved documents individually as PDF or Markdown, or download the complete package as a single ZIP with an approval index.
+              Download individual PDFs or export the full set as one ZIP file.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1340,7 +1313,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
               className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-ink hover:bg-mist"
             >
               <FileCode2 className="h-3.5 w-3.5" />
-              Download Index (.md)
+              Summary List
             </button>
             <button
               type="button"
@@ -1354,8 +1327,8 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                 <Archive className="h-3.5 w-3.5" />
               )}
               {exportingKey === 'zip'
-                ? 'Bundling ZIP…'
-                : `Download Package (.zip · ${exportableDocs.length})`}
+                ? 'Preparing ZIP…'
+                : `Download ZIP (${exportableDocs.length})`}
             </button>
           </div>
         </div>
@@ -1369,7 +1342,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
               onChange={() => setApprovedOnlyExport(true)}
               className="text-brand"
             />
-            Approved documents only (Recommended)
+            Approved only
           </label>
           <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-copy">
             <input
@@ -1379,7 +1352,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
               onChange={() => setApprovedOnlyExport(false)}
               className="text-brand"
             />
-            Include drafts (watermarked DRAFT)
+            Include drafts
           </label>
         </div>
       </div>
@@ -1432,7 +1405,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                   <td className="px-4 py-3">
                     <div className="font-semibold text-ink">{doc.title}</div>
                     <div className="mt-0.5 text-[11px] text-muted tabular-nums">
-                      v{doc.version} · ~{estimateDocumentPages(doc.content)} page{estimateDocumentPages(doc.content) === 1 ? '' : 's'} · {countDocumentWords(doc.content)} words · Updated {doc.updatedAt.slice(0, 10)}
+                      ~{estimateDocumentPages(doc.content)} page{estimateDocumentPages(doc.content) === 1 ? '' : 's'} · Updated {doc.updatedAt.slice(0, 10)}
                     </div>
                   </td>
                   <td className="px-4 py-3">

@@ -74,7 +74,7 @@ test('primary navigation contains the exact 12 simplified business menus with on
   assert.equal(byKey.get('opportunities')?.children, undefined);
   assert.deepEqual(
     byKey.get('requirements-solutions')?.children?.map((c) => c.title),
-    ['RFP & RFQ Documents', 'RFP Solutions', 'Tender Solutions', 'RFQ Solutions'],
+    ['RFP & RFQ Documents', 'RFP Solutions', 'Website Tenders', 'RFQ Solutions'],
   );
   assert.equal(byKey.get('quotations')?.children, undefined);
   assert.equal(byKey.get('inventory')?.children, undefined);

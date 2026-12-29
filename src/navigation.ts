@@ -253,7 +253,7 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
       },
       {
         key: 'requirements-tender-solutions',
-        title: 'Tender Solutions',
+        title: 'Website Tenders',
         icon: Globe,
       },
       {

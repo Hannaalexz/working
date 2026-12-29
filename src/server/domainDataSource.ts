@@ -994,7 +994,7 @@ const SYNTHETIC_QUOTATIONS: Quotation[] = [
   },
 ];
 
-const SYNTHETIC_SALES_ORDERS: SalesOrder[] = [
+const BASE_SYNTHETIC_SALES_ORDERS: SalesOrder[] = [
   { id: 'ord_901', orderNumber: 'DEMO-SO-0901', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', branchId: 'branch_addis_hq', productId: 'prod_mfp_5200', sku: 'MFP-5200-NET', quantity: 4, totalAmount: 7560, orderDate: '2026-09-04', createdByUid: 'synthetic_seed' },
   { id: 'ord_902', orderNumber: 'DEMO-SO-0902', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', branchId: 'branch_addis_hq', productId: 'prod_tnr_8500b', sku: 'TNR-8500-BLK', quantity: 18, totalAmount: 2970, orderDate: '2026-09-19', createdByUid: 'synthetic_seed' },
   { id: 'ord_903', orderNumber: 'DEMO-SO-0903', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', branchId: 'branch_addis_hq', productId: 'prod_mfp_8500', sku: 'MFP-8500-PRO', quantity: 2, totalAmount: 6900, orderDate: '2026-09-28', createdByUid: 'synthetic_seed' },
@@ -1007,6 +1007,76 @@ const SYNTHETIC_SALES_ORDERS: SalesOrder[] = [
   { id: 'ord_910', orderNumber: 'DEMO-SO-0910', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', branchId: 'branch_addis_hq', productId: 'prod_mfp_8500', sku: 'MFP-8500-PRO', quantity: 4, totalAmount: 13800, orderDate: '2026-11-24', createdByUid: 'synthetic_seed' },
   { id: 'ord_911', orderNumber: 'DEMO-SO-0911', customerId: 'cust_demo_logistics', customerName: 'Demo Horizon Logistics', branchId: 'branch_adama', productId: 'prod_mfp_5200', sku: 'MFP-5200-NET', quantity: 2, totalAmount: 3780, orderDate: '2026-12-03', createdByUid: 'synthetic_seed' },
   { id: 'ord_912', orderNumber: 'DEMO-SO-0912', customerId: 'cust_demo_legal', customerName: 'Demo Atlas Chambers', branchId: 'branch_addis_hq', productId: 'prod_tnr_528', sku: 'TNR-528-HY', quantity: 14, totalAmount: 2030, orderDate: '2026-12-10', createdByUid: 'synthetic_seed' },
+];
+
+// Deterministic 12-month history (2026-01 to 2026-12) so forecasting & backtesting run immediately in demo mode.
+function buildSyntheticHistoricalOrders(): SalesOrder[] {
+  const specs: Array<{
+    productId: string;
+    sku: string;
+    unitPrice: number;
+    branchId: string;
+    customerId: string;
+    customerName: string;
+    monthly: number[];
+    day: number;
+  }> = [
+    // Rising demand — flagship hardware & consumables
+    { productId: 'prod_mfp_8500', sku: 'MFP-8500-PRO', unitPrice: 3450, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [2, 2, 3, 2, 3, 3, 4, 3, 3, 5, 2, 6], day: 12 },
+    { productId: 'prod_tnr_8500b', sku: 'TNR-8500-BLK', unitPrice: 165, branchId: 'branch_addis_hq', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', monthly: [16, 18, 20, 19, 22, 24, 23, 25, 10, 8, 30, 34], day: 14 },
+    { productId: 'prod_lt_pro14', sku: 'CMP-PRO14-I7', unitPrice: 1380, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [6, 7, 8, 7, 9, 10, 11, 10, 12, 13, 14, 16], day: 16 },
+    { productId: 'prod_ap_wifi6', sku: 'NET-AP6-PRO', unitPrice: 245, branchId: 'branch_adama', customerId: 'cust_demo_logistics', customerName: 'Demo Horizon Logistics', monthly: [8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22], day: 11 },
+    { productId: 'prod_ups_2200', sku: 'PWR-UPS-2200R', unitPrice: 1790, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 7], day: 18 },
+    { productId: 'prod_mon_27q', sku: 'MON-27Q-IPS', unitPrice: 485, branchId: 'branch_addis_hq', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', monthly: [10, 11, 12, 11, 14, 15, 15, 16, 18, 19, 21, 23], day: 9 },
+    // Stable demand
+    { productId: 'prod_mfp_5200', sku: 'MFP-5200-NET', unitPrice: 1890, branchId: 'branch_addis_hq', customerId: 'cust_demo_legal', customerName: 'Demo Atlas Chambers', monthly: [4, 5, 4, 5, 4, 5, 4, 5, 1, 2, 5, 3], day: 15 },
+    { productId: 'prod_tnr_528', sku: 'TNR-528-HY', unitPrice: 145, branchId: 'branch_adama', customerId: 'cust_demo_logistics', customerName: 'Demo Horizon Logistics', monthly: [22, 24, 21, 25, 23, 24, 22, 25, 23, 14, 0, 10], day: 17 },
+    { productId: 'prod_scn_900', sku: 'SCN-900-ADF', unitPrice: 1120, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [5, 6, 5, 6, 5, 6, 6, 5, 6, 1, 6, 5], day: 20 },
+    { productId: 'prod_sw_24p', sku: 'NET-SW24-POE', unitPrice: 1620, branchId: 'branch_addis_hq', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', monthly: [5, 5, 6, 5, 6, 5, 5, 6, 5, 6, 5, 6], day: 21 },
+    { productId: 'prod_srv_dl380', sku: 'SRV-DL380-G11', unitPrice: 6850, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [2, 2, 1, 2, 2, 2, 2, 2, 1, 2, 2, 2], day: 22 },
+    { productId: 'prod_nas_rs1221', sku: 'NAS-RS1221-8B', unitPrice: 2490, branchId: 'branch_addis_hq', customerId: 'cust_demo_legal', customerName: 'Demo Atlas Chambers', monthly: [2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3], day: 19 },
+    { productId: 'prod_lic_win', sku: 'LIC-OS-SRV-STD', unitPrice: 1090, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [4, 4, 5, 4, 4, 5, 4, 4, 5, 4, 5, 5], day: 8 },
+    { productId: 'prod_acc_dock', sku: 'ACC-DOCK-USBC', unitPrice: 285, branchId: 'branch_addis_hq', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', monthly: [9, 10, 9, 11, 10, 10, 11, 10, 12, 11, 12, 13], day: 13 },
+    { productId: 'prod_inf_rack42', sku: 'INF-RACK-42U', unitPrice: 1450, branchId: 'branch_addis_hq', customerId: 'cust_demo_bank', customerName: 'Demo National Bank PLC', monthly: [2, 2, 3, 2, 2, 3, 2, 2, 3, 2, 3, 3], day: 23 },
+    { productId: 'prod_inf_dac', sku: 'CBL-DAC-SFP10G', unitPrice: 68, branchId: 'branch_addis_hq', customerId: 'cust_demo_uni', customerName: 'Demo Tech Institute', monthly: [18, 20, 19, 21, 20, 22, 21, 23, 22, 24, 23, 25], day: 7 },
+    // Declining demand
+    { productId: 'prod_prt_3100', sku: 'PRT-3100-DESK', unitPrice: 740, branchId: 'branch_hawassa', customerId: 'cust_demo_health', customerName: 'Demo Health Partners', monthly: [9, 8, 8, 7, 7, 6, 6, 5, 5, 4, 1, 3], day: 10 },
+    { productId: 'prod_ups_650', sku: 'PWR-UPS-650D', unitPrice: 145, branchId: 'branch_hawassa', customerId: 'cust_demo_health', customerName: 'Demo Health Partners', monthly: [14, 13, 12, 12, 11, 10, 10, 9, 8, 8, 7, 6], day: 24 },
+    { productId: 'prod_inf_legacy', sku: 'INF-PATCH-24E', unitPrice: 55, branchId: 'branch_addis_hq', customerId: 'cust_demo_mfg', customerName: 'Demo Rift Manufacturing', monthly: [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4], day: 25 },
+    // Slow-moving items (no recent sales in Q4)
+    { productId: 'prod_ink_5790', sku: 'INK-5790-XL', unitPrice: 92, branchId: 'branch_hawassa', customerId: 'cust_demo_health', customerName: 'Demo Health Partners', monthly: [6, 5, 4, 4, 3, 2, 2, 1, 0, 0, 0, 0], day: 16 },
+    { productId: 'prod_kit_850', sku: 'KIT-MNT-850', unitPrice: 380, branchId: 'branch_hawassa', customerId: 'cust_demo_health', customerName: 'Demo Health Partners', monthly: [3, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0, 0], day: 18 },
+  ];
+
+  const rows: SalesOrder[] = [];
+  let seq = 1001;
+  for (const spec of specs) {
+    spec.monthly.forEach((qty, idx) => {
+      if (qty <= 0) return;
+      const month = String(idx + 1).padStart(2, '0');
+      const day = String(spec.day).padStart(2, '0');
+      rows.push({
+        id: `ord_hist_${seq}`,
+        orderNumber: `DEMO-SO-${seq}`,
+        customerId: spec.customerId,
+        customerName: spec.customerName,
+        branchId: spec.branchId,
+        productId: spec.productId,
+        sku: spec.sku,
+        quantity: qty,
+        totalAmount: qty * spec.unitPrice,
+        orderDate: `2026-${month}-${day}`,
+        createdByUid: 'synthetic_seed',
+      });
+      seq += 1;
+    });
+  }
+  return rows;
+}
+
+const SYNTHETIC_SALES_ORDERS: SalesOrder[] = [
+  ...BASE_SYNTHETIC_SALES_ORDERS,
+  ...buildSyntheticHistoricalOrders(),
 ];
 
 const SYNTHETIC_REPLENISHMENTS: ReplenishmentOpportunity[] = [

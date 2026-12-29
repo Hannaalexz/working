@@ -91,8 +91,8 @@ test('Batch 2C.2: Removed operational Firestore write helpers and component Fire
     path.join(WORKSPACE_ROOT, 'src', 'utils', 'exportReports.ts'),
     'utf8',
   );
-  assert.equal(exportReportsSrc.includes('AMU SALES INTELLIGENCE'), true);
-  assert.equal(exportReportsSrc.includes('Odoo 18'), true);
+  assert.equal(exportReportsSrc.includes('QUOTATION'), true);
+  assert.equal(exportReportsSrc.includes('Odoo 18'), false);
   assert.equal(/\b(ALTA|Meridian|MERIDIAN)\b/.test(exportReportsSrc), false);
 
   const collectionRefs = [

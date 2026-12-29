@@ -100,7 +100,7 @@ const TENDER_WORKFLOW_TABS: Array<{ id: SolutionWorkflowStep; num: number; short
   { id: 'start', num: 1, shortLabel: 'Start', title: 'Start solution' },
   { id: 'requirements', num: 2, shortLabel: 'Checklist', title: 'Tender checklist' },
   { id: 'products', num: 3, shortLabel: 'Products', title: 'Products & quantities' },
-  { id: 'compliance', num: 4, shortLabel: 'Compliance', title: 'Validate compliance' },
+  { id: 'compliance', num: 4, shortLabel: 'Compliance', title: 'Compliance & compatibility' },
   { id: 'documents', num: 5, shortLabel: 'Bid Docs', title: 'Prepare bid documents' },
   { id: 'submission-review', num: 6, shortLabel: 'Approve', title: 'Review, edit and approve' },
   { id: 'download', num: 7, shortLabel: 'Download', title: 'Download submission package' },
@@ -979,7 +979,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     lockedSourceTab === 'rfp'
       ? 'Back to RFP Solutions'
       : lockedSourceTab === 'tender'
-        ? 'Back to Tender Solutions'
+        ? 'Back to Website Tenders'
         : lockedSourceTab === 'rfq'
           ? 'Back to RFQ Solutions'
           : `Saved (${savedSolutions.length})`;
@@ -988,7 +988,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     lockedSourceTab === 'rfp'
       ? 'New RFP Solution'
       : lockedSourceTab === 'tender'
-        ? 'New Tender Solution'
+        ? 'New Website Tender'
         : lockedSourceTab === 'rfq'
           ? 'New RFQ Solution'
           : 'New Solution';
@@ -1002,18 +1002,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <h2 className="text-base font-bold text-ink truncate">
                 {draft.title || 'New solution'}
               </h2>
-              {draft.items.length > 0 && !isSolutionOutdated && (
-                <button
-                  type="button"
-                  onClick={() => setShowCompatModal(true)}
-                  title="Click to view compatibility check details"
-                  className="inline-flex cursor-pointer items-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 hover:opacity-85 transition-opacity"
-                >
-                  <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
-                    {compatibilityPlain} · View details
-                  </StatusBadge>
-                </button>
-              )}
               {isSolutionOutdated && (
                 <StatusBadge tone="warning">Changed — re-check compliance</StatusBadge>
               )}
@@ -1191,33 +1179,19 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-ink">{activeStepMeta.title}</h3>
           <div className="flex flex-wrap items-center gap-1.5">
-            {isTenderNoQuote ? (
-              <StatusBadge tone="info">
-                {draft.workflowSourceType === 'tender' || draft.linkedOpportunityId
-                  ? 'Live Tender · No Quote'
-                  : 'RFP Document · No Quote'}
-              </StatusBadge>
-            ) : (
-              <StatusBadge tone="success">Customer RFQ · ETB Quotation</StatusBadge>
-            )}
             {draft.approvalStatus === 'approved' && (
               <StatusBadge tone="success">Approved</StatusBadge>
             )}
-            {draft.approvalStatus === 'needs-review' && draft.items.length > 0 && (
-              <>
-                <StatusBadge tone="warning">Needs Review</StatusBadge>
-                {onApproveSolution && effectiveStep === 'compliance' && (
-                  <button
-                    type="button"
-                    onClick={onApproveSolution}
-                    disabled={savingToTender}
-                    className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark disabled:opacity-50"
-                  >
-                    <Check className="h-3 w-3" />
-                    Approve Solution
-                  </button>
-                )}
-              </>
+            {draft.approvalStatus === 'needs-review' && draft.items.length > 0 && onApproveSolution && effectiveStep === 'compliance' && (
+              <button
+                type="button"
+                onClick={onApproveSolution}
+                disabled={savingToTender}
+                className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark disabled:opacity-50"
+              >
+                <Check className="h-3 w-3" />
+                Approve Solution
+              </button>
             )}
           </div>
         </div>
@@ -1328,100 +1302,63 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="solution-customer-link" className="text-xs font-semibold text-ink">
-                    Select customer or lead
-                  </label>
-                </div>
-                <select
-                  id="solution-customer-link"
-                  value={
-                    linkedIntakeId
-                      ? `intake:${linkedIntakeId}`
-                      : linkedCustomerId
-                        ? `customer:${linkedCustomerId}`
-                        : ''
-                  }
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    if (!raw) {
-                      setLinkedCustomerId('');
-                      setLinkedIntakeId('');
-                      return;
-                    }
-                    if (raw.startsWith('intake:')) {
-                      const iid = raw.slice('intake:'.length);
-                      setLinkedCustomerId('');
-                      setLinkedIntakeId(iid);
-                      const match = availableIntakes.find((i) => i.id === iid);
-                      if (match) {
-                        setDraft((prev) => ({
-                          ...prev,
-                          customerName: match.companyName,
-                          targetBranchId: prev.targetBranchId || match.branchId,
-                          requirementsNotes: prev.requirementsNotes || match.requirementsSummary || '',
-                          updatedAt: new Date().toISOString(),
-                        }));
-                      }
-                    } else if (raw.startsWith('customer:')) {
-                      const cid = raw.slice('customer:'.length);
-                      setLinkedIntakeId('');
-                      setLinkedCustomerId(cid);
-                      const match = customers.find((c) => c.id === cid);
-                      if (match) {
-                        setDraft((prev) => ({
-                          ...prev,
-                          customerName: match.name,
-                          targetBranchId: prev.targetBranchId || match.branchId,
-                          updatedAt: new Date().toISOString(),
-                        }));
-                      }
-                    }
-                  }}
-                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-                >
-                  <option value="">Choose an existing customer or lead…</option>
-                  {customers.length > 0 && (
-                    <optgroup label={isSynthetic ? 'Demo Customers' : 'Odoo Customers'}>
-                      {customers.map((c) => (
-                        <option key={c.id} value={`customer:${c.id}`}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {availableIntakes.length > 0 && (
-                    <optgroup label="Leads">
-                      {availableIntakes.map((i) => (
-                        <option key={i.id} value={`intake:${i.id}`}>
-                          {i.companyName}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="solution-customer-name" className="text-xs font-semibold text-ink">
-                    Or type customer name
-                  </label>
-                </div>
+                <label htmlFor="solution-customer-name" className="text-xs font-semibold text-ink">
+                  Customer or lead
+                </label>
                 <input
                   id="solution-customer-name"
                   type="text"
+                  list="solution-customer-options"
                   value={draft.customerName}
-                  placeholder="Customer name (optional)"
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      customerName: e.target.value,
-                      updatedAt: new Date().toISOString(),
-                    }))
-                  }
+                  placeholder="Type or choose a customer or lead…"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const normalized = val.trim().toLowerCase();
+                    const matchedCustomer = normalized
+                      ? customers.find((c) => c.name.trim().toLowerCase() === normalized)
+                      : undefined;
+                    const matchedIntake = !matchedCustomer && normalized
+                      ? availableIntakes.find((i) => i.companyName.trim().toLowerCase() === normalized)
+                      : undefined;
+                    if (matchedCustomer) {
+                      setLinkedIntakeId('');
+                      setLinkedCustomerId(matchedCustomer.id);
+                      setDraft((prev) => ({
+                        ...prev,
+                        customerName: matchedCustomer.name,
+                        targetBranchId: prev.targetBranchId || matchedCustomer.branchId,
+                        updatedAt: new Date().toISOString(),
+                      }));
+                    } else if (matchedIntake) {
+                      setLinkedCustomerId('');
+                      setLinkedIntakeId(matchedIntake.id);
+                      setDraft((prev) => ({
+                        ...prev,
+                        customerName: matchedIntake.companyName,
+                        targetBranchId: prev.targetBranchId || matchedIntake.branchId,
+                        requirementsNotes: prev.requirementsNotes || matchedIntake.requirementsSummary || '',
+                        updatedAt: new Date().toISOString(),
+                      }));
+                    } else {
+                      setLinkedCustomerId('');
+                      setLinkedIntakeId('');
+                      setDraft((prev) => ({
+                        ...prev,
+                        customerName: val,
+                        updatedAt: new Date().toISOString(),
+                      }));
+                    }
+                  }}
                   className="w-full rounded-lg border border-edge bg-surface px-3 py-2.5 text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                 />
+                <datalist id="solution-customer-options">
+                  {customers.map((c) => (
+                    <option key={`c_${c.id}`} value={c.name} />
+                  ))}
+                  {availableIntakes.map((i) => (
+                    <option key={`i_${i.id}`} value={i.companyName} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="space-y-1.5">
@@ -1450,29 +1387,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               </div>
 
             </div>
-            <details className="rounded-lg border border-line p-3 text-xs">
-              <summary className="cursor-pointer font-semibold text-brand">Power and rack checks</summary>
-              <div className="mt-3 space-y-2">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={requireBackupPower}
-                    onChange={(e) => setRequireBackupPower(e.target.checked)}
-                    className="rounded border-edge text-brand"
-                  />
-                  Check backup power
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={requireRackEnclosure}
-                    onChange={(e) => setRequireRackEnclosure(e.target.checked)}
-                    className="rounded border-edge text-brand"
-                  />
-                  Check rack fit
-                </label>
-              </div>
-            </details>
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1656,10 +1570,24 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   Customer requirements ({activeRequirements.length})
                 </h4>
                 {needsReviewReqCount > 0 && (
-                  <ProvenanceLabel
-                    kind="needs-review"
-                    detail={`${needsReviewReqCount} waiting for your confirmation`}
-                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        requirements: (prev.requirements ?? []).map((r) =>
+                          r.reviewStatus === 'needs-review'
+                            ? { ...r, reviewStatus: 'confirmed' }
+                            : r,
+                        ),
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark"
+                  >
+                    <Check className="h-3 w-3" />
+                    Confirm all ({needsReviewReqCount})
+                  </button>
                 )}
               </div>
 
@@ -1678,22 +1606,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                             <span className="font-mono text-[11px] font-semibold text-brand">
                               {req.requirementCode}
                             </span>
-                            {req.mandatory && (
-                              <span className="text-[11px] font-medium text-danger">Required</span>
-                            )}
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <ProvenanceLabel
-                              kind={
-                                req.source === 'extracted-document'
-                                  ? 'document'
-                                  : req.source === 'ai-suggestion'
-                                    ? 'ai-suggestion'
-                                    : 'user-input'
-                              }
-                            />
-                            <span aria-hidden="true" className="text-slate-300">·</span>
                             {req.reviewStatus === 'confirmed' ? (
-                              <ProvenanceLabel kind="verified" detail="Reviewed and confirmed" />
+                              <ProvenanceLabel kind="verified" detail="Confirmed" />
                             ) : req.reviewStatus === 'rejected' ? (
                               <span className="text-[11px] font-medium text-slate-400">Removed from scope</span>
                             ) : (
@@ -1898,11 +1812,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                               </div>
                               <div className="text-[11px] text-muted">
                                 <span className="font-mono">{metaText}</span>
-                                {isCatalogMissing && (
-                                  <span className="ml-1.5 font-medium text-warning">
-                                    — remove or replace from catalog below
-                                  </span>
-                                )}
                               </div>
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
@@ -2126,8 +2035,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                           <strong>Supporting source:</strong> {rec.evidence}
                         </p>
                         <p className="text-[11px] text-warning">
-                          <strong>Missing or to check:</strong> {rec.missingInfo}{' '}
-                          {rec.needsHumanReview ? '· Human review needed.' : ''}
+                          <strong>To check:</strong> {rec.missingInfo}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -2554,36 +2462,33 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowTechnicalDetails((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-brand hover:underline"
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-ink hover:text-brand"
               >
-                <span>
-                  Product compatibility check: <strong>{compatibilityPlain}</strong> —{' '}
-                  {showTechnicalDetails ? 'Hide technical details' : 'Show details'}
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>Power, rack &amp; accessories</span>
+                  <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                    {compatibilityPlain}
+                  </StatusBadge>
                 </span>
-                {showTechnicalDetails ? (
-                  <ChevronUp className="h-4 w-4 shrink-0" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 shrink-0" />
-                )}
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-brand">
+                  {showTechnicalDetails ? 'Hide' : 'Show'}
+                  {showTechnicalDetails ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </span>
               </button>
 
               {showTechnicalDetails && (
-                <div className="space-y-5 pt-1 text-xs">
-                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg bg-canvas px-4 py-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 font-semibold text-ink">
-                        <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
-                          {compatibilityPlain}
-                        </StatusBadge>
-                        <span>Automatic compatibility check</span>
-                      </div>
-                      <p className="text-slate-700">{solutionValidation.summary}</p>
-                    </div>
+                <div className="space-y-4 pt-1 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-canvas px-4 py-2.5">
+                    <p className="text-copy">{solutionValidation.summary}</p>
                     <button
                       type="button"
                       disabled={draft.items.length === 0}
                       onClick={onExplainValidationWithAi}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       Explain with AMU
@@ -2658,18 +2563,18 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   </div>
 
                   {/* Rack fit */}
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-ink">Rack cabinet fit</h4>
-                    <p className="text-slate-600">
-                      {!solutionValidation.rackSummary.applicable
-                        ? 'Not applicable — none of the selected products need rack mounting.'
-                        : `${solutionValidation.rackSummary.requiredRackUnits}U required${
-                            solutionValidation.rackSummary.availableCabinetUnits > 0
-                              ? ` out of ${solutionValidation.rackSummary.availableCabinetUnits}U available`
-                              : ' (no cabinet selected)'
-                          }. ${solutionValidation.rackSummary.statusNote}`}
-                    </p>
-                  </div>
+                  {solutionValidation.rackSummary.applicable && (
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-ink">Rack cabinet fit</h4>
+                      <p className="text-muted">
+                        {`${solutionValidation.rackSummary.requiredRackUnits}U required${
+                          solutionValidation.rackSummary.availableCabinetUnits > 0
+                            ? ` out of ${solutionValidation.rackSummary.availableCabinetUnits}U available`
+                            : ' (no cabinet selected)'
+                        }. ${solutionValidation.rackSummary.statusNote}`}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Missing dependencies */}
                   {solutionValidation.missingComponents.length > 0 && (
@@ -2738,20 +2643,17 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                     </div>
                   )}
 
-                  {/* 4 clarifying questions */}
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-bold text-ink">
-                        Questions to clarify with the customer
-                      </h4>
-                      <ProvenanceLabel kind="ai-suggestion" />
-                    </div>
-                    <ol className="list-decimal space-y-1 pl-5 text-slate-700">
+                  {/* Clarifying questions (collapsed by default to reduce noise) */}
+                  <details className="rounded-lg border border-line bg-surface px-3.5 py-2.5">
+                    <summary className="cursor-pointer text-xs font-semibold text-ink">
+                      Questions to clarify with the customer ({clarifyingQuestions.length})
+                    </summary>
+                    <ol className="mt-2 list-decimal space-y-1 pl-5 text-copy">
                       {clarifyingQuestions.map((q, idx) => (
                         <li key={idx}>{q.replace(/\*\*/g, '')}</li>
                       ))}
                     </ol>
-                  </div>
+                  </details>
                 </div>
               )}
             </div>
@@ -2799,39 +2701,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 6: REVIEW THE SOLUTION (STANDARD QUOTE WORKFLOW) */}
         {!isTenderNoQuote && effectiveStep === 'review' && (
           <div className="space-y-4">
-            {/* AI Preparation Summary + Edit / Approve / Next-Action Bar */}
-            {(draft.aiPreparationSummary || onApproveSolution || isTenderNoQuote) && (
-              <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
-                        <Sparkles className="h-3.5 w-3.5 text-brand" />
-                        {draft.aiPreparationMode === 'gemini-live'
-                          ? 'AI-Prepared Solution (Gemini)'
-                          : draft.aiPreparationMode === 'deterministic-fallback'
-                            ? 'AI-Prepared Solution (Catalog Match)'
-                            : 'Solution Review & Approval'}
-                      </span>
-                      <StatusBadge tone={draft.approvalStatus === 'approved' ? 'success' : 'warning'}>
-                        {draft.approvalStatus === 'approved' ? 'Approved' : 'Needs Review'}
-                      </StatusBadge>
-                      {isTenderNoQuote && (
-                        <StatusBadge tone="neutral">
-                          {isRfpBid ? 'RFP · Bid Doc Only (No Quotation)' : 'Tender · Documented Only (No Quotation)'}
-                        </StatusBadge>
-                      )}
-                    </div>
-                    {draft.aiPreparationSummary && (
-                      <p className="text-xs text-copy">{draft.aiPreparationSummary}</p>
-                    )}
-                    {draft.aiMissingInfo && draft.aiMissingInfo.length > 0 && (
-                      <p className="text-[11px] text-warning">
-                        <strong>Check before approval:</strong> {draft.aiMissingInfo.join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+            {/* Review header & actions */}
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-ink">Solution Review</span>
+                  {draft.approvalStatus === 'approved' && (
+                    <StatusBadge tone="success">Approved</StatusBadge>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => goToStep('products', 'review')}
@@ -2886,7 +2765,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                   </div>
                 </div>
               </div>
-            )}
 
             <dl className="grid grid-cols-2 gap-4 border-b border-line pb-5 text-xs sm:grid-cols-4 tabular-nums">
               <div>

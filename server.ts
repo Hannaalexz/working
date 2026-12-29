@@ -20,6 +20,16 @@ import {
   type ForecastHorizon,
 } from './src/engines/forecasting.ts';
 import {
+  buildCombinedForecast,
+  type ExternalSignalCategory,
+} from './src/engines/combinedForecast.ts';
+import {
+  addCustomExternalSignal,
+  deleteCustomExternalSignal,
+  getExternalForecastState,
+  runLiveExternalMarketAnalysis,
+} from './src/server/externalForecastService.ts';
+import {
   buildInstalledBaseIntelligence,
   calculateQuotationDeterministic,
 } from './src/engines/pricingAndAssets.ts';
@@ -1466,21 +1476,36 @@ export function registerSecuredApiRoutes(
 
         const buffer = decodeBase64Payload(fileBase64);
 
+        const targetGroup = deriveResourceGroup(
+          category as KnowledgeCategory,
+          typeof resourceGroup === 'string' ? (resourceGroup as KnowledgeResourceGroup) : undefined,
+        );
+        const isCustomerReqUploadGroup = targetGroup === 'customer-requirements';
+        if (
+          isCustomerReqUploadGroup &&
+          ((parsedLinkedProductIds && parsedLinkedProductIds.length > 0) ||
+            (parsedAssociations && parsedAssociations.length > 0) ||
+            (parsedLinkedSkus && parsedLinkedSkus.length > 0))
+        ) {
+          res.status(400).json({
+            error: 'RFP and RFQ documents cannot be linked to product datasheets directly. Match products inside Solution Design instead.',
+          });
+          return;
+        }
+        const isProductDocUploadGroup = targetGroup === 'product-docs';
+
         const svc = await resolveKnowledgeService();
         const result = await svc.ingestDocument({
           id: typeof id === 'string' ? id.trim() : undefined,
           title: title.trim(),
           category: category as KnowledgeCategory,
-          resourceGroup:
-            typeof resourceGroup === 'string'
-              ? (resourceGroup as KnowledgeResourceGroup)
-              : undefined,
+          resourceGroup: targetGroup,
           documentScope:
-            typeof documentScope === 'string'
+            !isCustomerReqUploadGroup && typeof documentScope === 'string'
               ? (documentScope as KnowledgeDocumentScope)
               : undefined,
-          applicableCategories: parsedApplicableCategories,
-          modelNumbers: parsedModelNumbers,
+          applicableCategories: !isCustomerReqUploadGroup ? parsedApplicableCategories : undefined,
+          modelNumbers: isProductDocUploadGroup ? parsedModelNumbers : undefined,
           applicabilityNotes: typeof applicabilityNotes === 'string' ? applicabilityNotes.trim() : undefined,
           sourceFilename: sourceFilename.trim(),
           sourceUrl: typeof sourceUrl === 'string' ? sourceUrl.trim() : undefined,
@@ -1493,15 +1518,26 @@ export function registerSecuredApiRoutes(
           mimeType: mimeType.trim(),
           buffer,
           textContent: typeof textContent === 'string' ? textContent : undefined,
-          manufacturer: typeof manufacturer === 'string' ? manufacturer.trim() : undefined,
-          productSku: typeof productSku === 'string' ? productSku.trim() : undefined,
-          model: typeof model === 'string' ? model.trim() : undefined,
-          linkedProductIds: parsedLinkedProductIds,
-          linkedSkus: parsedLinkedSkus,
-          productAssociations: parsedAssociations,
-          linkedCustomerId: typeof linkedCustomerId === 'string' ? linkedCustomerId.trim() : undefined,
-          linkedIntakeId: typeof linkedIntakeId === 'string' ? linkedIntakeId.trim() : undefined,
-          linkedOpportunityRef: typeof linkedOpportunityRef === 'string' ? linkedOpportunityRef.trim() : undefined,
+          manufacturer:
+            isProductDocUploadGroup && typeof manufacturer === 'string' ? manufacturer.trim() : undefined,
+          productSku:
+            isProductDocUploadGroup && typeof productSku === 'string' ? productSku.trim() : undefined,
+          model: isProductDocUploadGroup && typeof model === 'string' ? model.trim() : undefined,
+          linkedProductIds: isProductDocUploadGroup ? parsedLinkedProductIds : undefined,
+          linkedSkus: isProductDocUploadGroup ? parsedLinkedSkus : undefined,
+          productAssociations: isProductDocUploadGroup ? parsedAssociations : undefined,
+          linkedCustomerId:
+            isCustomerReqUploadGroup && typeof linkedCustomerId === 'string'
+              ? linkedCustomerId.trim()
+              : undefined,
+          linkedIntakeId:
+            isCustomerReqUploadGroup && typeof linkedIntakeId === 'string'
+              ? linkedIntakeId.trim()
+              : undefined,
+          linkedOpportunityRef:
+            isCustomerReqUploadGroup && typeof linkedOpportunityRef === 'string'
+              ? linkedOpportunityRef.trim()
+              : undefined,
           version: typeof version === 'string' ? version.trim() : undefined,
           replaceDocumentId: typeof replaceDocumentId === 'string' ? replaceDocumentId.trim() : undefined,
           replaceNote: typeof replaceNote === 'string' ? replaceNote.trim() : undefined,
@@ -1938,11 +1974,24 @@ export function registerSecuredApiRoutes(
           return;
         }
         const isAdmin = Boolean(req.authContext.permissions.manageUsersAndIntegrations);
-        const isCustomerReqDoc =
-          deriveResourceGroup(existing.category, existing.resourceGroup) === 'customer-requirements';
+        const existingGroup = deriveResourceGroup(existing.category, existing.resourceGroup);
+        const isCustomerReqDoc = existingGroup === 'customer-requirements';
+        const isProductDoc = existingGroup === 'product-docs';
         if (!isAdmin && !isCustomerReqDoc) {
           res.status(403).json({
             error: 'Forbidden: Only administrators can modify manufacturer or commercial policy document links.',
+          });
+          return;
+        }
+
+        const requestedCategory =
+          typeof req.body.category === 'string' &&
+          VALID_KNOWLEDGE_CATEGORIES.includes(req.body.category as KnowledgeCategory)
+            ? (req.body.category as KnowledgeCategory)
+            : undefined;
+        if (requestedCategory && deriveResourceGroup(requestedCategory) !== existingGroup) {
+          res.status(400).json({
+            error: `Cannot change document type across sections (${existingGroup} to ${deriveResourceGroup(requestedCategory)}).`,
           });
           return;
         }
@@ -1963,6 +2012,17 @@ export function registerSecuredApiRoutes(
           parsedAssociations === null
         ) {
           res.status(400).json({ error: 'Invalid array or productAssociations field in request body.' });
+          return;
+        }
+        if (
+          !isProductDoc &&
+          ((parsedProductIds && parsedProductIds.length > 0) ||
+            (parsedSkus && parsedSkus.length > 0) ||
+            (parsedAssociations && parsedAssociations.length > 0))
+        ) {
+          res.status(400).json({
+            error: 'Only product datasheets and technical documents can be linked directly to catalog products.',
+          });
           return;
         }
 
@@ -2012,41 +2072,42 @@ export function registerSecuredApiRoutes(
 
         const updated = await svc.updateDocumentMetadata(docId, {
           title: typeof req.body.title === 'string' ? req.body.title : undefined,
-          category:
-            typeof req.body.category === 'string' &&
-            VALID_KNOWLEDGE_CATEGORIES.includes(req.body.category as KnowledgeCategory)
-              ? (req.body.category as KnowledgeCategory)
-              : undefined,
-          productSku: typeof req.body.productSku === 'string' ? req.body.productSku : undefined,
-          manufacturer: typeof req.body.manufacturer === 'string' ? req.body.manufacturer : undefined,
-          model: typeof req.body.model === 'string' ? req.body.model : undefined,
-          resourceGroup:
-            typeof req.body.resourceGroup === 'string' &&
-            VALID_RESOURCE_GROUPS.includes(req.body.resourceGroup as KnowledgeResourceGroup)
-              ? (req.body.resourceGroup as KnowledgeResourceGroup)
-              : undefined,
+          category: requestedCategory,
+          productSku: isProductDoc && typeof req.body.productSku === 'string' ? req.body.productSku : undefined,
+          manufacturer:
+            isProductDoc && typeof req.body.manufacturer === 'string' ? req.body.manufacturer : undefined,
+          model: isProductDoc && typeof req.body.model === 'string' ? req.body.model : undefined,
+          resourceGroup: existingGroup,
           documentScope:
+            !isCustomerReqDoc &&
             typeof req.body.documentScope === 'string' &&
             VALID_DOCUMENT_SCOPES.includes(req.body.documentScope as KnowledgeDocumentScope)
               ? (req.body.documentScope as KnowledgeDocumentScope)
               : undefined,
-          applicableCategories: parsedApplicableCategories,
-          modelNumbers: parsedModelNumbers,
+          applicableCategories: !isCustomerReqDoc ? parsedApplicableCategories : undefined,
+          modelNumbers: isProductDoc ? parsedModelNumbers : undefined,
           applicabilityNotes:
             typeof req.body.applicabilityNotes === 'string' ? req.body.applicabilityNotes : undefined,
-          linkedProductIds: parsedProductIds,
-          linkedSkus: parsedSkus,
-          productAssociations: parsedAssociations,
+          linkedProductIds: isProductDoc ? parsedProductIds : undefined,
+          linkedSkus: isProductDoc ? parsedSkus : undefined,
+          productAssociations: isProductDoc ? parsedAssociations : undefined,
           linkedCustomerId:
-            typeof req.body.linkedCustomerId === 'string' ? req.body.linkedCustomerId : undefined,
+            isCustomerReqDoc && typeof req.body.linkedCustomerId === 'string'
+              ? req.body.linkedCustomerId
+              : undefined,
           linkedIntakeId:
-            typeof req.body.linkedIntakeId === 'string' ? req.body.linkedIntakeId : undefined,
+            isCustomerReqDoc && typeof req.body.linkedIntakeId === 'string'
+              ? req.body.linkedIntakeId
+              : undefined,
           linkedOpportunityRef:
-            typeof req.body.linkedOpportunityRef === 'string' ? req.body.linkedOpportunityRef : undefined,
-          extractedRequirements: sanitizedRequirements,
-          aiMetadataSuggestions: isPlainObject(req.body.aiMetadataSuggestions)
-            ? (req.body.aiMetadataSuggestions as unknown as KnowledgeDoc['aiMetadataSuggestions'])
-            : undefined,
+            isCustomerReqDoc && typeof req.body.linkedOpportunityRef === 'string'
+              ? req.body.linkedOpportunityRef
+              : undefined,
+          extractedRequirements: isCustomerReqDoc ? sanitizedRequirements : undefined,
+          aiMetadataSuggestions:
+            isProductDoc && isPlainObject(req.body.aiMetadataSuggestions)
+              ? (req.body.aiMetadataSuggestions as unknown as KnowledgeDoc['aiMetadataSuggestions'])
+              : undefined,
         });
 
         await recordSecurityAuditEvent({
@@ -3188,6 +3249,196 @@ export function registerSecuredApiRoutes(
         }
         console.error('Demand and inventory intelligence failed:', error);
         res.status(500).json({ error: 'Failed to compute authorized demand and inventory intelligence.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/analytics/forecast/combined',
+    authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const horizonValue = req.query.horizonDays;
+        const horizonDays = horizonValue === undefined ? 30 : Number(horizonValue);
+        if (![7, 30, 60, 90, 180].includes(horizonDays)) {
+          res.status(400).json({ error: 'horizonDays must be one of 7, 30, 60, 90, or 180.' });
+          return;
+        }
+        const rawBranchId = req.query.branchId;
+        if (rawBranchId !== undefined && typeof rawBranchId !== 'string') {
+          res.status(400).json({ error: 'branchId must be a single string when provided.' });
+          return;
+        }
+        const branchId =
+          typeof rawBranchId === 'string' && rawBranchId.trim()
+            ? rawBranchId.trim()
+            : undefined;
+        if (branchId && !isBranchAuthorized(req.authContext, branchId)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, branchId);
+          res.status(403).json({
+            error: `Forbidden: Branch '${branchId}' is outside your authorized branch scope.`,
+          });
+          return;
+        }
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const scopedDataset = filterDatasetByBranchScope(dataset, req.authContext, branchId);
+        const filteredDataset = filterWorkspaceDataset(scopedDataset, req.authContext);
+        const intelligence = buildDemandInventoryIntelligence(
+          filteredDataset,
+          horizonDays as ForecastHorizon,
+          new Date().toISOString().slice(0, 10),
+          branchId,
+        );
+        const workflowStore = getSalesWorkflowPersistence();
+        const [allDrafts, allOpportunities] = await Promise.all([
+          workflowStore.drafts.listDrafts().catch(() => []),
+          workflowStore.savedOpportunities.listOpportunities().catch(() => []),
+        ]);
+        const scopedDrafts = allDrafts.filter(
+          (d) =>
+            (!branchId || d.branchId === branchId) &&
+            isBranchAuthorized(req.authContext!, d.branchId),
+        );
+        const scopedOpps = allOpportunities.filter(
+          (op) =>
+            (!branchId || op.branchId === branchId) &&
+            isBranchAuthorized(req.authContext!, op.branchId),
+        );
+        const externalState = getExternalForecastState(horizonDays as ForecastHorizon);
+        const combined = buildCombinedForecast({
+          intelligence,
+          inventory: filteredDataset.inventory,
+          quotations: filteredDataset.quotations,
+          drafts: scopedDrafts,
+          replenishments: filteredDataset.replenishmentOpportunities,
+          savedOpportunities: scopedOpps,
+          externalAnalysis: externalState.externalAnalysis,
+          customSignals: externalState.customSignals,
+          hasAiKey: externalState.hasAiKey,
+        });
+        res.json(combined);
+      } catch (error) {
+        if (error instanceof BranchAccessDeniedError) {
+          res.status(403).json({ error: error.message });
+          return;
+        }
+        console.error('Combined forecast failed:', error);
+        res.status(500).json({ error: 'Failed to compute combined demand forecast.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/analytics/forecast/external/analyze',
+    authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const rawHorizon = Number(req.body?.horizonDays ?? 30);
+        const horizonDays = ([7, 30, 60, 90, 180].includes(rawHorizon) ? rawHorizon : 30) as ForecastHorizon;
+        const region =
+          typeof req.body?.region === 'string' && req.body.region.trim()
+            ? req.body.region.trim().slice(0, 80)
+            : 'Ethiopia / East Africa';
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const categories = Array.from(new Set(dataset.products.map((p) => p.category)));
+        const result = await runLiveExternalMarketAnalysis({
+          categories,
+          horizonDays,
+          region,
+        });
+        res.json(result);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'External market analysis failed.';
+        const status = /GEMINI_API_KEY/i.test(msg) ? 503 : 502;
+        res.status(status).json({ error: msg });
+      }
+    },
+  );
+
+  app.post(
+    '/api/analytics/forecast/external/signals',
+    authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const title = String(req.body?.title ?? '').trim();
+        if (!title) {
+          res.status(400).json({ error: 'Signal title is required.' });
+          return;
+        }
+        const impactPct = Number(req.body?.impactPct);
+        if (!Number.isFinite(impactPct) || impactPct < -35 || impactPct > 50) {
+          res.status(400).json({ error: 'Impact % must be between -35 and 50.' });
+          return;
+        }
+        const allowedCategories: ExternalSignalCategory[] = [
+          'Macro & FX',
+          'Seasonal',
+          'Industry Demand',
+          'Supply & Logistics',
+          'Public Tenders',
+          'Custom',
+        ];
+        const rawCategory = String(req.body?.signalCategory ?? 'Custom');
+        const signalCategory: ExternalSignalCategory = allowedCategories.includes(
+          rawCategory as ExternalSignalCategory,
+        )
+          ? (rawCategory as ExternalSignalCategory)
+          : 'Custom';
+        const created = addCustomExternalSignal({
+          title,
+          signalCategory,
+          scope: String(req.body?.scope ?? 'ALL').trim() || 'ALL',
+          impactPct,
+          rationale: String(req.body?.rationale ?? '').trim(),
+          sourceNote: typeof req.body?.sourceNote === 'string' ? req.body.sourceNote : undefined,
+        });
+        res.status(201).json({ signal: created });
+      } catch (error) {
+        console.error('Failed to add custom external signal:', error);
+        res.status(500).json({ error: 'Failed to save external signal.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/analytics/forecast/external/signals/:id',
+    authMiddleware,
+    requireAnyAgent('inventory', 'sales', 'executive'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        const id = String(req.params.id ?? '').trim();
+        if (!id) {
+          res.status(400).json({ error: 'Signal ID is required.' });
+          return;
+        }
+        const removed = deleteCustomExternalSignal(id);
+        if (!removed) {
+          res.status(404).json({ error: 'External signal not found.' });
+          return;
+        }
+        res.json({ deleted: true, id });
+      } catch (error) {
+        console.error('Failed to delete custom external signal:', error);
+        res.status(500).json({ error: 'Failed to delete external signal.' });
       }
     },
   );

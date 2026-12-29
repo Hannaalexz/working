@@ -90,7 +90,7 @@ function sourceBadgeMeta(kind: 'rfp' | 'tender' | 'rfq'): {
   switch (kind) {
     case 'tender':
       return {
-        label: 'Live Tender Site',
+        label: 'Website Tender',
         tone: 'info',
         icon: <Globe className="h-3 w-3 shrink-0" />,
       };
@@ -241,7 +241,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
 
   const sourceTabs: Array<{ id: SolutionSourceTab; label: string; count: number; hint: string }> = [
     { id: 'rfp', label: 'RFP Solutions', count: tabCounts.rfp, hint: 'From uploaded RFP documents' },
-    { id: 'tender', label: 'Tender Solutions', count: tabCounts.tender, hint: 'From live tender websites' },
+    { id: 'tender', label: 'Website Tenders', count: tabCounts.tender, hint: 'From tender websites' },
     { id: 'rfq', label: 'RFQ Solutions', count: tabCounts.rfq, hint: 'Customer requests & ETB quotations' },
     { id: 'all', label: 'All Saved', count: tabCounts.all, hint: 'All solution types' },
   ];

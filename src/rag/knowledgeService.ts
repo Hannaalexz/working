@@ -498,7 +498,15 @@ export class KnowledgeService implements KnowledgeRetriever {
           id: doc.id,
           title: doc.title,
           category: doc.category,
-          sourceFilename: `${doc.id}.txt`,
+          resourceGroup: doc.resourceGroup,
+          manufacturer: doc.manufacturer,
+          productSku: doc.productSku,
+          model: doc.model,
+          linkedProductIds: doc.linkedProductIds,
+          linkedSkus: doc.linkedSkus,
+          linkedCustomerId: doc.linkedCustomerId,
+          linkedOpportunityRef: doc.linkedOpportunityRef,
+          sourceFilename: doc.sourceFilename || `${doc.id}.txt`,
           mimeType: 'text/plain',
           textContent: doc.contentText,
           provenance: doc.provenance ?? 'platform-managed',
@@ -651,40 +659,52 @@ export class KnowledgeService implements KnowledgeRetriever {
     // PostgreSQL enforces knowledge_document_files_document_id_fkey. Persisted atomically below.
 
     const resourceGroup = deriveResourceGroup(normalized.category, normalized.resourceGroup);
-    const { verifiedProductIds, mergedAssociations } = resolveVerifiedProductLinks(
-      normalized.linkedProductIds,
-      normalized.productAssociations,
-      existingSameId,
-    );
-    const mergedLinkedSkus = Array.from(
-      new Set([
-        ...(normalized.linkedSkus ?? existingSameId?.linkedSkus ?? []),
-        ...(normalized.productSku ? [normalized.productSku] : []),
-      ]),
-    );
-    const documentScope = inferDocumentScope(
-      normalized.documentScope ?? existingSameId?.documentScope,
-      normalized.category,
-      normalized.manufacturer,
-      normalized.productSku,
-      verifiedProductIds,
-    );
-    const aiMetadataSuggestions =
-      buildDeterministicMetadataSuggestions({
-        pages: normalized.pages,
-        title: normalized.title,
-        sourceFilename: normalized.sourceFilename,
-        manufacturer: normalized.manufacturer,
-      });
-    const mergedModelNumbers = Array.from(
-      new Set([
-        ...(normalized.modelNumbers ?? existingSameId?.modelNumbers ?? []),
-        ...(normalized.model ? [normalized.model] : []),
-        ...aiMetadataSuggestions.suggestedModelNumbers,
-      ]),
-    );
-    const mergedApplicableCategories =
-      normalized.applicableCategories ?? existingSameId?.applicableCategories;
+    const isCustomerReq = resourceGroup === 'customer-requirements';
+    const isProductDoc = resourceGroup === 'product-docs';
+    const { verifiedProductIds, mergedAssociations } = isProductDoc
+      ? resolveVerifiedProductLinks(
+          normalized.linkedProductIds,
+          normalized.productAssociations,
+          existingSameId,
+        )
+      : { verifiedProductIds: [] as string[], mergedAssociations: undefined };
+    const mergedLinkedSkus = isProductDoc
+      ? Array.from(
+          new Set([
+            ...(normalized.linkedSkus ?? existingSameId?.linkedSkus ?? []),
+            ...(normalized.productSku ? [normalized.productSku] : []),
+          ]),
+        )
+      : [];
+    const documentScope = isCustomerReq
+      ? undefined
+      : inferDocumentScope(
+          normalized.documentScope ?? existingSameId?.documentScope,
+          normalized.category,
+          isProductDoc ? normalized.manufacturer : undefined,
+          isProductDoc ? normalized.productSku : undefined,
+          verifiedProductIds,
+        );
+    const aiMetadataSuggestions = isProductDoc
+      ? buildDeterministicMetadataSuggestions({
+          pages: normalized.pages,
+          title: normalized.title,
+          sourceFilename: normalized.sourceFilename,
+          manufacturer: normalized.manufacturer,
+        })
+      : undefined;
+    const mergedModelNumbers = isProductDoc
+      ? Array.from(
+          new Set([
+            ...(normalized.modelNumbers ?? existingSameId?.modelNumbers ?? []),
+            ...(normalized.model ? [normalized.model] : []),
+            ...(aiMetadataSuggestions?.suggestedModelNumbers ?? []),
+          ]),
+        )
+      : [];
+    const mergedApplicableCategories = isCustomerReq
+      ? undefined
+      : (normalized.applicableCategories ?? existingSameId?.applicableCategories);
     const versionHistory: DocumentVersionEntry[] = replaceTarget
       ? [
           ...(replaceTarget.versionHistory ?? []),
@@ -697,13 +717,12 @@ export class KnowledgeService implements KnowledgeRetriever {
         ]
       : [...(existingSameId?.versionHistory ?? [])];
 
-    const extractedSpecs =
-      resourceGroup === 'product-docs'
-        ? extractStructuredSpecsFromPages(normalized.pages, normalized.id, normalized.title)
-        : existingSameId?.extractedSpecs;
+    const extractedSpecs = isProductDoc
+      ? extractStructuredSpecsFromPages(normalized.pages, normalized.id, normalized.title)
+      : undefined;
 
-    let extractedRequirements = existingSameId?.extractedRequirements;
-    if (resourceGroup === 'customer-requirements') {
+    let extractedRequirements = isCustomerReq ? existingSameId?.extractedRequirements : undefined;
+    if (isCustomerReq) {
       const freshReqs = extractRequirementsFromPages(
         normalized.pages,
         normalized.id,
@@ -738,16 +757,21 @@ export class KnowledgeService implements KnowledgeRetriever {
       applicabilityNotes: normalized.applicabilityNotes ?? existingSameId?.applicabilityNotes,
       contentText: normalized.normalizedText.slice(0, 24_000),
       uploadedByUid: normalized.uploadedByUid,
-      manufacturer: normalized.manufacturer,
-      productSku: normalized.productSku,
-      model: normalized.model,
+      manufacturer: isProductDoc ? normalized.manufacturer : undefined,
+      productSku: isProductDoc ? normalized.productSku : undefined,
+      model: isProductDoc ? normalized.model : undefined,
       linkedProductIds: verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
       linkedSkus: mergedLinkedSkus.length > 0 ? mergedLinkedSkus : undefined,
       productAssociations: mergedAssociations,
-      linkedCustomerId: normalized.linkedCustomerId ?? existingSameId?.linkedCustomerId,
-      linkedIntakeId: normalized.linkedIntakeId ?? existingSameId?.linkedIntakeId,
-      linkedOpportunityRef:
-        normalized.linkedOpportunityRef ?? existingSameId?.linkedOpportunityRef,
+      linkedCustomerId: isCustomerReq
+        ? (normalized.linkedCustomerId ?? existingSameId?.linkedCustomerId)
+        : undefined,
+      linkedIntakeId: isCustomerReq
+        ? (normalized.linkedIntakeId ?? existingSameId?.linkedIntakeId)
+        : undefined,
+      linkedOpportunityRef: isCustomerReq
+        ? (normalized.linkedOpportunityRef ?? existingSameId?.linkedOpportunityRef)
+        : undefined,
       extractedSpecs: extractedSpecs && extractedSpecs.length > 0 ? extractedSpecs : undefined,
       extractedRequirements:
         extractedRequirements && extractedRequirements.length > 0
@@ -1359,6 +1383,12 @@ export class KnowledgeService implements KnowledgeRetriever {
       if (!detail) {
         throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
       }
+      if (deriveResourceGroup(detail.document.category, detail.document.resourceGroup) === 'customer-requirements') {
+        throw new KnowledgeConflictError(
+          'Product metadata suggestions are only available for product datasheets and technical documents.',
+          400,
+        );
+      }
       const pages = detail.pages.map((p) => ({
         pageNumber: p.pageNumber,
         text: p.text,
@@ -1409,74 +1439,102 @@ export class KnowledgeService implements KnowledgeRetriever {
       if (!existing) {
         throw new KnowledgeConflictError(`Knowledge document '${documentId}' not found.`, 404);
       }
-      const { verifiedProductIds, mergedAssociations } = resolveVerifiedProductLinks(
-        updates.linkedProductIds,
-        updates.productAssociations,
-        existing,
-      );
+      const existingGroup = deriveResourceGroup(existing.category, existing.resourceGroup);
       const nextCategory = updates.category ?? existing.category;
-      const nextManufacturer =
-        updates.manufacturer !== undefined
+      const nextGroup = deriveResourceGroup(nextCategory);
+      if (updates.category && nextGroup !== existingGroup) {
+        throw new KnowledgeConflictError(
+          `Cannot change document type across sections (${existingGroup} to ${nextGroup}).`,
+          400,
+        );
+      }
+      const isCustomerReq = existingGroup === 'customer-requirements';
+      const isProductDoc = existingGroup === 'product-docs';
+
+      const { verifiedProductIds, mergedAssociations } = isProductDoc
+        ? resolveVerifiedProductLinks(
+            updates.linkedProductIds,
+            updates.productAssociations,
+            existing,
+          )
+        : { verifiedProductIds: [] as string[], mergedAssociations: undefined };
+      const nextManufacturer = isProductDoc
+        ? updates.manufacturer !== undefined
           ? updates.manufacturer.trim() || undefined
-          : existing.manufacturer;
-      const nextProductSku =
-        updates.productSku !== undefined
+          : existing.manufacturer
+        : undefined;
+      const nextProductSku = isProductDoc
+        ? updates.productSku !== undefined
           ? updates.productSku.trim() || undefined
-          : existing.productSku;
+          : existing.productSku
+        : undefined;
       const next: KnowledgeDoc = {
         ...existing,
         title: updates.title?.trim() || existing.title,
         category: nextCategory,
-        resourceGroup:
-          updates.resourceGroup ?? existing.resourceGroup ?? deriveResourceGroup(nextCategory),
-        documentScope: inferDocumentScope(
-          updates.documentScope ?? existing.documentScope,
-          nextCategory,
-          nextManufacturer,
-          nextProductSku,
-          verifiedProductIds,
-        ),
-        applicableCategories:
-          updates.applicableCategories !== undefined
+        resourceGroup: existingGroup,
+        documentScope: isCustomerReq
+          ? undefined
+          : inferDocumentScope(
+              updates.documentScope ?? existing.documentScope,
+              nextCategory,
+              nextManufacturer,
+              nextProductSku,
+              verifiedProductIds,
+            ),
+        applicableCategories: isCustomerReq
+          ? undefined
+          : updates.applicableCategories !== undefined
             ? Array.from(new Set(updates.applicableCategories.map((v) => v.trim()).filter(Boolean)))
             : existing.applicableCategories,
-        modelNumbers:
-          updates.modelNumbers !== undefined
+        modelNumbers: isProductDoc
+          ? updates.modelNumbers !== undefined
             ? Array.from(new Set(updates.modelNumbers.map((v) => v.trim()).filter(Boolean)))
-            : existing.modelNumbers,
+            : existing.modelNumbers
+          : undefined,
         applicabilityNotes:
           updates.applicabilityNotes !== undefined
             ? updates.applicabilityNotes.trim() || undefined
             : existing.applicabilityNotes,
         productSku: nextProductSku,
         manufacturer: nextManufacturer,
-        model: updates.model !== undefined ? updates.model.trim() || undefined : existing.model,
-        linkedProductIds: verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
-        linkedSkus:
-          updates.linkedSkus !== undefined
+        model: isProductDoc
+          ? updates.model !== undefined
+            ? updates.model.trim() || undefined
+            : existing.model
+          : undefined,
+        linkedProductIds: isProductDoc && verifiedProductIds.length > 0 ? verifiedProductIds : undefined,
+        linkedSkus: isProductDoc
+          ? updates.linkedSkus !== undefined
             ? Array.from(new Set(updates.linkedSkus.map((v) => v.trim()).filter(Boolean)))
-            : existing.linkedSkus,
-        productAssociations: mergedAssociations,
-        linkedCustomerId:
-          updates.linkedCustomerId !== undefined
+            : existing.linkedSkus
+          : undefined,
+        productAssociations: isProductDoc ? mergedAssociations : undefined,
+        linkedCustomerId: isCustomerReq
+          ? updates.linkedCustomerId !== undefined
             ? updates.linkedCustomerId.trim() || undefined
-            : existing.linkedCustomerId,
-        linkedIntakeId:
-          updates.linkedIntakeId !== undefined
+            : existing.linkedCustomerId
+          : undefined,
+        linkedIntakeId: isCustomerReq
+          ? updates.linkedIntakeId !== undefined
             ? updates.linkedIntakeId.trim() || undefined
-            : existing.linkedIntakeId,
-        linkedOpportunityRef:
-          updates.linkedOpportunityRef !== undefined
+            : existing.linkedIntakeId
+          : undefined,
+        linkedOpportunityRef: isCustomerReq
+          ? updates.linkedOpportunityRef !== undefined
             ? updates.linkedOpportunityRef.trim() || undefined
-            : existing.linkedOpportunityRef,
-        extractedRequirements:
-          updates.extractedRequirements !== undefined
+            : existing.linkedOpportunityRef
+          : undefined,
+        extractedRequirements: isCustomerReq
+          ? updates.extractedRequirements !== undefined
             ? updates.extractedRequirements
-            : existing.extractedRequirements,
-        aiMetadataSuggestions:
-          updates.aiMetadataSuggestions !== undefined
+            : existing.extractedRequirements
+          : undefined,
+        aiMetadataSuggestions: isProductDoc
+          ? updates.aiMetadataSuggestions !== undefined
             ? updates.aiMetadataSuggestions
-            : existing.aiMetadataSuggestions,
+            : existing.aiMetadataSuggestions
+          : undefined,
         updatedAt: new Date().toISOString(),
       };
       await this.repository.saveDocument(next);
