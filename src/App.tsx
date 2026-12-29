@@ -522,7 +522,9 @@ function AmuWorkspace() {
       if (code === 'auth/popup-blocked') {
         setAuthError('Sign-in popup was blocked by the browser. Allow popups for this site and retry.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError('Sign-in is unavailable on this site. Ask your AMU administrator for the correct link.');
+        setAuthError(
+          `Sign-in is unavailable because "${window.location.hostname}" is not in Firebase Authentication → Authorized domains.`,
+        );
       } else if (code === 'auth/operation-not-allowed') {
         setAuthError('Google sign-in is unavailable. Use your work email and password instead.');
       } else if (code === 'auth/popup-closed-by-user') {
@@ -563,7 +565,9 @@ function AmuWorkspace() {
       } else if (code === 'auth/weak-password') {
         setAuthError('Password must be at least 6 characters.');
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError('Sign-in is unavailable on this site. Ask your AMU administrator for the correct link.');
+        setAuthError(
+          `Sign-in is unavailable because "${window.location.hostname}" is not in Firebase Authentication → Authorized domains.`,
+        );
       } else if (code === 'auth/too-many-requests') {
         setAuthError('Too many authentication attempts. Please wait a moment before retrying.');
       } else if (code === 'auth/operation-not-allowed') {

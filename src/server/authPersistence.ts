@@ -49,6 +49,20 @@ export function createDefaultAuthPersistenceBundle(
 
   if (configuredStore === 'postgres') {
     if (!isPostgresConfigured(env)) {
+      if (!isProd) {
+        console.warn(
+          '[AMU Auth] AMU_AUTH_STORE=postgres is set without DATABASE_URL; falling back to local file-backed auth store in development.',
+        );
+        try {
+          return new FileBackedAuthPersistence(
+            explicitDir || path.join(process.cwd(), '.amu-server-data'),
+          );
+        } catch (err) {
+          return new UnconfiguredFailClosedAuthPersistence(
+            err instanceof Error ? err.message : 'Invalid file auth storage configuration.',
+          );
+        }
+      }
       return new UnconfiguredFailClosedAuthPersistence(
         'AMU_AUTH_STORE=postgres requires DATABASE_URL to be configured.',
       );

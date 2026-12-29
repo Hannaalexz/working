@@ -413,6 +413,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
             hideUploadButton={docTab === 'rfq'}
             hideHeaderSummary={docTab === 'rfq'}
             hideFilters={true}
+            simplifiedUploadForm={true}
             uploadButtonLabel={docTab === 'rfq' ? undefined : 'Upload RFP Document'}
             headerSummaryLabel={
               docTab === 'rfq'

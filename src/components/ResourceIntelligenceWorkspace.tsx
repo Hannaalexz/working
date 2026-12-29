@@ -257,6 +257,7 @@ interface Props {
   hideUploadButton?: boolean;
   hideHeaderSummary?: boolean;
   hideFilters?: boolean;
+  simplifiedUploadForm?: boolean;
   fallbackDocs: KnowledgeDoc[];
 }
 
@@ -292,6 +293,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   hideUploadButton = false,
   hideHeaderSummary = false,
   hideFilters = false,
+  simplifiedUploadForm = false,
   fallbackDocs,
 }) => {
   const effectiveTabs = useMemo<ResourceWorkspaceTab[]>(
@@ -514,7 +516,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     setUploadMimeType(
       file.type || (lowerName.endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
     );
-    if (!uploadTitle.trim()) {
+    if (simplifiedUploadForm || !uploadTitle.trim()) {
       setUploadTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim());
     }
     const reader = new FileReader();
@@ -559,7 +561,16 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   async function handleSubmitUpload(e: React.FormEvent) {
     e.preventDefault();
     setUploadValidationErr('');
-    if (!uploadTitle.trim()) {
+    const derivedTitle =
+      uploadTitle.trim() ||
+      uploadFilename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() ||
+      uploadTextContent
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean)
+        ?.slice(0, 80) ||
+      (simplifiedUploadForm ? uploadCategory : '');
+    if (!derivedTitle) {
       setUploadValidationErr('Document title is required.');
       return;
     }
@@ -569,7 +580,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     }
     const effectiveFilename =
       uploadFilename.trim() ||
-      `${uploadTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'document'}.txt`;
+      `${derivedTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'document'}.txt`;
     const linkedSkus = uploadLinkedProductIds
       .map((id) => productById.get(id)?.sku)
       .filter((s): s is string => Boolean(s));
@@ -594,7 +605,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
         : uploadScope;
 
     const body: Record<string, unknown> = {
-      title: uploadTitle.trim(),
+      title: derivedTitle,
       category: uploadCategory,
       resourceGroup:
         subTab === 'search'
@@ -1129,265 +1140,301 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] font-semibold text-copy">
-                  Document title *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={uploadTitle}
-                  onChange={(e) => setUploadTitle(e.target.value)}
-                  placeholder="Auto-suggested when you choose a file"
-                  className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-copy">
-                  Document type *
-                </label>
-                <select
-                  value={uploadCategory}
-                  onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
-                  className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-                >
-                  {uploadCategoryOptions.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {subTab !== 'customer-requirements' && (
-              <div className="space-y-1.5 rounded-lg border border-line bg-wash p-3">
-                <div className="text-[11px] font-semibold text-copy">
-                  What does this document apply to? (Document scope)
-                </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {DOCUMENT_SCOPE_OPTIONS.map((opt) => {
-                    const selected = uploadScope === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setUploadScope(opt.value)}
-                        className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                          selected
-                            ? 'border-brand-dark bg-brand-soft text-ink'
-                            : 'border-line bg-surface text-slate-700 hover:bg-wash'
-                        }`}
-                      >
-                        <div className="text-[11px] font-bold">{opt.label}</div>
-                        <div className="text-[10px] leading-snug text-slate-500">{opt.description}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <input
-                type="text"
-                value={uploadManufacturer}
-                onChange={(e) => setUploadManufacturer(e.target.value)}
-                placeholder="Manufacturer / Supplier (optional)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <input
-                type="text"
-                value={uploadModelNumbers}
-                onChange={(e) => setUploadModelNumbers(e.target.value)}
-                placeholder="Model numbers / codes (comma-sep, optional)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <input
-                type="text"
-                value={uploadVersion}
-                onChange={(e) => setUploadVersion(e.target.value)}
-                placeholder="Version (e.g. 1.0)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <input
-                type="text"
-                value={uploadSku}
-                onChange={(e) => setUploadSku(e.target.value)}
-                placeholder="Primary SKU / Code (optional)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <input
-                type="url"
-                value={uploadSourceUrl}
-                onChange={(e) => setUploadSourceUrl(e.target.value)}
-                placeholder="Source URL (optional)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <input
-                type="text"
-                value={uploadBranchScope}
-                onChange={(e) => setUploadBranchScope(e.target.value)}
-                placeholder="Branch IDs (comma-sep, optional)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-            </div>
-
-            {subTab !== 'customer-requirements' &&
-              (uploadScope === 'product-category' || uploadScope === 'supplier-portfolio') && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-copy">
-                    Applicable product categories (optional)
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PRODUCT_CATEGORIES.map((cat) => {
-                      const active = uploadApplicableCategories.includes(cat);
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() =>
-                            toggleStringInList(
-                              uploadApplicableCategories,
-                              cat,
-                              setUploadApplicableCategories,
-                            )
-                          }
-                          className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
-                            active
-                              ? 'border-brand-dark bg-brand-dark text-white'
-                              : 'border-line bg-surface text-copy hover:bg-brand-soft'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-            {subTab === 'customer-requirements' ? (
+            {simplifiedUploadForm ? (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <select
-                  value={uploadCustomerId}
-                  onChange={(e) => setUploadCustomerId(e.target.value)}
-                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-                >
-                  <option value="">Link to customer (optional)</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={uploadOppRef}
-                  onChange={(e) => setUploadOppRef(e.target.value)}
-                  placeholder="Opportunity / Tender Ref (e.g. OPP-2026-047)"
-                  className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-                />
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-copy">
+                    Document type *
+                  </label>
+                  <select
+                    value={uploadCategory}
+                    onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
+                    className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  >
+                    {uploadCategoryOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-copy">
+                    Link to customer (optional)
+                  </label>
+                  <select
+                    value={uploadCustomerId}
+                    onChange={(e) => setUploadCustomerId(e.target.value)}
+                    className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  >
+                    <option value="">Link to customer (optional)</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ) : (
-              products.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-copy">
-                      Linked catalogue products (optional — {uploadLinkedProductIds.length} selected)
-                    </span>
+              <>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-copy">
+                      Document title *
+                    </label>
                     <input
                       type="text"
-                      value={uploadProductSearch}
-                      onChange={(e) => setUploadProductSearch(e.target.value)}
-                      placeholder="Filter catalogue by name, SKU, or brand…"
-                      className="w-64 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px]"
+                      required
+                      value={uploadTitle}
+                      onChange={(e) => setUploadTitle(e.target.value)}
+                      placeholder="Auto-suggested when you choose a file"
+                      className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
                     />
                   </div>
-                  {uploadLinkedProductIds.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {uploadLinkedProductIds.map((pid) => {
-                        const p = productById.get(pid);
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-copy">
+                      Document type *
+                    </label>
+                    <select
+                      value={uploadCategory}
+                      onChange={(e) => setUploadCategory(e.target.value as KnowledgeCategory)}
+                      className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                    >
+                      {uploadCategoryOptions.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {subTab !== 'customer-requirements' && (
+                  <div className="space-y-1.5 rounded-lg border border-line bg-wash p-3">
+                    <div className="text-[11px] font-semibold text-copy">
+                      What does this document apply to? (Document scope)
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {DOCUMENT_SCOPE_OPTIONS.map((opt) => {
+                        const selected = uploadScope === opt.value;
                         return (
                           <button
-                            key={pid}
+                            key={opt.value}
                             type="button"
-                            onClick={() =>
-                              toggleStringInList(
-                                uploadLinkedProductIds,
-                                pid,
-                                setUploadLinkedProductIds,
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded bg-brand-dark px-2 py-0.5 text-[10px] font-semibold text-white"
+                            onClick={() => setUploadScope(opt.value)}
+                            className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                              selected
+                                ? 'border-brand-dark bg-brand-soft text-ink'
+                                : 'border-line bg-surface text-slate-700 hover:bg-wash'
+                            }`}
                           >
-                            {p ? `${p.sku} · ${p.name}` : pid}
-                            <X className="h-2.5 w-2.5" />
+                            <div className="text-[11px] font-bold">{opt.label}</div>
+                            <div className="text-[10px] leading-snug text-slate-500">{opt.description}</div>
                           </button>
                         );
                       })}
                     </div>
-                  )}
-                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-line bg-wash p-2">
-                    {filteredUploadProducts.map((p) => {
-                      const selected = uploadLinkedProductIds.includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() =>
-                            toggleStringInList(
-                              uploadLinkedProductIds,
-                              p.id,
-                              setUploadLinkedProductIds,
-                            )
-                          }
-                          className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                            selected
-                              ? 'border-brand-dark bg-brand-dark text-white'
-                              : 'border-line bg-surface text-copy hover:bg-brand-soft'
-                          }`}
-                        >
-                          {p.sku} · {p.name.slice(0, 32)}
-                        </button>
-                      );
-                    })}
-                    {filteredUploadProducts.length === 0 && (
-                      <span className="text-[11px] text-slate-500">No catalogue products match your filter.</span>
-                    )}
                   </div>
-                </div>
-              )
-            )}
+                )}
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <input
-                type="text"
-                value={uploadApplicabilityNotes}
-                onChange={(e) => setUploadApplicabilityNotes(e.target.value)}
-                placeholder="Applicability notes (e.g. Applies to Gen3 models sold in Ethiopia)"
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
-              <select
-                value={uploadReplaceDocId}
-                onChange={(e) => setUploadReplaceDocId(e.target.value)}
-                className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              >
-                <option value="">New document (or select existing to replace with new version)</option>
-                {allDocs
-                  .filter((d) => !d.isBuiltIn && !d.isArchived)
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      Replace: {d.title} (v{d.version || '1.0'})
-                    </option>
-                  ))}
-              </select>
-            </div>
-            {uploadReplaceDocId && (
-              <input
-                type="text"
-                value={uploadReplaceNote}
-                onChange={(e) => setUploadReplaceNote(e.target.value)}
-                placeholder="Version change note (e.g. Updated 2026 spec revision)"
-                className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
-              />
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={uploadManufacturer}
+                    onChange={(e) => setUploadManufacturer(e.target.value)}
+                    placeholder="Manufacturer / Supplier (optional)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={uploadModelNumbers}
+                    onChange={(e) => setUploadModelNumbers(e.target.value)}
+                    placeholder="Model numbers / codes (comma-sep, optional)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={uploadVersion}
+                    onChange={(e) => setUploadVersion(e.target.value)}
+                    placeholder="Version (e.g. 1.0)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={uploadSku}
+                    onChange={(e) => setUploadSku(e.target.value)}
+                    placeholder="Primary SKU / Code (optional)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="url"
+                    value={uploadSourceUrl}
+                    onChange={(e) => setUploadSourceUrl(e.target.value)}
+                    placeholder="Source URL (optional)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={uploadBranchScope}
+                    onChange={(e) => setUploadBranchScope(e.target.value)}
+                    placeholder="Branch IDs (comma-sep, optional)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                </div>
+
+                {subTab !== 'customer-requirements' &&
+                  (uploadScope === 'product-category' || uploadScope === 'supplier-portfolio') && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-copy">
+                        Applicable product categories (optional)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PRODUCT_CATEGORIES.map((cat) => {
+                          const active = uploadApplicableCategories.includes(cat);
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() =>
+                                toggleStringInList(
+                                  uploadApplicableCategories,
+                                  cat,
+                                  setUploadApplicableCategories,
+                                )
+                              }
+                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${
+                                active
+                                  ? 'border-brand-dark bg-brand-dark text-white'
+                                  : 'border-line bg-surface text-copy hover:bg-brand-soft'
+                              }`}
+                            >
+                              {cat}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                {subTab === 'customer-requirements' ? (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <select
+                      value={uploadCustomerId}
+                      onChange={(e) => setUploadCustomerId(e.target.value)}
+                      className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                    >
+                      <option value="">Link to customer (optional)</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={uploadOppRef}
+                      onChange={(e) => setUploadOppRef(e.target.value)}
+                      placeholder="Opportunity / Tender Ref (e.g. OPP-2026-047)"
+                      className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                    />
+                  </div>
+                ) : (
+                  products.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-copy">
+                          Linked catalogue products (optional — {uploadLinkedProductIds.length} selected)
+                        </span>
+                        <input
+                          type="text"
+                          value={uploadProductSearch}
+                          onChange={(e) => setUploadProductSearch(e.target.value)}
+                          placeholder="Filter catalogue by name, SKU, or brand…"
+                          className="w-64 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px]"
+                        />
+                      </div>
+                      {uploadLinkedProductIds.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {uploadLinkedProductIds.map((pid) => {
+                            const p = productById.get(pid);
+                            return (
+                              <button
+                                key={pid}
+                                type="button"
+                                onClick={() =>
+                                  toggleStringInList(
+                                    uploadLinkedProductIds,
+                                    pid,
+                                    setUploadLinkedProductIds,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-brand-dark px-2 py-0.5 text-[10px] font-semibold text-white"
+                              >
+                                {p ? `${p.sku} · ${p.name}` : pid}
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-line bg-wash p-2">
+                        {filteredUploadProducts.map((p) => {
+                          const selected = uploadLinkedProductIds.includes(p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                toggleStringInList(
+                                  uploadLinkedProductIds,
+                                  p.id,
+                                  setUploadLinkedProductIds,
+                                )
+                              }
+                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                                selected
+                                  ? 'border-brand-dark bg-brand-dark text-white'
+                                  : 'border-line bg-surface text-copy hover:bg-brand-soft'
+                              }`}
+                            >
+                              {p.sku} · {p.name.slice(0, 32)}
+                            </button>
+                          );
+                        })}
+                        {filteredUploadProducts.length === 0 && (
+                          <span className="text-[11px] text-slate-500">No catalogue products match your filter.</span>
+                        )}
+                      </div>
+                    </div>
+                  )
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={uploadApplicabilityNotes}
+                    onChange={(e) => setUploadApplicabilityNotes(e.target.value)}
+                    placeholder="Applicability notes (e.g. Applies to Gen3 models sold in Ethiopia)"
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={uploadReplaceDocId}
+                    onChange={(e) => setUploadReplaceDocId(e.target.value)}
+                    className="rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  >
+                    <option value="">New document (or select existing to replace with new version)</option>
+                    {allDocs
+                      .filter((d) => !d.isBuiltIn && !d.isArchived)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          Replace: {d.title} (v{d.version || '1.0'})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                {uploadReplaceDocId && (
+                  <input
+                    type="text"
+                    value={uploadReplaceNote}
+                    onChange={(e) => setUploadReplaceNote(e.target.value)}
+                    placeholder="Version change note (e.g. Updated 2026 spec revision)"
+                    className="w-full rounded-md border border-edge bg-surface px-3 py-2 text-xs"
+                  />
+                )}
+              </>
             )}
 
             <div className="flex flex-wrap items-center gap-3">
@@ -1429,7 +1476,11 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={uploadingDoc || !uploadTitle.trim() || (!uploadFileBase64 && !uploadTextContent.trim())}
+                  disabled={
+                    uploadingDoc ||
+                    (!simplifiedUploadForm && !uploadTitle.trim()) ||
+                    (!uploadFileBase64 && !uploadTextContent.trim())
+                  }
                   title={ACTION_HINTS.saveDocument}
                   className="rounded-lg bg-brand-dark px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#173f9e] disabled:opacity-50"
                 >
