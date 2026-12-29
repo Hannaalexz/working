@@ -764,6 +764,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         deadline: solutionPrefill.deadline,
         opportunityId: solutionPrefill.opportunityId,
         sourceDocumentIds: matchedDocIds,
+        stayOnCurrentStage: importedReqs.length > 0,
         requirements: importedReqs.map((r) => ({
           code: r.requirementCode,
           title: r.title,
@@ -1353,6 +1354,46 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     }
   }
 
+  useEffect(() => {
+    const docIds = draft.supportingDocIds ?? [];
+    if (docIds.length === 0) return;
+    const linkedDocs = data.knowledgeDocs.filter((d) => !d.isArchived && docIds.includes(d.id));
+    if (linkedDocs.length === 0) return;
+    setDraft((prev) => {
+      const existingIds = new Set((prev.requirements ?? []).map((r) => r.id));
+      const existingSpecs = new Set(
+        (prev.requirements ?? []).map((r) => r.specification.trim().toLowerCase()),
+      );
+      const additions: SolutionRequirementEntry[] = [];
+      for (const doc of linkedDocs) {
+        for (const r of doc.extractedRequirements ?? []) {
+          const specNorm = r.specification.trim().toLowerCase();
+          if (existingIds.has(r.id) || (specNorm && existingSpecs.has(specNorm))) continue;
+          existingIds.add(r.id);
+          if (specNorm) existingSpecs.add(specNorm);
+          additions.push({
+            id: r.id,
+            requirementCode: r.requirementCode,
+            title: r.title,
+            specification: r.specification,
+            category: r.category,
+            mandatory: r.mandatory,
+            source: 'extracted-document',
+            reviewStatus: r.reviewStatus === 'approved' ? 'confirmed' : 'needs-review',
+            sourceDocumentId: doc.id,
+            sourceDocumentTitle: doc.title,
+            sourcePage: r.sourcePage,
+          });
+        }
+      }
+      if (additions.length === 0) return prev;
+      return {
+        ...prev,
+        requirements: [...(prev.requirements ?? []), ...additions],
+      };
+    });
+  }, [data.knowledgeDocs, draft.supportingDocIds]);
+
   async function handlePrepareSolutionWithAi(params: {
     sourceType: 'rfp' | 'tender' | 'text-request';
     requestText: string;
@@ -1362,11 +1403,27 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     deadline?: string;
     opportunityId?: string;
     sourceDocumentIds?: string[];
+    stayOnCurrentStage?: boolean;
     requirements?: Array<{ code: string; title: string; specification: string; mandatory: boolean }>;
   }) {
     const cleanText = params.requestText.trim();
-    if (!cleanText && !(params.sourceDocumentIds?.length) && !(params.requirements?.length)) {
-      setSolutionDraftError('Describe what your customer needs or select an RFP document first.');
+    const hasDocs = Boolean(params.sourceDocumentIds?.length);
+    const hasReqs = Boolean(params.requirements?.length);
+    if (!cleanText && !hasDocs && !hasReqs) {
+      setSolutionDraftError(
+        'Please attach or select your uploaded RFP/RFQ document first (or describe exact items and quantities).',
+      );
+      return;
+    }
+    const looksLikeUnattachedDocRef =
+      !hasDocs &&
+      !hasReqs &&
+      /\b(?:my|the|this|uploaded|attached)\s+(?:rfp|rfq|doc|document|file|pdf|tender)\b/i.test(cleanText) &&
+      cleanText.length < 160;
+    if (looksLikeUnattachedDocRef) {
+      setSolutionDraftError(
+        'No RFP/RFQ document is attached to this solution yet. Select your uploaded document below (or click "Open in Ask AMU Chat" to attach it and prepare together) so AI uses real requirements instead of guessing.',
+      );
       return;
     }
     setAiPreparing(true);
@@ -1436,18 +1493,20 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         aiMissingInfo: sol.missingInfo,
         requirementsNotes: params.sourceType === 'text-request' ? cleanText : prev.requirementsNotes || cleanText,
         requirements:
-          sol.requirements.length > 0
-            ? sol.requirements.map((r, idx) => ({
-                id: `req_ai_${idx + 1}_${Date.now().toString(36)}`,
-                requirementCode: r.code,
-                title: r.title,
-                specification: r.specification,
-                category: 'general',
-                mandatory: r.mandatory,
-                source: params.sourceType === 'rfp' ? 'extracted-document' : 'ai-suggestion',
-                reviewStatus: 'needs-review',
-              }))
-            : prev.requirements,
+          (prev.requirements ?? []).length > 0
+            ? prev.requirements
+            : sol.requirements.length > 0
+              ? sol.requirements.map((r, idx) => ({
+                  id: `req_ai_${idx + 1}_${Date.now().toString(36)}`,
+                  requirementCode: r.code,
+                  title: r.title,
+                  specification: r.specification,
+                  category: 'general',
+                  mandatory: r.mandatory,
+                  source: params.sourceType === 'rfp' ? 'extracted-document' : 'ai-suggestion',
+                  reviewStatus: 'needs-review',
+                }))
+              : prev.requirements,
         items: sol.recommendedItems.map((it) => ({
           productId: it.productId,
           quantity: Math.max(1, it.quantity),
@@ -1459,17 +1518,27 @@ export const ProductIntelligenceView: React.FC<Props> = ({
         })),
         updatedAt: now,
       }));
-      setSolutionStage('review');
+      if (!params.stayOnCurrentStage) {
+        // 'review' does not exist in TENDER_WORKFLOW_TABS (it falls through to submission-review);
+        // route RFP/Tender AI solutions to 'requirements' (Checklist) so users review extracted items first.
+        setSolutionStage(
+          sol.sourceType === 'rfp' || sol.sourceType === 'tender' ? 'requirements' : 'review',
+        );
+      }
       setSolutionDraftNotice(
-        `AI prepared ${sol.recommendedItems.length} product recommendation(s) via ${
-          sol.analysisMode === 'gemini-live' ? 'Gemini AI' : 'catalog-grounded matching'
-        }. Review, edit items or quantities, then ${
-          sol.allowQuotation
-            ? 'approve and continue to quotation.'
-            : sol.sourceType === 'rfp'
-              ? 'review the Checklist & compliance for bid document preparation (no quotation).'
-              : 'attach to the tender for bid document preparation (no quotation).'
-        }`
+        params.stayOnCurrentStage
+          ? `AI prepared ${sol.recommendedItems.length} product recommendation(s) in the background (${
+              sol.analysisMode === 'gemini-live' ? 'Gemini AI' : 'catalog-grounded matching'
+            }). Finish reviewing the Checklist, then open Products, Compliance, or Review when ready.`
+          : `AI prepared ${sol.recommendedItems.length} product recommendation(s) via ${
+              sol.analysisMode === 'gemini-live' ? 'Gemini AI' : 'catalog-grounded matching'
+            }. Review, edit items or quantities, then ${
+              sol.allowQuotation
+                ? 'approve and continue to quotation.'
+                : sol.sourceType === 'rfp'
+                  ? 'review the Checklist & compliance for bid document preparation (no quotation).'
+                  : 'attach to the tender for bid document preparation (no quotation).'
+            }`,
       );
     } catch (err) {
       setSolutionDraftError(err instanceof Error ? err.message : 'Unable to prepare solution with AI.');
@@ -2985,6 +3054,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
               })),
             })
           }
+          onOpenAiChat={(promptText) => onOpenAiWithPrompt(promptText)}
           onApproveSolution={() => void handleApproveSolution()}
           onSaveBackToTender={
             draft.workflowSourceType === 'tender' && draft.linkedOpportunityId

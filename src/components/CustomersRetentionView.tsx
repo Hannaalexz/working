@@ -8,6 +8,7 @@ import {
   FileText,
   Mail,
   RefreshCw,
+  Sparkles,
   TrendingUp,
   UserPlus,
   Users,
@@ -67,7 +68,14 @@ interface Props {
   onClearFocusedCustomer?: () => void;
   knowledgeDocs?: KnowledgeDoc[];
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
-  onStartRequirementsForCustomer?: (customer: { id: string; name: string }) => void;
+  onStartRequirementsForCustomer?: (customer: {
+    id: string;
+    name: string;
+    productSku?: string;
+    title?: string;
+    notes?: string;
+    autoPrepareWithAi?: boolean;
+  }) => void;
   onViewCustomerAssets?: (customerName: string) => void;
   onPrepareQuotationForCustomer?: (customerId: string) => void;
   onPrepareQuotationForIntake?: (intakeId: string) => void;
@@ -292,7 +300,8 @@ export const CustomersRetentionView: React.FC<Props> = ({
       const matchesSearch = !query || profile.name.toLowerCase().includes(query);
       const matchesStatus =
         retentionFilter === 'all'
-          ? profile.retentionClassification !== 'healthy'
+          ? profile.retentionClassification === 'declining' ||
+            profile.retentionClassification === 'inactive'
           : profile.retentionClassification === retentionFilter;
       return matchesSearch && matchesStatus;
     });
@@ -511,11 +520,17 @@ export const CustomersRetentionView: React.FC<Props> = ({
                     canCreateQuotations={Boolean(effectivePerms?.createQuotations)}
                     onStartSolution={
                       onStartRequirementsForCustomer
-                        ? () =>
+                        ? () => {
+                            const humanizedPrompt = buildHumanizedOpportunityPrompt(opp);
                             onStartRequirementsForCustomer({
                               id: opp.customerId,
                               name: opp.customerName,
-                            })
+                              productSku: opp.relevantProductSku,
+                              title: `${opp.customerName} — ${opp.relevantProductName}`,
+                              notes: `${humanizedPrompt}\n\nOpportunity reason: ${opp.recommendedNextAction}`,
+                              autoPrepareWithAi: true,
+                            });
+                          }
                         : undefined
                     }
                     onDraftOutreach={() =>
@@ -871,13 +886,29 @@ function CustomerDetail({
   canDraftOutreach: boolean;
   canCreateQuotations: boolean;
   onOpenDocument?: (doc: KnowledgeDoc, page?: number) => void;
-  onStartRequirementsForCustomer?: (customer: { id: string; name: string }) => void;
+  onStartRequirementsForCustomer?: (customer: {
+    id: string;
+    name: string;
+    productSku?: string;
+    title?: string;
+    notes?: string;
+    autoPrepareWithAi?: boolean;
+  }) => void;
   onDraftOutreach: (customer: Customer360Profile) => void;
   onViewCustomerAssets?: (customerName: string) => void;
   onPrepareQuotationForCustomer?: (customerId: string) => void;
   onOpenAiWithPrompt?: (prompt: string, context?: AiWorkflowLaunchContext) => void;
 }) {
-  const purchaseHistoryPage = usePaginatedItems(customer?.purchaseHistory ?? [], 6);
+  const [profileTab, setProfileTab] = useState<'notes' | 'orders' | 'documents'>('notes');
+  const [docSearch, setDocSearch] = useState('');
+  const [orderSearch, setOrderSearch] = useState('');
+
+  useEffect(() => {
+    setProfileTab('notes');
+    setDocSearch('');
+    setOrderSearch('');
+  }, [customer?.id]);
+
   const customerDocs = useMemo(() => {
     if (!customer) return [];
     const nameLower = customer.name.toLowerCase();
@@ -889,6 +920,28 @@ function CustomerDetail({
     );
   }, [customer, knowledgeDocs]);
 
+  const filteredCustomerDocs = useMemo(() => {
+    const q = docSearch.trim().toLowerCase();
+    if (!q) return customerDocs;
+    return customerDocs.filter((doc) =>
+      `${doc.title} ${doc.category} ${doc.linkedOpportunityRef ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [customerDocs, docSearch]);
+
+  const filteredOrders = useMemo(() => {
+    const list = customer?.purchaseHistory ?? [];
+    const q = orderSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((p) =>
+      `${p.orderNumber} ${p.orderDate ?? ''} ${p.items.map((i) => i.productName).join(' ')}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [customer?.purchaseHistory, orderSearch]);
+
+  const purchaseHistoryPage = usePaginatedItems(filteredOrders, 8);
+  const docsPage = usePaginatedItems(filteredCustomerDocs, 8);
+
   if (!customer) {
     return (
       <div className="rounded-xl border border-dashed border-edge bg-surface p-10 text-center text-xs text-muted">
@@ -897,43 +950,75 @@ function CustomerDetail({
     );
   }
 
+  const initials = customer.name
+    .replace(/\(demo\)/gi, '')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('');
+
   return (
     <div className="space-y-4">
-      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-ink">{customer.name}</h2>
-              <StatusBadge tone={retentionTone(customer.retentionClassification)}>
-                {retentionLabel(customer.retentionClassification)}
-              </StatusBadge>
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-xs">
+        {/* Top identity + actions row */}
+        <div className="flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <div
+              aria-hidden="true"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-sm font-bold text-brand-dark border border-brand/20"
+            >
+              {initials || 'CU'}
             </div>
-            <p className="mt-0.5 text-xs text-muted">
-              {customer.segment} · {customer.branchName ?? customer.city}
-              {!piiRestricted && customer.contact?.email ? ` · ${customer.contact.email}` : ''}
-              {!piiRestricted && customer.contact?.phone ? ` · ${customer.contact.phone}` : ''}
-            </p>
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-lg font-bold tracking-tight text-ink">
+                  {customer.name}
+                </h2>
+                <StatusBadge tone={retentionTone(customer.retentionClassification)}>
+                  {retentionLabel(customer.retentionClassification)}
+                </StatusBadge>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                <span className="font-medium text-copy">{customer.segment}</span>
+                <span>·</span>
+                <span>{customer.branchName ?? customer.city}</span>
+                {!piiRestricted && customer.contact?.email && (
+                  <>
+                    <span>·</span>
+                    <span className="truncate">{customer.contact.email}</span>
+                  </>
+                )}
+                {!piiRestricted && customer.contact?.phone && (
+                  <>
+                    <span>·</span>
+                    <span className="tabular-nums">{customer.contact.phone}</span>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onStartRequirementsForCustomer && (
               <button
                 type="button"
                 onClick={() =>
                   onStartRequirementsForCustomer({ id: customer.id, name: customer.name })
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-dark"
               >
                 Prepare Solution
-                <ArrowRight className="h-3 w-3" />
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
             {onPrepareQuotationForCustomer && canCreateQuotations && (
               <button
                 type="button"
                 onClick={() => onPrepareQuotationForCustomer(customer.id)}
-                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-mist"
               >
-                <FileText className="h-3.5 w-3.5" />
+                <FileText className="h-3.5 w-3.5 text-muted" />
                 Create Quote
               </button>
             )}
@@ -941,9 +1026,9 @@ function CustomerDetail({
               <button
                 type="button"
                 onClick={() => onDraftOutreach(customer)}
-                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-mist"
               >
-                <Mail className="h-3.5 w-3.5" />
+                <Mail className="h-3.5 w-3.5 text-muted" />
                 Message
               </button>
             )}
@@ -951,145 +1036,216 @@ function CustomerDetail({
               <button
                 type="button"
                 onClick={() => onViewCustomerAssets(customer.name)}
-                className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-medium text-copy hover:bg-mist"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-mist"
               >
-                <Wrench className="h-3.5 w-3.5" />
+                <Wrench className="h-3.5 w-3.5 text-muted" />
                 Warranties &amp; Service
               </button>
             )}
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 gap-3 border-t border-mist pt-4 sm:grid-cols-4">
-          <div className="rounded-lg bg-wash p-3">
-            <dt className="text-[11px] text-muted">Orders</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+        {/* Clean divided KPI bar */}
+        <dl className="grid grid-cols-2 divide-x divide-y divide-mist border-t border-mist bg-wash/60 sm:grid-cols-4 sm:divide-y-0">
+          <div className="px-5 py-3.5">
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Orders</dt>
+            <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
               {customer.purchaseCount}
             </dd>
           </div>
-          <div className="rounded-lg bg-wash p-3">
-            <dt className="text-[11px] text-muted">Last Order</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-ink">
+          <div className="px-5 py-3.5">
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Last Order</dt>
+            <dd className="mt-1 text-sm font-semibold tabular-nums text-ink">
               {customer.lastPurchaseDate ?? '—'}
             </dd>
           </div>
-          <div className="rounded-lg bg-wash p-3">
-            <dt className="text-[11px] text-muted">Total Spent</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+          <div className="px-5 py-3.5">
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Total Spent</dt>
+            <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
               {financialsRestricted ? '—' : formatCurrency(customer.totalObservedRevenue)}
             </dd>
           </div>
-          <div className="rounded-lg bg-wash p-3">
-            <dt className="text-[11px] text-muted">Avg. Order</dt>
-            <dd className="mt-0.5 text-base font-semibold tabular-nums text-ink">
+          <div className="px-5 py-3.5">
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-muted">Avg. Order</dt>
+            <dd className="mt-1 text-lg font-bold tabular-nums text-ink">
               {financialsRestricted ? '—' : formatCurrency(customer.averageOrderValue)}
             </dd>
           </div>
         </dl>
       </div>
 
-      {/* Documents */}
-      <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-ink">
-          Documents &amp; RFPs ({customerDocs.length})
-        </h3>
-        {customerDocs.length === 0 ? (
-          <p className="text-xs text-muted">No linked documents yet.</p>
-        ) : (
-          <ul className="divide-y divide-mist">
-            {customerDocs.map((doc) => (
-              <li key={doc.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-ink">{doc.title}</div>
-                  <div className="text-[11px] text-muted">{doc.category}</div>
-                </div>
-                {onOpenDocument && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenDocument(doc)}
-                    title="View document"
-                    aria-label={`View ${doc.title}`}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <ViewTabs
+        label="Customer detail sections"
+        activeId={profileTab}
+        onChange={setProfileTab}
+        items={[
+          { id: 'notes', label: 'Notes & Follow-ups' },
+          { id: 'orders', label: 'Orders', badge: customer.purchaseHistory.length },
+          { id: 'documents', label: 'Documents & RFPs', badge: customerDocs.length },
+        ]}
+      />
 
-      {/* Purchase History */}
-      <div className="overflow-hidden rounded-xl border border-line bg-surface">
-        <div className="border-b border-mist px-5 py-3">
-          <h3 className="text-sm font-semibold text-ink">Order History</h3>
-        </div>
-        {customer.purchaseHistory.length === 0 ? (
-          <p className="p-5 text-xs text-muted">No past orders recorded.</p>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-line bg-wash text-muted">
-                  <tr>
-                    <th className="px-5 py-2.5 font-medium">Date</th>
-                    <th className="px-3 py-2.5 font-medium">Products</th>
-                    {!financialsRestricted && (
-                      <th className="px-5 py-2.5 text-right font-medium">Total</th>
+      {profileTab === 'notes' && (
+        <CustomerInteractionsPanel
+          customerId={customer.id}
+          entityName={customer.name}
+          entityLabel="Customer"
+          branchId={customer.branchId || 'branch_addis_hq'}
+          onAnalyzeWithAi={onOpenAiWithPrompt}
+        />
+      )}
+
+      {profileTab === 'documents' && (
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist px-4 py-3">
+            <h3 className="text-sm font-semibold text-ink">
+              Documents &amp; RFPs ({filteredCustomerDocs.length})
+            </h3>
+            {customerDocs.length > 5 && (
+              <SearchField
+                label="Search customer documents"
+                value={docSearch}
+                onChange={setDocSearch}
+                placeholder="Search title or category…"
+                className="min-w-48"
+              />
+            )}
+          </div>
+          {filteredCustomerDocs.length === 0 ? (
+            <p className="p-6 text-center text-xs text-muted">
+              {customerDocs.length === 0 ? 'No linked documents yet.' : 'No documents match your search.'}
+            </p>
+          ) : (
+            <>
+              <ul className="divide-y divide-mist">
+                {docsPage.pageItems.map((doc) => (
+                  <li key={doc.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs hover:bg-wash">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-ink">{doc.title}</div>
+                      <div className="text-[11px] text-muted">{doc.category}</div>
+                    </div>
+                    {onOpenDocument && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDocument(doc)}
+                        title="View document"
+                        aria-label={`View ${doc.title}`}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-edge bg-surface text-muted hover:bg-mist hover:text-ink"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </button>
                     )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-mist">
-                  {purchaseHistoryPage.pageItems.map((purchase) => (
-                    <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`}>
-                      <td className="px-5 py-3 align-top whitespace-nowrap text-muted">
-                        {purchase.orderDate ?? '—'}
-                      </td>
-                      <td className="px-3 py-3 text-ink">
-                        {purchase.items.map((item) => (
-                          <div key={`${purchase.orderNumber}:${item.productId}`}>
-                            {item.productName}{' '}
-                            <span className="text-muted">× {item.quantity}</span>
-                          </div>
-                        ))}
-                      </td>
+                  </li>
+                ))}
+              </ul>
+              {docsPage.pageCount > 1 && (
+                <PaginationControls
+                  page={docsPage.page}
+                  pageCount={docsPage.pageCount}
+                  pageSize={docsPage.pageSize}
+                  totalItems={docsPage.totalItems}
+                  onPageChange={docsPage.setPage}
+                  label="documents"
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {profileTab === 'orders' && (
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist px-4 py-3">
+            <h3 className="text-sm font-semibold text-ink">
+              Order History ({filteredOrders.length})
+            </h3>
+            {customer.purchaseHistory.length > 5 && (
+              <SearchField
+                label="Search customer orders"
+                value={orderSearch}
+                onChange={setOrderSearch}
+                placeholder="Search order # or product…"
+                className="min-w-48"
+              />
+            )}
+          </div>
+          {filteredOrders.length === 0 ? (
+            <p className="p-6 text-center text-xs text-muted">
+              {customer.purchaseHistory.length === 0
+                ? 'No past orders recorded.'
+                : 'No orders match your search.'}
+            </p>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-line bg-wash text-muted">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Date</th>
+                      <th className="px-3 py-2.5 font-medium">Products</th>
                       {!financialsRestricted && (
-                        <td className="px-5 py-3 text-right font-medium tabular-nums text-ink">
-                          {formatCurrency(purchase.observedRevenue)}
-                        </td>
+                        <th className="px-4 py-2.5 text-right font-medium">Total</th>
                       )}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <PaginationControls
-              page={purchaseHistoryPage.page}
-              pageCount={purchaseHistoryPage.pageCount}
-              pageSize={purchaseHistoryPage.pageSize}
-              totalItems={purchaseHistoryPage.totalItems}
-              onPageChange={purchaseHistoryPage.setPage}
-              label="orders"
-            />
-          </>
-        )}
-      </div>
-
-      <CustomerInteractionsPanel
-        customerId={customer.id}
-        entityName={customer.name}
-        entityLabel="Customer"
-        branchId={customer.branchId || 'branch_addis_hq'}
-        onAnalyzeWithAi={onOpenAiWithPrompt}
-        onOpenQuotation={
-          onPrepareQuotationForCustomer && canCreateQuotations
-            ? () => onPrepareQuotationForCustomer(customer.id)
-            : undefined
-        }
-      />
+                  </thead>
+                  <tbody className="divide-y divide-mist">
+                    {purchaseHistoryPage.pageItems.map((purchase) => (
+                      <tr key={`${purchase.orderNumber}:${purchase.orderDate ?? 'undated'}`} className="hover:bg-wash">
+                        <td className="px-4 py-3 align-top whitespace-nowrap text-muted">
+                          {purchase.orderDate ?? '—'}
+                        </td>
+                        <td className="px-3 py-3 text-ink">
+                          {purchase.items.map((item) => (
+                            <div key={`${purchase.orderNumber}:${item.productId}`}>
+                              {item.productName}{' '}
+                              <span className="text-muted">× {item.quantity}</span>
+                            </div>
+                          ))}
+                        </td>
+                        {!financialsRestricted && (
+                          <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">
+                            {formatCurrency(purchase.observedRevenue)}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {purchaseHistoryPage.pageCount > 1 && (
+                <PaginationControls
+                  page={purchaseHistoryPage.page}
+                  pageCount={purchaseHistoryPage.pageCount}
+                  pageSize={purchaseHistoryPage.pageSize}
+                  totalItems={purchaseHistoryPage.totalItems}
+                  onPageChange={purchaseHistoryPage.setPage}
+                  label="orders"
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function buildHumanizedOpportunityPrompt(opportunity: SalesCopilotOpportunity): string {
+  const name = opportunity.relevantProductName;
+  const type = opportunity.opportunityType.toLowerCase();
+  if (type.includes('cross')) {
+    return `Are you looking to add ${name} alongside your current setup?`;
+  }
+  if (type.includes('up')) {
+    return `Do you want to upgrade to ${name} for better capacity and reliability?`;
+  }
+  if (type.includes('replace') || type.includes('renew') || type.includes('refresh')) {
+    return `Would you like a fresh replacement option for ${name}?`;
+  }
+  if (type.includes('replenish') || type.includes('consumable') || type.includes('repeat')) {
+    return `Do you need a restock of ${name} soon?`;
+  }
+  return `Are you looking for ${name}?`;
 }
 
 function OpportunityCard({
@@ -1109,6 +1265,7 @@ function OpportunityCard({
   onDraftOutreach: () => void;
   onPrepareQuotation?: (customerId: string) => void;
 }) {
+  const humanizedLine = buildHumanizedOpportunityPrompt(opportunity);
   return (
     <article className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-4">
       <div className="space-y-1.5">
@@ -1130,7 +1287,8 @@ function OpportunityCard({
             {opportunity.opportunityType.replace('-', ' ')}
           </StatusBadge>
         </div>
-        <p className="text-xs text-muted">{opportunity.recommendedNextAction}</p>
+        <p className="text-xs italic text-ink/85">&ldquo;{humanizedLine}&rdquo;</p>
+        <p className="text-[11px] text-muted">{opportunity.recommendedNextAction}</p>
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-mist pt-3">
@@ -1169,8 +1327,8 @@ function OpportunityCard({
             onClick={onStartSolution}
             className="inline-flex items-center gap-1 rounded-md bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-dark"
           >
-            Prepare Solution
-            <ArrowRight className="h-3 w-3" />
+            <Sparkles className="h-3 w-3" />
+            AI Solution
           </button>
         )}
       </div>

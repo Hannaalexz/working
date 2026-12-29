@@ -606,7 +606,6 @@ function UserManagementView({
         Platform administration (<strong>AMU Administrator</strong>) is separate from business-agent access. Assign business groups (such as Sales Representative, Sales Manager, or General Manager) to grant access to the six business agents. Self-edits are blocked server-side and require another administrator or a separate business account.
       </SystemNotice>
       {error && <SystemNotice tone="error" title="User directory action failed">{error}</SystemNotice>}
-      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {showInviteForm && (
         <section className="space-y-4 rounded-xl border border-brand-line bg-brand-soft/40 p-4 sm:p-5">
@@ -1255,7 +1254,6 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
       </section>
 
       {error && <SystemNotice tone="error" title="Group operation failed">{error}</SystemNotice>}
-      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {/* Section 2: Clear Tab Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2038,7 +2036,6 @@ function PlatformSettingsView({
           )}
         </div>
         {retentionError && <SystemNotice tone="error">{retentionError}</SystemNotice>}
-        {retentionFeedback && <SystemNotice tone="success">{retentionFeedback}</SystemNotice>}
         <form onSubmit={(e) => void handleSaveRetentionPolicy(e)} className="grid gap-4 sm:grid-cols-3">
           <label className="space-y-1 text-xs font-medium text-slate-700">
             Inactivity threshold (days)

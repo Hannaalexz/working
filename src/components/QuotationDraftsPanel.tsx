@@ -116,6 +116,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
 
   // Edit active draft line items & commercial fields
+  const [editingProductId, setEditingProductId] = useState<Record<string, string>>({});
   const [editingQty, setEditingQty] = useState<Record<string, number>>({});
   const [editingUnitPrice, setEditingUnitPrice] = useState<Record<string, number | undefined>>({});
   const [addExistingProductId, setAddExistingProductId] = useState('');
@@ -224,12 +225,15 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
   useEffect(() => {
     setShowHistory(false);
     if (activeDraft) {
+      const prodMap: Record<string, string> = {};
       const qMap: Record<string, number> = {};
       const pMap: Record<string, number | undefined> = {};
       for (const line of activeDraft.lines) {
+        prodMap[line.id] = line.productId;
         qMap[line.productId] = line.quantity;
         pMap[line.productId] = typeof line.unitPrice === 'number' && Number.isFinite(line.unitPrice) ? line.unitPrice : undefined;
       }
+      setEditingProductId(prodMap);
       setEditingQty(qMap);
       setEditingUnitPrice(pMap);
       setEditTitle(activeDraft.title);
@@ -424,13 +428,22 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
 
   const hasLocalProducts = activeDraft?.lines.some(line => line.priceProvenance === 'amu-local');
   const hasUnsavedEdits = activeDraft !== null && (showCommercialEditor || activeDraft.lines.some((line) => {
+    const productChanged = (editingProductId[line.id] ?? line.productId) !== line.productId;
     const qtyChanged = (editingQty[line.productId] ?? line.quantity) !== line.quantity;
     const editedPrice = editingUnitPrice[line.productId];
     const priceChanged =
       editedPrice !== undefined &&
       (line.unitPrice === null || Math.abs(editedPrice - line.unitPrice) > 0.009);
-    return qtyChanged || priceChanged;
+    return productChanged || qtyChanged || priceChanged;
   }));
+
+  const buildEditedActiveLines = (linesToMap: AmuQuotationDraft['lines']) =>
+    linesToMap.map((l) => ({
+      productId: editingProductId[l.id] ?? l.productId,
+      quantity: editingQty[l.productId] ?? l.quantity,
+      unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
+      compatibilityNote: l.compatibilityNote,
+    }));
 
   const builderPreviewSubtotal = builderLines.reduce((sum, line) => {
     const prod = products.find((p) => p.id === line.productId);
@@ -630,7 +643,46 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       return (
                         <tr key={line.productId}>
                           <td className="px-3 py-2 font-medium text-ink">
-                            {prod?.sku || line.productId} — {prod?.name || 'Product'}
+                            <select
+                              aria-label="Select product"
+                              value={line.productId}
+                              onChange={(e) => {
+                                const nextPid = e.target.value;
+                                if (!nextPid || nextPid === line.productId) return;
+                                const nextProd = products.find((p) => p.id === nextPid);
+                                const nextPrice =
+                                  typeof nextProd?.sellingPrice === 'number' && Number.isFinite(nextProd.sellingPrice)
+                                    ? nextProd.sellingPrice
+                                    : undefined;
+                                setBuilderLines((prev) => {
+                                  const dupIdx = prev.findIndex((x) => x.productId === nextPid);
+                                  if (dupIdx >= 0) {
+                                    return prev
+                                      .filter((x) => x.productId !== line.productId)
+                                      .map((x) =>
+                                        x.productId === nextPid
+                                          ? { ...x, quantity: x.quantity + line.quantity }
+                                          : x,
+                                      );
+                                  }
+                                  return prev.map((x) =>
+                                    x.productId === line.productId
+                                      ? { ...x, productId: nextPid, unitPrice: nextPrice }
+                                      : x,
+                                  );
+                                });
+                              }}
+                              className="w-full min-w-[200px] rounded border border-edge bg-wash px-2 py-1 text-xs font-medium text-ink"
+                            >
+                              {!prod && (
+                                <option value={line.productId}>{line.productId}</option>
+                              )}
+                              {products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.sku} — {p.name}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="px-2 py-2 text-right">
                             <input
@@ -862,12 +914,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                             title={ACTION_HINTS.submitForReview}
                             onClick={() =>
                               void handlePersistLineEdits(
-                                activeDraft.lines.map((l) => ({
-                                  productId: l.productId,
-                                  quantity: editingQty[l.productId] ?? l.quantity,
-                                  unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
-                                  compatibilityNote: l.compatibilityNote,
-                                })),
+                                buildEditedActiveLines(activeDraft.lines),
                                 'Pending Review',
                                 showCommercialEditor,
                               )
@@ -1063,8 +1110,35 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       {activeDraft.lines.map((line) => (
                         <tr key={line.id}>
                           <td className="py-2.5 pr-3">
-                            <div className="font-medium text-ink">{line.productName}</div>
-                            <div className="text-[11px] text-muted">{line.sku} &middot; {line.uomName || 'Unit'}</div>
+                            {canCreate && activeDraft.status !== 'Official Odoo Quotation' ? (
+                              <select
+                                aria-label={`Product for line ${line.sku}`}
+                                value={editingProductId[line.id] ?? line.productId}
+                                onChange={(e) => {
+                                  const nextPid = e.target.value;
+                                  const nextProd = products.find((p) => p.id === nextPid);
+                                  setEditingProductId((prev) => ({ ...prev, [line.id]: nextPid }));
+                                  if (nextProd && typeof nextProd.sellingPrice === 'number' && Number.isFinite(nextProd.sellingPrice)) {
+                                    setEditingUnitPrice((prev) => ({ ...prev, [line.productId]: nextProd.sellingPrice }));
+                                  }
+                                }}
+                                className="w-full min-w-[200px] rounded border border-line bg-wash px-2 py-1 text-xs font-medium text-ink"
+                              >
+                                {!products.some((p) => p.id === (editingProductId[line.id] ?? line.productId)) && (
+                                  <option value={line.productId}>
+                                    {line.sku} — {line.productName}
+                                  </option>
+                                )}
+                                {products.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.sku} — {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="font-medium text-ink">{line.productName}</div>
+                            )}
+                            <div className="mt-0.5 text-[11px] text-muted">{line.sku} &middot; {line.uomName || 'Unit'}</div>
                             {line.priceProvenance === 'amu-local' && <span className="text-xs text-warning">Custom / local ETB price</span>}
                             {line.priceProvenance === 'synthetic-demo' && !activeDraft.isSynthetic && <span className="text-xs text-warning">Sample price</span>}
                             {line.taxLabel && <div className="text-[11px] text-muted">{line.taxLabel}</div>}
@@ -1137,14 +1211,9 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                                   disabled={updatingDraft}
                                   onClick={() =>
                                     void handlePersistLineEdits(
-                                      activeDraft.lines
-                                        .filter((l) => l.productId !== line.productId)
-                                        .map((l) => ({
-                                          productId: l.productId,
-                                          quantity: editingQty[l.productId] ?? l.quantity,
-                                          unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
-                                          compatibilityNote: l.compatibilityNote,
-                                        })),
+                                      buildEditedActiveLines(
+                                        activeDraft.lines.filter((l) => l.productId !== line.productId),
+                                      ),
                                     )
                                   }
                                   className="text-slate-400 hover:text-danger"
@@ -1181,12 +1250,8 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         disabled={!addExistingProductId || updatingDraft}
                         onClick={() => {
                           if (!addExistingProductId) return;
-                          const merged: Array<{ productId: string; quantity: number; unitPrice?: number; compatibilityNote?: string }> = activeDraft.lines.map((l) => ({
-                            productId: l.productId,
-                            quantity: editingQty[l.productId] ?? l.quantity,
-                            unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
-                            compatibilityNote: l.compatibilityNote,
-                          }));
+                          const merged: Array<{ productId: string; quantity: number; unitPrice?: number; compatibilityNote?: string }> =
+                            buildEditedActiveLines(activeDraft.lines);
                           const found = merged.find((m) => m.productId === addExistingProductId);
                           if (found) found.quantity += 1;
                           else merged.push({ productId: addExistingProductId, quantity: 1 });
@@ -1211,12 +1276,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         disabled={updatingDraft}
                         onClick={() =>
                           void handlePersistLineEdits(
-                            activeDraft.lines.map((l) => ({
-                              productId: l.productId,
-                              quantity: editingQty[l.productId] ?? l.quantity,
-                              unitPrice: editingUnitPrice[l.productId] ?? l.unitPrice ?? undefined,
-                              compatibilityNote: l.compatibilityNote,
-                            })),
+                            buildEditedActiveLines(activeDraft.lines),
                             undefined,
                             showCommercialEditor,
                           )

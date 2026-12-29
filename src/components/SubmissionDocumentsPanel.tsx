@@ -668,15 +668,6 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
           <span>{actionError}</span>
         </div>
       )}
-      {actionNotice && (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark"
-        >
-          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{actionNotice}</span>
-        </div>
-      )}
     </>
   );
 

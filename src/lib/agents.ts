@@ -25,7 +25,7 @@ export const SPECIALISTS = {
     emoji: '🖋️',
     title: 'Products',
     scope: 'Product specifications, documents, comparisons and compatibility',
-    intro: "Hey! I'm {name} — I know every page of the catalog, from specs and datasheets to comparisons and compatibility.",
+    intro: "Hey! I'm {name} — attach an RFP or RFQ with the paperclip below, or ask me about any product specs, comparisons, and compatibility.",
     example: 'Compare two office printers.',
     tools: ['search_products', 'compare_products', 'validate_solution_compatibility', 'search_knowledge_base'],
     allowedSummary: [

@@ -36,7 +36,9 @@ import {
   findRelatedProducts,
   findSupportingKnowledgeDocs,
   getProductStockSummary,
+  type CompatibilityCheckResult,
   type DependencyClassification,
+  type MissingSolutionComponent,
   type SolutionDraft,
   type SolutionItemInput,
   type SolutionRequirementEntry,
@@ -121,6 +123,202 @@ function formatDependencyPlain(cls: DependencyClassification): string {
     default:
       return 'Related item';
   }
+}
+
+const COMPAT_DIMENSION_PLAIN: Record<string, string> = {
+  'Lifecycle & Support': 'Product availability',
+  'Catalog Completeness': 'Catalog details',
+  'Required Accessories & Consumables': 'Accessories & cables',
+  'Form Factor & Rack Space': 'Rack & physical fit',
+  'Power & UPS Capacity': 'Backup power',
+  'Network & PoE Connectivity': 'Network & power over cable',
+  'Interfaces & Standards': 'Connections & fit',
+  'Software & Licensing': 'Software & licenses',
+};
+
+const COMPAT_FIELD_PLAIN: Record<string, string> = {
+  powerSpecWatts: 'power usage (watts)',
+  powerRequirementWatts: 'power usage (watts)',
+  powerOutputWatts: 'backup power capacity (watts)',
+  rackUnits: 'rack size',
+  poeBudgetWatts: 'PoE power budget',
+  poeRequiredWatts: 'PoE power needed',
+  formFactor: 'shape / mounting type',
+  compatibleModels: 'compatible models',
+  requiredAccessories: 'required accessories',
+  all: 'technical specs',
+  'all structured specs': 'technical specs',
+};
+
+function humanizeFieldList(fields?: string[]): string {
+  if (!fields || fields.length === 0) return 'some technical details';
+  return Array.from(
+    new Set(fields.map((f) => COMPAT_FIELD_PLAIN[f] || f.replace(/([A-Z])/g, ' $1').toLowerCase())),
+  ).join(', ');
+}
+
+function humanizeCompatCheck(
+  check: CompatibilityCheckResult,
+  nameBySku: Map<string, string>,
+): { title: string; detail: string; category: string } {
+  const labelFor = (sku: string) => nameBySku.get(sku) || sku;
+  const namedList = (skus: string[]) => skus.map(labelFor).join(', ');
+  const category = COMPAT_DIMENSION_PLAIN[check.dimension] || check.dimension;
+
+  switch (check.id) {
+    case 'chk_lifecycle_deprecated':
+      return {
+        category,
+        title: 'Discontinued or inactive product selected',
+        detail: `${namedList(check.affectedSkus)} is no longer active. Replace it with a current model before quoting.`,
+      };
+    case 'chk_lifecycle_eos':
+      return {
+        category,
+        title: 'Product is retiring / end of sale',
+        detail: `${namedList(check.affectedSkus)} is marked as end of sale. Confirm remaining stock and warranty support before sending a quote.`,
+      };
+    case 'chk_specs_incomplete': {
+      const missingText = humanizeFieldList(check.missingDataFields);
+      return {
+        category,
+        title: 'Some product details are missing in the catalog',
+        detail: `We are missing ${missingText} for ${namedList(check.affectedSkus)}. Double-check the product datasheet to be sure everything fits together.`,
+      };
+    }
+    case 'chk_specs_complete':
+      return {
+        category,
+        title: 'All selected products have complete details',
+        detail: 'Key size, power, and accessory information is available for every item.',
+      };
+    case 'chk_ups_form_mismatch': {
+      const rackNames = check.detail.match(/Rackmount equipment \(([^)]+)\)/)?.[1];
+      const upsNames = check.detail.match(/non-rack UPS \(([^)]+)\)/)?.[1];
+      const formatMatched = (raw?: string) =>
+        raw
+          ? raw
+              .split(',')
+              .map((s) => labelFor(s.trim()))
+              .join(', ')
+          : '';
+      return {
+        category,
+        title: 'Desktop backup battery paired with rack equipment',
+        detail:
+          rackNames && upsNames
+            ? `${formatMatched(rackNames)} is rack-mounted, but ${formatMatched(upsNames)} is a desktop/tower backup battery. Switch to a rack-mounted UPS or confirm the customer has space for a tower unit.`
+            : 'Rack-mounted equipment is paired with a desktop/tower backup battery. Switch to a rack-mounted UPS or confirm it fits the customer site.',
+      };
+    }
+    case 'chk_ups_spec_missing':
+      return {
+        category,
+        title: 'Backup battery capacity is not listed',
+        detail: `We do not have the power capacity (watts) on file for ${namedList(check.affectedSkus)}. Check its datasheet to confirm it can support all connected devices.`,
+      };
+    case 'chk_ups_overload':
+      return {
+        category,
+        title: 'Backup battery may be too small',
+        detail: 'The selected equipment needs more power than this backup battery can provide. Choose a larger UPS or add a second unit.',
+      };
+    case 'chk_ups_partial_load':
+      return {
+        category,
+        title: 'Check backup battery power margin',
+        detail: 'Some products are missing power usage numbers, so double-check total power draw before finalizing.',
+      };
+    case 'chk_ups_ok':
+      return {
+        category,
+        title: 'Backup battery size looks good',
+        detail: 'The selected backup battery covers the known power needs.',
+      };
+    case 'chk_ups_absent':
+      return {
+        category,
+        title: 'No backup battery (UPS) included',
+        detail: 'Consider asking the customer if they need power protection for this equipment.',
+      };
+    case 'chk_rack_overflow':
+      return {
+        category,
+        title: 'Too much equipment for the selected rack',
+        detail: 'The selected items may not fit inside the chosen rack cabinet. Choose a taller rack or split across cabinets.',
+      };
+    case 'chk_rack_ok':
+      return {
+        category,
+        title: 'Everything fits in the rack',
+        detail: 'There is enough rack space for the selected equipment.',
+      };
+    case 'chk_rack_missing':
+      return {
+        category,
+        title: 'No rack cabinet included',
+        detail: 'Rack-mounted items are selected. Confirm whether the customer already has a rack cabinet.',
+      };
+    case 'chk_poe_capacity':
+      return {
+        category,
+        title: 'Network switch power limit may be exceeded',
+        detail: 'The connected devices may need more power over Ethernet (PoE) than the switch provides.',
+      };
+    case 'chk_poe_ok':
+      return {
+        category,
+        title: 'Network switch power looks good',
+        detail: 'The switch provides enough power for the connected devices.',
+      };
+    case 'chk_poe_switch_missing':
+      return {
+        category,
+        title: 'No PoE network switch included',
+        detail: 'Some devices need power from a network switch (PoE). Confirm if the customer already has one.',
+      };
+    case 'chk_missing_deps':
+      return {
+        category,
+        title: check.affectedSkus.length === 1
+          ? 'A commonly needed accessory is not included'
+          : 'Some commonly needed accessories are not included',
+        detail: check.detail
+          .split(';')
+          .map((part) => {
+            const m = part.trim().match(/^([A-Z0-9-]+)\s*\(([^)]+)\)\s*for\s+([A-Z0-9-]+)$/i);
+            if (!m) return part.trim().replace(/\b([A-Z0-9]+-[A-Z0-9-]+)\b/g, (sku) => labelFor(sku));
+            return `${labelFor(m[1])} is recommended for ${labelFor(m[3])}.`;
+          })
+          .join(' '),
+      };
+    default: {
+      const cleaned = check.detail
+        .replace(/\b([A-Z]{2,5}-[A-Z0-9-]+)\b/g, (sku) => labelFor(sku))
+        .replace(/\bpowerSpecWatts\b/g, 'power usage (watts)')
+        .replace(/\bpowerOutputWatts\b/g, 'backup power capacity (watts)')
+        .replace(/\bmetadata\b/gi, 'catalog details');
+      return {
+        category,
+        title: check.title,
+        detail: cleaned,
+      };
+    }
+  }
+}
+
+function humanizeMissingComponent(
+  miss: MissingSolutionComponent,
+  nameBySku: Map<string, string>,
+): { name: string; reason: string; isRequired: boolean; badgeLabel: string } {
+  const parentLabel = miss.parentName || nameBySku.get(miss.requiredBySku) || miss.requiredBySku;
+  const isRequired = miss.severity === 'Required' || miss.classification === 'mandatory-component';
+  return {
+    name: miss.name,
+    isRequired,
+    badgeLabel: isRequired ? 'Required' : 'Optional add-on',
+    reason: `Often paired with ${parentLabel}.`,
+  };
 }
 
 function formatPowerBasisPlain(powerType: string): string {
@@ -225,6 +423,7 @@ export interface SolutionWorkspacePanelProps {
   aiPreparing?: boolean;
   savingToTender?: boolean;
   onPrepareWithAi?: (requestText: string) => void;
+  onOpenAiChat?: (prompt: string) => void;
   onApproveSolution?: () => void;
   onSaveBackToTender?: () => void;
 }
@@ -292,6 +491,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
   aiPreparing = false,
   savingToTender = false,
   onPrepareWithAi,
+  onOpenAiChat,
   onApproveSolution,
   onSaveBackToTender,
 }) => {
@@ -314,8 +514,23 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     () => getSubmissionPackageSummary(submissionDocs),
     [submissionDocs],
   );
+  const compatNameBySku = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) map.set(p.sku, p.name);
+    return map;
+  }, [products]);
   const [aiRequestInput, setAiRequestInput] = useState('');
   const [returnStep, setReturnStep] = useState<SolutionWorkflowStep | null>(null);
+  const [showCompatModal, setShowCompatModal] = useState(false);
+
+  React.useEffect(() => {
+    if (!showCompatModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCompatModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCompatModal]);
 
   // Wrapper that always clears inline detail/edit states when switching workflow steps
   function goToStep(target: SolutionWorkflowStep, rememberFrom?: SolutionWorkflowStep) {
@@ -788,9 +1003,16 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 {draft.title || 'New solution'}
               </h2>
               {draft.items.length > 0 && !isSolutionOutdated && (
-                <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
-                  {compatibilityPlain}
-                </StatusBadge>
+                <button
+                  type="button"
+                  onClick={() => setShowCompatModal(true)}
+                  title="Click to view compatibility check details"
+                  className="inline-flex cursor-pointer items-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 hover:opacity-85 transition-opacity"
+                >
+                  <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                    {compatibilityPlain} · View details
+                  </StatusBadge>
+                </button>
               )}
               {isSolutionOutdated && (
                 <StatusBadge tone="warning">Changed — re-check compliance</StatusBadge>
@@ -862,9 +1084,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           aria-label="Solution workspace steps"
           className="flex flex-wrap gap-1 border-t border-line pt-3"
         >
-          {visibleWorkflowTabs
-            .filter((tab) => tab.id !== 'start' || draft.items.length === 0 || effectiveStep === 'start')
-            .map((tab, idx) => {
+          {visibleWorkflowTabs.map((tab, idx) => {
             const active = tab.id === effectiveStep;
             const badgeCount =
               tab.id === 'requirements'
@@ -915,11 +1135,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       {solutionDraftError && (
         <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-4 py-2.5 text-xs text-danger">
           {solutionDraftError}
-        </div>
-      )}
-      {solutionDraftNotice && (
-        <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-4 py-2.5 text-xs text-success-dark">
-          {solutionDraftNotice}
         </div>
       )}
 
@@ -1010,49 +1225,84 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 1: START A SOLUTION */}
         {step === 'start' && (
           <div className="space-y-4">
-            {/* Compact AI Solution Preparation Card */}
-            {onPrepareWithAi && (
-              <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
-                    <Sparkles className="h-4 w-4 text-brand" />
-                    AI Solution Preparation
+            {/* Compact AI Solution Preparation Card — hands off cleanly to Qelem chat */}
+            {(onOpenAiChat || onPrepareWithAi) && (() => {
+              const linkedDocIds = draft.supportingDocIds ?? [];
+              const linkedDocs = allDocs.filter((d) => linkedDocIds.includes(d.id));
+              return (
+                <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
+                        <Sparkles className="h-4 w-4 text-brand" />
+                        Prepare with Qelem
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-copy">
+                        Attach your {isTenderNoQuote ? 'RFP' : 'RFQ'} or describe what your customer needs in Qelem chat — your Checklist and solution will fill automatically.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onOpenAiChat && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAiChat(
+                              linkedDocs.length > 0
+                                ? `Help me build a solution from the attached document(s): ${linkedDocs.map((d) => d.title).join(', ')}.`
+                                : `I want to prepare a ${isTenderNoQuote ? 'solution from my RFP document' : 'quotation solution from my customer RFQ'}. Please help me attach or review the document and recommend suitable products.`,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Prepare solution with Qelem
+                        </button>
+                      )}
+                      {isTenderNoQuote && onSaveBackToTender && (
+                        <button
+                          type="button"
+                          disabled={savingToTender}
+                          onClick={onSaveBackToTender}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-copy">
-                    Let AI prepare a catalog-grounded draft solution instead of picking products manually — then review, edit, or approve.
-                  </p>
-                </div>
-                <textarea
-                  rows={2}
-                  value={aiRequestInput}
-                  onChange={(e) => setAiRequestInput(e.target.value)}
-                  placeholder='Describe what your customer needs — e.g. "My customer wants office equipment for 10 staff (laptops, monitors, printer, backup power). What should I sell?"'
-                  className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={aiPreparing || (!aiRequestInput.trim() && !draft.requirementsNotes.trim() && !(draft.requirements?.length))}
-                    onClick={() => onPrepareWithAi(aiRequestInput.trim() || draft.requirementsNotes.trim())}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {aiPreparing ? 'Preparing Solution with AI…' : 'Prepare Solution with AI'}
-                  </button>
-                  {isTenderNoQuote && onSaveBackToTender && (
-                    <button
-                      type="button"
-                      disabled={savingToTender}
-                      onClick={onSaveBackToTender}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
-                    </button>
+                  {linkedDocs.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {linkedDocs.map((doc) => (
+                        <span
+                          key={doc.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-surface px-2.5 py-1 text-[11px] font-medium text-ink"
+                        >
+                          <FileText className="h-3 w-3 text-brand" />
+                          <span>{doc.title}</span>
+                          <span className="text-[10px] text-muted">
+                            ({doc.extractedRequirements?.length ?? 0} synced)
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${doc.title}`}
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                supportingDocIds: (prev.supportingDocIds ?? []).filter((id) => id !== doc.id),
+                              }))
+                            }
+                            className="text-muted hover:text-danger"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div className="space-y-1.5">
@@ -1395,11 +1645,6 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
               {rfpUploadError && (
                 <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-xs text-danger">
                   {rfpUploadError}
-                </div>
-              )}
-              {rfpUploadNotice && (
-                <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-3 py-2 text-xs text-success-dark">
-                  {rfpUploadNotice}
                 </div>
               )}
             </details>
@@ -2675,20 +2920,44 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             {/* Warnings & missing information */}
             {(isSolutionOutdated || solutionValidation.overallStatus !== 'Compatible' || needsReviewReqCount > 0) && (
               <div className="space-y-1.5 rounded-lg border border-danger/35 bg-danger-soft px-4 py-3 text-xs text-danger">
-                <div className="flex items-center gap-1.5 font-bold">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Items to check before preparing a quotation
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    {isTenderNoQuote
+                      ? 'Items to check before finalizing bid documentation'
+                      : 'Items to check before preparing a quotation'}
+                  </div>
+                  {solutionValidation.overallStatus === 'Incompatible' && (
+                    <button
+                      type="button"
+                      onClick={() => goToStep('products', 'review')}
+                      className="rounded-md border border-danger/40 bg-surface px-2.5 py-1 text-[11px] font-semibold text-danger hover:bg-danger-soft"
+                    >
+                      Fix in Products
+                    </button>
+                  )}
                 </div>
                 <ul className="list-disc space-y-0.5 pl-5">
                   {isSolutionOutdated && (
                     <li>Products or settings changed after the last compliance check. Re-run Step 5.</li>
                   )}
                   {needsReviewReqCount > 0 && (
-                    <li>{needsReviewReqCount} requirement(s) extracted from a document are not yet confirmed.</li>
+                    <li>{needsReviewReqCount} requirement(s) in the Checklist are not yet confirmed.</li>
                   )}
-                  {solutionValidation.overallStatus !== 'Compatible' && (
-                    <li>Compatibility status is &ldquo;{compatibilityPlain}&rdquo;. {solutionValidation.summary}</li>
-                  )}
+                  {solutionValidation.checks
+                    .filter((c) => c.status === 'Incompatible')
+                    .map((c) => {
+                      const plain = humanizeCompatCheck(c, compatNameBySku);
+                      return (
+                        <li key={c.id}>
+                          <strong>{plain.title}:</strong> {plain.detail}
+                        </li>
+                      );
+                    })}
+                  {solutionValidation.overallStatus !== 'Compatible' &&
+                    !solutionValidation.checks.some((c) => c.status === 'Incompatible') && (
+                      <li>Compatibility status is &ldquo;{compatibilityPlain}&rdquo;. {solutionValidation.summary}</li>
+                    )}
                 </ul>
               </div>
             )}
@@ -2932,6 +3201,226 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           ) : null}
         </div>
       </div>
+
+      {/* Compatibility Details Pop-Up Modal */}
+      {showCompatModal && (() => {
+        const nameBySku = compatNameBySku;
+        const fixChecks = solutionValidation.checks.filter((c) => c.status === 'Incompatible');
+        const verifyChecks = solutionValidation.checks.filter(
+          (c) => c.status !== 'Compatible' && c.status !== 'Incompatible',
+        );
+        const passingChecks = solutionValidation.checks.filter((c) => c.status === 'Compatible');
+        const summaryLine = (() => {
+          const parts: string[] = [];
+          if (fixChecks.length > 0) {
+            parts.push(`${fixChecks.length} item${fixChecks.length === 1 ? '' : 's'} to fix`);
+          }
+          if (verifyChecks.length > 0) {
+            parts.push(`${verifyChecks.length} quick check${verifyChecks.length === 1 ? '' : 's'}`);
+          }
+          if (parts.length === 0) {
+            return 'Everything looks good — no conflicts found between your selected products.';
+          }
+          return `${parts.join(' and ')} before sending this to the customer.`;
+        })();
+
+        const renderCheckCard = (
+          check: CompatibilityCheckResult,
+          variant: 'fix' | 'verify',
+        ) => {
+          const plain = humanizeCompatCheck(check, nameBySku);
+          const isFix = variant === 'fix';
+          return (
+            <li
+              key={check.id}
+              className={`rounded-xl border border-line bg-surface p-3.5 pl-4 border-l-4 ${
+                isFix ? 'border-l-danger' : 'border-l-warning'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h5 className="text-[13px] font-semibold text-ink">{plain.title}</h5>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    isFix
+                      ? 'bg-danger-soft text-danger'
+                      : 'bg-warning-soft text-warning'
+                  }`}
+                >
+                  {isFix ? 'Fix before quoting' : 'Quick check'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-copy">{plain.detail}</p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                <span className="font-medium text-slate-500">{plain.category}</span>
+                {check.affectedSkus.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    {check.affectedSkus.map((sku) => (
+                      <span
+                        key={sku}
+                        className="rounded-md border border-line bg-wash px-1.5 py-0.5 text-[10px] text-copy"
+                        title={sku}
+                      >
+                        {nameBySku.get(sku) || sku}
+                      </span>
+                    ))}
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        };
+
+        return (
+          <div
+            className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
+            onClick={() => setShowCompatModal(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Compatibility check details"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3 border-b border-line bg-surface px-5 py-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[15px] font-bold text-ink">Product Compatibility</h3>
+                    <StatusBadge tone={complianceLabelTone(solutionValidation.overallStatus)}>
+                      {compatibilityPlain}
+                    </StatusBadge>
+                  </div>
+                  <p className="text-xs text-muted">{summaryLine}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close compatibility details"
+                  onClick={() => setShowCompatModal(false)}
+                  className="rounded-lg p-1.5 text-muted hover:bg-wash hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="flex-1 space-y-5 overflow-y-auto bg-wash/40 px-5 py-4">
+                <p className="text-[11px] text-muted">
+                  These checks look at how your selected products work together — they are separate from the RFP/RFQ Checklist.
+                </p>
+
+                {fixChecks.length > 0 && (
+                  <section className="space-y-2">
+                    <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-danger">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Must fix ({fixChecks.length})
+                    </h4>
+                    <ul className="space-y-2.5">
+                      {fixChecks.map((check) => renderCheckCard(check, 'fix'))}
+                    </ul>
+                  </section>
+                )}
+
+                {verifyChecks.length > 0 && (
+                  <section className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                      Items to double-check ({verifyChecks.length})
+                    </h4>
+                    <ul className="space-y-2.5">
+                      {verifyChecks.map((check) => renderCheckCard(check, 'verify'))}
+                    </ul>
+                  </section>
+                )}
+
+                {fixChecks.length === 0 && verifyChecks.length === 0 && (
+                  <div className="flex items-center gap-2 rounded-xl border border-success/30 bg-success-soft px-4 py-3 text-xs font-medium text-success-dark">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    All product checks passed with no issues found.
+                  </div>
+                )}
+
+                {solutionValidation.missingComponents.length > 0 && (
+                  <section className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                      Suggested add-ons ({solutionValidation.missingComponents.length})
+                    </h4>
+                    <ul className="space-y-2">
+                      {solutionValidation.missingComponents.map((miss, idx) => {
+                        const plainMiss = humanizeMissingComponent(miss, nameBySku);
+                        return (
+                          <li
+                            key={`${miss.sku || miss.name}_${idx}`}
+                            className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-ink">{plainMiss.name}</p>
+                              <p className="mt-0.5 text-[11px] text-muted">{plainMiss.reason}</p>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                plainMiss.isRequired
+                                  ? 'bg-danger-soft text-danger'
+                                  : 'bg-wash text-slate-600'
+                              }`}
+                            >
+                              {plainMiss.badgeLabel}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
+
+                {passingChecks.length > 0 && (
+                  <details className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
+                    <summary className="cursor-pointer text-xs font-semibold text-copy hover:text-ink">
+                      Passed checks ({passingChecks.length})
+                    </summary>
+                    <ul className="mt-2.5 space-y-2 border-t border-line pt-2.5">
+                      {passingChecks.map((check) => {
+                        const plain = humanizeCompatCheck(check, nameBySku);
+                        return (
+                          <li key={check.id} className="flex items-start gap-2 text-xs text-copy">
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                            <span>
+                              <strong className="font-semibold text-ink">{plain.title}</strong>
+                              <span className="text-muted"> — {plain.detail}</span>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCompatModal(false);
+                    goToStep('products', effectiveStep);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Products
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompatModal(false)}
+                  className="rounded-lg border border-edge bg-surface px-3.5 py-1.5 text-xs font-medium text-copy hover:bg-mist"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

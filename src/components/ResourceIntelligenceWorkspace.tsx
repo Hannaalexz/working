@@ -1026,11 +1026,6 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
           <span>{kbError}</span>
         </div>
       )}
-      {kbNotice && (
-        <div className="rounded-lg border border-success/35 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
-          {kbNotice}
-        </div>
-      )}
 
       {/* Sub-navigation */}
       {(effectiveTabs.length > 1 || !hideHeaderSummary || (canUploadOnCurrentTab && !hideUploadButton)) && (

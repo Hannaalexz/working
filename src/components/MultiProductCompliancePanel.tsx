@@ -401,11 +401,6 @@ export const MultiProductCompliancePanel: React.FC<Props> = ({
           {error}
         </div>
       )}
-      {notice && (
-        <div role="status" className="rounded-lg border border-success/25 bg-success-soft px-3.5 py-2.5 text-xs text-success-dark">
-          {notice}
-        </div>
-      )}
 
       {/* Requirement controls */}
       <details

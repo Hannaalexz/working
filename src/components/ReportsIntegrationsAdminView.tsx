@@ -509,7 +509,6 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
         />
       )}
       {error && <SystemNotice tone="error" title="Unable to prepare report">{error}</SystemNotice>}
-      {feedback && <SystemNotice tone="success">{feedback}</SystemNotice>}
 
       {mode === 'reports' && (
         <div className="space-y-4">

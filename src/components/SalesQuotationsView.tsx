@@ -646,9 +646,6 @@ export const SalesQuotationsView: React.FC<Props> = ({
       {(showBuilder || listTab === 'estimates') && draftsError && (
         <SystemNotice tone="error" title="Quotation unavailable">{draftsError}</SystemNotice>
       )}
-      {feedback && (
-        <SystemNotice tone="success">{feedback}</SystemNotice>
-      )}
 
       <div hidden={showBuilder || listTab !== 'drafts'}>
           <QuotationDraftsPanel

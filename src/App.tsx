@@ -1540,9 +1540,14 @@ function AmuWorkspace() {
               onOpenDocument={(doc, page) => setPreviewDoc({ doc, page })}
               onStartRequirementsForCustomer={(customer) => {
                 setSolutionPrefill({
-                  title: `Solution for ${customer.name}`,
+                  sourceType: customer.autoPrepareWithAi ? 'text-request' : 'customer',
+                  allowQuotation: true,
+                  autoPrepareWithAi: Boolean(customer.autoPrepareWithAi),
+                  title: customer.title || `Solution for ${customer.name}`,
                   organization: customer.name,
                   customerId: customer.id,
+                  productSku: customer.productSku,
+                  notes: customer.notes,
                 });
                 setRequirementsStep('solution');
                 setRequirementsInitialSection('rfq-solutions');

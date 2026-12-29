@@ -55,7 +55,7 @@ function intakeStatusMeta(status: CustomerIntakeRecord['status']): {
     case 'archived':
       return { label: 'Archived', tone: 'neutral' };
     default:
-      return { label: 'Saved', tone: 'info' };
+      return { label: 'Draft', tone: 'info' };
   }
 }
 
@@ -232,7 +232,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
             type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search saved customers…"
+            placeholder="Search draft customers…"
             className="w-full rounded-lg border border-edge bg-surface py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-brand focus:outline-none"
           />
         </div>
@@ -439,15 +439,15 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="overflow-hidden rounded-xl border border-line bg-surface lg:col-span-4">
           <div className="border-b border-mist bg-wash px-4 py-2.5 text-xs font-semibold text-copy">
-            Saved ({filteredIntakes.length})
+            Drafts ({filteredIntakes.length})
           </div>
           {loading ? (
             <p className="p-4 text-xs text-muted">Loading…</p>
           ) : filteredIntakes.length === 0 ? (
             <p className="p-5 text-xs text-muted">
               {searchTerm.trim()
-                ? 'No saved customers match your search.'
-                : <>No saved customers yet. Click <strong>Add Customer</strong> to start.</>}
+                ? 'No draft customers match your search.'
+                : <>No draft customers yet. Click <strong>Add Customer</strong> to start.</>}
             </p>
           ) : (
             <div className="divide-y divide-mist">

@@ -45,9 +45,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
   onOpenAiWithPrompt,
 }) => {
   const [channel, setChannel] = useState<OutreachChannel>('CRM Notification');
-  const [sku, setSku] = useState(defaultSku);
-  const [qty, setQty] = useState<string>(defaultQty ? String(defaultQty) : '');
-  const [expectedDate, setExpectedDate] = useState(defaultExpectedDate);
+  const [messageHint, setMessageHint] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<OutreachResponse | null>(null);
@@ -55,9 +53,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (open) {
-      setSku(defaultSku);
-      setQty(defaultQty ? String(defaultQty) : '');
-      setExpectedDate(defaultExpectedDate);
+      setMessageHint('');
       setError('');
       setResult(null);
       setCopied(false);
@@ -77,17 +73,12 @@ export const OutreachDraftModal: React.FC<Props> = ({
       customerId,
       channel,
     };
-    const trimmedSku = sku.trim();
+    const trimmedSku = defaultSku.trim();
     if (trimmedSku) payload.consumableSku = trimmedSku;
-    const parsedQty = Number(qty);
-    if (qty.trim() && Number.isInteger(parsedQty) && parsedQty >= 1 && parsedQty <= 500) {
-      payload.recommendedQty = parsedQty;
-    } else if (qty.trim()) {
-      setLoading(false);
-      setError('Quantity must be a whole number between 1 and 500.');
-      return;
+    if (defaultQty && Number.isInteger(defaultQty) && defaultQty >= 1 && defaultQty <= 500) {
+      payload.recommendedQty = defaultQty;
     }
-    if (expectedDate.trim()) payload.expectedDate = expectedDate.trim();
+    if (defaultExpectedDate.trim()) payload.expectedDate = defaultExpectedDate.trim();
 
     try {
       const response = await apiRequestJson<OutreachResponse>('/api/ai/outreach', {
@@ -99,7 +90,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to generate outreach draft. Check customer channel consent and permissions.',
+          : 'Unable to generate draft right now. Please try again.',
       );
     } finally {
       setLoading(false);
@@ -150,12 +141,11 @@ export const OutreachDraftModal: React.FC<Props> = ({
         </div>
 
         <form onSubmit={(e) => void handleGenerate(e)} className="space-y-4 px-5 py-4">
-          <SystemNotice tone="warning" title="Manual review required">
-            Advisory draft only — NOT sent automatically. Review and send outside AMU / in Odoo 18.
-            External channels (Email, SMS, WhatsApp) are server-blocked unless recorded customer consent exists.
-          </SystemNotice>
+          <p className="rounded-lg border border-warning/25 bg-warning-soft/70 px-3 py-2 text-xs text-warning">
+            Draft only — nothing is sent automatically. You can review, edit, and copy it before sending.
+          </p>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
             <div>
               <label htmlFor="outreach-channel" className="mb-1 block text-xs font-medium text-slate-700">
                 Channel
@@ -174,43 +164,20 @@ export const OutreachDraftModal: React.FC<Props> = ({
               </select>
             </div>
             <div>
-              <label htmlFor="outreach-sku" className="mb-1 block text-xs font-medium text-slate-700">
-                Product / Consumable SKU (optional)
+              <label htmlFor="outreach-goal" className="mb-1 block text-xs font-medium text-slate-700">
+                What do you want to ask them? (optional)
               </label>
               <input
-                id="outreach-sku"
+                id="outreach-goal"
                 type="text"
-                value={sku}
-                onChange={(e) => setSku(e.target.value)}
-                placeholder="e.g. HP-89X-BLK"
-                className="w-full rounded-md border border-edge px-3 py-2 text-sm font-mono focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
-              />
-            </div>
-            <div>
-              <label htmlFor="outreach-qty" className="mb-1 block text-xs font-medium text-slate-700">
-                Suggested Quantity (optional, 1–500)
-              </label>
-              <input
-                id="outreach-qty"
-                type="number"
-                min={1}
-                max={500}
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                placeholder="Leave blank if unspecified"
-                className="w-full rounded-md border border-edge px-3 py-2 text-sm font-mono tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
-              />
-            </div>
-            <div>
-              <label htmlFor="outreach-date" className="mb-1 block text-xs font-medium text-slate-700">
-                Target / Expiry Date (optional)
-              </label>
-              <input
-                id="outreach-date"
-                type="date"
-                value={expectedDate}
-                onChange={(e) => setExpectedDate(e.target.value)}
-                className="w-full rounded-md border border-edge px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
+                value={messageHint}
+                onChange={(e) => setMessageHint(e.target.value)}
+                placeholder={
+                  defaultSku
+                    ? `e.g. "Are you looking for ${defaultSku} or need a fresh option this month?"`
+                    : 'e.g. "Are you looking for new office equipment or a refill soon?"'
+                }
+                className="w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
               />
             </div>
           </div>
@@ -252,7 +219,9 @@ export const OutreachDraftModal: React.FC<Props> = ({
                   onClick={() => {
                     onClose();
                     onOpenAiWithPrompt(
-                      `Help refine a polite, evidence-based ${channel} outreach draft for ${customerName}${sku ? ` regarding SKU ${sku}` : ''}${contextLabel ? ` (${contextLabel})` : ''}. Do not claim it will be sent automatically.`,
+                      `Write a warm, human, conversational ${channel} message to ${customerName} — like a helpful salesperson checking in (for example: "Are you looking for..." or "Would you like us to put together an option for...").${
+                        messageHint.trim() ? ` Focus on: ${messageHint.trim()}.` : ''
+                      }${defaultSku ? ` Relevant product: ${defaultSku}.` : ''} Do not sound robotic and do not claim it will be sent automatically.`,
                     );
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-brand hover:underline"

@@ -1292,7 +1292,7 @@ export const AiAssistantView: React.FC<Props> = ({
                                   }
                                   className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
                                 >
-                                  Build Solution &amp; ETB Quote
+                                  Build Solution
                                   <ArrowRight className="h-3.5 w-3.5" />
                                 </button>
                               </div>
