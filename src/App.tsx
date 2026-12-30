@@ -1,6 +1,6 @@
 import { readBrowserTheme, storeBrowserTheme } from './lib/browserTheme.ts';
 import { ThemeContext, ThemePicker, type Theme } from './components/ui/ThemePicker.tsx';
-import { ToastProvider } from './components/ui/ToastProvider.tsx';
+import { ToastProvider, toast } from './components/ui/ToastProvider.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
@@ -58,11 +58,18 @@ import {
 import {
   ApiRequestError,
   auth,
+  EmailAuthApiError,
+  getActiveAuthToken,
+  getActiveAuthUid,
+  getActiveEmailSessionUser,
   logOut,
-  registerWithEmail,
+  registerWithEmailCode,
+  resendEmailCode,
   sendVerificationEmailForCurrentUser,
-  signInWithEmail,
+  signInWithEmailSession,
   signInWithGoogle,
+  verifyEmailCode,
+  type EmailSessionUser,
 } from './lib/firebase.ts';
 import {
   canNavigateTo,
@@ -129,6 +136,8 @@ function AmuWorkspace() {
   }, [theme]);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [emailSessionUser, setEmailSessionUser] = useState<EmailSessionUser | null>(null);
+  const activeUser = emailSessionUser ?? firebaseUser;
   const [authReady, setAuthReady] = useState(false);
   const [authContext, setAuthContext] = useState<AuthContext | null>(null);
   const [authorizedBranches, setAuthorizedBranches] = useState<Branch[]>([]);
@@ -196,15 +205,30 @@ function AmuWorkspace() {
     () => new Set<PrimaryNavigationKey>(['home']),
   );
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
+  const [authMode, setAuthMode] = useState<'signin' | 'register' | 'verify'>('signin');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [nameInput, setNameInput] = useState('');
   const [departmentInput, setDepartmentInput] = useState('');
+  const [verificationEmail, setVerificationEmail] = useState('');
+  const [verificationCodeInput, setVerificationCodeInput] = useState('');
+  const [verificationDeliveryMode, setVerificationDeliveryMode] = useState<'smtp' | 'preview' | null>(null);
+  const [verificationPreviewCode, setVerificationPreviewCode] = useState('');
+  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
+  const [authNotice, setAuthNotice] = useState('');
   const [submittingEmailAuth, setSubmittingEmailAuth] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [verificationMessage, setVerificationMessage] = useState('');
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const pendingLoginThemeRef = useRef<Theme | null>(null);
+
+  useEffect(() => {
+    if (resendCooldownSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldownSeconds]);
 
   const sessionGuardRef = useRef(createSessionSnapshotGuard());
 
@@ -331,7 +355,7 @@ function AmuWorkspace() {
             sessionSeq,
             workspaceSeq,
             ctx.uid,
-            auth.currentUser?.uid ?? null,
+            getActiveAuthUid(),
           )
         ) {
           return false;
@@ -354,7 +378,7 @@ function AmuWorkspace() {
             sessionSeq,
             workspaceSeq,
             ctx.uid,
-            auth.currentUser?.uid ?? null,
+            getActiveAuthUid(),
           )
         ) {
           return false;
@@ -378,7 +402,7 @@ function AmuWorkspace() {
           sessionGuardRef.current.isCurrentSession(
             sessionSeq,
             ctx.uid,
-            auth.currentUser?.uid ?? null,
+            getActiveAuthUid(),
           )
         ) {
           setLoadingData(false);
@@ -389,7 +413,7 @@ function AmuWorkspace() {
   );
 
   const verifyAndInitializeSession = useCallback(
-    async (user: User, existingSeq?: number) => {
+    async (user: { uid: string; email: string | null; displayName: string | null; emailVerified: boolean }, existingSeq?: number) => {
       const seq = existingSeq ?? sessionGuardRef.current.beginAuthTransition(user.uid);
       setAuthError('');
       setAuthStatusCode(null);
@@ -397,7 +421,7 @@ function AmuWorkspace() {
       try {
         const serverContext = await fetchServerAuthContext();
         if (
-          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, getActiveAuthUid())
         ) {
           return;
         }
@@ -417,12 +441,32 @@ function AmuWorkspace() {
           !serverContext.allowAllBranches && serverContext.allowedBranchIds.length === 1
             ? serverContext.allowedBranchIds[0]
             : '';
-        const pendingTheme = readBrowserTheme(serverContext.uid);
-        if (pendingTheme) setTheme(pendingTheme);
+        const explicitLoginTheme = pendingLoginThemeRef.current;
+        pendingLoginThemeRef.current = null;
+        const pendingTheme = explicitLoginTheme ?? readBrowserTheme(serverContext.uid);
+        const storedLoginTheme = readBrowserTheme();
+        if (pendingTheme) {
+          setTheme(pendingTheme);
+          storeBrowserTheme(pendingTheme);
+        } else if (storedLoginTheme) {
+          setTheme(storedLoginTheme);
+        }
         try {
           const prefs = await loadUserPreferences(serverContext.uid);
-          if (prefs && sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)) {
-            if (!pendingTheme && prefs.theme) setTheme(prefs.theme);
+          if (prefs && sessionGuardRef.current.isCurrentSession(seq, user.uid, getActiveAuthUid())) {
+            if (explicitLoginTheme && prefs.theme !== explicitLoginTheme) {
+              // Persist an explicit sign-in page toggle into the user's account preferences.
+              void saveUserPreferences(serverContext.uid, {
+                theme: explicitLoginTheme,
+                preferredBranchId: prefs.preferredBranchId,
+                defaultHorizonDays: prefs.defaultHorizonDays,
+              })
+                .then(() => storeBrowserTheme(null, serverContext.uid))
+                .catch(() => storeBrowserTheme(explicitLoginTheme, serverContext.uid));
+            } else if (!pendingTheme && prefs.theme) {
+              setTheme(prefs.theme);
+              storeBrowserTheme(prefs.theme);
+            }
             if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
               setPreferredHorizon(prefs.defaultHorizonDays);
             }
@@ -446,7 +490,7 @@ function AmuWorkspace() {
         );
         if (
           !workspaceLoaded ||
-          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, getActiveAuthUid())
         ) {
           setAuthReady(true);
           return;
@@ -476,7 +520,7 @@ function AmuWorkspace() {
           .catch(() => {});
       } catch (err) {
         if (
-          !sessionGuardRef.current.isCurrentSession(seq, user.uid, auth.currentUser?.uid ?? null)
+          !sessionGuardRef.current.isCurrentSession(seq, user.uid, getActiveAuthUid())
         ) {
           return;
         }
@@ -502,10 +546,17 @@ function AmuWorkspace() {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
+      // Preserve active in-memory email session when Firebase reports no Google user.
+      if (!user && getActiveEmailSessionUser()) {
+        setFirebaseUser(null);
+        setAuthReady(true);
+        return;
+      }
       const seq = sessionGuardRef.current.beginAuthTransition(user?.uid ?? null);
       // Always clear previous user's sensitive state on sign-out or account switch
       clearWorkspaceState();
       setActiveNav('home');
+      setEmailSessionUser(null);
       setFirebaseUser(user);
 
       if (!user) {
@@ -547,67 +598,155 @@ function AmuWorkspace() {
   async function handleEmailAuthSubmit(event: React.FormEvent) {
     event.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     setAuthStatusCode(null);
-    const trimmedEmail = emailInput.trim();
+    const trimmedEmail = emailInput.trim().toLowerCase();
     if (!trimmedEmail || !passwordInput) {
       setAuthError('Enter both your work email address and password.');
       return;
     }
-    if (authMode === 'register' && !departmentInput) {
-      setAuthError('Please select your department group before creating your account.');
-      return;
+    if (authMode === 'register') {
+      if (!departmentInput) {
+        setAuthError('Please select your department group before creating your account.');
+        return;
+      }
+      if (passwordInput.length < 8) {
+        setAuthError('Password must be at least 8 characters long.');
+        return;
+      }
     }
     setSubmittingEmailAuth(true);
     try {
       if (authMode === 'register') {
-        const cred = await registerWithEmail(
-          trimmedEmail,
-          passwordInput,
-          nameInput.trim() || undefined,
+        const res = await registerWithEmailCode({
+          email: trimmedEmail,
+          password: passwordInput,
+          displayName: nameInput.trim() || undefined,
+          departmentId: departmentInput,
+        });
+        setVerificationEmail(res.email);
+        setVerificationCodeInput('');
+        setVerificationDeliveryMode(res.deliveryMode);
+        setVerificationPreviewCode(res.previewCode || '');
+        setResendCooldownSeconds(res.cooldownSeconds || 45);
+        setPasswordInput('');
+        setAuthMode('verify');
+        setAuthNotice(
+          res.deliveryMode === 'smtp'
+            ? 'Verification code sent to your inbox. Enter the 6-digit code below.'
+            : 'Verification code generated. Complete verification below to activate your account.',
         );
-        try {
-          const token = await cred.user.getIdToken();
-          await fetch('/api/auth/register-department', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              departmentId: departmentInput,
-              displayName: nameInput.trim() || undefined,
-            }),
-          });
-        } catch {
-          // If network fails during initial registration, the onboarding modal will prompt again.
-        }
+        toast.success(
+          res.deliveryMode === 'smtp'
+            ? `Verification code sent to ${res.email}`
+            : 'Verification code ready — enter it below to finish signing up.',
+        );
       } else {
-        await signInWithEmail(trimmedEmail, passwordInput);
+        const session = await signInWithEmailSession(trimmedEmail, passwordInput);
+        setPasswordInput('');
+        setVerificationPreviewCode('');
+        setVerificationDeliveryMode(null);
+        setAuthNotice('');
+        const emailUser: EmailSessionUser = { ...session.user, provider: 'email' };
+        const seq = sessionGuardRef.current.beginAuthTransition(emailUser.uid);
+        clearWorkspaceState();
+        setActiveNav('home');
+        setFirebaseUser(null);
+        setEmailSessionUser(emailUser);
+        setAuthReady(false);
+        await verifyAndInitializeSession(emailUser, seq);
       }
-      setPasswordInput('');
     } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        setAuthError('Invalid work email or password.');
-      } else if (code === 'auth/invalid-email') {
-        setAuthError('Enter a valid email address.');
-      } else if (code === 'auth/email-already-in-use') {
-        setAuthError('An account with this email already exists. Select Sign in to continue.');
-      } else if (code === 'auth/weak-password') {
-        setAuthError('Password must be at least 6 characters.');
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `Sign-in is unavailable because "${window.location.hostname}" is not in Firebase Authentication → Authorized domains.`,
-        );
-      } else if (code === 'auth/too-many-requests') {
-        setAuthError('Too many authentication attempts. Please wait a moment before retrying.');
-      } else if (code === 'auth/operation-not-allowed') {
-        setAuthError('Email sign-in is unavailable. Continue with Google or contact your administrator.');
+      if (err instanceof EmailAuthApiError) {
+        if (err.code === 'EMAIL_NOT_VERIFIED') {
+          setVerificationEmail(err.email || trimmedEmail);
+          setVerificationCodeInput('');
+          setVerificationDeliveryMode(null);
+          setVerificationPreviewCode('');
+          setAuthMode('verify');
+          setAuthNotice('Your email is not verified yet. Enter your 6-digit code or click Resend code.');
+          return;
+        }
+        setAuthError(err.message);
+        return;
+      }
+      setAuthError('We could not complete your request. Check your connection and try again.');
+    } finally {
+      setSubmittingEmailAuth(false);
+    }
+  }
+
+  async function handleVerifyCodeSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setAuthError('');
+    setAuthNotice('');
+    const targetEmail = (verificationEmail || emailInput).trim().toLowerCase();
+    const cleanCode = verificationCodeInput.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setAuthError('Enter the 6-digit verification code.');
+      return;
+    }
+    setSubmittingEmailAuth(true);
+    try {
+      const session = await verifyEmailCode(targetEmail, cleanCode);
+      setVerificationCodeInput('');
+      setVerificationPreviewCode('');
+      setVerificationDeliveryMode(null);
+      setPasswordInput('');
+      setAuthMode('signin');
+      const emailUser: EmailSessionUser = { ...session.user, provider: 'email' };
+      const seq = sessionGuardRef.current.beginAuthTransition(emailUser.uid);
+      clearWorkspaceState();
+      setActiveNav('home');
+      setFirebaseUser(null);
+      setEmailSessionUser(emailUser);
+      setAuthReady(false);
+      toast.success('Email verified! Welcome to your workspace.');
+      await verifyAndInitializeSession(emailUser, seq);
+    } catch (err) {
+      if (err instanceof EmailAuthApiError) {
+        setAuthError(err.message);
       } else {
-        setAuthError('We could not complete your request. Check your connection and try again.');
+        setAuthError('Could not verify your code right now. Please try again.');
       }
     } finally {
       setSubmittingEmailAuth(false);
+    }
+  }
+
+  async function handleResendEmailCode() {
+    const targetEmail = (verificationEmail || emailInput).trim().toLowerCase();
+    if (!targetEmail) {
+      setAuthError('Enter your email address first.');
+      return;
+    }
+    setAuthError('');
+    setAuthNotice('');
+    setResendingVerification(true);
+    try {
+      const res = await resendEmailCode(targetEmail);
+      setVerificationDeliveryMode(res.deliveryMode);
+      setVerificationPreviewCode(res.previewCode || '');
+      setResendCooldownSeconds(res.cooldownSeconds || 45);
+      setVerificationCodeInput('');
+      setAuthNotice(
+        res.deliveryMode === 'smtp'
+          ? 'A new 6-digit verification code has been sent to your email.'
+          : 'A new verification code has been generated below.',
+      );
+      toast.info(
+        res.deliveryMode === 'smtp'
+          ? `New verification code sent to ${res.email}`
+          : 'A fresh verification code is ready below.',
+      );
+    } catch (err) {
+      if (err instanceof EmailAuthApiError) {
+        setAuthError(err.message);
+      } else {
+        setAuthError('Could not resend verification code right now.');
+      }
+    } finally {
+      setResendingVerification(false);
     }
   }
 
@@ -632,9 +771,9 @@ function AmuWorkspace() {
   }
 
   async function handleRetryVerification() {
-    if (!firebaseUser) return;
+    if (!activeUser) return;
     setVerificationMessage('');
-    if (!firebaseUser.emailVerified || authStatusCode === 403) {
+    if (firebaseUser && (!firebaseUser.emailVerified || authStatusCode === 403)) {
       try {
         await firebaseUser.reload();
         await firebaseUser.getIdToken(true);
@@ -642,16 +781,24 @@ function AmuWorkspace() {
         // Proceed to server verification so the user gets an accurate status message
       }
     }
-    const refreshedUser = auth.currentUser ?? firebaseUser;
-    setFirebaseUser(refreshedUser);
+    const refreshedUser = emailSessionUser ?? auth.currentUser ?? firebaseUser;
+    if (!refreshedUser) return;
+    if (!emailSessionUser && auth.currentUser) {
+      setFirebaseUser(auth.currentUser);
+    }
     await verifyAndInitializeSession(refreshedUser);
   }
 
   async function handleSignOut() {
     sessionGuardRef.current.beginAuthTransition(null);
     clearWorkspaceState();
+    setEmailSessionUser(null);
+    setFirebaseUser(null);
     setActiveNav('home');
     setProfileMenuOpen(false);
+    setVerificationPreviewCode('');
+    setVerificationDeliveryMode(null);
+    setAuthNotice('');
     try {
       await logOut();
     } catch {
@@ -660,10 +807,10 @@ function AmuWorkspace() {
   }
 
   async function handleRefresh() {
-    if (!firebaseUser) return;
+    if (!activeUser) return;
     const seq = sessionGuardRef.current.currentSessionSeq();
     if (!authContext) {
-      await verifyAndInitializeSession(firebaseUser);
+      await verifyAndInitializeSession(activeUser);
       return;
     }
     await loadDataForContext(authContext, branchFilter || undefined, seq);
@@ -923,11 +1070,12 @@ function AmuWorkspace() {
     return <SessionLoadingView />;
   }
 
-  if (!firebaseUser) {
+  if (!activeUser) {
     return (
       <LoginView
         theme={theme}
         onThemeChange={(next) => {
+          pendingLoginThemeRef.current = next;
           setTheme(next);
           storeBrowserTheme(next);
         }}
@@ -935,6 +1083,11 @@ function AmuWorkspace() {
         onChangeAuthMode={(mode) => {
           setAuthMode(mode);
           setAuthError('');
+          setAuthNotice('');
+          if (mode !== 'verify') {
+            setVerificationPreviewCode('');
+            setVerificationDeliveryMode(null);
+          }
         }}
         nameInput={nameInput}
         onChangeName={setNameInput}
@@ -944,7 +1097,17 @@ function AmuWorkspace() {
         onChangePassword={setPasswordInput}
         departmentId={departmentInput}
         onChangeDepartment={setDepartmentInput}
+        verificationEmail={verificationEmail}
+        verificationCode={verificationCodeInput}
+        onChangeVerificationCode={setVerificationCodeInput}
+        verificationDeliveryMode={verificationDeliveryMode}
+        verificationPreviewCode={verificationPreviewCode}
+        resendCooldownSeconds={resendCooldownSeconds}
+        resendingCode={resendingVerification}
+        onResendCode={handleResendEmailCode}
+        onVerifyCodeSubmit={handleVerifyCodeSubmit}
         authError={authError}
+        authNotice={authNotice}
         submittingEmailAuth={submittingEmailAuth}
         onGoogleSignIn={handleSignIn}
         onEmailAuthSubmit={handleEmailAuthSubmit}
@@ -978,7 +1141,7 @@ function AmuWorkspace() {
             </div>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-            {authStatusCode === 403 && !firebaseUser.emailVerified && (
+            {authStatusCode === 403 && !activeUser.emailVerified && firebaseUser && (
               <button
                 type="button"
                 disabled={resendingVerification}
@@ -1011,12 +1174,12 @@ function AmuWorkspace() {
   if (!authContext.allowAllBranches && !authContext.departmentSelected) {
     return (
       <DepartmentSelectionModal
-        userEmail={authContext.email || firebaseUser.email || ''}
+        userEmail={authContext.email || activeUser.email || ''}
         onSignOut={handleSignOut}
         onSelect={async (selectedDeptId) => {
-          const currentUser = auth.currentUser;
+          const currentUser = emailSessionUser ?? auth.currentUser;
           if (!currentUser) throw new Error('Please sign in again.');
-          const token = await currentUser.getIdToken();
+          const token = await getActiveAuthToken();
           const res = await fetch('/api/auth/register-department', {
             method: 'POST',
             headers: {
@@ -1059,13 +1222,15 @@ function AmuWorkspace() {
   const isOnSubmenu = safeNav !== activePrimaryNav && safeNav !== 'assistant';
   const assistantReturnTitle = getNavigationTitle(assistantReturnNav);
   async function changeTheme(next: Theme) {
+    pendingLoginThemeRef.current = null;
     setTheme(next);
+    storeBrowserTheme(next);
     if (!authContext) return;
     const { uid } = authContext;
     storeBrowserTheme(next, uid);
     if (savingTheme) return;
     const seq = sessionGuardRef.current.currentSessionSeq();
-    const current = () => sessionGuardRef.current.isCurrentSession(seq, uid, auth.currentUser?.uid ?? null);
+    const current = () => sessionGuardRef.current.isCurrentSession(seq, uid, getActiveAuthUid());
     setSavingTheme(true);
     try {
       // The preferences endpoint replaces the whole record. Keep other defaults intact.
@@ -1268,12 +1433,12 @@ function AmuWorkspace() {
           {sidebarCollapsed ? (
             <UserRound
               className="mx-auto h-4 w-4 text-white/80"
-              aria-label={`${authContext.displayName || firebaseUser.email}, ${activeRole}`}
+              aria-label={`${authContext.displayName || activeUser.email}, ${activeRole}`}
             />
           ) : (
             <>
               <div className="truncate font-medium text-white">
-                {authContext.displayName || firebaseUser.email}
+                {authContext.displayName || activeUser.email}
               </div>
               <div className="truncate text-[11px] text-[#b8c3de]">{activeGroupLabel}</div>
             </>
@@ -1443,10 +1608,10 @@ function AmuWorkspace() {
                 className="inline-flex max-w-52 items-center gap-2 rounded-xl p-1 text-left text-xs font-medium text-ink transition-colors hover:bg-mist aria-expanded:bg-mist"
               >
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand-dark ring-1 ring-brand-line">
-                  {(authContext.displayName || firebaseUser.email || 'U').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase()}
+                  {(authContext.displayName || activeUser.email || 'U').trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase()}
                 </span>
                 <span className="hidden min-w-0 xl:block">
-                  <span className="block truncate font-semibold">{authContext.displayName || firebaseUser.email}</span>
+                  <span className="block truncate font-semibold">{authContext.displayName || activeUser.email}</span>
                   <span className="block truncate text-[10px] text-muted">{activeGroupLabel}</span>
                 </span>
                 <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-quiet sm:block" />
@@ -1459,7 +1624,7 @@ function AmuWorkspace() {
                 >
                   <div className="border-b border-line pb-2.5">
                     <div className="truncate text-sm font-semibold text-ink">
-                      {authContext.displayName || firebaseUser.email}
+                      {authContext.displayName || activeUser.email}
                     </div>
                     <div className="mt-0.5 break-all text-xs text-muted">{authContext.email}</div>
                     <div className="mt-1.5 text-[11px] text-muted">{activeGroupLabel}</div>
@@ -2081,6 +2246,7 @@ function AmuWorkspace() {
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
                 if (prefs.theme) {
                   storeBrowserTheme(null, authContext.uid);
+                  storeBrowserTheme(prefs.theme);
                   setTheme(prefs.theme);
                 }
                 if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {
@@ -2122,6 +2288,7 @@ function AmuWorkspace() {
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
                 if (prefs.theme) {
                   storeBrowserTheme(null, authContext.uid);
+                  storeBrowserTheme(prefs.theme);
                   setTheme(prefs.theme);
                 }
                 if (prefs.defaultHorizonDays && [7, 30, 60, 90, 180].includes(prefs.defaultHorizonDays)) {

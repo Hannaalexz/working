@@ -44,8 +44,8 @@ function useLiveActiveDepartments(): readonly DepartmentDefinition[] {
 interface LoginViewProps {
   theme: Theme;
   onThemeChange: (value: 'light' | 'dark') => void;
-  authMode: 'signin' | 'register';
-  onChangeAuthMode: (mode: 'signin' | 'register') => void;
+  authMode: 'signin' | 'register' | 'verify';
+  onChangeAuthMode: (mode: 'signin' | 'register' | 'verify') => void;
   nameInput: string;
   onChangeName: (value: string) => void;
   emailInput: string;
@@ -54,7 +54,17 @@ interface LoginViewProps {
   onChangePassword: (value: string) => void;
   departmentId: string;
   onChangeDepartment: (value: string) => void;
+  verificationEmail: string;
+  verificationCode: string;
+  onChangeVerificationCode: (value: string) => void;
+  verificationDeliveryMode: 'smtp' | 'preview' | null;
+  verificationPreviewCode: string;
+  resendCooldownSeconds: number;
+  resendingCode: boolean;
+  onResendCode: () => void | Promise<void>;
+  onVerifyCodeSubmit: (event: React.FormEvent) => void | Promise<void>;
   authError: string;
+  authNotice: string;
   submittingEmailAuth: boolean;
   onGoogleSignIn: () => void | Promise<void>;
   onEmailAuthSubmit: (event: React.FormEvent) => void | Promise<void>;
@@ -103,7 +113,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onChangePassword,
   departmentId,
   onChangeDepartment,
+  verificationEmail,
+  verificationCode,
+  onChangeVerificationCode,
+  verificationDeliveryMode,
+  verificationPreviewCode,
+  resendCooldownSeconds,
+  resendingCode,
+  onResendCode,
+  onVerifyCodeSubmit,
   authError,
+  authNotice,
   submittingEmailAuth,
   onGoogleSignIn,
   onEmailAuthSubmit,
@@ -113,6 +133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const departments = useLiveActiveDepartments();
 
   const isRegister = authMode === 'register';
+  const isVerify = authMode === 'verify';
 
   const handleGoogleClick = async () => {
     if (googlePending) return;
@@ -124,7 +145,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
-  const busy = submittingEmailAuth || googlePending;
+  const busy = submittingEmailAuth || googlePending || resendingCode;
   const toggleTheme = () => {
     const dark = theme === 'system' ? window.matchMedia('(prefers-color-scheme: dark)').matches : theme === 'dark';
     onThemeChange(dark ? 'light' : 'dark');
@@ -149,11 +170,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </button>
         </div>
         <div className="amu-login-form">
-          <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+          <h1>
+            {isVerify
+              ? 'Verify your email'
+              : isRegister
+                ? 'Create your account'
+                : 'Welcome back'}
+          </h1>
           <p className="amu-login-intro">
-            {isRegister
-              ? 'Use your work email and choose your department group. Your products, quotations, and RFPs will be filtered for your team.'
-              : 'Sign in to your Sales Intelligence workspace.'}
+            {isVerify
+              ? (
+                <>
+                  Enter the 6-digit verification code sent to{' '}
+                  <strong className="font-semibold text-ink">{verificationEmail || emailInput}</strong>.
+                  The code expires in 10 minutes.
+                </>
+              )
+              : isRegister
+                ? 'Use your work email and choose your department group. We will send you a 6-digit verification code to activate your account.'
+                : 'Sign in to your Sales Intelligence workspace.'}
           </p>
 
           {authError && (
@@ -166,93 +201,182 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           )}
 
-          <form onSubmit={onEmailAuthSubmit} aria-busy={submittingEmailAuth}>
-            {isRegister && (
-              <>
-                <label className="amu-login-field">
-                  <span>Full name <small>(optional)</small></span>
-                  <span>
-                    <UserRound aria-hidden="true" />
-                    <input id="amu-auth-name" type="text" autoComplete="name" value={nameInput}
-                      onChange={(event) => onChangeName(event.target.value)} placeholder="Your full name" />
-                  </span>
-                </label>
-                <label className="amu-login-field" htmlFor="amu-auth-department">
-                  <span>Department group</span>
-                  <span>
-                    <Building2 aria-hidden="true" />
-                    <select
-                      id="amu-auth-department"
-                      required
-                      value={departmentId}
-                      onChange={(event) => onChangeDepartment(event.target.value)}
-                      className="h-full w-full flex-1 bg-transparent text-sm text-inherit outline-none"
-                    >
-                      <option value="">Select your department...</option>
-                      {departments.map((dept) => (
-                        <option key={dept.id} value={dept.id}>
-                          {dept.name}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                </label>
-              </>
-            )}
-            <label className="amu-login-field">
-              Work email
-              <span>
-                <Mail aria-hidden="true" />
-                <input id="amu-auth-email" type="email" autoComplete="email" required value={emailInput}
-                  onChange={(event) => onChangeEmail(event.target.value)} placeholder="name@company.com" />
-              </span>
-            </label>
-            <div className="amu-login-field">
-              <label htmlFor="amu-auth-password">Password</label>
-              <span>
-                <LockKeyhole aria-hidden="true" />
-                <input id="amu-auth-password" type={showPassword ? 'text' : 'password'}
-                  autoComplete={isRegister ? 'new-password' : 'current-password'} required
-                  value={passwordInput} onChange={(event) => onChangePassword(event.target.value)}
-                  placeholder={isRegister ? 'At least 6 characters' : 'Enter your password'} />
-                <button type="button" onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}>
-                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
-              </span>
+          {authNotice && !authError && (
+            <div
+              role="status"
+              className="mb-5 rounded-lg border border-brand/25 bg-brand/5 px-3.5 py-3 text-xs leading-relaxed text-ink"
+            >
+              {authNotice}
             </div>
-            <button type="submit" className="amu-login-submit" disabled={busy}>
-              {submittingEmailAuth
-                ? isRegister ? 'Creating account...' : 'Signing in...'
-                : isRegister ? 'Create account' : 'Sign in'}
-              {submittingEmailAuth ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
-            </button>
-          </form>
-          <div className="amu-login-divider">or</div>
-          {/* Google sign-in */}
-          <button
-            type="button"
-            disabled={googlePending || submittingEmailAuth}
-            onClick={() => void handleGoogleClick()}
-            className="amu-auth-google flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-surface px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {googlePending ? (
-              <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
-            ) : (
-              <GoogleLogo />
-            )}
-            <span>{googlePending ? 'Opening Google...' : 'Continue with Google'}</span>
-          </button>
+          )}
 
-          <p className="amu-login-alternate">
-            {isRegister ? 'Already have an account?' : 'New here?'}{' '}
-            <button type="button" disabled={busy} onClick={() => {
-              setShowPassword(false);
-              onChangeAuthMode(isRegister ? 'signin' : 'register');
-            }}>
-              {isRegister ? 'Sign in' : 'Create an account'}
-            </button>
-          </p>
+          {isVerify ? (
+            <>
+              {verificationDeliveryMode === 'preview' && verificationPreviewCode && (
+                <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="font-semibold">Preview mode (SMTP not configured)</div>
+                  <p className="mt-1">
+                    Email sending is not configured in this environment yet. Use verification code{' '}
+                    <strong className="font-mono text-sm tracking-widest">{verificationPreviewCode}</strong>{' '}
+                    to complete sign-up.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onChangeVerificationCode(verificationPreviewCode)}
+                    className="mt-2 font-semibold underline hover:opacity-80"
+                  >
+                    Fill code automatically
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={onVerifyCodeSubmit} aria-busy={submittingEmailAuth}>
+                <label className="amu-login-field" htmlFor="amu-auth-code">
+                  <span>6-digit verification code</span>
+                  <span>
+                    <LockKeyhole aria-hidden="true" />
+                    <input
+                      id="amu-auth-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      required
+                      value={verificationCode}
+                      onChange={(event) => {
+                        const digitsOnly = event.target.value.replace(/\D/g, '').slice(0, 6);
+                        onChangeVerificationCode(digitsOnly);
+                      }}
+                      placeholder="123456"
+                      className="font-mono tracking-[0.28em]"
+                    />
+                  </span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="amu-login-submit"
+                  disabled={busy || verificationCode.length !== 6}
+                >
+                  {submittingEmailAuth ? 'Verifying...' : 'Verify & sign in'}
+                  {submittingEmailAuth ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
+                </button>
+              </form>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <button
+                  type="button"
+                  disabled={busy || resendCooldownSeconds > 0}
+                  onClick={() => void onResendCode()}
+                  className="font-semibold text-brand hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {resendingCode
+                    ? 'Sending...'
+                    : resendCooldownSeconds > 0
+                      ? `Resend code in ${resendCooldownSeconds}s`
+                      : 'Resend code'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onChangeAuthMode('signin')}
+                  className="font-medium text-muted hover:text-ink hover:underline"
+                >
+                  Back to sign in
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <form onSubmit={onEmailAuthSubmit} aria-busy={submittingEmailAuth}>
+                {isRegister && (
+                  <>
+                    <label className="amu-login-field">
+                      <span>Full name <small>(optional)</small></span>
+                      <span>
+                        <UserRound aria-hidden="true" />
+                        <input id="amu-auth-name" type="text" autoComplete="name" value={nameInput}
+                          onChange={(event) => onChangeName(event.target.value)} placeholder="Your full name" />
+                      </span>
+                    </label>
+                    <label className="amu-login-field" htmlFor="amu-auth-department">
+                      <span>Department group</span>
+                      <span>
+                        <Building2 aria-hidden="true" />
+                        <select
+                          id="amu-auth-department"
+                          required
+                          value={departmentId}
+                          onChange={(event) => onChangeDepartment(event.target.value)}
+                          className="h-full w-full flex-1 bg-transparent text-sm text-inherit outline-none"
+                        >
+                          <option value="">Select your department...</option>
+                          {departments.map((dept) => (
+                            <option key={dept.id} value={dept.id}>
+                              {dept.name}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                    </label>
+                  </>
+                )}
+                <label className="amu-login-field">
+                  Work email
+                  <span>
+                    <Mail aria-hidden="true" />
+                    <input id="amu-auth-email" type="email" autoComplete="email" required value={emailInput}
+                      onChange={(event) => onChangeEmail(event.target.value)} placeholder="name@company.com" />
+                  </span>
+                </label>
+                <div className="amu-login-field">
+                  <label htmlFor="amu-auth-password">Password</label>
+                  <span>
+                    <LockKeyhole aria-hidden="true" />
+                    <input id="amu-auth-password" type={showPassword ? 'text' : 'password'}
+                      autoComplete={isRegister ? 'new-password' : 'current-password'} required
+                      value={passwordInput} onChange={(event) => onChangePassword(event.target.value)}
+                      placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} />
+                    <button type="button" onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </span>
+                </div>
+                <button type="submit" className="amu-login-submit" disabled={busy}>
+                  {submittingEmailAuth
+                    ? isRegister ? 'Sending code...' : 'Signing in...'
+                    : isRegister ? 'Send verification code' : 'Sign in'}
+                  {submittingEmailAuth ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
+                </button>
+              </form>
+              <div className="amu-login-divider">or</div>
+              {/* Google sign-in */}
+              <button
+                type="button"
+                disabled={googlePending || submittingEmailAuth}
+                onClick={() => void handleGoogleClick()}
+                className="amu-auth-google flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-surface px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {googlePending ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                ) : (
+                  <GoogleLogo />
+                )}
+                <span>{googlePending ? 'Opening Google...' : 'Continue with Google'}</span>
+              </button>
+
+              <p className="amu-login-alternate">
+                {isRegister ? 'Already have an account?' : 'New here?'}{' '}
+                <button type="button" disabled={busy} onClick={() => {
+                  setShowPassword(false);
+                  onChangeAuthMode(isRegister ? 'signin' : 'register');
+                }}>
+                  {isRegister ? 'Sign in' : 'Create an account'}
+                </button>
+              </p>
+            </>
+          )}
         </div>
         <footer>Need help signing in? Contact your workspace administrator.</footer>
       </main>

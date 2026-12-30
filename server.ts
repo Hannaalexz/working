@@ -98,8 +98,10 @@ import {
   saveServerAmuGroupAsync,
   setOwnInitialDepartmentAsync,
   setServerUserAssignmentAsync,
+  verifyAnyBearerToken,
   type AuthRequest,
 } from './src/server/authMiddleware.ts';
+import { registerEmailAuthRoutes } from './src/server/emailAuth.ts';
 import {
   DocumentExtractionError,
   DocumentValidationError,
@@ -324,6 +326,7 @@ export function registerAuthAndWorkspaceRoutes(
     listUsers: () => listServerUserDirectoryAsync(500),
     recordAudit: recordSecurityAuditEvent,
   });
+  registerEmailAuthRoutes(app);
   const bootstrapLimiter =
     deps.bootstrapLimiter ??
     rateLimit({
@@ -347,7 +350,7 @@ export function registerAuthAndWorkspaceRoutes(
     }
     let decoded: { uid: string; email?: string; name?: string };
     try {
-      decoded = await adminAuth.verifyIdToken(token);
+      decoded = await verifyAnyBearerToken(token);
     } catch {
       res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
       return;

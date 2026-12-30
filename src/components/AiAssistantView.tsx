@@ -28,7 +28,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { apiRequestJson, auth } from '../lib/firebase.ts';
+import { apiRequestJson, getActiveAuthUid } from '../lib/firebase.ts';
 import { classifyRfpOrRfq, detectProductDatasheet } from '../lib/documentMetadata.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
@@ -352,7 +352,7 @@ export const AiAssistantView: React.FC<Props> = ({
   const [uploadTextContent, setUploadTextContent] = useState('');
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
-  const uid = auth.currentUser?.uid || '';
+  const uid = getActiveAuthUid() || '';
   const authorizedDocuments = kbData?.documents ?? data.knowledgeDocs;
   const historyPage = usePaginatedItems(conversations, 8);
   const documentPage = usePaginatedItems(authorizedDocuments, 8);
@@ -392,12 +392,12 @@ export const AiAssistantView: React.FC<Props> = ({
     setHistoryLoading(true);
     void loadUserConversations(uid)
       .then((list) => {
-        if (!cancelled && auth.currentUser?.uid === uid) {
+        if (!cancelled && getActiveAuthUid() === uid) {
           setConversations(list);
         }
       })
       .catch((loadError: unknown) => {
-        if (!cancelled && auth.currentUser?.uid === uid) {
+        if (!cancelled && getActiveAuthUid() === uid) {
           setHistoryError(
             loadError instanceof Error ? loadError.message : 'Unable to load saved conversations.',
           );
@@ -627,11 +627,11 @@ export const AiAssistantView: React.FC<Props> = ({
     setHistoryError('');
     try {
       const msgs = await loadConversationMessages(convId, uid);
-      if (request === conversationLoadSeq.current && auth.currentUser?.uid === uid) {
+      if (request === conversationLoadSeq.current && getActiveAuthUid() === uid) {
         setMessages(msgs);
       }
     } catch (loadError) {
-      if (request === conversationLoadSeq.current && auth.currentUser?.uid === uid) {
+      if (request === conversationLoadSeq.current && getActiveAuthUid() === uid) {
         setHistoryError(
           loadError instanceof Error ? loadError.message : 'Unable to load this conversation.',
         );
@@ -1184,7 +1184,7 @@ export const AiAssistantView: React.FC<Props> = ({
         }),
       });
 
-      if (auth.currentUser?.uid !== capturedUid) {
+      if (getActiveAuthUid() !== capturedUid) {
         return;
       }
 
@@ -1238,20 +1238,20 @@ export const AiAssistantView: React.FC<Props> = ({
         });
 
         const refreshedConvs = await loadUserConversations(capturedUid);
-        if (auth.currentUser?.uid === capturedUid) {
+        if (getActiveAuthUid() === capturedUid) {
           setConversations(refreshedConvs);
         }
       } catch {
         // Keep session response visible even if Firestore history write/list is restricted.
       }
     } catch (err) {
-      if (auth.currentUser?.uid === capturedUid) {
+      if (getActiveAuthUid() === capturedUid) {
         const msg = err instanceof Error ? err.message : 'Unable to reach AI Gateway.';
         setError(msg);
         toast.error(msg);
       }
     } finally {
-      if (auth.currentUser?.uid === capturedUid) {
+      if (getActiveAuthUid() === capturedUid) {
         setSending(false);
       }
     }

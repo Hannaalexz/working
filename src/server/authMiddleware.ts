@@ -39,6 +39,10 @@ import {
   getConfiguredDepartmentLabel,
   isValidConfiguredDepartmentId,
 } from './departmentDirectory.ts';
+import {
+  isEmailSessionToken,
+  verifyEmailSessionToken,
+} from './emailAuth.ts';
 
 const adminApp = getApps().length
   ? getApp()
@@ -1137,8 +1141,15 @@ export async function resolveServerAuthContextAsync(
   return toAuthContext(record, emailVerified, allGroups);
 }
 
+export async function verifyAnyBearerToken(token: string): Promise<VerifiedTokenClaims> {
+  if (isEmailSessionToken(token)) {
+    return verifyEmailSessionToken(token);
+  }
+  return adminAuth.verifyIdToken(token);
+}
+
 export function buildRequireAuth(
-  verifyToken: TokenVerifier = (token) => adminAuth.verifyIdToken(token),
+  verifyToken: TokenVerifier = verifyAnyBearerToken,
 ) {
   return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     const reqPath = req.originalUrl || req.path;

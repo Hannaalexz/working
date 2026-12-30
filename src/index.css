@@ -347,7 +347,10 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--color-brand); }
 .amu-chat-heading > div:first-child { flex-wrap: wrap; }
 .amu-chat-copy > span { color: #edeaff; }
 
-/* Semantic colors for dark workspaces */
+/* Semantic colors for light & dark workspaces */
+:root {
+  color-scheme: light;
+}
 :root[data-theme="dark"] {
   color-scheme: dark;
   --color-canvas: #101220;
