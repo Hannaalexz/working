@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeDepartmentId } from '../lib/departments.ts';
 import type {
   AmuQuotationDraft,
   Customer,
@@ -99,7 +100,7 @@ interface PersistedSalesWorkflowState {
 function validateSafeStoreDirectory(rawDir: string): string {
   const resolved = path.resolve(rawDir);
   if (!resolved || resolved === path.parse(resolved).root) {
-    throw new Error('AMU workflow store directory must not be filesystem root.');
+    throw new Error('Workflow store directory must not be filesystem root.');
   }
   return resolved;
 }
@@ -378,7 +379,7 @@ export class FileBackedSalesWorkflowPersistence implements SalesWorkflowPersiste
       return Object.values(state.savedOpportunities)
         .filter((o) => {
           if (filter?.internalStatus && o.internalStatus !== filter.internalStatus) return false;
-          if (filter?.branchId && o.branchId !== filter.branchId) return false;
+          if (filter?.branchId && normalizeDepartmentId(o.branchId) !== normalizeDepartmentId(filter.branchId)) return false;
           if (filter?.ownerUid && o.assignedOwnerUid !== filter.ownerUid) return false;
           return true;
         })

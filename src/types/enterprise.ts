@@ -221,6 +221,7 @@ export interface AuthContext {
   branchId: string;
   allowedBranchIds: string[];
   allowAllBranches: boolean;
+  departmentSelected?: boolean;
   active: boolean;
   permissions: RolePermissions;
   groupIds?: string[];
@@ -490,6 +491,8 @@ export interface Product {
   costPrice: number;
   maxDiscountPct: number;
   warrantyMonths: number;
+  manufacturerWarrantyMonths?: number;
+  companyWarrantyMonths?: number;
   yieldPages?: number;
   monthlyDutyCycle?: number;
   duplex?: boolean;
@@ -507,6 +510,8 @@ export interface Product {
 
 export interface InventoryItem {
   warrantyMonths?: number;
+  manufacturerWarrantyMonths?: number;
+  companyWarrantyMonths?: number;
   productName?: string;
   id: string;
   productId: string;
@@ -680,6 +685,12 @@ export interface Asset {
   installationDate: string;
   warrantyStart: string;
   warrantyExpiry: string;
+  manufacturerWarrantyMonths?: number;
+  manufacturerWarrantyStart?: string;
+  manufacturerWarrantyExpiry?: string;
+  companyWarrantyMonths?: number;
+  companyWarrantyStart?: string;
+  companyWarrantyExpiry?: string;
   status: AssetStatus;
   assignedTechnician?: string;
   monthlyPageVolume?: number;

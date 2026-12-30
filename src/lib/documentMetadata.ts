@@ -261,3 +261,70 @@ export function classifyRfpOrRfq(
     reason: 'No explicit RFP or RFQ keywords detected; defaulted to RFQ Documents (you can switch it anytime)',
   };
 }
+
+export interface DatasheetDetectionResult {
+  isDatasheet: boolean;
+  confidence: 'high' | 'medium' | 'none';
+  reason: string;
+}
+
+/**
+ * Detects whether an uploaded file looks like a product datasheet/brochure/manual
+ * rather than a customer RFP or RFQ procurement request.
+ */
+export function detectProductDatasheet(
+  text: string,
+  filename = '',
+): DatasheetDetectionResult {
+  const cleanName = String(filename || '').toLowerCase();
+  const cleanText = String(text || '').slice(0, 8000).toLowerCase();
+
+  // Explicit procurement terms win over datasheet words (e.g., an RFP that asks for datasheets)
+  const hasExplicitProcurement =
+    /\brfp\b|\brfq\b|request[_\s-]for[_\s-](?:proposal|quot)/i.test(cleanName) ||
+    /\brequest\s+for\s+(?:proposals?|quot(?:ation|e)s?)\b|\b(?:bid\s+submission|proforma\s+invoice|quote\s+validity|submission\s+deadline|tender\s+ref(?:erence)?)\b/.test(
+      cleanText,
+    );
+  if (hasExplicitProcurement) {
+    return { isDatasheet: false, confidence: 'none', reason: 'explicit RFP/RFQ document' };
+  }
+
+  const reasons: string[] = [];
+  let score = 0;
+
+  if (/\b(data[_\s-]*sheet|spec[_\s-]*sheet|brochure|catalog(?:ue)?|product[_\s-]*manual|user[_\s-]*guide|quick[_\s-]*start)\b/.test(cleanName)) {
+    score += 8;
+    reasons.push('filename indicates product datasheet/manual');
+  }
+  if (/\b(technical\s+specifications?|product\s+data\s*sheet|specification\s+sheet|key\s+features\s*(?:&|and)\s*specifications?|hardware\s+specifications?)\b/.test(cleanText)) {
+    score += 5;
+    reasons.push('contains technical specification sections');
+  }
+
+  const specFieldHits = [
+    /\bpart\s*number\b|\bsku\b/,
+    /\bmodel\s*(?:number|no\.?)?\b/,
+    /\bpower\s+(?:consumption|supply|rating|input)\b|\bwatt(?:age|s)?\b|\bvac\b/,
+    /\bdimensions?\b|\bweight\b|\bform\s+factor\b/,
+    /\boperating\s+temperature\b|\bhumidity\b/,
+    /\bprint\s+speed\b|\bresolution\b|\bduty\s+cycle\b|\bpage\s+yield\b/,
+    /\bprocessor\b|\bram\b|\bstorage\b|\bdisplay\b|\bbattery\b/,
+    /\bports?\b|\binterfaces?\b|\bconnectivity\b|\bthroughput\b/,
+    /\bmanufacturer\b|\bdatasheet\b|\bdata\s+sheet\b/,
+  ].filter((re) => re.test(cleanText)).length;
+
+  if (specFieldHits >= 3) {
+    score += specFieldHits >= 5 ? 6 : 4;
+    reasons.push('contains structured product spec fields');
+  }
+
+  if (score >= 5) {
+    return {
+      isDatasheet: true,
+      confidence: score >= 8 ? 'high' : 'medium',
+      reason: reasons.slice(0, 2).join('; ') || 'matched product datasheet indicators',
+    };
+  }
+  return { isDatasheet: false, confidence: 'none', reason: '' };
+}
+

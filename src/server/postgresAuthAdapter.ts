@@ -259,7 +259,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return res.rows[0] ? mapUserRow(res.rows[0]) : null;
       } catch (err) {
-        wrapDbError('Failed to read AMU user assignment', err);
+        wrapDbError('Failed to read user assignment', err);
       }
     },
 
@@ -271,7 +271,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return res.rows[0] ? mapUserRow(res.rows[0]) : null;
       } catch (err) {
-        wrapDbError('Failed to lookup AMU user by email', err);
+        wrapDbError('Failed to lookup user by email', err);
       }
     },
 
@@ -279,7 +279,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
       try {
         await this.pool.query('DELETE FROM amu_user_assignments WHERE uid = $1', [uid]);
       } catch (err) {
-        wrapDbError('Failed to delete AMU user assignment', err);
+        wrapDbError('Failed to delete user assignment', err);
       }
     },
 
@@ -292,7 +292,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return res.rows.map(mapUserRow);
       } catch (err) {
-        wrapDbError('Failed to list AMU users', err);
+        wrapDbError('Failed to list users', err);
       }
     },
 
@@ -307,7 +307,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
           await upsertUserRow(client, record, nextVersion);
         });
       } catch (err) {
-        wrapDbError('Failed to save AMU user assignment', err);
+        wrapDbError('Failed to save user assignment', err);
       }
     },
 
@@ -325,7 +325,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
           return { previous, current };
         });
       } catch (err) {
-        wrapDbError('Failed to update AMU user assignment', err);
+        wrapDbError('Failed to update user assignment', err);
       }
     },
 
@@ -394,7 +394,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return res.rows.map(mapGroupRow);
       } catch (err) {
-        wrapDbError('Failed to list AMU groups', err);
+        wrapDbError('Failed to list access groups', err);
       }
     },
 
@@ -404,7 +404,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         const res = await this.pool.query<GroupRow>('SELECT * FROM amu_groups WHERE id = $1', [id]);
         return res.rows[0] ? mapGroupRow(res.rows[0]) : null;
       } catch (err) {
-        wrapDbError('Failed to load AMU group', err);
+        wrapDbError('Failed to load access group', err);
       }
     },
 
@@ -441,7 +441,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return mapGroupRow(res.rows[0]);
       } catch (err) {
-        wrapDbError('Failed to save AMU group', err);
+        wrapDbError('Failed to save access group', err);
       }
     },
   };
@@ -473,7 +473,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
           ],
         );
       } catch (err) {
-        wrapDbError('Failed to append AMU security audit event', err);
+        wrapDbError('Failed to append security audit event', err);
       }
     },
 
@@ -508,7 +508,7 @@ export class PostgresAuthPersistence implements AuthPersistenceBundle {
         );
         return res.rows.map(mapAuditRow);
       } catch (err) {
-        wrapDbError('Failed to query AMU security audit events', err);
+        wrapDbError('Failed to query security audit events', err);
       }
     },
   };

@@ -227,7 +227,7 @@ export const OutreachDraftModal: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-brand hover:underline"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Refine in Ask AMU
+                  Refine with AI
                 </button>
               )}
             </div>

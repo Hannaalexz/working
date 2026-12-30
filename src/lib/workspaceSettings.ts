@@ -60,7 +60,7 @@ export const DEFAULT_TENDER_WEBSITES: ConfiguredTenderWebsite[] = [
 ];
 
 export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
-  companyName: 'AMU',
+  companyName: 'Sales Intelligence',
   defaultRegion: 'Ethiopia',
   defaultCurrency: 'USD',
   contactEmail: '',

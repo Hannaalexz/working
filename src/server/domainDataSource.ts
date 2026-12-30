@@ -32,6 +32,11 @@ import type {
   ServiceRecord,
   WorkspaceRedactions,
 } from '../types/enterprise.ts';
+import {
+  DEFAULT_DEPARTMENT_ID,
+  normalizeDepartmentId,
+} from '../lib/departments.ts';
+import { readDepartments, toBranches } from './departmentDirectory.ts';
 import { isBranchAuthorized } from './authMiddleware.ts';
 import { isDocumentAuthorized } from '../rag/knowledgeService.ts';
 
@@ -63,7 +68,7 @@ export class BranchAccessDeniedError extends Error {
   readonly requestedBranchId: string;
 
   constructor(requestedBranchId: string) {
-    super(`Forbidden: Branch '${requestedBranchId}' is outside your authorized branch scope.`);
+    super(`Forbidden: Department '${requestedBranchId}' is outside your authorized department group.`);
     this.name = 'BranchAccessDeniedError';
     this.requestedBranchId = requestedBranchId;
   }
@@ -109,39 +114,15 @@ const SYNTHETIC_PROVENANCE: DataProvenance = {
   mode: 'synthetic-demo',
   isSynthetic: true,
   authoritativeForBusinessOps: false,
-  label: 'AMU Synthetic Development Dataset',
-  note: 'Synthetic sample data for AMU Sales Intelligence Platform development only. Not live Odoo 18 or official AMU operational records.',
+  label: 'Synthetic Development Dataset',
+  note: 'Synthetic sample data for Sales Intelligence Platform development only. Not live operational records.',
 };
-
-const SYNTHETIC_BRANCHES: Branch[] = [
-  {
-    id: 'branch_addis_hq',
-    name: 'AMU Demo — Addis Ababa HQ Depot',
-    city: 'Addis Ababa',
-    warehouseCode: 'DEMO-ADD-01',
-    managerName: 'Dawit Bekele',
-  },
-  {
-    id: 'branch_adama',
-    name: 'AMU Demo — Adama Regional Hub',
-    city: 'Adama',
-    warehouseCode: 'DEMO-ADM-02',
-    managerName: 'Selamawit Tadesse',
-  },
-  {
-    id: 'branch_hawassa',
-    name: 'AMU Demo — Hawassa Service Depot',
-    city: 'Hawassa',
-    warehouseCode: 'DEMO-HWS-03',
-    managerName: 'Yohannes Alemu',
-  },
-];
 
 const SYNTHETIC_PRODUCT_PROVENANCE: ProductRecordProvenance = {
   source: 'synthetic-demo',
   isSynthetic: true,
   authoritativeForBusinessOps: false,
-  label: 'Synthetic Demo Catalog (Not Authoritative AMU Data)',
+  label: 'Synthetic Demo Catalog (Sample Data)',
 };
 
 function cloneProduct(product: Product): Product {
@@ -1132,14 +1113,14 @@ const SYNTHETIC_SERVICE_RECORDS: ServiceRecord[] = [
 export const PLATFORM_KNOWLEDGE_DOCS: KnowledgeDoc[] = [
   {
     id: 'kb_amu_pricing_policy',
-    title: 'AMU Pricing & Discount Authorization Policy',
+    title: 'Pricing & Discount Authorization Policy',
     category: 'Pricing Policy',
     contentText: 'Sales Representatives may propose up to 5% standard discount on hardware and up to 8% on bulk consumables (>= 10 units). Discounts above 5% or margins below 15% require Sales Manager or Finance sign-off in Odoo 18.',
     uploadedByUid: 'platform_managed',
   },
   {
     id: 'kb_amu_warranty_policy',
-    title: 'AMU OEM Hardware Warranty & Refresh Policy',
+    title: 'OEM Hardware Warranty & Refresh Policy',
     category: 'Warranty Policy',
     contentText: 'Canon imageRUNNER 8500 carries 36-month SLA coverage; HP Enterprise M528 carries 24 months. Devices older than 5 years or with >3 out-of-warranty service tickets in 12 months qualify for Hardware Refresh evaluation.',
     uploadedByUid: 'platform_managed',
@@ -1171,32 +1152,276 @@ const SYNTHETIC_INTEGRATIONS: IntegrationConfig[] = [
   },
 ];
 
+const PRODUCT_DEPARTMENT_BY_SKU: Record<string, string> = {
+  'NET-SW24-POE': 'dept_ict',
+  'NET-AP6-PRO': 'dept_ict',
+  'NAS-RS1221-8B': 'dept_ict',
+  'INF-RACK-42U': 'dept_ict',
+  'CBL-DAC-SFP10G': 'dept_ict',
+  'INF-PATCH-24E': 'dept_ict',
+  'SRV-DL380-G11': 'dept_ai',
+  'MFP-8500-PRO': 'dept_business_strategy',
+  'SCN-900-ADF': 'dept_business_strategy',
+  'MFP-5200-NET': 'dept_hardware',
+  'PRT-3100-DESK': 'dept_hardware',
+  'TNR-8500-BLK': 'dept_hardware',
+  'TNR-528-HY': 'dept_hardware',
+  'INK-5790-XL': 'dept_hardware',
+  'KIT-MNT-850': 'dept_hardware',
+  'CMP-PRO14-I7': 'dept_hardware',
+  'MON-27Q-IPS': 'dept_hardware',
+  'PWR-UPS-2200R': 'dept_hardware',
+  'PWR-UPS-650D': 'dept_hardware',
+  'ACC-DOCK-USBC': 'dept_hardware',
+  'LIC-OS-SRV-STD': 'dept_software',
+};
+
+const EXTRA_DEPARTMENT_PRODUCTS: Product[] = [
+  {
+    id: 'prod_ai_workstation',
+    sku: 'AI-WS-GPU48',
+    name: 'NeuralStation Pro AI Workstation',
+    brand: 'Dell',
+    manufacturer: 'Dell',
+    model: 'Precision 7875 AI',
+    variant: '48GB GPU · 128GB ECC RAM · 4TB NVMe',
+    category: 'Computers & Laptops',
+    productType: 'Hardware',
+    lifecycleStatus: 'Active',
+    sellingPrice: 8950,
+    costPrice: 6600,
+    maxDiscountPct: 8,
+    warrantyMonths: 36,
+    supplierName: 'Enterprise Compute Distribution',
+    specsSummary: 'Dedicated on-premise AI training and LLM inference workstation with 48GB VRAM GPU and 128GB ECC memory.',
+    localBranchId: 'dept_ai',
+    provenance: { ...SYNTHETIC_PRODUCT_PROVENANCE },
+    active: true,
+  },
+  {
+    id: 'prod_ai_analytics_suite',
+    sku: 'AI-PLT-ENT1Y',
+    name: 'Enterprise AI Analytics Suite (Annual)',
+    brand: 'DataForge',
+    model: 'Enterprise Seat Pack (25 Users)',
+    category: 'Software & Licensing',
+    productType: 'Software',
+    lifecycleStatus: 'Active',
+    sellingPrice: 4200,
+    costPrice: 2800,
+    maxDiscountPct: 10,
+    warrantyMonths: 12,
+    supplierName: 'DataForge Cloud Partner',
+    specsSummary: 'Annual subscription for predictive forecasting, document intelligence, and workflow automation for up to 25 users.',
+    localBranchId: 'dept_ai',
+    provenance: { ...SYNTHETIC_PRODUCT_PROVENANCE },
+    active: true,
+  },
+  {
+    id: 'prod_sw_sec_suite',
+    sku: 'SW-EDR-100U',
+    name: 'Endpoint Security & EDR Suite (100 Seats)',
+    brand: 'FortiGuard',
+    model: 'EDR-ENT-100',
+    category: 'Software & Licensing',
+    productType: 'Software',
+    lifecycleStatus: 'Active',
+    sellingPrice: 2450,
+    costPrice: 1580,
+    maxDiscountPct: 12,
+    warrantyMonths: 12,
+    supplierName: 'Regional Cloud Licensing',
+    specsSummary: 'Centralized endpoint detection, automated threat isolation, and compliance reporting for 100 managed devices.',
+    localBranchId: 'dept_software',
+    provenance: { ...SYNTHETIC_PRODUCT_PROVENANCE },
+    active: true,
+  },
+  {
+    id: 'prod_sw_collab_m365',
+    sku: 'SW-ERP-CORE',
+    name: 'Business ERP & Collaboration License Pack',
+    brand: 'CloudCore',
+    model: 'ERP-STD-50',
+    category: 'Software & Licensing',
+    productType: 'Software',
+    lifecycleStatus: 'Active',
+    sellingPrice: 3100,
+    costPrice: 2050,
+    maxDiscountPct: 10,
+    warrantyMonths: 12,
+    supplierName: 'Regional Cloud Licensing',
+    specsSummary: '50-user annual licensing bundle covering CRM, invoicing, workflow approvals, and cloud storage.',
+    localBranchId: 'dept_software',
+    provenance: { ...SYNTHETIC_PRODUCT_PROVENANCE },
+    active: true,
+  },
+  {
+    id: 'prod_bsd_advisory_pkg',
+    sku: 'BSD-STRAT-Q1',
+    name: 'Digital Transformation Roadmap Package',
+    brand: 'Enterprise Advisory',
+    model: 'DT-ROADMAP-90D',
+    category: 'Software & Licensing',
+    productType: 'Software',
+    lifecycleStatus: 'Active',
+    sellingPrice: 5800,
+    costPrice: 3200,
+    maxDiscountPct: 10,
+    warrantyMonths: 12,
+    supplierName: 'Internal Practice Group',
+    specsSummary: '90-day executive discovery, ICT architecture assessment, and multi-year modernization proposal package.',
+    localBranchId: 'dept_business_strategy',
+    provenance: { ...SYNTHETIC_PRODUCT_PROVENANCE },
+    active: true,
+  },
+];
+
+const EXTRA_DEPARTMENT_INVENTORY: InventoryItem[] = [
+  { id: 'inv_ai_ws', productId: 'prod_ai_workstation', sku: 'AI-WS-GPU48', branchId: 'dept_ai', availableQty: 4, committedQty: 1, onOrderQty: 2, leadTimeDays: 18, avgDailyDemand: 0.14, demandStdDev: 0.06, reorderPoint: 3, safetyStock: 1, eoq: 4, daysSinceLastSale: 4, updatedBy: 'synthetic_seed' },
+  { id: 'inv_ai_plt', productId: 'prod_ai_analytics_suite', sku: 'AI-PLT-ENT1Y', branchId: 'dept_ai', availableQty: 18, committedQty: 3, onOrderQty: 0, leadTimeDays: 2, avgDailyDemand: 0.35, demandStdDev: 0.12, reorderPoint: 5, safetyStock: 2, eoq: 10, daysSinceLastSale: 2, updatedBy: 'synthetic_seed' },
+  { id: 'inv_sw_edr', productId: 'prod_sw_sec_suite', sku: 'SW-EDR-100U', branchId: 'dept_software', availableQty: 25, committedQty: 4, onOrderQty: 0, leadTimeDays: 2, avgDailyDemand: 0.45, demandStdDev: 0.15, reorderPoint: 6, safetyStock: 2, eoq: 12, daysSinceLastSale: 1, updatedBy: 'synthetic_seed' },
+  { id: 'inv_sw_erp', productId: 'prod_sw_collab_m365', sku: 'SW-ERP-CORE', branchId: 'dept_software', availableQty: 12, committedQty: 2, onOrderQty: 5, leadTimeDays: 3, avgDailyDemand: 0.3, demandStdDev: 0.1, reorderPoint: 5, safetyStock: 2, eoq: 8, daysSinceLastSale: 3, updatedBy: 'synthetic_seed' },
+  { id: 'inv_bsd_pkg', productId: 'prod_bsd_advisory_pkg', sku: 'BSD-STRAT-Q1', branchId: 'dept_business_strategy', availableQty: 10, committedQty: 2, onOrderQty: 0, leadTimeDays: 5, avgDailyDemand: 0.2, demandStdDev: 0.08, reorderPoint: 4, safetyStock: 1, eoq: 6, daysSinceLastSale: 5, updatedBy: 'synthetic_seed' },
+];
+
+const EXTRA_DEPARTMENT_CUSTOMERS: Customer[] = [
+  { id: 'cust_demo_ai_lab', name: 'Demo East Africa Analytics Hub', segment: 'Corporate Enterprise', city: 'Addis Ababa', branchId: 'dept_ai', contactName: 'Natan Girma', contactEmail: 'ai-ops@demo-analytics.example', contactPhone: '+251-11-555-0210', consentEmail: true, consentSms: false, consentWhatsapp: true, lifetimeValue: 68400, avgOrderValue: 11400, purchaseFrequencyDays: 60, lastPurchaseDate: '2026-11-18', retentionTier: 'High-Value' },
+  { id: 'cust_demo_bsd_group', name: 'Demo Meridian Holdings PLC', segment: 'Government & NGO', city: 'Addis Ababa', branchId: 'dept_business_strategy', contactName: 'Bethlehem Tadesse', contactEmail: 'strategy@demo-holdings.example', contactPhone: '+251-11-555-0221', consentEmail: true, consentSms: true, consentWhatsapp: false, lifetimeValue: 112000, avgOrderValue: 18600, purchaseFrequencyDays: 75, lastPurchaseDate: '2026-11-22', retentionTier: 'Loyal' },
+];
+
+const EXTRA_DEPARTMENT_QUOTATIONS: Quotation[] = [
+  {
+    id: 'qt_dept_ai_01',
+    quoteNumber: 'DEMO-AI-201',
+    version: 1,
+    customerId: 'cust_demo_ai_lab',
+    customerName: 'Demo East Africa Analytics Hub',
+    branchId: 'dept_ai',
+    status: 'Pending Approval',
+    items: [
+      { productId: 'prod_ai_workstation', sku: 'AI-WS-GPU48', name: 'NeuralStation Pro AI Workstation', quantity: 2, unitPrice: 8950, lineTotal: 17900 },
+      { productId: 'prod_ai_analytics_suite', sku: 'AI-PLT-ENT1Y', name: 'Enterprise AI Analytics Suite (Annual)', quantity: 1, unitPrice: 4200, lineTotal: 4200 },
+    ],
+    subtotal: 22100,
+    discountPct: 5,
+    taxAmount: 3149.25,
+    deliveryFee: 0,
+    totalAmount: 24144.25,
+    paymentTerms: 'Net 30 Corporate PO',
+    notes: 'AI Solutions pilot deployment proposal.',
+    createdByUid: 'synthetic_seed',
+  },
+  {
+    id: 'qt_dept_bsd_01',
+    quoteNumber: 'DEMO-BSD-301',
+    version: 1,
+    customerId: 'cust_demo_bsd_group',
+    customerName: 'Demo Meridian Holdings PLC',
+    branchId: 'dept_business_strategy',
+    status: 'Draft',
+    items: [
+      { productId: 'prod_bsd_advisory_pkg', sku: 'BSD-STRAT-Q1', name: 'Digital Transformation Roadmap Package', quantity: 1, unitPrice: 5800, lineTotal: 5800 },
+    ],
+    subtotal: 5800,
+    discountPct: 0,
+    taxAmount: 870,
+    deliveryFee: 0,
+    totalAmount: 6670,
+    paymentTerms: 'Net 30 Corporate PO',
+    notes: 'Strategic modernization proposal draft.',
+    createdByUid: 'synthetic_seed',
+  },
+  {
+    id: 'qt_dept_sw_01',
+    quoteNumber: 'DEMO-SW-401',
+    version: 1,
+    customerId: 'cust_demo_health',
+    customerName: 'Demo Health Partners',
+    branchId: 'dept_software',
+    status: 'Sent',
+    items: [
+      { productId: 'prod_sw_sec_suite', sku: 'SW-EDR-100U', name: 'Endpoint Security & EDR Suite (100 Seats)', quantity: 1, unitPrice: 2450, lineTotal: 2450 },
+      { productId: 'prod_sw_collab_m365', sku: 'SW-ERP-CORE', name: 'Business ERP & Collaboration License Pack', quantity: 1, unitPrice: 3100, lineTotal: 3100 },
+    ],
+    subtotal: 5550,
+    discountPct: 0,
+    taxAmount: 832.5,
+    deliveryFee: 0,
+    totalAmount: 6382.5,
+    paymentTerms: 'Annual Prepayment',
+    notes: 'Software Solutions annual security and ERP licensing renewal.',
+    createdByUid: 'synthetic_seed',
+  },
+];
+
+function resolveProductDepartment(product: Product): string {
+  if (product.localBranchId) return normalizeDepartmentId(product.localBranchId);
+  const mapped = PRODUCT_DEPARTMENT_BY_SKU[product.sku.trim().toUpperCase()];
+  if (mapped) return mapped;
+  if (product.category === 'Software & Licensing') return 'dept_software';
+  if (product.category === 'Networking Equipment' || product.category === 'Infrastructure Components') return 'dept_ict';
+  return 'dept_hardware';
+}
+
 export class SyntheticDemoDomainDataSource implements DomainDataSource {
   readonly sourceId = 'amu-synthetic-demo-v1';
   readonly provenance = SYNTHETIC_PROVENANCE;
 
   async loadDomainDataset(_authContext: AuthContext): Promise<DomainDataset> {
+    const taggedProducts = [...SYNTHETIC_PRODUCTS, ...EXTRA_DEPARTMENT_PRODUCTS].map((product) =>
+      cloneProduct({
+        ...product,
+        localBranchId: resolveProductDepartment(product),
+      }),
+    );
+    const taggedInventory = [...SYNTHETIC_INVENTORY, ...EXTRA_DEPARTMENT_INVENTORY].map((i) => ({
+      ...i,
+      branchId: normalizeDepartmentId(i.branchId),
+    }));
+    const taggedCustomers = [...SYNTHETIC_CUSTOMERS, ...EXTRA_DEPARTMENT_CUSTOMERS].map((c) => ({
+      ...c,
+      branchId: normalizeDepartmentId(c.branchId),
+    }));
+    const taggedQuotations = [...SYNTHETIC_QUOTATIONS, ...EXTRA_DEPARTMENT_QUOTATIONS].map((q) => ({
+      ...q,
+      branchId: normalizeDepartmentId(q.branchId),
+      items: q.items.map((item) => ({ ...item })),
+    }));
+    const taggedOrders = SYNTHETIC_SALES_ORDERS.map((o) => ({
+      ...o,
+      branchId: normalizeDepartmentId(o.branchId),
+    }));
+    const taggedPos = SYNTHETIC_PURCHASE_ORDERS.map((po) => ({
+      ...po,
+      branchId: normalizeDepartmentId(po.branchId),
+    }));
+    const taggedAssets = SYNTHETIC_ASSETS.map((a) => ({
+      ...a,
+      branchId: normalizeDepartmentId(a.branchId),
+      compatibleConsumableSkus: a.compatibleConsumableSkus ? [...a.compatibleConsumableSkus] : undefined,
+    }));
+    const taggedServices = SYNTHETIC_SERVICE_RECORDS.map((s) => ({
+      ...s,
+      branchId: s.branchId ? normalizeDepartmentId(s.branchId) : DEFAULT_DEPARTMENT_ID,
+    }));
     return {
       provenance: { ...this.provenance },
-      branches: SYNTHETIC_BRANCHES.map((b) => ({ ...b })),
-      products: SYNTHETIC_PRODUCTS.map(cloneProduct),
-      inventory: SYNTHETIC_INVENTORY.map((i) => ({ ...i })),
-      purchaseOrders: SYNTHETIC_PURCHASE_ORDERS.map((po) => ({ ...po })),
-      customers: SYNTHETIC_CUSTOMERS.map((c) => ({ ...c })),
-      quotations: SYNTHETIC_QUOTATIONS.map((q) => ({
-        ...q,
-        items: q.items.map((item) => ({ ...item })),
-      })),
-      salesOrders: SYNTHETIC_SALES_ORDERS.map((o) => ({ ...o })),
+      branches: toBranches(readDepartments()),
+      products: taggedProducts,
+      inventory: taggedInventory,
+      purchaseOrders: taggedPos,
+      customers: taggedCustomers,
+      quotations: taggedQuotations,
+      salesOrders: taggedOrders,
       replenishmentOpportunities: SYNTHETIC_REPLENISHMENTS.map((r) => ({ ...r })),
-      assets: SYNTHETIC_ASSETS.map((a) => ({
-        ...a,
-        compatibleConsumableSkus: a.compatibleConsumableSkus ? [...a.compatibleConsumableSkus] : undefined,
-      })),
-      serviceRecords: SYNTHETIC_SERVICE_RECORDS.map((s) => ({ ...s })),
+      assets: taggedAssets,
+      serviceRecords: taggedServices,
       knowledgeDocs: PLATFORM_KNOWLEDGE_DOCS.map((k) =>
         cloneKnowledgeDoc({
           ...k,
+          allowedBranchIds: k.allowedBranchIds?.length
+            ? Array.from(new Set(k.allowedBranchIds.map((id) => normalizeDepartmentId(id))))
+            : undefined,
           provenance: k.provenance ?? 'platform-managed',
           status: k.status ?? 'indexed',
           isBuiltIn: true,
@@ -1412,7 +1637,9 @@ export function filterDatasetByBranchScope(
   authContext: AuthContext,
   requestedBranchId?: string,
 ): DomainDataset {
-  const cleanRequested = requestedBranchId?.trim() || '';
+  const cleanRequested = requestedBranchId?.trim()
+    ? normalizeDepartmentId(requestedBranchId.trim())
+    : '';
   if (cleanRequested && !isBranchAuthorized(authContext, cleanRequested)) {
     throw new BranchAccessDeniedError(cleanRequested);
   }
@@ -1421,7 +1648,7 @@ export function filterDatasetByBranchScope(
   if (cleanRequested) {
     allowedSet = new Set([cleanRequested]);
   } else if (!authContext.allowAllBranches) {
-    allowedSet = new Set(authContext.allowedBranchIds);
+    allowedSet = new Set(authContext.allowedBranchIds.map((id) => normalizeDepartmentId(id)));
   }
 
   if (!allowedSet) {
@@ -1445,17 +1672,20 @@ export function filterDatasetByBranchScope(
       })),
       serviceRecords: dataset.serviceRecords.map((s) => ({ ...s })),
       knowledgeDocs: dataset.knowledgeDocs
-        .filter((k) => isDocumentAuthorized(k, authContext, requestedBranchId))
+        .filter((k) => isDocumentAuthorized(k, authContext, cleanRequested || undefined))
         .map(cloneKnowledgeDoc),
       integrations: dataset.integrations.map((intg) => ({ ...intg })),
     };
   }
 
+  const inAllowed = (id: string | undefined) =>
+    Boolean(id && allowedSet!.has(normalizeDepartmentId(id)));
+
   const scopedCustomers = dataset.customers
-    .filter((c) => allowedSet.has(c.branchId))
+    .filter((c) => inAllowed(c.branchId))
     .map((c) => ({ ...c }));
   const scopedAssets = dataset.assets
-    .filter((a) => allowedSet.has(a.branchId))
+    .filter((a) => inAllowed(a.branchId))
     .map((a) => ({
       ...a,
       compatibleConsumableSkus: a.compatibleConsumableSkus ? [...a.compatibleConsumableSkus] : undefined,
@@ -1466,21 +1696,23 @@ export function filterDatasetByBranchScope(
 
   return {
     provenance: { ...dataset.provenance },
-    branches: dataset.branches.filter((b) => allowedSet.has(b.id)).map((b) => ({ ...b })),
-    products: dataset.products.filter(p => !p.localBranchId || allowedSet.has(p.localBranchId)).map(cloneProduct),
-    inventory: dataset.inventory.filter((i) => allowedSet.has(i.branchId)).map((i) => ({ ...i })),
+    branches: dataset.branches.filter((b) => inAllowed(b.id)).map((b) => ({ ...b })),
+    products: dataset.products
+      .filter((p) => !p.localBranchId || inAllowed(p.localBranchId))
+      .map(cloneProduct),
+    inventory: dataset.inventory.filter((i) => inAllowed(i.branchId)).map((i) => ({ ...i })),
     purchaseOrders: dataset.purchaseOrders
-      .filter((po) => allowedSet.has(po.branchId))
+      .filter((po) => inAllowed(po.branchId))
       .map((po) => ({ ...po })),
     customers: scopedCustomers,
     quotations: dataset.quotations
-      .filter((q) => allowedSet.has(q.branchId))
+      .filter((q) => inAllowed(q.branchId))
       .map((q) => ({
         ...q,
         items: q.items.map((item) => ({ ...item })),
       })),
     salesOrders: dataset.salesOrders
-      .filter((o) => allowedSet.has(o.branchId))
+      .filter((o) => inAllowed(o.branchId))
       .map((o) => ({ ...o })),
     replenishmentOpportunities: dataset.replenishmentOpportunities
       .filter((r) => authorizedCustomerIds.has(r.customerId))
@@ -1488,20 +1720,20 @@ export function filterDatasetByBranchScope(
     assets: scopedAssets,
     serviceRecords: dataset.serviceRecords
       .filter((s) => {
-        if (s.branchId) return allowedSet.has(s.branchId);
+        if (s.branchId) return inAllowed(s.branchId);
         if (s.assetId && authorizedAssetIds.has(s.assetId)) return true;
         if (s.customerId && authorizedCustomerIds.has(s.customerId)) return true;
         return !s.assetId && !s.customerId && authContext.allowAllBranches;
       })
       .map((s) => ({ ...s })),
     goodsReceipts: (dataset.goodsReceipts ?? [])
-      .filter((gr) => allowedSet.has(gr.branchId))
+      .filter((gr) => inAllowed(gr.branchId))
       .map((gr) => ({
         ...gr,
         ...(gr.receiptLines ? { receiptLines: gr.receiptLines.map((line) => ({ ...line })) } : {}),
       })),
     knowledgeDocs: dataset.knowledgeDocs
-      .filter((k) => isDocumentAuthorized(k, authContext, requestedBranchId))
+      .filter((k) => isDocumentAuthorized(k, authContext, cleanRequested || undefined))
       .map(cloneKnowledgeDoc),
     integrations: dataset.integrations.map((intg) => ({ ...intg })),
   };
@@ -1545,10 +1777,18 @@ export function filterWorkspaceDataset(
     },
     branches: scoped.branches.map((b) => ({ ...b })),
     products: allowProduct ? scoped.products.map((p) => filterProductForPermissions(p, perms)) : [],
-    inventory: allowInventory || allowSales ? scoped.inventory.map(i => ({
-      ...i, productName: stockProducts.get(i.productId)?.name,
-      warrantyMonths: stockProducts.get(i.productId)?.warrantyMonths,
-    })) : [],
+    inventory: allowInventory || allowSales ? scoped.inventory.map(i => {
+      const sp = stockProducts.get(i.productId);
+      return {
+        ...i,
+        productName: sp?.name,
+        warrantyMonths: sp?.warrantyMonths,
+        manufacturerWarrantyMonths: sp?.manufacturerWarrantyMonths ?? sp?.warrantyMonths,
+        ...(sp?.companyWarrantyMonths && sp.companyWarrantyMonths > 0
+          ? { companyWarrantyMonths: sp.companyWarrantyMonths }
+          : {}),
+      };
+    }) : [],
     purchaseOrders: allowInventory
       ? scoped.purchaseOrders.map((po) => filterPurchaseOrderForPermissions(po, perms))
       : [],

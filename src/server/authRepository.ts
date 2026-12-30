@@ -17,6 +17,7 @@ export interface ServerUserAssignment {
   invitedPending?: boolean;
   branchId: string;
   allowedBranchIds?: string[];
+  departmentSelected?: boolean;
   active: boolean;
   provisioned?: boolean;
   version?: number;

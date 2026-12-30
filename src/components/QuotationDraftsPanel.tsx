@@ -293,7 +293,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
     setSaving(true);
     setError(null);
     try {
-      const targetBranch = linkedCustomerEntity?.branchId || defaultBranchId || 'branch_addis_hq';
+      const targetBranch = linkedCustomerEntity?.branchId || defaultBranchId || 'dept_ict';
       const res = await createQuotationDraftApi({
         title: title.trim() || undefined,
         branchId: targetBranch,
@@ -890,7 +890,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         type="button"
                         onClick={() =>
                           onOpenAiWithPrompt(
-                            `Review AMU quotation draft ${activeDraft.draftNumber} for ${activeDraft.customerName}. Verify compatibility, stock constraints, and missing prerequisites before Odoo 18 handoff. Lines: ${activeDraft.lines.map((l) => `${l.sku} x${l.quantity}`).join(', ')}.`,
+                            `Review quotation draft ${activeDraft.draftNumber} for ${activeDraft.customerName}. Verify compatibility, stock constraints, and missing prerequisites before Odoo 18 handoff. Lines: ${activeDraft.lines.map((l) => `${l.sku} x${l.quantity}`).join(', ')}.`,
                             {
                               activeCustomerId: activeDraft.customerId,
                               activeIntakeId: activeDraft.intakeId,
@@ -902,7 +902,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                         className="inline-flex items-center gap-1 rounded-md border border-edge bg-wash px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
                       >
                         <Sparkles className="h-3.5 w-3.5 text-brand" />
-                        Review with AMU
+                        Review with AI
                       </button>
                     )}
                     {canCreate && activeDraft.status !== 'Official Odoo Quotation' && (
@@ -953,7 +953,7 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {hasLocalProducts && <p className="mt-2 text-xs text-warning">Custom ETB prices or local items stay in AMU drafts until confirmed with matching Odoo products.</p>}
+                {hasLocalProducts && <p className="mt-2 text-xs text-warning">Custom ETB prices or local items stay in local drafts until confirmed with matching Odoo products.</p>}
                 {hasUnsavedEdits && <p className="mt-2 text-xs text-warning">Save your changes before sending to Odoo.</p>}
                 <details className="amu-options mt-3">
                   <summary>Addresses, dates and notes</summary>

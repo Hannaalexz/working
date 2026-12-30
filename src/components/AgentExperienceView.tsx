@@ -85,7 +85,7 @@ const AGENTS: Record<AgentKey, AgentDefinition> = {
     purpose: 'Understand customer purchasing behavior and identify evidence-based retention and repeat-purchase follow-ups.',
     tasks: [
       { title: 'Understand a customer', description: 'Review authorized purchase history, relationship details, and buying patterns.', destination: 'customer-360' },
-      { title: 'Intake & Leads', description: 'Create new AMU customer intakes, check for duplicates, capture requirements, and queue Odoo 18 handoff.', destination: 'customer-intakes' },
+      { title: 'Intake & Leads', description: 'Create new customer intakes, check for duplicates, capture requirements, and queue Odoo 18 handoff.', destination: 'customer-intakes' },
       { title: 'Review retention signals', description: 'See observed activity indicators and missing history that affects confidence.', destination: 'customer-retention' },
       { title: 'Plan repeat purchases', description: 'Review evidence-based replenishment recommendations and their confidence.', destination: 'customer-replenishment' },
     ],
@@ -319,17 +319,17 @@ export function CommandCenterView({
     <div className="space-y-5">
       <PageHeader
         icon={<Blocks />}
-        title="AMU Workspace"
-        subtitle="Select a business agent or open Ask AMU to analyze records within your authorized scope."
+        title="Sales Intelligence Workspace"
+        subtitle="Select a specialist assistant or open Ask AI to analyze records within your department."
         badge={<StatusBadge tone="neutral">{accessLabel}</StatusBadge>}
         actions={
           <button
             type="button"
-            onClick={() => onAsk('Help me find the right AMU business agent for my question, then answer using only authorized evidence.')}
+            onClick={() => onAsk('Help me find the right specialist assistant for my question, then answer using only authorized department data.')}
             className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-success-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Ask AMU
+            Ask AI
           </button>
         }
       />
@@ -395,7 +395,7 @@ export function CommandCenterView({
 
       {assignedCount === 0 && (
         <SystemNotice tone="warning" title="Platform administrator scope — business agents are unassigned">
-          Your assigned AMU group ({accessLabel}) grants platform administration only and does not include confidential business agent data.
+          Your assigned access group ({accessLabel}) grants platform administration only and does not include confidential business agent data.
           {canManageAccess && (
             <>
               {' '}Manage group entitlements in{' '}
@@ -427,7 +427,7 @@ export function CommandCenterView({
               Business agents
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              All six AMU modules are listed below. Access is controlled strictly by server-enforced AMU group memberships.
+              All six modules are listed below. Access is controlled strictly by server-enforced group memberships.
             </p>
           </div>
           {canManageAccess && (
@@ -547,7 +547,7 @@ export function AgentLandingView({
             className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-success-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success focus-visible:ring-offset-2"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Ask AMU
+            Ask AI
           </button>
         }
       />
@@ -602,7 +602,7 @@ export function AgentLandingView({
       <section className="amu-section-band overflow-hidden rounded-xl">
         <div className="border-b border-edge bg-success-soft px-5 py-3">
           <h2 className="text-sm font-bold text-success-dark">Suggested questions</h2>
-          <p className="text-xs text-success-dark">Click any prompt to ask AMU with your authorized data scope.</p>
+          <p className="text-xs text-success-dark">Click any prompt to ask the assistant with your authorized data scope.</p>
         </div>
         <div className="flex flex-wrap gap-2.5 p-4">
           {definition.questions.map((question, idx) => {
@@ -678,7 +678,7 @@ export function AdministrationLandingView({
       <PageHeader
         icon={<ShieldCheck />}
         title="Administration"
-        subtitle="Manage AMU users, application groups, effective permissions, integrations, and security audit logs."
+        subtitle="Manage users, departments, access groups, effective permissions, integrations, and security audit logs."
         badge={<StatusBadge tone="neutral">{role}</StatusBadge>}
       />
       <SystemNotice tone="info" title="Business access">
@@ -706,7 +706,7 @@ export function AdministrationLandingView({
       <section className="amu-section-band overflow-hidden rounded-xl">
         <div className="border-b border-edge bg-brand-soft px-5 py-3.5">
           <h2 className="text-sm font-bold text-ink">Administration modules</h2>
-          <p className="text-xs text-slate-600">Select a control panel to manage AMU access, audits, or diagnostics.</p>
+          <p className="text-xs text-slate-600">Select a control panel to manage access, audits, or diagnostics.</p>
         </div>
         <div className="amu-admin-modules grid gap-4 p-4 md:grid-cols-2">
           {items.map((item) => {
@@ -728,8 +728,8 @@ export function AdministrationLandingView({
                     <ArrowRight className={`h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 ${accent.arrow}`} />
                   </span>
                   <span className="mt-1 block text-xs leading-relaxed text-slate-700">
-                    {item.key === 'admin-users' && 'Provision AMU users, assign business or admin groups, manage branches, and activate or deactivate accounts.'}
-                    {item.key === 'admin-roles' && 'Create AMU groups, configure agent entitlements, and inspect effective group permissions.'}
+                    {item.key === 'admin-users' && 'Provision users, assign departments and access groups, and activate or deactivate accounts.'}
+                    {item.key === 'admin-roles' && 'Create access groups, configure assistant entitlements, and inspect effective permissions.'}
                     {item.key === 'admin-audit' && 'Review server-generated audit events within your permitted scope.'}
                     {item.key === 'admin-integrations' && 'Inspect supported integration diagnostics without exposing credentials.'}
                     {item.key === 'admin-settings' && 'Manage workspace defaults, draft retention and archiving, and review system health.'}

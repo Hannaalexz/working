@@ -599,7 +599,7 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
     opportunities.push({
       id: `saved_opp_syn_${pad(i)}`,
       sourceId: 'demo-fixtures',
-      sourceName: 'AMU Demonstration Fixtures',
+      sourceName: 'Demonstration Fixtures',
       sourceType: c.segment === 'Government & NGO' ? 'government-tender' : 'institutional-procurement',
       discoveryMode: 'demo-fixture',
       isDemoFixture: true,
@@ -845,7 +845,7 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
       body: 'SYNTHETIC DEMO SOP — Replace KIT-MNT-850 fuser and pickup rollers every 150,000 pages on MFP-8500-PRO. Escalate error E000-0001 thermal fatigue tickets after 3 out-of-warranty visits for refresh evaluation.',
     },
     {
-      title: 'AMU Hardware Refresh Advisory Playbook (Synthetic Demo)',
+      title: 'Hardware Refresh Advisory Playbook (Synthetic Demo)',
       category: 'Sales Playbook',
       group: 'commercial-resources',
       body: 'SYNTHETIC DEMO PLAYBOOK — Recommend refresh assessments when installed assets exceed 5 years in service, warranty is expired, or service calls exceed 3 tickets in 12 months.',
@@ -881,10 +881,10 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
       body: 'SYNTHETIC DEMO SPEC — PRT-3100-DESK.\n24 ppm business ink duplex, 35W low power draw, compatible with INK-5790-XL (5,000 pages) and PWR-UPS-650D desktop UPS.',
     },
     {
-      title: 'AMU Demo Compliance Matrix Review Checklist (Synthetic Demo)',
+      title: 'Demo Compliance Matrix Review Checklist (Synthetic Demo)',
       category: 'Service SOP',
       group: 'commercial-resources',
-      body: 'SYNTHETIC DEMO CHECKLIST — Mandatory human review steps before moving a solution to AMU Quotation Draft: (1) confirm missing specs, (2) verify starter toner/accessories, (3) validate power/rack headroom, (4) verify ETB demo disclaimers.',
+      body: 'SYNTHETIC DEMO CHECKLIST — Mandatory human review steps before moving a solution to Quotation Draft: (1) confirm missing specs, (2) verify starter toner/accessories, (3) validate power/rack headroom, (4) verify ETB demo disclaimers.',
     },
     {
       title: 'Technical Certificate Sample — Electrical Safety IEC 62040 (Synthetic Demo)',
@@ -902,7 +902,7 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
       body: 'SYNTHETIC DEMO REQUIREMENTS — Ethiopian Innovation Commission (Demo).\nDigitization project needing 10x high-speed ADF scanners, 2x 8-bay NAS storage nodes, and workstation monitors for QA review.',
     },
     {
-      title: 'AMU Product Catalogue Overview — Synthetic Demo 2026',
+      title: 'Product Catalogue Overview — Synthetic Demo 2026',
       category: 'Product Catalogue',
       group: 'product-docs',
       body: 'SYNTHETIC DEMO CATALOGUE — Summarizes 150 fictional/demonstration ICT SKUs across 12 categories: Printers, Scanners, Consumables, Laptops, Servers, Networking, Monitors, UPS, and Infrastructure. Not official ALTA inventory.',

@@ -38,6 +38,7 @@ import {
   analyzeOpportunityIntelligence,
   prepareSolutionWithAi,
   generateSubmissionDocumentsWithAi,
+  reviseSubmissionDocumentWithAi,
   generateExecutiveBriefing,
   generatePersonalizedOutreach,
   resolvePrimaryModelId,
@@ -70,6 +71,14 @@ import {
   isOdooQuotationHandoffEnabled,
 } from './src/server/odooQuotationHandoff.ts';
 import {
+  normalizeDepartmentId,
+} from './src/lib/departments.ts';
+import {
+  isValidConfiguredDepartmentId,
+  registerDepartmentDirectory,
+} from './src/server/departmentDirectory.ts';
+import {
+  adminAuth,
   AuthActionError,
   AuthPersistenceUnavailableError,
   bootstrapSystemAdminWithSecret,
@@ -87,6 +96,7 @@ import {
   requirePermission,
   requireRole,
   saveServerAmuGroupAsync,
+  setOwnInitialDepartmentAsync,
   setServerUserAssignmentAsync,
   type AuthRequest,
 } from './src/server/authMiddleware.ts';
@@ -308,6 +318,12 @@ export function registerAuthAndWorkspaceRoutes(
   };
   registerCatalog(app, authMiddleware, resolveDataSource);
   registerAgentDirectory(app, authMiddleware);
+  registerDepartmentDirectory(app, {
+    auth: authMiddleware,
+    requireAdmin: requirePermission('manageUsersAndIntegrations'),
+    listUsers: () => listServerUserDirectoryAsync(500),
+    recordAudit: recordSecurityAuditEvent,
+  });
   const bootstrapLimiter =
     deps.bootstrapLimiter ??
     rateLimit({
@@ -318,12 +334,64 @@ export function registerAuthAndWorkspaceRoutes(
       message: { error: 'Too many administrator bootstrap attempts. Please wait before retrying.' },
     });
 
+  app.post('/api/auth/register-department', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Unauthorized: Sign in required to select your department.' });
+      return;
+    }
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Unauthorized: Missing session token.' });
+      return;
+    }
+    let decoded: { uid: string; email?: string; name?: string };
+    try {
+      decoded = await adminAuth.verifyIdToken(token);
+    } catch {
+      res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
+      return;
+    }
+    if (!decoded.uid || !decoded.email) {
+      res.status(403).json({ error: 'A valid account email is required to register your department.' });
+      return;
+    }
+    const displayName =
+      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+        ? req.body.displayName.trim()
+        : decoded.name;
+    try {
+      const result = await setOwnInitialDepartmentAsync({
+        uid: decoded.uid,
+        email: decoded.email,
+        displayName,
+        departmentId: req.body?.departmentId,
+      });
+      res.status(200).json(result);
+    } catch (error) {
+      if (error instanceof AuthActionError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      if (error instanceof AuthPersistenceUnavailableError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: 'Could not save your department selection right now.' });
+    }
+  });
+
   app.get('/api/auth/me', authMiddleware, (req: AuthRequest, res) => {
     if (!req.authContext) {
       res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
       return;
     }
-    res.json({ authContext: req.authContext });
+    const needsDepartmentSelection =
+      !req.authContext.allowAllBranches && !req.authContext.departmentSelected;
+    res.json({
+      authContext: req.authContext,
+      needsDepartmentSelection,
+    });
   });
 
   async function loadAuthorizedFilteredDataset(
@@ -339,15 +407,16 @@ export function registerAuthAndWorkspaceRoutes(
       return { status: 401, body: { error: 'Unauthorized: Verified server auth context missing.' } };
     }
     if (rawBranch !== undefined && typeof rawBranch !== 'string') {
-      return { status: 400, body: { error: 'branchId query parameter must be a string.' } };
+      return { status: 400, body: { error: 'Department filter parameter must be a string.' } };
     }
-    const requestedBranchId = typeof rawBranch === 'string' && rawBranch.trim() ? rawBranch.trim() : undefined;
+    const rawClean = typeof rawBranch === 'string' && rawBranch.trim() ? rawBranch.trim() : '';
+    const requestedBranchId = rawClean ? normalizeDepartmentId(rawClean) : undefined;
     if (requestedBranchId && !isBranchAuthorized(req.authContext, requestedBranchId)) {
       recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, requestedBranchId);
       return {
         status: 403,
         body: {
-          error: `Forbidden: Branch '${requestedBranchId}' is outside your authorized branch scope.`,
+          error: `Forbidden: Department '${requestedBranchId}' is outside your authorized department group.`,
         },
       };
     }
@@ -604,7 +673,7 @@ export function registerAuthAndWorkspaceRoutes(
           return;
         }
         if (!Array.isArray(groupIds) || groupIds.length === 0 || groupIds.some((g) => typeof g !== 'string')) {
-          res.status(400).json({ error: 'At least one AMU groupId must be selected.' });
+          res.status(400).json({ error: 'At least one access groupId must be selected.' });
           return;
         }
         if (typeof reason !== 'string' || reason.trim().length < 3) {
@@ -626,13 +695,28 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(400).json({ error: 'active must be a boolean.' });
           return;
         }
+        const resolvedBranchId =
+          typeof branchId === 'string' && branchId.trim()
+            ? normalizeDepartmentId(branchId)
+            : undefined;
+        if (resolvedBranchId && !isValidConfiguredDepartmentId(resolvedBranchId)) {
+          res.status(400).json({ error: `Department '${branchId}' is not an active configured department.` });
+          return;
+        }
+        const resolvedAllowedBranchIds = Array.isArray(allowedBranchIds)
+          ? (allowedBranchIds as string[]).map((b) => normalizeDepartmentId(b))
+          : undefined;
+        if (resolvedAllowedBranchIds?.some((b) => !isValidConfiguredDepartmentId(b))) {
+          res.status(400).json({ error: 'One or more selected departments are not active configured departments.' });
+          return;
+        }
 
         const assignment = await provisionServerUserByEmailAsync({
           email,
           displayName: typeof displayName === 'string' ? displayName : undefined,
           groupIds: groupIds as string[],
-          branchId: typeof branchId === 'string' ? branchId : undefined,
-          allowedBranchIds: allowedBranchIds as string[] | undefined,
+          branchId: resolvedBranchId,
+          allowedBranchIds: resolvedAllowedBranchIds,
           active: typeof active === 'boolean' ? active : true,
           actorUid: req.authContext.uid,
           actorEmail: req.authContext.email,
@@ -648,8 +732,8 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(error.statusCode).json({ error: error.message });
           return;
         }
-        console.error('Failed to provision AMU user:', error);
-        res.status(500).json({ error: 'Failed to provision AMU user.' });
+        console.error('Failed to provision workspace user:', error);
+        res.status(500).json({ error: 'Failed to provision workspace user.' });
       }
     },
   );
@@ -671,8 +755,8 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(503).json({ error: error.message });
           return;
         }
-        console.error('Failed to list AMU groups:', error);
-        res.status(500).json({ error: 'Failed to list AMU groups.' });
+        console.error('Failed to list access groups:', error);
+        res.status(500).json({ error: 'Failed to list access groups.' });
       }
     },
   );
@@ -725,8 +809,8 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(error.statusCode).json({ error: error.message });
           return;
         }
-        console.error('Failed to create AMU group:', error);
-        res.status(500).json({ error: 'Failed to create AMU group.' });
+        console.error('Failed to create access group:', error);
+        res.status(500).json({ error: 'Failed to create access group.' });
       }
     },
   );
@@ -781,8 +865,8 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(error.statusCode).json({ error: error.message });
           return;
         }
-        console.error('Failed to update AMU group:', error);
-        res.status(500).json({ error: 'Failed to update AMU group.' });
+        console.error('Failed to update access group:', error);
+        res.status(500).json({ error: 'Failed to update access group.' });
       }
     },
   );
@@ -853,6 +937,21 @@ export function registerAuthAndWorkspaceRoutes(
           res.status(400).json({ error: 'active must be a boolean.' });
           return;
         }
+        const resolvedBranchId =
+          typeof branchId === 'string' && branchId.trim()
+            ? normalizeDepartmentId(branchId)
+            : undefined;
+        if (resolvedBranchId && !isValidConfiguredDepartmentId(resolvedBranchId, { allowInactive: true })) {
+          res.status(400).json({ error: `Department '${branchId}' does not match any configured department.` });
+          return;
+        }
+        const resolvedAllowedBranchIds = Array.isArray(allowedBranchIds)
+          ? (allowedBranchIds as string[]).map((b) => normalizeDepartmentId(b))
+          : undefined;
+        if (resolvedAllowedBranchIds?.some((b) => !isValidConfiguredDepartmentId(b, { allowInactive: true }))) {
+          res.status(400).json({ error: 'One or more selected departments do not match any configured department.' });
+          return;
+        }
 
         const updated = await setServerUserAssignmentAsync({
           uid: targetUid,
@@ -860,8 +959,8 @@ export function registerAuthAndWorkspaceRoutes(
           displayName: typeof displayName === 'string' ? displayName : undefined,
           role: typeof role === 'string' ? (role as EnterpriseRole) : undefined,
           groupIds: hasGroupIds ? (groupIds as string[]) : undefined,
-          branchId: typeof branchId === 'string' ? branchId : undefined,
-          allowedBranchIds: allowedBranchIds as string[] | undefined,
+          branchId: resolvedBranchId,
+          allowedBranchIds: resolvedAllowedBranchIds,
           active: typeof active === 'boolean' ? active : undefined,
           actorUid: req.authContext.uid,
           actorEmail: req.authContext.email,
@@ -1465,13 +1564,30 @@ export function registerSecuredApiRoutes(
           res.status(400).json({ error: 'allowedRoles must be valid EnterpriseRole values.' });
           return;
         }
-        if (
-          allowedBranchIds !== undefined &&
-          (!Array.isArray(allowedBranchIds) ||
-            allowedBranchIds.some((b) => typeof b !== 'string' || !b.trim()))
-        ) {
-          res.status(400).json({ error: 'allowedBranchIds must be non-empty strings.' });
-          return;
+        let scopedAllowedBranchIds: string[] | undefined = undefined;
+        if (allowedBranchIds !== undefined) {
+          if (
+            !Array.isArray(allowedBranchIds) ||
+            allowedBranchIds.some((b) => typeof b !== 'string' || !b.trim())
+          ) {
+            res.status(400).json({ error: 'allowedBranchIds must be non-empty strings.' });
+            return;
+          }
+          const normalized = Array.from(
+            new Set((allowedBranchIds as string[]).map((b) => normalizeDepartmentId(b))),
+          );
+          if (
+            !req.authContext.allowAllBranches &&
+            normalized.some((deptId) => !isBranchAuthorized(req.authContext!, deptId))
+          ) {
+            res.status(403).json({
+              error: 'You can only upload documents to your own department group.',
+            });
+            return;
+          }
+          scopedAllowedBranchIds = normalized;
+        } else if (!req.authContext.allowAllBranches) {
+          scopedAllowedBranchIds = [normalizeDepartmentId(req.authContext.branchId)];
         }
 
         const buffer = decodeBase64Payload(fileBase64);
@@ -1545,7 +1661,7 @@ export function registerSecuredApiRoutes(
           provenance: 'amu-uploaded',
           uploadedByUid: req.authContext.uid,
           allowedRoles: allowedRoles as EnterpriseRole[] | undefined,
-          allowedBranchIds: allowedBranchIds as string[] | undefined,
+          allowedBranchIds: scopedAllowedBranchIds,
         });
 
         const shouldAutoClassify = req.body.autoClassifyRfpOrRfq === true;
@@ -2492,7 +2608,7 @@ export function registerSecuredApiRoutes(
               requestTextParts.push(`Document: ${doc.title}\n${doc.contentText.slice(0, 2500)}`);
             }
             if (incomingReqs.length === 0 && Array.isArray(doc.extractedRequirements)) {
-              for (const [idx, er] of doc.extractedRequirements.slice(0, 30).entries()) {
+              for (const [idx, er] of doc.extractedRequirements.slice(0, 5).entries()) {
                 incomingReqs.push({
                   code: er.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`,
                   title: er.title || 'Requirement',
@@ -2753,6 +2869,129 @@ export function registerSecuredApiRoutes(
       } catch (error) {
         console.error('Failed to generate submission documents:', error);
         res.status(500).json({ error: 'Failed to generate submission documents.' });
+      }
+    },
+  );
+
+  // Conversational AI editing assistant for a single submission document draft
+  app.post(
+    '/api/solutions/submission-documents/revise',
+    authMiddleware,
+    aiLimiterMiddleware,
+    requireAnyPermission('createQuotations', 'approveQuotations', 'manageUsersAndIntegrations'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (!req.authContext) {
+          res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
+          return;
+        }
+        if (!isPlainObject(req.body)) {
+          res.status(400).json({ error: 'Request body must be a JSON object.' });
+          return;
+        }
+        const targetBranch =
+          typeof req.body.branchId === 'string' && req.body.branchId.trim() && req.body.branchId.toLowerCase() !== 'all'
+            ? req.body.branchId.trim()
+            : req.authContext.branchId;
+        if (!isBranchAuthorized(req.authContext, targetBranch)) {
+          recordBranchDenialAudit(req.authContext, req.originalUrl || req.path, targetBranch);
+          res.status(403).json({ error: `Forbidden: Branch '${targetBranch}' is outside your authorized scope.` });
+          return;
+        }
+
+        const currentContent = typeof req.body.currentContent === 'string' ? req.body.currentContent.trim() : '';
+        const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
+        if (!currentContent || !instruction) {
+          res.status(400).json({ error: 'Both document content and edit instruction are required.' });
+          return;
+        }
+
+        const validDocTypes = [
+          'technical-proposal',
+          'compliance-matrix',
+          'solution-architecture',
+          'cover-letter',
+          'boq-schedule',
+        ] as const;
+        type ValidDocType = (typeof validDocTypes)[number];
+        const rawType = String(req.body.docType || 'technical-proposal').trim();
+        const docType: ValidDocType = (validDocTypes as readonly string[]).includes(rawType)
+          ? (rawType as ValidDocType)
+          : 'technical-proposal';
+
+        const dataset = await resolveDataSource().loadDomainDataset(req.authContext);
+        const filtered = filterWorkspaceDataset(dataset, req.authContext);
+        const productById = new Map(filtered.products.map((p) => [p.id, p]));
+
+        const items = Array.isArray(req.body.items)
+          ? req.body.items
+              .slice(0, 60)
+              .filter((it: unknown): it is Record<string, unknown> => isPlainObject(it))
+              .map((it) => {
+                const pid = String(it.productId || '').trim();
+                const cat = productById.get(pid);
+                if (!cat) return null;
+                const qty = Number(it.quantity);
+                return {
+                  productId: cat.id,
+                  sku: cat.sku,
+                  name: cat.name,
+                  brand: cat.brand,
+                  model: cat.model,
+                  category: cat.category,
+                  quantity: Number.isFinite(qty) && qty >= 1 ? Math.min(500, Math.floor(qty)) : 1,
+                  groupName: typeof it.groupName === 'string' && it.groupName.trim() ? it.groupName.trim().slice(0, 60) : 'Main Equipment',
+                  isOptional: it.isOptional === true,
+                  warrantyMonths: cat.warrantyMonths,
+                  specsSummary: cat.specsSummary,
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+          : [];
+
+        const requirements = Array.isArray(req.body.requirements)
+          ? req.body.requirements
+              .slice(0, 50)
+              .filter((r: unknown): r is Record<string, unknown> => isPlainObject(r))
+              .map((r, idx) => ({
+                code: String(r.code || r.requirementCode || `REQ-${String(idx + 1).padStart(2, '0')}`).slice(0, 24),
+                title: String(r.title || 'Requirement').slice(0, 120),
+                specification: String(r.specification || r.title || '').trim().slice(0, 800),
+                mandatory: r.mandatory !== false,
+              }))
+              .filter((r) => r.specification.length > 0)
+          : [];
+
+        const history = Array.isArray(req.body.history)
+          ? req.body.history
+              .slice(-6)
+              .filter((m: unknown): m is { role: 'user' | 'assistant'; content: string } =>
+                isPlainObject(m) && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
+              )
+          : [];
+
+        const rawSourceType = String(req.body.sourceType || 'rfp').trim();
+        const sourceType: 'rfp' | 'tender' | 'text-request' =
+          rawSourceType === 'tender' || rawSourceType === 'text-request' ? rawSourceType : 'rfp';
+
+        const result = await reviseSubmissionDocumentWithAi({
+          docType,
+          docTitle: typeof req.body.docTitle === 'string' && req.body.docTitle.trim() ? req.body.docTitle.trim().slice(0, 160) : docType,
+          currentContent: currentContent.slice(0, 30000),
+          instruction: instruction.slice(0, 1500),
+          history,
+          sourceType,
+          title: typeof req.body.title === 'string' ? req.body.title.trim().slice(0, 160) : 'Submission Document',
+          organization: typeof req.body.organization === 'string' ? req.body.organization.trim().slice(0, 160) : '',
+          reference: typeof req.body.reference === 'string' ? req.body.reference.trim().slice(0, 80) : undefined,
+          items,
+          requirements,
+        });
+
+        res.json(result);
+      } catch (error) {
+        console.error('Failed to revise submission document:', error);
+        res.status(500).json({ error: 'Failed to revise document.' });
       }
     },
   );
@@ -3931,7 +4170,7 @@ export function registerSecuredApiRoutes(
         res.json({ intakes: visible, durable: store.durable, backend: store.backend });
       } catch (error) {
         console.error('Failed to list customer intakes:', error);
-        res.status(500).json({ error: 'Failed to load AMU customer intakes.' });
+        res.status(500).json({ error: 'Failed to load customer intakes.' });
       }
     },
   );
@@ -4088,7 +4327,7 @@ export function registerSecuredApiRoutes(
           path: req.originalUrl || req.path,
           resourceId: record.id,
           branchId: record.branchId,
-          detail: `Created AMU customer intake "${record.companyName}" (not an official Odoo customer).`,
+          detail: `Created customer intake "${record.companyName}" (not an official Odoo customer).`,
         });
 
         res.status(201).json({
@@ -4098,7 +4337,7 @@ export function registerSecuredApiRoutes(
         });
       } catch (error) {
         console.error('Failed to create customer intake:', error);
-        res.status(500).json({ error: 'Failed to create AMU customer intake.' });
+        res.status(500).json({ error: 'Failed to create customer intake.' });
       }
     },
   );
@@ -4158,7 +4397,7 @@ export function registerSecuredApiRoutes(
         res.json({ intake: redactIntakeForPermissions(updated, req.authContext.permissions) });
       } catch (error) {
         console.error('Failed to update customer intake:', error);
-        res.status(500).json({ error: 'Failed to update AMU customer intake.' });
+        res.status(500).json({ error: 'Failed to update customer intake.' });
       }
     },
   );
@@ -4258,7 +4497,7 @@ export function registerSecuredApiRoutes(
         res.json({ interactions: visible, durable: store.durable });
       } catch (error) {
         console.error('Failed to list customer interactions:', error);
-        res.status(500).json({ error: 'Failed to load AMU interaction history.' });
+        res.status(500).json({ error: 'Failed to load interaction history.' });
       }
     },
   );
@@ -4305,7 +4544,7 @@ export function registerSecuredApiRoutes(
         if (intakeId) {
           const intake = await store.intakes.getIntakeById(intakeId);
           if (!intake) {
-            res.status(404).json({ error: 'Referenced AMU customer intake not found.' });
+            res.status(404).json({ error: 'Referenced customer intake not found.' });
             return;
           }
           if (!isBranchAuthorized(req.authContext, intake.branchId)) {
@@ -4409,7 +4648,7 @@ export function registerSecuredApiRoutes(
         res.json({ drafts: visible, durable: store.durable, backend: store.backend });
       } catch (error) {
         console.error('Failed to list quotation drafts:', error);
-        res.status(500).json({ error: 'Failed to load AMU quotation drafts.' });
+        res.status(500).json({ error: 'Failed to load quotation drafts.' });
       }
     },
   );
@@ -4442,7 +4681,7 @@ export function registerSecuredApiRoutes(
         const customerId = typeof req.body.customerId === 'string' && req.body.customerId.trim() ? req.body.customerId.trim() : undefined;
         const intakeId = typeof req.body.intakeId === 'string' && req.body.intakeId.trim() ? req.body.intakeId.trim() : undefined;
         if (!customerId && !intakeId) {
-          res.status(400).json({ error: 'Link either an existing customerId or an AMU intakeId.' });
+          res.status(400).json({ error: 'Link either an existing customerId or an Sales Intelligence intakeId.' });
           return;
         }
 
@@ -4536,7 +4775,7 @@ export function registerSecuredApiRoutes(
         } else if (intakeId) {
           const intake = await store.intakes.getIntakeById(intakeId);
           if (!intake) {
-            res.status(404).json({ error: 'Linked AMU customer intake not found.' });
+            res.status(404).json({ error: 'Linked customer intake not found.' });
             return;
           }
           if (!isBranchAuthorized(req.authContext, intake.branchId)) {
@@ -4691,7 +4930,7 @@ export function registerSecuredApiRoutes(
           path: req.originalUrl || req.path,
           resourceId: draft.id,
           branchId: draft.branchId,
-          detail: `Created AMU advisory quotation draft ${draft.draftNumber} for "${draft.customerName}" (${draft.lines.length} line(s), officialOdooQuoteRef=null).`,
+          detail: `Created advisory quotation draft ${draft.draftNumber} for "${draft.customerName}" (${draft.lines.length} line(s), officialOdooQuoteRef=null).`,
         });
 
         res.status(201).json({
@@ -4699,7 +4938,7 @@ export function registerSecuredApiRoutes(
         });
       } catch (error) {
         console.error('Failed to create quotation draft:', error);
-        res.status(500).json({ error: 'Failed to create AMU advisory quotation draft.' });
+        res.status(500).json({ error: 'Failed to create advisory quotation draft.' });
       }
     },
   );
@@ -4895,7 +5134,7 @@ export function registerSecuredApiRoutes(
         });
       } catch (error) {
         console.error('Failed to update quotation draft:', error);
-        res.status(500).json({ error: 'Failed to update AMU quotation draft.' });
+        res.status(500).json({ error: 'Failed to update quotation draft.' });
       }
     },
   );
@@ -4922,14 +5161,14 @@ export function registerSecuredApiRoutes(
           return;
         }
         if (existing.status === 'Official Odoo Quotation') {
-          res.status(409).json({ error: 'Cannot delete an official Odoo quotation from AMU.' });
+          res.status(409).json({ error: 'Cannot delete an official Odoo quotation from the workspace.' });
           return;
         }
         await store.drafts.deleteDraft(existing.id);
         res.json({ deleted: true, id: existing.id });
       } catch (error) {
         console.error('Failed to delete quotation draft:', error);
-        res.status(500).json({ error: 'Failed to delete AMU quotation draft.' });
+        res.status(500).json({ error: 'Failed to delete quotation draft.' });
       }
     },
   );
@@ -4964,7 +5203,7 @@ export function registerSecuredApiRoutes(
         if (existing.customerSource === 'amu-intake' && !existing.officialOdooCustomerId) {
           if (req.body.acknowledgeCustomerHandoffFirst !== true) {
             res.status(409).json({
-              error: 'This draft is linked to an AMU Customer Intake, not an official Odoo customer. Create or hand off the official Odoo customer first, or acknowledge the prerequisite.',
+              error: 'This draft is linked to an Customer Intake, not an official Odoo customer. Create or hand off the official Odoo customer first, or acknowledge the prerequisite.',
               requiresCustomerHandoff: true,
             });
             return;
@@ -5059,7 +5298,7 @@ export function registerSecuredApiRoutes(
             const failedDraft: AmuQuotationDraft = {
               ...existing,
               handoffLastError: errMsg,
-              handoffStatusMessage: `Odoo handoff failed — AMU draft preserved. Reason: ${errMsg}`,
+              handoffStatusMessage: `Odoo handoff failed — draft preserved. Reason: ${errMsg}`,
               updatedAt: now,
             };
             await store.drafts.saveDraft(failedDraft);
@@ -5081,10 +5320,10 @@ export function registerSecuredApiRoutes(
           }
         })();
         const message = inSyntheticDemo
-          ? 'Saved in AMU synthetic demonstration mode — Odoo handoff is disabled by configuration, and no official Odoo quotation or reference was created.'
+          ? 'Saved in synthetic demonstration mode — Odoo handoff is disabled by configuration, and no official Odoo quotation or reference was created.'
           : odooConnected
             ? 'Quotation handoff confirmed and queued for Odoo 18. Official quotation creation requires Odoo write-connector enablement.'
-            : 'Quotation handoff confirmed in AMU and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';
+            : 'Quotation handoff confirmed and queued (Odoo Pending). Local Odoo 18 is not reachable from this runtime — no official Odoo quotation or reference was created.';
 
         const updated: AmuQuotationDraft = {
           ...existing,
@@ -5256,7 +5495,7 @@ export function registerSecuredApiRoutes(
           advisoryOnly: true,
           officialSystemOfRecord: 'Odoo 18',
           disclaimer: scopedDataset.provenance.isSynthetic
-            ? 'Advisory quotation calculation from synthetic demo catalog only. Not an official AMU price, tax, approval, or transaction; Odoo 18 remains the system of record.'
+            ? 'Advisory quotation calculation from synthetic demo catalog only. Not an official price, tax, approval, or transaction; Odoo 18 remains the system of record.'
             : 'Advisory quotation calculation from read-only Odoo 18 catalog. Official quotation creation and approvals remain in Odoo 18.',
           provenance: scopedDataset.provenance,
         });
@@ -5626,7 +5865,7 @@ export function registerSecuredApiRoutes(
       const message = await store.appendMessage({
         ownerUid: req.authContext.uid,
         convId: req.params.id.slice(0, 128),
-        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'AMU Conversation',
+        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'Assistant Conversation',
         moduleContext: typeof body.moduleContext === 'string' ? body.moduleContext : 'ask-amu',
         messageId: createWorkflowId('msg'),
         message: {
@@ -6042,14 +6281,14 @@ async function startServer() {
         );
         if (Number(branchCheck.rows[0]?.cnt ?? 0) === 0) {
           console.log(
-            '[AMU Demo Seed] PostgreSQL branches table is empty. Run `npm run db:seed` to import the full synthetic dataset.',
+            '[Sales Intelligence Demo Seed] PostgreSQL branches table is empty. Run `npm run db:seed` to import the full synthetic dataset.',
           );
         }
       } else {
         const seedResult = await seedSyntheticWorkflowStateIfEmpty(workflowStore);
         if (seedResult.seeded) {
           console.log(
-            `[AMU Demo Seed] Seeded synthetic workflow records (${JSON.stringify(seedResult.counts)}).`,
+            `[Sales Intelligence Demo Seed] Seeded synthetic workflow records (${JSON.stringify(seedResult.counts)}).`,
           );
         }
         const knowledgeSvc = await getServerKnowledgeService();
@@ -6082,16 +6321,16 @@ async function startServer() {
   httpServer.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(
-        `AMU Sales Intelligence server failed to start: port ${PORT} is already in use. Stop the existing process or set PORT=<free_port> in .env.`,
+        `Sales Intelligence server failed to start: port ${PORT} is already in use. Stop the existing process or set PORT=<free_port> in .env.`,
       );
       process.exit(1);
     }
-    console.error('AMU Sales Intelligence server failed to listen:', err);
+    console.error('Sales Intelligence server failed to listen:', err);
     process.exit(1);
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`AMU Sales Intelligence server running on http://0.0.0.0:${PORT}`);
+    console.log(`Sales Intelligence server running on http://0.0.0.0:${PORT}`);
   });
 }
 

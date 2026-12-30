@@ -119,6 +119,8 @@ export const AssetsServiceView: React.FC<Props> = ({
   const [formSerial, setFormSerial] = useState('');
   const [formPurchaseDate, setFormPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [formWarrantyMonths, setFormWarrantyMonths] = useState('12');
+  const [formIncludeCompanyWarranty, setFormIncludeCompanyWarranty] = useState(false);
+  const [formCompanyWarrantyMonths, setFormCompanyWarrantyMonths] = useState('12');
   const [formBranchId, setFormBranchId] = useState('');
   const [formLocation, setFormLocation] = useState('');
   const [formSaving, setFormSaving] = useState(false);
@@ -166,16 +168,25 @@ export const AssetsServiceView: React.FC<Props> = ({
     };
   }, [branchFilter, reloadKey]);
 
-  const computedExpiryPreview = useMemo(() => {
-    const months = Number(formWarrantyMonths);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(formPurchaseDate) || !Number.isInteger(months) || months < 0 || months > 600) {
+  const computeExpiry = (baseDate: string, rawMonths: string) => {
+    const months = Number(rawMonths);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(baseDate) || !Number.isInteger(months) || months < 0 || months > 600) {
       return '';
     }
-    const d = new Date(`${formPurchaseDate}T00:00:00Z`);
+    const d = new Date(`${baseDate}T00:00:00Z`);
     if (Number.isNaN(d.getTime())) return '';
     d.setUTCMonth(d.getUTCMonth() + months);
     return d.toISOString().slice(0, 10);
-  }, [formPurchaseDate, formWarrantyMonths]);
+  };
+
+  const computedExpiryPreview = useMemo(
+    () => computeExpiry(formPurchaseDate, formWarrantyMonths),
+    [formPurchaseDate, formWarrantyMonths],
+  );
+  const computedCompanyExpiryPreview = useMemo(
+    () => (formIncludeCompanyWarranty ? computeExpiry(formPurchaseDate, formCompanyWarrantyMonths) : ''),
+    [formIncludeCompanyWarranty, formPurchaseDate, formCompanyWarrantyMonths],
+  );
 
   const openAddWarrantyModal = () => {
     const defaultBranch =
@@ -189,9 +200,11 @@ export const AssetsServiceView: React.FC<Props> = ({
     setFormCustomCustomer('');
     setFormSerial('');
     setFormPurchaseDate(new Date().toISOString().slice(0, 10));
-    setFormWarrantyMonths(
-      typeof firstProduct?.warrantyMonths === 'number' ? String(firstProduct.warrantyMonths) : '12',
-    );
+    const mfrDefault = firstProduct?.manufacturerWarrantyMonths ?? firstProduct?.warrantyMonths;
+    setFormWarrantyMonths(typeof mfrDefault === 'number' ? String(mfrDefault) : '12');
+    const coDefault = firstProduct?.companyWarrantyMonths;
+    setFormIncludeCompanyWarranty(Boolean(coDefault && coDefault > 0));
+    setFormCompanyWarrantyMonths(coDefault && coDefault > 0 ? String(coDefault) : '12');
     setFormBranchId(defaultBranch);
     setFormLocation('');
     setFormError('');
@@ -201,8 +214,17 @@ export const AssetsServiceView: React.FC<Props> = ({
   const handleProductChange = (productId: string) => {
     setFormProductId(productId);
     const matched = data.products.find((p) => p.id === productId);
-    if (matched && typeof matched.warrantyMonths === 'number') {
-      setFormWarrantyMonths(String(matched.warrantyMonths));
+    if (matched) {
+      const mfrDefault = matched.manufacturerWarrantyMonths ?? matched.warrantyMonths;
+      if (typeof mfrDefault === 'number') {
+        setFormWarrantyMonths(String(mfrDefault));
+      }
+      if (matched.companyWarrantyMonths && matched.companyWarrantyMonths > 0) {
+        setFormIncludeCompanyWarranty(true);
+        setFormCompanyWarrantyMonths(String(matched.companyWarrantyMonths));
+      } else {
+        setFormIncludeCompanyWarranty(false);
+      }
     }
   };
 
@@ -210,6 +232,8 @@ export const AssetsServiceView: React.FC<Props> = ({
     e.preventDefault();
     setFormSaving(true);
     setFormError('');
+    const mfrMonths = Number(formWarrantyMonths);
+    const coMonths = formIncludeCompanyWarranty ? Number(formCompanyWarrantyMonths) : 0;
     try {
       await apiRequestJson('/api/catalog/warranties', {
         method: 'POST',
@@ -220,7 +244,11 @@ export const AssetsServiceView: React.FC<Props> = ({
           customerName: formCustomerId === '__custom__' ? formCustomCustomer.trim() : undefined,
           serialNumber: formSerial.trim(),
           purchaseDate: formPurchaseDate,
-          warrantyMonths: Number(formWarrantyMonths),
+          warrantyMonths: mfrMonths,
+          manufacturerWarrantyMonths: mfrMonths,
+          ...(formIncludeCompanyWarranty && coMonths > 0
+            ? { companyWarrantyMonths: coMonths }
+            : {}),
           branchId: formBranchId || data.branches[0]?.id || '',
           location: formLocation.trim() || 'Customer site',
         }),
@@ -493,12 +521,22 @@ export const AssetsServiceView: React.FC<Props> = ({
                           <div className="mt-0.5 text-[11px] text-muted">{asset.location}</div>
                         </td>
                         <td className="px-3 py-3 tabular-nums">
-                          <div className={`font-medium ${warrantyTextColor(asset.warrantyStatus)}`}>
-                            {warrantyLabel(asset.warrantyStatus)}
+                          <div className={`font-medium ${warrantyTextColor(asset.manufacturerWarrantyStatus)}`}>
+                            Mfr: {warrantyLabel(asset.manufacturerWarrantyStatus)}
                           </div>
                           <div className="mt-0.5 text-[11px] text-muted">
-                            {asset.warrantyExpiry ? `Exp ${asset.warrantyExpiry}` : 'No expiry date'}
+                            {asset.manufacturerWarrantyExpiry
+                              ? `Exp ${asset.manufacturerWarrantyExpiry}`
+                              : asset.warrantyExpiry
+                                ? `Exp ${asset.warrantyExpiry}`
+                                : 'No expiry date'}
                           </div>
+                          {asset.companyWarrantyStatus !== 'none' && (
+                            <div className={`mt-1 text-[11px] font-medium ${warrantyTextColor(asset.companyWarrantyStatus)}`}>
+                              Company: {warrantyLabel(asset.companyWarrantyStatus)}
+                              {asset.companyWarrantyExpiry ? ` · ${asset.companyWarrantyExpiry}` : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums">
                           <div className="font-medium text-ink">{asset.serviceCount}</div>
@@ -705,7 +743,7 @@ export const AssetsServiceView: React.FC<Props> = ({
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <div className="rounded-lg bg-wash p-3">
                   <dt className="text-[11px] text-muted">Customer</dt>
                   <dd className="mt-0.5 text-xs font-semibold text-ink">
@@ -725,14 +763,30 @@ export const AssetsServiceView: React.FC<Props> = ({
                   </dd>
                 </div>
                 <div className="rounded-lg bg-wash p-3">
-                  <dt className="text-[11px] text-muted">Warranty</dt>
+                  <dt className="text-[11px] text-muted">Manufacturer Warranty</dt>
                   <dd
                     className={`mt-0.5 text-xs font-semibold tabular-nums ${warrantyTextColor(
-                      selectedAsset.warrantyStatus,
+                      selectedAsset.manufacturerWarrantyStatus,
                     )}`}
                   >
-                    {warrantyLabel(selectedAsset.warrantyStatus)}
-                    {selectedAsset.warrantyExpiry ? ` · ${selectedAsset.warrantyExpiry}` : ''}
+                    {warrantyLabel(selectedAsset.manufacturerWarrantyStatus)}
+                    {selectedAsset.manufacturerWarrantyExpiry ? ` · ${selectedAsset.manufacturerWarrantyExpiry}` : ''}
+                  </dd>
+                </div>
+                <div className="rounded-lg bg-wash p-3">
+                  <dt className="text-[11px] text-muted">Company Warranty</dt>
+                  <dd
+                    className={`mt-0.5 text-xs font-semibold tabular-nums ${
+                      selectedAsset.companyWarrantyStatus === 'none'
+                        ? 'text-muted'
+                        : warrantyTextColor(selectedAsset.companyWarrantyStatus)
+                    }`}
+                  >
+                    {selectedAsset.companyWarrantyStatus === 'none'
+                      ? 'Not included'
+                      : `${warrantyLabel(selectedAsset.companyWarrantyStatus)}${
+                          selectedAsset.companyWarrantyExpiry ? ` · ${selectedAsset.companyWarrantyExpiry}` : ''
+                        }`}
                   </dd>
                 </div>
               </dl>
@@ -844,7 +898,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                   Record Sold Warranty
                 </h3>
                 <p className="mt-0.5 text-xs text-muted">
-                  Warranty length fills in automatically from the product and can be adjusted.
+                  Track manufacturer (OEM) warranty and an optional company warranty.
                 </p>
               </div>
               <button
@@ -871,11 +925,17 @@ export const AssetsServiceView: React.FC<Props> = ({
                   onChange={(e) => handleProductChange(e.target.value)}
                   className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                 >
-                  {data.products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.sku}){typeof p.warrantyMonths === 'number' ? ` · ${p.warrantyMonths} mo default` : ''}
-                    </option>
-                  ))}
+                  {data.products.map((p) => {
+                    const mfr = p.manufacturerWarrantyMonths ?? p.warrantyMonths;
+                    const co = p.companyWarrantyMonths;
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.sku})
+                        {typeof mfr === 'number' ? ` · Mfr ${mfr} mo` : ''}
+                        {co && co > 0 ? ` · Co ${co} mo` : ''}
+                      </option>
+                    );
+                  })}
                   <option value="__custom__">Other product (type name)</option>
                 </select>
               </label>
@@ -962,7 +1022,7 @@ export const AssetsServiceView: React.FC<Props> = ({
                 </label>
 
                 <label className="block space-y-1 font-medium text-copy">
-                  Warranty Length (months) *
+                  Manufacturer Warranty (months) *
                   <input
                     type="number"
                     required
@@ -970,15 +1030,51 @@ export const AssetsServiceView: React.FC<Props> = ({
                     max={600}
                     value={formWarrantyMonths}
                     onChange={(e) => setFormWarrantyMonths(e.target.value)}
+                    placeholder="Dell, HP, Oracle, etc."
                     className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink tabular-nums"
                   />
                 </label>
               </div>
 
-              {computedExpiryPreview && (
-                <div className="rounded-lg bg-wash px-3.5 py-2 text-xs text-copy">
-                  Coverage expires on{' '}
-                  <strong className="font-semibold tabular-nums text-ink">{computedExpiryPreview}</strong>
+              <div className="space-y-2 rounded-lg border border-line bg-wash p-3">
+                <label className="flex items-center gap-2 font-medium text-ink">
+                  <input
+                    type="checkbox"
+                    checked={formIncludeCompanyWarranty}
+                    onChange={(e) => setFormIncludeCompanyWarranty(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-edge text-brand"
+                  />
+                  Include company warranty (optional)
+                </label>
+                {formIncludeCompanyWarranty && (
+                  <label className="block space-y-1 font-medium text-copy">
+                    Company Warranty (months)
+                    <input
+                      type="number"
+                      min={1}
+                      max={600}
+                      value={formCompanyWarrantyMonths}
+                      onChange={(e) => setFormCompanyWarrantyMonths(e.target.value)}
+                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink tabular-nums"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {(computedExpiryPreview || computedCompanyExpiryPreview) && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-wash px-3.5 py-2 text-xs text-copy">
+                  {computedExpiryPreview && (
+                    <span>
+                      Manufacturer expires:{' '}
+                      <strong className="font-semibold tabular-nums text-ink">{computedExpiryPreview}</strong>
+                    </span>
+                  )}
+                  {computedCompanyExpiryPreview && (
+                    <span>
+                      Company expires:{' '}
+                      <strong className="font-semibold tabular-nums text-ink">{computedCompanyExpiryPreview}</strong>
+                    </span>
+                  )}
                 </div>
               )}
 

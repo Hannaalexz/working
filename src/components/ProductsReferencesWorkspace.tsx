@@ -1,5 +1,6 @@
 import { AddProductForm } from './AddProductForm.tsx';
-import { PackageSearch } from 'lucide-react';
+import { ImportProductsPanel } from './ImportProductsPanel.tsx';
+import { FileSpreadsheet, PackageSearch } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, FileText, Package } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
@@ -76,6 +77,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
   onOpenAiWithPrompt,
 }) => {
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [added, setAdded] = useState('');
   const access = authContext?.allowedAgents;
   const canAdd = permissions.manageInventory && (!access || (access.includes('product') && access.includes('inventory')));
@@ -247,6 +249,23 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       await onRefreshData();
     }} />;
 
+  if (importing && canAdd) return (
+    <ImportProductsPanel
+      branches={data.branches}
+      branch={branchFilter}
+      currency={data.provenance?.isSynthetic === false ? 'ETB' : 'USD'}
+      canSeeCost={permissions.viewCostsAndMargins}
+      existingSkus={data.products.map((p) => p.sku)}
+      onCancel={() => setImporting(false)}
+      onImported={async ({ importedCount, updatedCount }) => {
+        if (importedCount > 0 || updatedCount > 0) {
+          setAdded(`${importedCount} added${updatedCount > 0 ? `, ${updatedCount} updated` : ''}`);
+          await onRefreshData();
+        }
+      }}
+    />
+  );
+
   const canManageKb = kbData?.canManageKnowledge ?? Boolean(permissions.manageUsersAndIntegrations);
 
   return (
@@ -269,7 +288,17 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
               Back to Products
             </button>
           ) : canAdd ? (
-            <button type="button" onClick={() => setAdding(true)} className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white">+ Add product</button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImporting(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-ink hover:bg-mist"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
+                Import CSV / Excel
+              </button>
+              <button type="button" onClick={() => setAdding(true)} className="rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white">+ Add product</button>
+            </div>
           ) : undefined
         }
       />

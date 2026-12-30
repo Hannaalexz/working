@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from './ui/ToastProvider.tsx';
 import {
   AlertTriangle,
   Archive,
@@ -15,15 +16,16 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   ShieldCheck,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import {
+  exportCombinedSubmissionMarkdown,
+  exportCombinedSubmissionPdf,
   exportSubmissionDocMarkdown,
   exportSubmissionDocPdf,
-  exportSubmissionManifestMarkdown,
   exportSubmissionPackageZip,
 } from '../lib/submissionExport.ts';
 import {
@@ -334,6 +336,15 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
   const [approvedOnlyExport, setApprovedOnlyExport] = useState(true);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
 
+  // AI document editing chat state
+  const [aiEditOpen, setAiEditOpen] = useState(true);
+  const [aiEditInput, setAiEditInput] = useState('');
+  const [aiEditBusy, setAiEditBusy] = useState(false);
+  const [aiEditBackup, setAiEditBackup] = useState<string | null>(null);
+  const [aiEditHistory, setAiEditHistory] = useState<
+    Record<string, Array<{ role: 'user' | 'assistant'; content: string }>>
+  >({});
+
   const selectedDoc = docByType.get(selectedDocType) ?? docs[0] ?? null;
 
   useEffect(() => {
@@ -457,13 +468,16 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
       const countText = requestedTypes?.length === 1
         ? `Updated ${SUBMISSION_DOCUMENT_META.find((m) => m.type === requestedTypes[0])?.title ?? 'document'}`
         : `Generated ${res.documents.length} submission documents`;
-      setActionNotice(`${countText} — ${modeLabel}. Review and edit before approval.`);
+      const noticeMsg = `${countText} — ${modeLabel}. Review and edit before approval.`;
+      setActionNotice(noticeMsg);
+      toast.success(`${countText}.`);
     } catch (err) {
-      setActionError(
+      const errMsg =
         err instanceof Error
           ? `Could not generate documents: ${err.message}`
-          : 'Could not generate submission documents right now.',
-      );
+          : 'Could not generate submission documents right now.';
+      setActionError(errMsg);
+      toast.error(errMsg);
     } finally {
       setGeneratingAll(false);
       setGeneratingType(null);
@@ -496,7 +510,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     if (!selectedDoc) return;
     const trimmed = editorText.trim();
     if (!trimmed) {
-      setActionError('Document content cannot be empty.');
+      const msg = 'Document content cannot be empty.';
+      setActionError(msg);
+      toast.error(msg);
       return;
     }
     const hadAnyApproval =
@@ -515,11 +531,11 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     }));
 
     setActionError('');
-    setActionNotice(
-      hadAnyApproval
-        ? `Saved edits to "${selectedDoc.title}" as v${selectedDoc.version + 1}. Previous sign-offs were reset so reviewers can re-approve the updated text.`
-        : `Saved edits to "${selectedDoc.title}" as v${selectedDoc.version + 1}.`,
-    );
+    const savedMsg = hadAnyApproval
+      ? `Saved edits to "${selectedDoc.title}" as v${selectedDoc.version + 1}. Previous sign-offs were reset so reviewers can re-approve the updated text.`
+      : `Saved edits to "${selectedDoc.title}" as v${selectedDoc.version + 1}.`;
+    setActionNotice(savedMsg);
+    toast.success(`Saved edits to "${selectedDoc.title}".`);
     setViewMode('preview');
   }
 
@@ -527,6 +543,7 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     if (!selectedDoc) return;
     setEditorText(selectedDoc.content);
     setActionNotice('Reverted unsaved editor changes.');
+    toast.info('Reverted unsaved editor changes.');
   }
 
   function handleStageDecision(
@@ -536,7 +553,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     if (!selectedDoc) return;
     const note = stageComments[stage].trim();
     if (status === 'changes-requested' && !note) {
-      setActionError('Add a short comment explaining what should change before requesting edits.');
+      const msg = 'Add a short comment explaining what should change before requesting edits.';
+      setActionError(msg);
+      toast.warning(msg);
       return;
     }
     const now = new Date().toISOString();
@@ -581,11 +600,13 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     setRequestingStage(null);
     setActionError('');
     const stageLabel = SUBMISSION_REVIEW_STAGES.find((s) => s.id === stage)?.label ?? stage;
-    setActionNotice(
+    const stageMsg =
       status === 'approved'
         ? `${stageLabel} approved for "${selectedDoc.title}".`
-        : `${stageLabel} requested changes on "${selectedDoc.title}".`,
-    );
+        : `${stageLabel} requested changes on "${selectedDoc.title}".`;
+    setActionNotice(stageMsg);
+    if (status === 'approved') toast.success(stageMsg);
+    else toast.warning(stageMsg);
   }
 
   function handleAddComment() {
@@ -611,9 +632,13 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
     setExportingKey(`pdf-${doc.type}`);
     try {
       await exportSubmissionDocPdf(doc, packageMeta);
-      setActionNotice(`Downloaded "${doc.title}" as PDF.`);
+      const msg = `Downloaded "${doc.title}" as PDF.`;
+      setActionNotice(msg);
+      toast.success(msg);
     } catch (err) {
-      setActionError(err instanceof Error ? `PDF export failed: ${err.message}` : 'PDF export failed.');
+      const msg = err instanceof Error ? `PDF export failed: ${err.message}` : 'PDF export failed.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setExportingKey(null);
     }
@@ -622,7 +647,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
   function handleDownloadMd(doc: SubmissionDocument) {
     setActionError('');
     exportSubmissionDocMarkdown(doc, packageMeta);
-    setActionNotice(`Downloaded "${doc.title}" as Markdown.`);
+    const msg = `Downloaded "${doc.title}" as Markdown.`;
+    setActionNotice(msg);
+    toast.success(msg);
   }
 
   async function handleDownloadZip() {
@@ -634,20 +661,136 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
         includeManifest: true,
       });
       if (result.exportedCount === 0) {
-        setActionError(
-          approvedOnlyExport
-            ? 'No fully approved documents are ready yet. Approve documents in the Approve tab or switch to include drafts.'
-            : 'No documents are selected for export.',
-        );
+        const msg = approvedOnlyExport
+          ? 'No fully approved documents are ready yet. Approve documents in the Approve tab or switch to include drafts.'
+          : 'No documents are selected for export.';
+        setActionError(msg);
+        toast.warning(msg);
       } else {
-        setActionNotice(
-          `Downloaded ${result.exportedCount} document(s) + index in ${result.filename}.`,
-        );
+        const msg = `Downloaded ${result.exportedCount} document(s) + index in ${result.filename}.`;
+        setActionNotice(msg);
+        toast.success(msg);
       }
     } catch (err) {
-      setActionError(err instanceof Error ? `ZIP export failed: ${err.message}` : 'ZIP export failed.');
+      const msg = err instanceof Error ? `ZIP export failed: ${err.message}` : 'ZIP export failed.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setExportingKey(null);
+    }
+  }
+
+  async function handleDownloadCombinedPdf() {
+    setActionError('');
+    setExportingKey('combined-pdf');
+    try {
+      const result = await exportCombinedSubmissionPdf(docs, packageMeta, {
+        approvedOnly: approvedOnlyExport,
+      });
+      if (result.exportedCount === 0) {
+        const msg = approvedOnlyExport
+          ? 'No fully approved documents yet. Approve them first or switch to "Include drafts".'
+          : 'No documents are selected for download.';
+        setActionError(msg);
+        toast.warning(msg);
+      } else {
+        const msg = `Downloaded ${result.exportedCount} document(s) combined in ${result.filename}.`;
+        setActionNotice(msg);
+        toast.success(msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? `Combined PDF failed: ${err.message}` : 'Combined PDF export failed.';
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setExportingKey(null);
+    }
+  }
+
+  function handleDownloadCombinedMd() {
+    setActionError('');
+    const result = exportCombinedSubmissionMarkdown(docs, packageMeta, {
+      approvedOnly: approvedOnlyExport,
+    });
+    if (result.exportedCount === 0) {
+      const msg = approvedOnlyExport
+        ? 'No fully approved documents yet. Approve them first or switch to "Include drafts".'
+        : 'No documents are selected for download.';
+      setActionError(msg);
+      toast.warning(msg);
+    } else {
+      const msg = `Downloaded ${result.exportedCount} document(s) combined in ${result.filename}.`;
+      setActionNotice(msg);
+      toast.success(msg);
+    }
+  }
+
+  async function handleAiEditSubmit(customInstruction?: string) {
+    if (!selectedDoc || aiEditBusy) return;
+    const instruction = (customInstruction ?? aiEditInput).trim();
+    if (!instruction) return;
+
+    const currentHistory = aiEditHistory[selectedDoc.type] ?? [];
+    setAiEditBusy(true);
+    setActionError('');
+    setAiEditInput('');
+    setAiEditBackup(editorText);
+    setAiEditHistory((prev) => ({
+      ...prev,
+      [selectedDoc.type]: [...currentHistory, { role: 'user', content: instruction }],
+    }));
+
+    try {
+      const res = await apiRequestJson<{
+        revisedContent: string;
+        summary: string;
+        analysisMode: 'gemini-live' | 'deterministic-fallback';
+      }>('/api/solutions/submission-documents/revise', {
+        method: 'POST',
+        body: JSON.stringify({
+          docType: selectedDoc.type,
+          docTitle: selectedDoc.title,
+          currentContent: editorText || selectedDoc.content,
+          instruction,
+          history: currentHistory.slice(-4),
+          sourceType: draft.workflowSourceType || 'rfp',
+          title: draft.title,
+          organization: draft.customerName || '',
+          reference: draft.linkedOpportunityRef || undefined,
+          branchId: draft.targetBranchId || undefined,
+          items: draft.items.map((it) => ({
+            productId: it.productId,
+            quantity: it.quantity,
+            groupName: it.groupName,
+            isOptional: it.isOptional,
+          })),
+          requirements: (draft.requirements ?? [])
+            .filter((r) => r.reviewStatus !== 'rejected')
+            .map((r) => ({
+              code: r.requirementCode,
+              title: r.title,
+              specification: r.specification,
+              mandatory: r.mandatory,
+            })),
+        }),
+      });
+      setEditorText(res.revisedContent);
+      setViewMode('edit');
+      setAiEditHistory((prev) => ({
+        ...prev,
+        [selectedDoc.type]: [
+          ...(prev[selectedDoc.type] ?? []),
+          { role: 'assistant', content: res.summary },
+        ],
+      }));
+      toast.success('Updated draft — review and click Save Changes to keep it.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not edit document with AI.';
+      setActionError(msg);
+      toast.error(msg);
+      setAiEditBackup(null);
+    } finally {
+      setAiEditBusy(false);
     }
   }
 
@@ -812,23 +955,25 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                         <Eye className="h-3.5 w-3.5" />
                         Preview
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedDocType(doc.type);
-                          onGoToStep('submission-review');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand hover:underline"
-                      >
-                        Review &amp; Edit
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    </>
-                  )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDocType(doc.type);
+                            setAiEditOpen(true);
+                            onGoToStep('submission-review');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand hover:underline"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          Edit with AI
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
         </div>
 
         {previewDoc && (
@@ -1091,63 +1236,179 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                       aria-label={`Edit ${selectedDoc.title}`}
                       value={editorText}
                       onChange={(e) => setEditorText(e.target.value)}
-                      rows={18}
+                      rows={16}
                       className="w-full rounded-lg border border-edge bg-wash px-3.5 py-3 text-xs leading-relaxed text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                     />
                   ) : (
-                    <div className="max-h-[540px] overflow-y-auto pr-1">
+                    <div className="max-h-[480px] overflow-y-auto pr-1">
                       <SafeMarkdownView content={selectedDoc.content} />
+                    </div>
+                  )}
+
+                  {/* Inline AI Edit Assistant Chat */}
+                  {canGenerateOrEdit && (
+                    <div className="rounded-xl border border-brand/25 bg-brand-soft/40 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAiEditOpen((v) => !v)}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-brand" />
+                          Ask AI to Edit This Document
+                        </button>
+                        {aiEditBackup !== null && isDirty && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditorText(aiEditBackup);
+                              setAiEditBackup(null);
+                              toast.info('Undid the last AI edit.');
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-copy hover:text-ink hover:underline"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Undo AI edit
+                          </button>
+                        )}
+                      </div>
+
+                      {aiEditOpen && (
+                        <>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              'Make this document precise and concise',
+                              'Use a more formal tone',
+                              'Improve clarity with bullet points',
+                              'Add warranty & support section',
+                            ].map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                disabled={aiEditBusy}
+                                onClick={() => void handleAiEditSubmit(chip)}
+                                className="rounded-full border border-edge bg-surface px-2.5 py-1 text-[11px] font-medium text-copy transition-colors hover:border-brand hover:text-brand disabled:opacity-50"
+                              >
+                                {chip}
+                              </button>
+                            ))}
+                          </div>
+
+                          {(aiEditHistory[selectedDoc.type] ?? []).length > 0 && (
+                            <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-surface/80 p-2.5">
+                              {(aiEditHistory[selectedDoc.type] ?? []).map((entry, idx) => (
+                                <div
+                                  key={idx}
+                                  className={`text-[11px] leading-relaxed ${
+                                    entry.role === 'user'
+                                      ? 'font-semibold text-brand-dark'
+                                      : 'text-copy'
+                                  }`}
+                                >
+                                  <span className="mr-1 uppercase tracking-wide text-[10px] text-muted">
+                                    {entry.role === 'user' ? 'You:' : 'Assistant:'}
+                                  </span>
+                                  {entry.content}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleAiEditSubmit();
+                            }}
+                            className="flex items-center gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={aiEditInput}
+                              onChange={(e) => setAiEditInput(e.target.value)}
+                              disabled={aiEditBusy}
+                              placeholder='e.g. "Make this document precise" or "Shorten the intro"'
+                              className="min-w-0 flex-1 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                            />
+                            <button
+                              type="submit"
+                              disabled={aiEditBusy || !aiEditInput.trim()}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+                            >
+                              {aiEditBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                              {aiEditBusy ? 'Editing…' : 'Apply'}
+                            </button>
+                          </form>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Clean 3-Stage Approvals */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                  <ShieldCheck className="h-4 w-4 text-brand" />
-                  Sign-offs
-                  <span className="font-normal text-muted">(3 required for final download)</span>
+              {/* Clean 3-Stage Sign-offs */}
+              <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                    <ShieldCheck className="h-4 w-4 text-brand" />
+                    Approvals
+                  </div>
+                  <span className="text-[11px] text-muted tabular-nums">
+                    {SUBMISSION_REVIEW_STAGES.filter((st) => selectedDoc.reviews[st.id].status === 'approved').length}/3 approved
+                  </span>
                 </div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   {SUBMISSION_REVIEW_STAGES.map((stage) => {
                     const rev = selectedDoc.reviews[stage.id];
-                    const tone = stageBadgeTone(rev.status);
-                    const statusLabel =
-                      rev.status === 'approved'
-                        ? 'Approved'
-                        : rev.status === 'changes-requested'
-                          ? 'Needs edits'
-                          : 'Pending';
+                    const isApproved = rev.status === 'approved';
+                    const needsEdits = rev.status === 'changes-requested';
                     const isRequesting = requestingStage === stage.id;
 
                     return (
                       <div
                         key={stage.id}
-                        className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface p-3.5"
+                        className={`flex flex-col justify-between gap-2.5 rounded-lg border p-3 ${
+                          isApproved
+                            ? 'border-success/35 bg-success-soft/40'
+                            : needsEdits
+                              ? 'border-danger/30 bg-danger-soft/40'
+                              : 'border-line bg-wash'
+                        }`}
                       >
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center justify-between gap-1.5">
                             <span className="text-xs font-bold text-ink">
                               {stage.label.replace(/\s+Review$/, '')}
                             </span>
-                            <StatusBadge tone={tone}>{statusLabel}</StatusBadge>
+                            {isApproved ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success-dark">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Done
+                              </span>
+                            ) : needsEdits ? (
+                              <span className="text-[11px] font-semibold text-danger">Needs edits</span>
+                            ) : (
+                              <span className="text-[11px] text-muted">Pending</span>
+                            )}
                           </div>
                           {rev.reviewerName && rev.reviewedAt && (
-                            <p className="text-[11px] text-muted">
+                            <p className="text-[10px] text-muted truncate">
                               {rev.reviewerName} · {rev.reviewedAt.slice(0, 10)}
                             </p>
                           )}
                           {rev.comment && (
-                            <p className="rounded bg-wash px-2 py-1 text-[11px] text-copy">
+                            <p className="rounded bg-surface px-2 py-1 text-[11px] text-copy border border-line">
                               {rev.comment}
                             </p>
                           )}
                         </div>
 
                         {canGenerateOrEdit && (
-                          <div className="space-y-2">
-                            {isRequesting && (
+                          <div>
+                            {isRequesting ? (
                               <div className="space-y-1.5">
                                 <input
                                   type="text"
@@ -1159,16 +1420,16 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                                       [stage.id]: e.target.value,
                                     }))
                                   }
-                                  placeholder="What needs to change?"
-                                  className="w-full rounded-md border border-edge bg-wash px-2.5 py-1.5 text-[11px] text-ink focus:border-brand focus:outline-none"
+                                  placeholder="Reason for edits…"
+                                  className="w-full rounded-md border border-edge bg-surface px-2 py-1.5 text-[11px] text-ink focus:border-brand focus:outline-none"
                                 />
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => handleStageDecision(stage.id, 'changes-requested')}
-                                    className="inline-flex flex-1 items-center justify-center rounded-md bg-danger px-2.5 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                                    className="flex-1 rounded-md bg-danger px-2 py-1 text-[11px] font-semibold text-white hover:opacity-90"
                                   >
-                                    Send Back
+                                    Send
                                   </button>
                                   <button
                                     type="button"
@@ -1176,22 +1437,25 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                                       setRequestingStage(null);
                                       setActionError('');
                                     }}
-                                    className="rounded-md border border-edge px-2 py-1.5 text-[11px] text-copy hover:bg-wash"
+                                    className="rounded-md border border-edge bg-surface px-2 py-1 text-[11px] text-copy"
                                   >
                                     Cancel
                                   </button>
                                 </div>
                               </div>
-                            )}
-                            {!isRequesting && (
-                              <div className="flex items-center gap-1.5">
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
                                 <button
                                   type="button"
                                   onClick={() => handleStageDecision(stage.id, 'approved')}
-                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
+                                  className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                                    isApproved
+                                      ? 'border border-success/40 bg-surface text-success-dark hover:bg-success-soft'
+                                      : 'bg-success text-white hover:bg-success-dark'
+                                  }`}
                                 >
                                   <Check className="h-3 w-3" />
-                                  Approve
+                                  {isApproved ? 'Approved' : 'Approve'}
                                 </button>
                                 <button
                                   type="button"
@@ -1199,10 +1463,9 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                                     setRequestingStage(stage.id);
                                     setActionError('');
                                   }}
-                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-danger/35 bg-danger-soft px-2 py-1.5 text-[11px] font-semibold text-danger hover:opacity-90 whitespace-nowrap"
+                                  className="text-[11px] font-medium text-muted hover:text-danger hover:underline whitespace-nowrap"
                                 >
-                                  <XCircle className="h-3 w-3" />
-                                  Request Edits
+                                  Request edits
                                 </button>
                               </div>
                             )}
@@ -1295,25 +1558,41 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-bold text-ink">Download Package</h4>
+              <h4 className="text-sm font-bold text-ink">Download All Documents</h4>
               <StatusBadge tone={summary.readyForFinalExport ? 'success' : 'warning'}>
                 {summary.readyForFinalExport
-                  ? 'Ready'
+                  ? 'All approved'
                   : `${summary.approved}/${summary.included} approved`}
               </StatusBadge>
             </div>
             <p className="text-xs text-muted">
-              Download individual PDFs or export the full set as one ZIP file.
+              Downloads straight to your computer as one file — no print pop-ups.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => exportSubmissionManifestMarkdown(docs, packageMeta, approvedOnlyExport)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-ink hover:bg-mist"
+              disabled={exportableDocs.length === 0}
+              onClick={handleDownloadCombinedMd}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-ink hover:bg-mist disabled:opacity-50"
             >
               <FileCode2 className="h-3.5 w-3.5" />
-              Summary List
+              Combined .md
+            </button>
+            <button
+              type="button"
+              disabled={exportingKey === 'combined-pdf' || exportableDocs.length === 0}
+              onClick={() => void handleDownloadCombinedPdf()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-brand bg-surface px-3.5 py-2 text-xs font-semibold text-brand hover:bg-brand-soft disabled:opacity-50"
+            >
+              {exportingKey === 'combined-pdf' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {exportingKey === 'combined-pdf'
+                ? 'Combining…'
+                : `All in 1 PDF (${exportableDocs.length})`}
             </button>
             <button
               type="button"
@@ -1333,27 +1612,27 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 border-t border-line pt-3 text-xs">
-          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
-            <input
-              type="radio"
-              name="submission-export-mode"
-              checked={approvedOnlyExport}
-              onChange={() => setApprovedOnlyExport(true)}
-              className="text-brand"
-            />
-            Approved only
-          </label>
-          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-copy">
-            <input
-              type="radio"
-              name="submission-export-mode"
-              checked={!approvedOnlyExport}
-              onChange={() => setApprovedOnlyExport(false)}
-              className="text-brand"
-            />
-            Include drafts
-          </label>
+        <div className="flex items-center gap-1 border-t border-line pt-3">
+          <div className="inline-flex rounded-lg border border-edge bg-surface p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setApprovedOnlyExport(true)}
+              className={`rounded-md px-3 py-1 font-semibold transition-colors ${
+                approvedOnlyExport ? 'bg-brand text-white' : 'text-copy hover:text-ink'
+              }`}
+            >
+              Approved only
+            </button>
+            <button
+              type="button"
+              onClick={() => setApprovedOnlyExport(false)}
+              className={`rounded-md px-3 py-1 font-semibold transition-colors ${
+                !approvedOnlyExport ? 'bg-brand text-white' : 'text-copy hover:text-ink'
+              }`}
+            >
+              Include drafts
+            </button>
+          </div>
         </div>
       </div>
 

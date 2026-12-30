@@ -388,7 +388,7 @@ export const OverviewView: React.FC<Props> = ({
               className="inline-flex items-center gap-2 rounded-lg bg-success px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-success-dark whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Ask AMU
+              Ask AI
             </button>
           </>
         }
@@ -473,7 +473,7 @@ export const OverviewView: React.FC<Props> = ({
           {
             key: 'quotations',
             label: 'Quotations',
-            subtitle: 'AMU drafts & Odoo',
+            subtitle: 'Drafts & Odoo',
             navCheck: 'sales-quotations',
             icon: <FileSpreadsheet className="h-4 w-4 text-brand-dark" />,
             tone: 'bg-wash border-line',

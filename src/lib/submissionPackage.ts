@@ -272,7 +272,7 @@ export function buildSubmissionManifestMarkdown(
     ``,
     `## Notes & Disclaimer`,
     ``,
-    `- All product specifications and SKUs are grounded in the authorized AMU catalog.`,
+    `- All product specifications and SKUs are grounded in the authorized product catalog.`,
     `- Final bid documents should always be verified against official manufacturer datasheets and the procuring entity's tender terms before submission.`,
   );
 

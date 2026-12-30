@@ -157,7 +157,7 @@ export const QuotationStageIndicator: React.FC<{
     {
       id: 'draft' as const,
       number: 1,
-      title: 'AMU draft quotation',
+      title: 'Draft quotation',
       hint: 'Editable internal draft. Not an official Odoo quotation.',
     },
     {

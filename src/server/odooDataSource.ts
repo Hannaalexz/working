@@ -67,8 +67,8 @@ const LIVE_ODOO_BASE_PROVENANCE: DataProvenance = {
   mode: 'odoo-readonly',
   isSynthetic: false,
   authoritativeForBusinessOps: true,
-  label: 'AMU Live Odoo 18 (Read-Only)',
-  note: 'Retrieved read-only from AMU Odoo 18 via server-side adapter. Write-back to Odoo 18 remains disabled.',
+  label: 'Live Odoo 18 (Read-Only)',
+  note: 'Retrieved read-only from Odoo 18 via server-side adapter. Write-back to Odoo 18 remains disabled.',
 };
 
 function isMissingModelRpcError(err: unknown): boolean {

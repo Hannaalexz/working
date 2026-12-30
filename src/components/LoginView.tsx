@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   BarChart3,
+  Building2,
   LockKeyhole,
   Mail,
   Moon,
@@ -12,8 +13,33 @@ import {
   EyeOff,
   Loader2,
 } from 'lucide-react';
+import { DEPARTMENT_GROUPS, type DepartmentDefinition } from '../lib/departments.ts';
 import type { Theme } from './ui/ThemePicker.tsx';
 import './login.css';
+
+function useLiveActiveDepartments(): readonly DepartmentDefinition[] {
+  const [departments, setDepartments] = useState<readonly DepartmentDefinition[]>(DEPARTMENT_GROUPS);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/departments')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { departments?: DepartmentDefinition[] } | null) => {
+        if (!active || !payload || !Array.isArray(payload.departments) || payload.departments.length === 0) {
+          return;
+        }
+        setDepartments(payload.departments);
+      })
+      .catch(() => {
+        // Keep seeded fallback list if endpoint is temporarily unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return departments;
+}
 
 interface LoginViewProps {
   theme: Theme;
@@ -26,6 +52,8 @@ interface LoginViewProps {
   onChangeEmail: (value: string) => void;
   passwordInput: string;
   onChangePassword: (value: string) => void;
+  departmentId: string;
+  onChangeDepartment: (value: string) => void;
   authError: string;
   submittingEmailAuth: boolean;
   onGoogleSignIn: () => void | Promise<void>;
@@ -73,6 +101,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onChangeEmail,
   passwordInput,
   onChangePassword,
+  departmentId,
+  onChangeDepartment,
   authError,
   submittingEmailAuth,
   onGoogleSignIn,
@@ -80,6 +110,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [googlePending, setGooglePending] = useState(false);
+  const departments = useLiveActiveDepartments();
 
   const isRegister = authMode === 'register';
 
@@ -101,11 +132,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   return (
     <div className="amu-login">
-      <aside className="amu-login-art" aria-label="AMU Sales Intelligence">
+      <aside className="amu-login-art" aria-label="Sales Intelligence">
         <Brand />
         <div className="amu-login-message">
           <h2>From first request<br />to final quote.</h2>
-          <p>Review customer requests, check stock and prepare quotations in one place.</p>
+          <p>Review customer requests, check stock and prepare quotations in one place for your department.</p>
         </div>
         <Landscape />
       </aside>
@@ -121,8 +152,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
           <p className="amu-login-intro">
             {isRegister
-              ? 'Use your work email to register. Your administrator will assign your workspace access.'
-              : 'Sign in to your AMU Sales Intelligence workspace.'}
+              ? 'Use your work email and choose your department group. Your products, quotations, and RFPs will be filtered for your team.'
+              : 'Sign in to your Sales Intelligence workspace.'}
           </p>
 
           {authError && (
@@ -137,14 +168,36 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
           <form onSubmit={onEmailAuthSubmit} aria-busy={submittingEmailAuth}>
             {isRegister && (
-              <label className="amu-login-field">
-                <span>Full name <small>(optional)</small></span>
-                <span>
-                  <UserRound aria-hidden="true" />
-                  <input id="amu-auth-name" type="text" autoComplete="name" value={nameInput}
-                    onChange={(event) => onChangeName(event.target.value)} placeholder="Your full name" />
-                </span>
-              </label>
+              <>
+                <label className="amu-login-field">
+                  <span>Full name <small>(optional)</small></span>
+                  <span>
+                    <UserRound aria-hidden="true" />
+                    <input id="amu-auth-name" type="text" autoComplete="name" value={nameInput}
+                      onChange={(event) => onChangeName(event.target.value)} placeholder="Your full name" />
+                  </span>
+                </label>
+                <label className="amu-login-field" htmlFor="amu-auth-department">
+                  <span>Department group</span>
+                  <span>
+                    <Building2 aria-hidden="true" />
+                    <select
+                      id="amu-auth-department"
+                      required
+                      value={departmentId}
+                      onChange={(event) => onChangeDepartment(event.target.value)}
+                      className="h-full w-full flex-1 bg-transparent text-sm text-inherit outline-none"
+                    >
+                      <option value="">Select your department...</option>
+                      {departments.map((dept) => (
+                        <option key={dept.id} value={dept.id}>
+                          {dept.name}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+              </>
             )}
             <label className="amu-login-field">
               Work email
@@ -192,7 +245,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </button>
 
           <p className="amu-login-alternate">
-            {isRegister ? 'Already have an account?' : 'New to AMU?'}{' '}
+            {isRegister ? 'Already have an account?' : 'New here?'}{' '}
             <button type="button" disabled={busy} onClick={() => {
               setShowPassword(false);
               onChangeAuthMode(isRegister ? 'signin' : 'register');
@@ -201,8 +254,128 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
           </p>
         </div>
-        <footer>Need help signing in? Contact your AMU administrator.</footer>
+        <footer>Need help signing in? Contact your workspace administrator.</footer>
       </main>
+    </div>
+  );
+};
+
+interface DepartmentSelectionModalProps {
+  userEmail: string;
+  onSelect: (departmentId: string) => Promise<void>;
+  onSignOut: () => Promise<void>;
+}
+
+export const DepartmentSelectionModal: React.FC<DepartmentSelectionModalProps> = ({
+  userEmail,
+  onSelect,
+  onSignOut,
+}) => {
+  const departments = useLiveActiveDepartments();
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleConfirm(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedId) {
+      setError('Please choose your department group to continue.');
+      return;
+    }
+    setError('');
+    setSaving(true);
+    try {
+      await onSelect(selectedId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your department. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
+      <div className="w-full max-w-xl rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
+        <div className="flex items-center gap-2.5 text-brand">
+          <Building2 className="h-5 w-5" aria-hidden="true" />
+          <span className="text-xs font-semibold uppercase tracking-wide">Department Setup</span>
+        </div>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">
+          Choose your department group
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-copy">
+          Signed in as <strong className="font-semibold text-ink">{userEmail}</strong>. Select the department you work in so your products, quotations, RFPs, and workspace data stay focused on your team.
+        </p>
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleConfirm} className="mt-5 space-y-3">
+          {departments.map((dept) => {
+            const active = selectedId === dept.id;
+            return (
+              <label
+                key={dept.id}
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                  active
+                    ? 'border-brand bg-brand/5 ring-1 ring-brand/20'
+                    : 'border-line bg-wash/50 hover:border-edge hover:bg-wash'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="department-group"
+                  value={dept.id}
+                  checked={active}
+                  onChange={() => {
+                    setSelectedId(dept.id);
+                    setError('');
+                  }}
+                  className="mt-1 h-4 w-4 accent-brand"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-ink">{dept.name}</div>
+                  <div className="mt-0.5 text-xs leading-relaxed text-muted">{dept.description}</div>
+                </div>
+              </label>
+            );
+          })}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="text-xs font-medium text-muted hover:text-ink"
+            >
+              Sign out
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !selectedId}
+              className="inline-flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  Continue to workspace
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 };
@@ -211,8 +384,7 @@ function Brand() {
   return (
     <div className="amu-login-brand">
       <BarChart3 aria-hidden="true" />
-      <strong>AMU</strong>
-      <span>Sales Intelligence</span>
+      <strong>Sales Intelligence</strong>
     </div>
   );
 }

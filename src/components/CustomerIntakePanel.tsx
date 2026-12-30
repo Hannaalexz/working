@@ -76,7 +76,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
   // Create form state
   const [companyName, setCompanyName] = useState('');
   const [segment, setSegment] = useState<CustomerSegment>('Corporate Enterprise');
-  const [branchId, setBranchId] = useState(defaultBranchId || 'branch_addis_hq');
+  const [branchId, setBranchId] = useState(defaultBranchId || 'dept_ict');
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
@@ -180,7 +180,7 @@ export const CustomerIntakePanel: React.FC<Props> = ({
       const res = await createCustomerIntakeApi({
         companyName: companyName.trim(),
         segment,
-        branchId: branchId || defaultBranchId || 'branch_addis_hq',
+        branchId: branchId || defaultBranchId || 'dept_ict',
         contactName: contactName.trim() || undefined,
         contactEmail: contactEmail.trim() || undefined,
         contactPhone: contactPhone.trim() || undefined,
@@ -316,8 +316,8 @@ export const CustomerIntakePanel: React.FC<Props> = ({
                     <option key={b.id} value={b.id}>{b.name}</option>
                   ))
                 ) : (
-                  <option value={defaultBranchId || 'branch_addis_hq'}>
-                    {defaultBranchId || 'Addis HQ'}
+                  <option value={defaultBranchId || 'dept_ict'}>
+                    {defaultBranchId || 'ICT Solutions'}
                   </option>
                 )}
               </select>

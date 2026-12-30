@@ -245,7 +245,7 @@ export const RequirementsSolutionsWorkspace: React.FC<RequirementsSolutionsWorks
         />
         <CustomerIntakePanel
           branchFilter={branchFilter}
-          defaultBranchId={authContext?.branchId || data.branches[0]?.id || 'branch_addis_hq'}
+          defaultBranchId={authContext?.branchId || data.branches[0]?.id || 'dept_ict'}
           availableBranches={data.branches.map((b) => ({ id: b.id, name: b.name }))}
           onPrepareQuotationForIntake={onPrepareQuotationForIntake}
           onOpenAiWithPrompt={onOpenAiWithPrompt}

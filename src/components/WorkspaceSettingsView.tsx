@@ -122,7 +122,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
     updateSettings(
       {
         ...settings,
-        companyName: settings.companyName.trim() || 'AMU',
+        companyName: settings.companyName.trim() || 'Sales Intelligence',
         defaultRegion: settings.defaultRegion.trim(),
         contactEmail: settings.contactEmail.trim(),
       },

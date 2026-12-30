@@ -464,7 +464,7 @@ export const CustomersRetentionView: React.FC<Props> = ({
       {activeTab === 'intakes' ? (
         <CustomerIntakePanel
           branchFilter={branchFilter}
-          defaultBranchId={authContext?.branchId || availableBranches[0]?.id || 'branch_addis_hq'}
+          defaultBranchId={authContext?.branchId || availableBranches[0]?.id || 'dept_ict'}
           availableBranches={availableBranches}
           onPrepareQuotationForIntake={onPrepareQuotationForIntake}
           onOpenAiWithPrompt={onOpenAiWithPrompt}
@@ -1090,7 +1090,7 @@ function CustomerDetail({
           customerId={customer.id}
           entityName={customer.name}
           entityLabel="Customer"
-          branchId={customer.branchId || 'branch_addis_hq'}
+          branchId={customer.branchId || 'dept_ict'}
           onAnalyzeWithAi={onOpenAiWithPrompt}
         />
       )}

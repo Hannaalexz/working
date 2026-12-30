@@ -126,7 +126,7 @@ export async function fetchTenderOpportunities(options?: {
       tenders: allowDemoFixtures ? DEMO_TENDER_FIXTURES : [],
       missingIntegrationFields,
       notice: allowDemoFixtures
-        ? 'ALTA Tender API is not yet configured. Showing sample read-only fixture records clearly labeled as demo data — supplied eligibility facts are separated from AMU advisory notes.'
+        ? 'ALTA Tender API is not yet configured. Showing sample read-only fixture records clearly labeled as demo data — supplied eligibility facts are separated from Sales Intelligence advisory notes.'
         : 'ALTA Tender API is not configured. Set AMU_TENDER_API_URL and AMU_TENDER_API_KEY to enable live read-only sync.',
     };
   }
@@ -191,7 +191,7 @@ export async function fetchTenderOpportunities(options?: {
             ? item.eligibilityStatusSupplied
             : 'Unknown',
         advisoryReadinessSummary:
-          'Advisory only: AMU readiness notes do not override official eligibility decisions from the ALTA Tender Application.',
+          'Advisory only: Readiness notes do not override official eligibility decisions from the ALTA Tender Application.',
         advisoryComplianceReadiness: 'Requires clarification',
         internalStatus:
           item.internalStatus === 'Preparing Proposal' ||

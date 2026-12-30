@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from './ui/ToastProvider.tsx';
 import {
   Download,
   FileText,
@@ -323,12 +324,16 @@ export const SalesQuotationsView: React.FC<Props> = ({
 
   function buildDraftPreview(): FilteredQuotation | null {
     if (!perms.createQuotations) {
-      setError(`Role ${role} is not permitted to prepare quotation drafts.`);
+      const msg = `Role ${role} is not permitted to prepare quotation drafts.`;
+      setError(msg);
+      toast.error(msg);
       return null;
     }
     const cust = data.customers.find((c) => c.id === effectiveCustomerId);
     if (!cust || calc.items.length === 0) {
-      setError('Select a customer and at least one product line item.');
+      const msg = 'Select a customer and at least one product line item.';
+      setError(msg);
+      toast.error(msg);
       return null;
     }
     const draftNumber =
@@ -364,12 +369,16 @@ export const SalesQuotationsView: React.FC<Props> = ({
     setFeedback('');
     setDraftsError('');
     if (!perms.createQuotations) {
-      setError(`Role ${role} is not permitted to prepare quotation drafts.`);
+      const msg = `Role ${role} is not permitted to prepare quotation drafts.`;
+      setError(msg);
+      toast.error(msg);
       return;
     }
     const cust = data.customers.find((c) => c.id === effectiveCustomerId);
     if (!cust || lineItems.length === 0 || !effectiveBranchId) {
-      setError('Select a customer, branch, and at least one product line item.');
+      const msg = 'Select a customer, branch, and at least one product line item.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -438,6 +447,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
         setSavedDrafts((prev) => [draftRecord, ...prev.filter((d) => d.id !== draftRecord.id)]);
         setDraftsError('Signed-in user ID unavailable — draft could not be persisted across reloads.');
         setFeedback(`Quotation ${draftRecord.quoteNumber} created for this session only.`);
+        toast.warning(`Quotation ${draftRecord.quoteNumber} created for this session only.`);
         return;
       }
 
@@ -466,18 +476,21 @@ export const SalesQuotationsView: React.FC<Props> = ({
         }
         setListTab('estimates');
         setSearch('');
-        setFeedback(
-          `Quotation ${draftRecord.quoteNumber} saved.`,
-        );
+        const msg = `Quotation ${draftRecord.quoteNumber} saved.`;
+        setFeedback(msg);
+        toast.success(msg);
       } catch (persistErr) {
-        setDraftsError(
+        const msg =
           persistErr instanceof Error
             ? `Could not save this quotation: ${persistErr.message}`
-            : 'Could not save this quotation. Please try again.',
-        );
+            : 'Could not save this quotation. Please try again.';
+        setDraftsError(msg);
+        toast.error(msg);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the quotation.');
+      const msg = err instanceof Error ? err.message : 'Could not save the quotation.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSavingDraft(false);
     }
@@ -521,13 +534,16 @@ export const SalesQuotationsView: React.FC<Props> = ({
         setEditingDraftNumber(null);
         setEditingDraftVersion(1);
       }
-      setFeedback(`Deleted quotation ${draft.quoteNumber}.`);
+      const msg = `Deleted quotation ${draft.quoteNumber}.`;
+      setFeedback(msg);
+      toast.success(msg);
     } catch (deleteErr) {
-      setDraftsError(
+      const msg =
         deleteErr instanceof Error
           ? `Unable to delete draft ${draft.quoteNumber}: ${deleteErr.message}`
-          : `Unable to delete draft ${draft.quoteNumber}.`,
-      );
+          : `Unable to delete draft ${draft.quoteNumber}.`;
+      setDraftsError(msg);
+      toast.error(msg);
     }
   }
 
@@ -654,7 +670,7 @@ export const SalesQuotationsView: React.FC<Props> = ({
             customers={data.customers}
             products={data.products}
             branchFilter={branchFilter}
-            defaultBranchId={authContext?.branchId || data.branches[0]?.id || 'branch_addis_hq'}
+            defaultBranchId={authContext?.branchId || data.branches[0]?.id || 'dept_ict'}
             isSynthetic={Boolean(data.provenance?.isSynthetic)}
             canCreate={Boolean(permissions?.createQuotations ?? ROLE_PERMISSIONS[role]?.createQuotations)}
             startNew={startNew}

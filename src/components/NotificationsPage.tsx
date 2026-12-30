@@ -577,7 +577,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
 
   const handleAskAmu = (item: WorkspaceNotification) => {
     const branchLabel = formatBranchLabel(item.branchId, branchNameMap);
-    const prompt = `Analyze this workspace notification and recommend concrete next steps using authorized AMU records: "${item.title}" (${item.severity} ${item.category} alert, branch: ${branchLabel}). Summary: ${item.summary}`;
+    const prompt = `Analyze this workspace notification and recommend concrete next steps using authorized workspace records: "${item.title}" (${item.severity} ${item.category} alert, department: ${branchLabel}). Summary: ${item.summary}`;
     onOpenAiWithPrompt(prompt);
   };
 
@@ -724,7 +724,16 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
             <DetailField label="Branch" value={formatBranchLabel(asset.branchId, branchNameMap)} />
             <DetailField label="Location" value={asset.installationLocation || '—'} />
             <DetailField label="Installed" value={formatDate(asset.installationDate)} />
-            <DetailField label="Warranty Expiry" value={formatDate(asset.warrantyExpiry)} />
+            <DetailField
+              label="Manufacturer Warranty Expiry"
+              value={formatDate(asset.manufacturerWarrantyExpiry || asset.warrantyExpiry)}
+            />
+            {asset.companyWarrantyExpiry && (
+              <DetailField
+                label="Company Warranty Expiry"
+                value={formatDate(asset.companyWarrantyExpiry)}
+              />
+            )}
             <DetailField
               label="Time Remaining"
               value={
@@ -1384,7 +1393,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-success-dark"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          Ask AMU
+                          Ask AI
                         </button>
                       </div>
                       <button

@@ -93,19 +93,51 @@ function classifyRequirementCategory(
   return 'general';
 }
 
+export const MAX_CHECKLIST_ITEMS = 5;
+
+function scoreManagementApprovalRelevance(line: string): number {
+  let score = 0;
+  // High-signal management approval items: compliance, legal, commercial, warranty, SLA, delivery, training
+  if (/\b(?:warrant(?:y|ies)|sla|service level|maintenance|support\s+period|on-?site)\b/i.test(line)) score += 5;
+  if (/\b(?:certificat(?:e|ion)|iso\s*\d+|compliance|compliant|standard|authorized|authorization|maf|origin|tax|tin|license|audit|bond|eligibility|registration)\b/i.test(line)) score += 5;
+  if (/\b(?:deliver(?:y|ed)|timeline|deadline|lead\s*time|schedule|install(?:ation)?|commission(?:ing)?|train(?:ing)?|accept(?:ance)?|penalt(?:y|ies))\b/i.test(line)) score += 4;
+  if (/\b(?:budget|price|pricing|cost|payment|currency|etb|usd|discount|term(?:s)?|contract|scope|mandatory|approval)\b/i.test(line)) score += 4;
+  if (/\b(?:security|encryption|backup|redundan(?:cy|t)|uptime|availability|failover)\b/i.test(line)) score += 3;
+  if (/\b(?:must|shall|required|minimum|at least)\b/i.test(line)) score += 2;
+
+  // Routine component/spec details the solution builder selects automatically
+  if (/\b(?:usb|hdmi|displayport|ethernet|rj45|cable|cord|mouse|keyboard|pad|tray|weight|dimension|color|colour|width|height|depth|slot|beep|led)\b/i.test(line)) {
+    score -= 2;
+  }
+  if (/\b(?:ram|ssd|hdd|ddr\d|nvme|ghz|dpi|ppm|duplex|toner|cartridge|yield)\b/i.test(line)) {
+    score -= 1;
+  }
+  if (/\b(?:optional|preferred|nice to have|desirable|if available)\b/i.test(line)) {
+    score -= 3;
+  }
+  return score;
+}
+
 /**
- * Deterministically extracts structured candidate customer requirements from
- * RFP/RFQ/requirement document pages. Always marks items `pending-review` so a
- * human reviewer validates and corrects them before final compliance evaluation.
+ * Deterministically extracts up to 5 high-priority checklist items that require
+ * management approval from RFP/RFQ/requirement document pages. Routine hardware
+ * specs and accessory choices are left to the solution builder. Always marks items
+ * `pending-review` so a human reviewer confirms them.
  */
 export function extractRequirementsFromPages(
   pages: ParsedPage[],
   documentId: string,
   documentTitle: string,
 ): ExtractedRequirementItem[] {
-  const items: ExtractedRequirementItem[] = [];
+  const candidates: Array<{
+    cleaned: string;
+    pageNumber: number;
+    score: number;
+    mandatory: boolean;
+    order: number;
+  }> = [];
   const seen = new Set<string>();
-  let seq = 1;
+  let order = 0;
 
   for (const page of pages) {
     const rawLines = String(page.text || '')
@@ -114,11 +146,10 @@ export function extractRequirementsFromPages(
       .filter((l) => l.length >= 12 && l.length <= 280);
 
     for (const line of rawLines) {
-      // Ignore pure headings or disclaimer lines
       if (/^(?:page\s+\d+|table of contents|confidential|copyright)/i.test(line)) continue;
       const isBulletOrNumbered = /^(?:[-*•]|\d+[.)]|REQ[-\s]?\d+[:.]?)\s+/i.test(line);
       const hasRequirementSignal =
-        /\b(?:must|shall|required|minimum|min\.?|at least|support|include|provide|compatible with|warranty|qty|quantity|display|monitor|dock|laptop|keyboard|mouse|ups|printer|scanner|port|ram|ssd|processor|cpu|os\b)\b/i.test(
+        /\b(?:must|shall|required|minimum|min\.?|at least|warranty|sla|certification|iso\s*\d+|compliance|delivery|deadline|installation|training|payment|budget|license|authorization|security|support|maintenance|mandatory)\b/i.test(
           line,
         );
 
@@ -134,30 +165,45 @@ export function extractRequirementsFromPages(
       const mandatory = !/\b(?:optional|preferred|nice to have|desirable|if available)\b/i.test(
         cleaned,
       );
-      const titleParts = cleaned.split(/[:—–-]/);
-      const title =
-        titleParts.length > 1 && titleParts[0].trim().length >= 3 && titleParts[0].trim().length <= 55
-          ? titleParts[0].trim()
-          : cleaned.slice(0, 56).trim() + (cleaned.length > 56 ? '…' : '');
-
-      items.push({
-        id: `req_${documentId}_${seq}`,
-        requirementCode: `REQ-${String(seq).padStart(2, '0')}`,
-        title,
-        specification: cleaned,
-        category: classifyRequirementCategory(cleaned),
+      candidates.push({
+        cleaned,
+        pageNumber: page.pageNumber,
+        score: scoreManagementApprovalRelevance(cleaned),
         mandatory,
-        sourceDocumentId: documentId,
-        sourceDocumentTitle: documentTitle,
-        sourcePage: page.pageNumber,
-        sourceExcerpt: cleaned.slice(0, 220),
-        reviewStatus: 'pending-review',
+        order,
       });
-      seq += 1;
-      if (items.length >= 40) return items;
+      order += 1;
     }
   }
-  return items;
+
+  // Keep only the top management-approval items (max 5), ordered as they appear in the document
+  const topCandidates = candidates
+    .sort((a, b) => b.score - a.score || Number(b.mandatory) - Number(a.mandatory) || a.order - b.order)
+    .slice(0, MAX_CHECKLIST_ITEMS)
+    .sort((a, b) => a.order - b.order);
+
+  return topCandidates.map((cand, idx) => {
+    const seq = idx + 1;
+    const titleParts = cand.cleaned.split(/(?::|—|–|\s+-\s+)/);
+    const title =
+      titleParts.length > 1 && titleParts[0].trim().length >= 3 && titleParts[0].trim().length <= 55
+        ? titleParts[0].trim()
+        : cand.cleaned.slice(0, 56).trim() + (cand.cleaned.length > 56 ? '…' : '');
+
+    return {
+      id: `req_${documentId}_${seq}`,
+      requirementCode: `REQ-${String(seq).padStart(2, '0')}`,
+      title,
+      specification: cand.cleaned,
+      category: classifyRequirementCategory(cand.cleaned),
+      mandatory: cand.mandatory,
+      sourceDocumentId: documentId,
+      sourceDocumentTitle: documentTitle,
+      sourcePage: cand.pageNumber,
+      sourceExcerpt: cand.cleaned.slice(0, 220),
+      reviewStatus: 'pending-review',
+    };
+  });
 }
 
 const TECHNOLOGY_KEYWORDS = [

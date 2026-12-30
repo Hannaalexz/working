@@ -40,7 +40,7 @@ export const SYNTHETIC_DEMO_KNOWLEDGE_DOCS: KnowledgeDoc[] = [
     isBuiltIn: true,
     uploadedByUid: 'synthetic_demo_seed',
     contentText: [
-      'SYNTHETIC DEMO DATASHEET — FOR AMU DEMONSTRATION ONLY (NOT AN OFFICIAL CANON DOCUMENT)',
+      'SYNTHETIC DEMO DATASHEET — FOR DEMONSTRATION ONLY (NOT AN OFFICIAL CANON DOCUMENT)',
       '',
       '1. OVERVIEW & PRINT PERFORMANCE',
       'Model: LaserForce Pro MFP 8500 (SKU: MFP-8500-PRO, Demo Ref: imageRUNNER 8500).',
@@ -346,7 +346,7 @@ export const SYNTHETIC_DEMO_SAVED_OPPORTUNITIES: SavedOpportunityRecord[] = [
   {
     id: 'saved_opp_demo_bank_print',
     sourceId: 'demo-fixtures',
-    sourceName: 'AMU Demonstration Fixtures',
+    sourceName: 'Demonstration Fixtures',
     sourceType: 'institutional-procurement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
@@ -415,7 +415,7 @@ export const SYNTHETIC_DEMO_SAVED_OPPORTUNITIES: SavedOpportunityRecord[] = [
   {
     id: 'saved_opp_demo_adama_net',
     sourceId: 'demo-fixtures',
-    sourceName: 'AMU Demonstration Fixtures',
+    sourceName: 'Demonstration Fixtures',
     sourceType: 'corporate-announcement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,

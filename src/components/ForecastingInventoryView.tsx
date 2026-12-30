@@ -316,7 +316,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-dark"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Ask AMU
+                Ask AI
               </button>
             )}
           </div>
@@ -614,7 +614,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       <tr key={position.inventoryId} className="align-top">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink">{position.productName || position.sku}</div>
-                          <div className="text-muted">{position.sku}{position.productId.startsWith('amu_') ? ' / AMU local' : ''}</div>
+                          <div className="text-muted">{position.sku}{position.productId.startsWith('amu_') ? ' / Dept local' : ''}</div>
                           <details className="mt-1 max-w-sm space-y-1 text-copy">
                             <summary className="cursor-pointer font-semibold text-brand">Stock details</summary>
                             {position.category && <p>{position.category}</p>}

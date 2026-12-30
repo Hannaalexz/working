@@ -274,7 +274,7 @@ export function normalizeCatalogProduct(
     authoritativeForBusinessOps: product.id.startsWith('odoo_'),
     label: product.id.startsWith('odoo_')
       ? 'Odoo 18 Authoritative Catalog'
-      : 'Synthetic Demo Catalog (Not Authoritative AMU Data)',
+      : 'Synthetic Demo Catalog (Not Authoritative Data)',
   };
 
   const specs = product.specifications;
@@ -508,7 +508,7 @@ export function compareProductsDeterministic(
       available: true,
     })),
     buildRow('Provenance', (n) => ({
-      text: n.product.localBranchId ? 'AMU local' : n.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18 Authoritative',
+      text: n.product.localBranchId ? 'Department local' : n.provenance.isSynthetic ? 'Synthetic Demo' : 'Odoo 18 Authoritative',
       available: true,
     })),
     buildRow('Reference List Price', (n) => ({
@@ -528,10 +528,20 @@ export function compareProductsDeterministic(
         available: s.stockStatus !== 'No Inventory Record',
       };
     }),
-    buildRow('Warranty', (n) => ({
-      text: n.product.warrantyMonths > 0 ? `${n.product.warrantyMonths} months` : 'Unavailable',
-      available: n.product.warrantyMonths > 0,
-    })),
+    buildRow('Manufacturer Warranty', (n) => {
+      const months = n.product.manufacturerWarrantyMonths ?? n.product.warrantyMonths;
+      return {
+        text: months > 0 ? `${months} months` : 'Unavailable',
+        available: months > 0,
+      };
+    }),
+    buildRow('Company Warranty (optional)', (n) => {
+      const months = n.product.companyWarrantyMonths ?? 0;
+      return {
+        text: months > 0 ? `${months} months` : 'Not included',
+        available: months > 0,
+      };
+    }),
     buildRow('Form Factor', (n) => ({
       text: n.product.specifications?.formFactor || 'Unavailable',
       available: Boolean(n.product.specifications?.formFactor),
@@ -695,7 +705,7 @@ export function validateSolutionCompatibility(
 
   const hasSynthetic = resolvedItems.some((i) => i.norm.provenance.isSynthetic);
   const provenanceNotice = hasSynthetic
-    ? 'Deterministic validation evaluated against Synthetic Demo product metadata (not authoritative AMU live Odoo specifications).'
+    ? 'Deterministic validation evaluated against Synthetic Demo product metadata (not authoritative live Odoo specifications).'
     : 'Deterministic validation evaluated against mapped Odoo 18 catalog specifications.';
 
   if (resolvedItems.length === 0) {
@@ -1846,7 +1856,7 @@ export function formatAdvisorySolutionMarkdown(
 ): string {
   const byId = new Map(catalog.map((p) => [p.id, p]));
   const lines: string[] = [
-    '# AMU Advisory Solution Summary',
+    '# Advisory Solution Summary',
     '> **ADVISORY ONLY**: Local working solution draft. This is **NOT** an official Odoo 18 quotation, sales order, or price commitment.',
     '',
     `- **Solution Title:** ${draft.title || 'Untitled Solution Draft'}`,
@@ -2048,7 +2058,12 @@ function buildProductEvidenceText(
     product.model,
     product.category,
     product.specsSummary,
-    product.warrantyMonths > 0 ? `${product.warrantyMonths} month warranty` : '',
+    (product.manufacturerWarrantyMonths ?? product.warrantyMonths) > 0
+      ? `${product.manufacturerWarrantyMonths ?? product.warrantyMonths} month manufacturer warranty`
+      : '',
+    (product.companyWarrantyMonths ?? 0) > 0
+      ? `${product.companyWarrantyMonths} month company warranty`
+      : '',
     ...(product.specifications?.interfaces ?? []),
     ...(product.specifications?.connectivity ?? []),
     ...(product.specifications?.supportedStandards ?? []),
@@ -2157,7 +2172,9 @@ function evaluateCrossProductRequirement(
       const num = Number(monthsMatch[1]);
       requiredMonths = /year|yr/.test(monthsMatch[0]) ? num * 12 : num;
     }
-    const productsWithWarranty = resolvedProducts.filter((p) => p.product.warrantyMonths > 0);
+    const effectiveMonths = (p: FilteredProduct) =>
+      Math.max(p.manufacturerWarrantyMonths ?? p.warrantyMonths ?? 0, p.companyWarrantyMonths ?? 0);
+    const productsWithWarranty = resolvedProducts.filter((p) => effectiveMonths(p.product) > 0);
     if (productsWithWarranty.length === 0) {
       return {
         status: 'Requires clarification',
@@ -2168,16 +2185,17 @@ function evaluateCrossProductRequirement(
         recommendedAction: 'Attach manufacturer warranty policy document or confirm warranty term in Odoo.',
       };
     }
-    const minWarranty = Math.min(...productsWithWarranty.map((p) => p.product.warrantyMonths));
+    const minWarranty = Math.min(...productsWithWarranty.map((p) => effectiveMonths(p.product)));
+    const maxWarranty = Math.max(...productsWithWarranty.map((p) => effectiveMonths(p.product)));
     const missingSome = productsWithWarranty.length < resolvedProducts.length;
     if (requiredMonths > 0 && minWarranty < requiredMonths) {
       return {
         status: 'Partially compliant',
-        explanation: `Selected products include ${minWarranty}–${Math.max(...productsWithWarranty.map((p) => p.product.warrantyMonths))} month warranty, below the requested ${requiredMonths} months.`,
+        explanation: `Selected products include ${minWarranty}–${maxWarranty} month warranty, below the requested ${requiredMonths} months.`,
         matchedProductIds: productsWithWarranty.map((p) => p.product.id),
         matchedSkus: productsWithWarranty.map((p) => p.product.sku),
         gapOrLimitation: `Minimum warranty (${minWarranty} mo) is shorter than requested ${requiredMonths} mo.`,
-        recommendedAction: 'Add an extended warranty/support SKU or request exception confirmation.',
+        recommendedAction: 'Add an optional company warranty or extended manufacturer warranty.',
       };
     }
     if (missingSome) {
@@ -2420,7 +2438,7 @@ function evaluateCrossProductRequirement(
 }
 
 /**
- * Evaluates all 3 levels of AMU compliance for a multi-product solution:
+ * Evaluates all 3 levels of compliance for a multi-product solution:
  *   A. Individual product compliance
  *   B. Cross-product compatibility (delegates to validateSolutionCompatibility)
  *   C. Complete solution-level compliance matrix (many-to-many product <-> requirement)

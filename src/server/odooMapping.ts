@@ -75,7 +75,7 @@ export function getOdooMappingRegistry(
         'x_compatible_skus',
       ],
       confirmationRequired: true,
-      notes: 'Canonical catalog maps `product.product` variants joined to `product.template` and `product.supplierinfo` (vendor + lead time). Hardware custom `x_*` fields require AMU confirmation.',
+      notes: 'Canonical catalog maps `product.product` variants joined to `product.template` and `product.supplierinfo` (vendor + lead time). Hardware custom `x_*` fields require Sales Intelligence confirmation.',
     },
     {
       domain: 'inventory',
@@ -143,7 +143,7 @@ export function getOdooMappingRegistry(
       confirmationRequired: true,
       notes: customModels.replenishmentModel
         ? `Configured custom model '${customModels.replenishmentModel}'; queried read-only and verified via fields_get.`
-        : 'No standard Odoo 18 model maps directly to consumables replenishment opportunities; awaiting AMU custom model name.',
+        : 'No standard Odoo 18 model maps directly to consumables replenishment opportunities; awaiting custom model name.',
     },
     {
       domain: 'assets',
@@ -153,7 +153,7 @@ export function getOdooMappingRegistry(
       confirmationRequired: true,
       notes: customModels.assetModel
         ? `Using configured Odoo asset model '${customModels.assetModel}'; verify customer ownership, branch, and serial fields.`
-        : 'Standard `maintenance.equipment` tracks internal equipment (`partner_id` is Vendor, not Customer); confirm AMU installed-base/customer-asset model.',
+        : 'Standard `maintenance.equipment` tracks internal equipment (`partner_id` is Vendor, not Customer); confirm installed-base/customer-asset model.',
     },
     {
       domain: 'serviceRecords',
@@ -163,7 +163,7 @@ export function getOdooMappingRegistry(
       confirmationRequired: true,
       notes: customModels.serviceModel
         ? `Using configured Odoo service model '${customModels.serviceModel}'; verify cost and warranty claim fields.`
-        : 'Standard `maintenance.request` has no `partner_id` customer link (could be `helpdesk.ticket` or `repair.order` in AMU Odoo 18); financial costs gated by `viewCostsAndMargins`.',
+        : 'Standard `maintenance.request` has no `partner_id` customer link (could be `helpdesk.ticket` or `repair.order` in Sales Intelligence Odoo 18); financial costs gated by `viewCostsAndMargins`.',
     },
     {
       domain: 'knowledgeDocs',
@@ -1183,7 +1183,7 @@ export function mapOdooKnowledgeDoc(raw: Record<string, unknown>): KnowledgeDoc 
 export function buildLiveOdooIntegrationRecord(healthy: boolean, lastSyncAt?: string): IntegrationConfig {
   return {
     id: 'int_odoo18_readonly',
-    name: 'AMU Odoo 18 ERP Connector (Read-Only)',
+    name: 'Odoo 18 ERP Connector (Read-Only)',
     category: 'ERP',
     status: healthy ? 'Connected' : 'Error',
     syncSchedule: 'On-Demand Server Read-Only RPC',

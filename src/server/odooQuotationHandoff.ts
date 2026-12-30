@@ -313,7 +313,7 @@ export async function handoffDraftToOdooQuotation(
     picking_policy: draft.pickingPolicy || 'direct',
     client_order_ref: (draft.clientOrderRef || draft.draftNumber).slice(0, 100),
     x_idempotency_key: idempotencyKey,
-    note: `<p>[AMU DRAFT HANDOFF ${draft.draftNumber}]${draft.notes ? ` ${draft.notes.replace(/[<>&]/g, '')}` : ''}</p>`,
+    note: `<p>[DRAFT HANDOFF ${draft.draftNumber}]${draft.notes ? ` ${draft.notes.replace(/[<>&]/g, '')}` : ''}</p>`,
     order_line: orderLines,
   };
   if (warehouseId) orderVals.warehouse_id = warehouseId;

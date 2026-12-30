@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from './ui/ToastProvider.tsx';
 import {
   Area,
   Bar,
@@ -161,7 +162,9 @@ export const ForecastWorkbenchPanel: React.FC<Props> = ({
       setForecastData(res);
       onLoaded?.(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load demand forecast.');
+      const msg = err instanceof Error ? err.message : 'Unable to load demand forecast.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -183,10 +186,11 @@ export const ForecastWorkbenchPanel: React.FC<Props> = ({
         body: JSON.stringify({ horizonDays: horizon, region }),
       });
       await loadCombined();
+      toast.success('External market analysis updated.');
     } catch (err) {
-      setExternalError(
-        err instanceof Error ? err.message : 'Could not run external market analysis.',
-      );
+      const msg = err instanceof Error ? err.message : 'Could not run external market analysis.';
+      setExternalError(msg);
+      toast.error(msg);
     } finally {
       setAnalyzingExternal(false);
     }
@@ -197,11 +201,15 @@ export const ForecastWorkbenchPanel: React.FC<Props> = ({
     const title = signalTitle.trim();
     const pct = Number(signalImpactPct);
     if (!title) {
-      setSignalError('Enter a short title for this external factor.');
+      const msg = 'Enter a short title for this external factor.';
+      setSignalError(msg);
+      toast.error(msg);
       return;
     }
     if (!Number.isFinite(pct) || pct < -35 || pct > 50) {
-      setSignalError('Impact must be between -35% and +50%.');
+      const msg = 'Impact must be between -35% and +50%.';
+      setSignalError(msg);
+      toast.error(msg);
       return;
     }
     setSavingSignal(true);
@@ -225,8 +233,11 @@ export const ForecastWorkbenchPanel: React.FC<Props> = ({
       setSignalScope('ALL');
       setShowAddSignal(false);
       await loadCombined();
+      toast.success(`Added external factor "${title}".`);
     } catch (err) {
-      setSignalError(err instanceof Error ? err.message : 'Could not save external factor.');
+      const msg = err instanceof Error ? err.message : 'Could not save external factor.';
+      setSignalError(msg);
+      toast.error(msg);
     } finally {
       setSavingSignal(false);
     }
@@ -238,8 +249,11 @@ export const ForecastWorkbenchPanel: React.FC<Props> = ({
         method: 'DELETE',
       });
       await loadCombined();
+      toast.success('External factor removed.');
     } catch (err) {
-      setExternalError(err instanceof Error ? err.message : 'Could not delete factor.');
+      const msg = err instanceof Error ? err.message : 'Could not delete factor.';
+      setExternalError(msg);
+      toast.error(msg);
     }
   };
 

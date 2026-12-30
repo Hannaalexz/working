@@ -419,6 +419,9 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
           Customer: asset.customerName,
           WarrantyStatus: asset.warrantyStatus,
           WarrantyExpiry: asset.warrantyExpiry ?? 'Unavailable',
+          ManufacturerWarrantyExpiry: asset.manufacturerWarrantyExpiry ?? 'Unavailable',
+          CompanyWarrantyStatus: asset.companyWarrantyStatus === 'none' ? 'Not included' : asset.companyWarrantyStatus,
+          CompanyWarrantyExpiry: asset.companyWarrantyExpiry ?? 'Not included',
           DaysToExpiry: asset.daysUntilWarrantyExpiry ?? 'Unavailable',
           Branch: asset.branchId,
           DataSource: asset.dataSource,
@@ -582,7 +585,7 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
                     Odoo 18 ERP · Read-Only
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Server-evaluated readiness, authentication state, and AMU custom model/field contract checks. Credentials and private URLs are never exposed.
+                    Server-evaluated readiness, authentication state, and custom model/field contract checks. Credentials and private URLs are never exposed.
                   </p>
                 </div>
                 <button
@@ -809,8 +812,8 @@ export const ReportsIntegrationsAdminView: React.FC<Props> = ({
 
           <div className="grid gap-4 md:grid-cols-2">
             <IntegrationStatusCard
-              title="AMU Authentication (Firebase Demo)"
-              status={authContext.emailVerified ? 'Verified AMU session' : 'Identity not verified'}
+              title="Workspace Authentication (Firebase Demo)"
+              status={authContext.emailVerified ? 'Verified session' : 'Identity not verified'}
               tone={authContext.emailVerified ? 'success' : 'warning'}
               detail={`Signed in as ${authContext.email}${authContext.groupNames?.length ? ` · Groups: ${authContext.groupNames.join(', ')}` : ` · Role: ${authContext.role}`}.`}
             />

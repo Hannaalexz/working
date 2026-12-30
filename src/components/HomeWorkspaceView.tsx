@@ -274,7 +274,7 @@ export const HomeWorkspaceView: React.FC<HomeWorkspaceViewProps> = ({
                 }
                 className="rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brand-dark whitespace-nowrap"
               >
-                Prioritize with AMU
+                Prioritize with AI
               </button>
             </div>
           }

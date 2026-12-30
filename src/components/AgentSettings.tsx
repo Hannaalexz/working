@@ -107,7 +107,7 @@ export function AgentDirectory({
       window.dispatchEvent(new Event(AGENTS_UPDATED_EVENT));
       setEditing(false);
       setDraft(null);
-      setSaved(`${updated.name} saved — introduction updated across Ask AMU.`);
+      setSaved(`${updated.name} saved — introduction updated across Sales Assistant.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save agent.');
     } finally {
@@ -273,7 +273,7 @@ export function AgentDirectory({
               {/* Introduction preview (auto-updates live as name changes) */}
               <div className="space-y-1.5 rounded-xl border border-brand-line bg-brand-soft/60 px-4 py-3.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-brand-dark">
-                  Ask AMU Introduction
+                  Assistant Introduction
                 </div>
                 <p className="text-sm leading-relaxed text-ink">{liveIntro}</p>
                 <p className="text-[11px] text-muted">
@@ -302,7 +302,7 @@ export function AgentDirectory({
                           checked={draft.enabled}
                           onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
                         />
-                        Enabled in Ask AMU
+                        Enabled in Sales Assistant
                       </label>
                     </div>
                   </div>

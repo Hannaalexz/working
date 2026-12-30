@@ -1,12 +1,13 @@
 import { type Theme } from './ui/ThemePicker.tsx';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  Building2,
   Check,
+  Pencil,
   ScrollText,
   Settings2,
+  Trash2,
   Users,
-  UserCheck,
-  UserMinus,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -14,9 +15,10 @@ import {
   Save,
   ShieldCheck,
   UserPlus,
-  UserRoundCog,
   X,
 } from 'lucide-react';
+import { getDepartmentLabel, type DepartmentDefinition } from '../lib/departments.ts';
+import { useToast } from './ui/ToastProvider.tsx';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { ACTIONS } from '../lib/terminology.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
@@ -39,7 +41,6 @@ import {
 import {
   EmptyState,
   FilterSelect,
-  KpiCard,
   PageHeader,
   PaginationControls,
   SearchField,
@@ -48,7 +49,7 @@ import {
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
 
-export type AdministrationMode = 'users' | 'roles' | 'audit' | 'settings';
+export type AdministrationMode = 'users' | 'departments' | 'roles' | 'audit' | 'settings';
 
 interface Props {
   mode: AdministrationMode;
@@ -57,6 +58,7 @@ interface Props {
   branchFilter: string;
   onPreferencesUpdated?: (prefs: UserWorkspacePreferences) => void;
   onThemeChange?: (next: Theme) => void;
+  onOpenDepartments?: () => void;
 }
 
 interface DirectoryUser {
@@ -127,17 +129,17 @@ const PERMISSION_GROUPS: Array<{
       {
         key: 'createQuotations',
         label: 'Prepare advisory quotations',
-        description: 'AMU advisory drafts only. Official quotations, pricing locks, and sales orders remain in Odoo 18.',
+        description: 'Advisory drafts only. Official quotations, pricing locks, and sales orders remain in Odoo 18.',
       },
       {
         key: 'approveQuotations',
         label: 'Review advisory quotation drafts',
-        description: 'Internal AMU advisory review only. Official commercial and discount approvals belong in Odoo 18.',
+        description: 'Internal advisory review only. Official commercial and discount approvals belong in Odoo 18.',
       },
       {
         key: 'approveOutreach',
         label: 'Review customer outreach drafts',
-        description: 'Prepare and review AMU outreach drafts where channel consent exists. AMU never sends outreach automatically.',
+        description: 'Prepare and review outreach drafts where channel consent exists. Never sends outreach automatically.',
       },
     ],
   },
@@ -146,13 +148,13 @@ const PERMISSION_GROUPS: Array<{
     rows: [
       {
         key: 'manageInventory',
-        label: 'Manage AMU inventory',
+        label: 'Manage inventory',
         description: 'View stock and forecasts. With both Products and Inventory access, add local products and opening stock.',
       },
       {
         key: 'approvePurchaseOrders',
         label: 'Review replenishment proposals',
-        description: 'Advisory purchase review in AMU only. Official purchase orders and approvals belong in Odoo 18.',
+        description: 'Advisory purchase review only. Official purchase orders and approvals belong in Odoo 18.',
       },
       {
         key: 'viewCostsAndMargins',
@@ -208,11 +210,12 @@ export function PlatformAdministrationView({
   branchFilter,
   onPreferencesUpdated,
   onThemeChange,
+  onOpenDepartments,
 }: Props) {
-  if (mode === 'users' || mode === 'roles') {
+  if (mode === 'users' || mode === 'departments' || mode === 'roles') {
     return (
       <UsersAccessWorkspace
-        initialTab={mode === 'roles' ? 'roles' : 'users'}
+        initialTab={mode === 'roles' ? 'roles' : mode === 'departments' ? 'departments' : 'users'}
         data={data}
         authContext={authContext}
       />
@@ -231,8 +234,15 @@ export function PlatformAdministrationView({
     <PlatformSettingsView
       data={data}
       authContext={authContext}
+      onOpenDepartments={onOpenDepartments}
     />
   );
+}
+
+type AccessTab = 'users' | 'departments' | 'roles';
+
+function notifyDepartmentsUpdated() {
+  window.dispatchEvent(new Event('si:departments-updated'));
 }
 
 function UsersAccessWorkspace({
@@ -240,33 +250,35 @@ function UsersAccessWorkspace({
   data,
   authContext,
 }: {
-  initialTab: 'users' | 'roles';
+  initialTab: AccessTab;
   data: WorkspaceDataset;
   authContext: AuthContext;
 }) {
   const canManageUsers = authContext.role === EnterpriseRole.SYSTEM_ADMIN;
   const canManageRoles = Boolean(authContext.permissions.manageUsersAndIntegrations);
-  const [tab, setTab] = useState<'users' | 'roles'>(
-    initialTab === 'roles' && canManageRoles
-      ? 'roles'
-      : canManageUsers
-        ? 'users'
-        : 'roles',
+  const canManageDepartments = Boolean(authContext.permissions.manageUsersAndIntegrations);
+
+  const resolveTab = useCallback(
+    (requested: AccessTab): AccessTab => {
+      if (requested === 'departments' && canManageDepartments) return 'departments';
+      if (requested === 'roles' && canManageRoles) return 'roles';
+      if (canManageUsers) return 'users';
+      if (canManageDepartments) return 'departments';
+      return 'roles';
+    },
+    [canManageDepartments, canManageRoles, canManageUsers],
   );
 
+  const [tab, setTab] = useState<AccessTab>(() => resolveTab(initialTab));
+
   useEffect(() => {
-    if (initialTab === 'roles' && canManageRoles) {
-      setTab('roles');
-    } else if (canManageUsers) {
-      setTab('users');
-    } else if (canManageRoles) {
-      setTab('roles');
-    }
-  }, [initialTab, canManageUsers, canManageRoles]);
+    setTab(resolveTab(initialTab));
+  }, [initialTab, resolveTab]);
 
   const tabItems = [
     ...(canManageUsers ? [{ id: 'users' as const, label: 'Users' }] : []),
-    ...(canManageRoles ? [{ id: 'roles' as const, label: 'Roles & Permissions' }] : []),
+    ...(canManageDepartments ? [{ id: 'departments' as const, label: 'Departments' }] : []),
+    ...(canManageRoles ? [{ id: 'roles' as const, label: 'Access Groups' }] : []),
   ];
 
   return (
@@ -283,6 +295,8 @@ function UsersAccessWorkspace({
       )}
       {tab === 'users' && canManageUsers ? (
         <UserManagementView data={data} authContext={authContext} />
+      ) : tab === 'departments' && canManageDepartments ? (
+        <DepartmentsManagementView />
       ) : (
         <RolesPermissionsView authContext={authContext} />
       )}
@@ -306,12 +320,13 @@ function UserManagementView({
   data: WorkspaceDataset;
   authContext: AuthContext;
 }) {
+  const toast = useToast();
   const [users, setUsers] = useState<DirectoryUser[]>([]);
   const [groups, setGroups] = useState<AmuGroup[]>([]);
+  const [departments, setDepartments] = useState<DepartmentDefinition[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [editingUid, setEditingUid] = useState('');
@@ -331,14 +346,29 @@ function UserManagementView({
   const [inviting, setInviting] = useState(false);
 
   const canManageUsers = authContext.role === EnterpriseRole.SYSTEM_ADMIN;
+  const loadDepartments = useCallback(async () => {
+    try {
+      const payload = await apiRequestJson<{ departments?: DepartmentDefinition[] }>(
+        '/api/admin/departments',
+        { method: 'GET' },
+      );
+      if (Array.isArray(payload?.departments)) {
+        setDepartments(payload.departments);
+      }
+    } catch {
+      // Fallback to data.branches if admin department endpoint is momentarily unavailable
+    }
+  }, []);
+
   const loadUsers = useCallback(async () => {
     if (!canManageUsers) return;
     setLoading(true);
     setError('');
     try {
-      const payload = await apiRequestJson<UserDirectoryResponse>('/api/admin/users', {
-        method: 'GET',
-      });
+      const [payload] = await Promise.all([
+        apiRequestJson<UserDirectoryResponse>('/api/admin/users', { method: 'GET' }),
+        loadDepartments(),
+      ]);
       if (!Array.isArray(payload?.users)) {
         throw new Error('The server user-directory response was incomplete.');
       }
@@ -353,46 +383,88 @@ function UserManagementView({
     } finally {
       setLoading(false);
     }
-  }, [canManageUsers]);
+  }, [canManageUsers, loadDepartments]);
 
   useEffect(() => {
     void loadUsers();
   }, [loadUsers]);
 
-  const branchOptions = useMemo(() => {
-    const options = data.branches.map((branch) => ({
+  useEffect(() => {
+    const handleSync = () => {
+      void loadDepartments();
+    };
+    window.addEventListener('si:departments-updated', handleSync);
+    return () => window.removeEventListener('si:departments-updated', handleSync);
+  }, [loadDepartments]);
+
+  const departmentMap = useMemo(() => {
+    const map = new Map<string, DepartmentDefinition>();
+    for (const dept of departments) {
+      map.set(dept.id, dept);
+    }
+    return map;
+  }, [departments]);
+
+  const getDeptName = useCallback(
+    (id: string | undefined | null) => {
+      const clean = (id || '').trim();
+      const live = departmentMap.get(clean);
+      if (live) return live.name;
+      const fromBranch = data.branches.find((b) => b.id === clean);
+      return getDepartmentLabel(clean, fromBranch?.name);
+    },
+    [data.branches, departmentMap],
+  );
+
+  const activeBranchOptions = useMemo(() => {
+    if (departments.length > 0) {
+      return departments
+        .filter((dept) => dept.active !== false)
+        .map((dept) => ({
+          id: dept.id,
+          label: `${dept.name} (${dept.code})`,
+        }));
+    }
+    return data.branches.map((branch) => ({
       id: branch.id,
-      label: `${branch.city} (${branch.warehouseCode})`,
+      label: `${getDepartmentLabel(branch.id, branch.name)} (${branch.warehouseCode})`,
     }));
+  }, [data.branches, departments]);
+
+  const branchOptions = useMemo(() => {
+    const options = [...activeBranchOptions];
     const known = new Set(options.map((branch) => branch.id));
+    for (const dept of departments) {
+      if (!known.has(dept.id)) {
+        known.add(dept.id);
+        options.push({
+          id: dept.id,
+          label: `${dept.name} (${dept.code}) · inactive`,
+        });
+      }
+    }
     for (const user of users) {
       if (!known.has(user.branchId)) {
         known.add(user.branchId);
-        options.push({ id: user.branchId, label: `${user.branchId} (existing assignment)` });
+        options.push({
+          id: user.branchId,
+          label: `${getDeptName(user.branchId)} (existing assignment)`,
+        });
       }
     }
     return options;
-  }, [data.branches, users]);
+  }, [activeBranchOptions, departments, getDeptName, users]);
 
   useEffect(() => {
-    if (!inviteBranchId && branchOptions.length > 0) {
-      setInviteBranchId(branchOptions[0].id);
+    if (
+      activeBranchOptions.length > 0 &&
+      (!inviteBranchId || !activeBranchOptions.some((b) => b.id === inviteBranchId))
+    ) {
+      setInviteBranchId(activeBranchOptions[0].id);
     }
-  }, [branchOptions, inviteBranchId]);
+  }, [activeBranchOptions, inviteBranchId]);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
-
-  function summarizeAgentsForUser(groupIds?: string[]): AgentKey[] {
-    if (!groupIds || groupIds.length === 0) return [];
-    const agents = new Set<AgentKey>();
-    for (const gid of groupIds) {
-      const g = groupMap.get(gid);
-      if (g) {
-        g.allowedAgents.forEach((a) => agents.add(a));
-      }
-    }
-    return Array.from(agents);
-  }
 
   const visibleUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -421,7 +493,6 @@ function UserManagementView({
     );
     setDraftActive(user.active);
     setReason('');
-    setFeedback('');
     setError('');
   }
 
@@ -447,20 +518,19 @@ function UserManagementView({
 
   async function provisionUser() {
     if (!inviteEmail.trim()) {
-      setError('Enter the employee AMU email address to provision.');
+      setError('Enter the employee email address.');
       return;
     }
     if (inviteGroupIds.length === 0) {
-      setError('Select at least one AMU group for the provisioned user.');
+      setError('Select at least one access group.');
       return;
     }
     if (inviteReason.trim().length < 3) {
-      setError('Enter an audit reason of at least three characters.');
+      setError('Enter a reason of at least 3 characters.');
       return;
     }
     setInviting(true);
     setError('');
-    setFeedback('');
     try {
       const payload = await apiRequestJson<AssignmentResponse>('/api/admin/users', {
         method: 'POST',
@@ -474,21 +544,21 @@ function UserManagementView({
         }),
       });
       if (!payload?.assignment) {
-        throw new Error('Server did not return the provisioned AMU user record.');
+        throw new Error('Server did not return the new user record.');
       }
       setUsers((current) => [
         payload.assignment!,
         ...current.filter((u) => u.uid !== payload.assignment!.uid),
       ]);
-      setFeedback(
-        `Provisioned AMU user ${payload.assignment.email}. When they sign in with this verified email, their AMU groups take effect immediately.`,
-      );
+      toast.success(`Added ${payload.assignment.email} to ${getDeptName(payload.assignment.branchId)}.`);
       setInviteEmail('');
       setInviteName('');
       setInviteReason('');
       setShowInviteForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to provision AMU user.');
+      const msg = err instanceof Error ? err.message : 'Unable to add user.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setInviting(false);
     }
@@ -497,25 +567,24 @@ function UserManagementView({
   async function saveAssignment() {
     const target = users.find((user) => user.uid === editingUid);
     if (!target) {
-      setError('Select a user before saving an assignment.');
+      setError('Select a user before saving.');
       return;
     }
     if (target.uid === authContext.uid) {
-      setError('The server does not allow administrators to modify their own assignment.');
+      setError('Administrators cannot modify their own assignment.');
       return;
     }
     if (!reason.trim() || reason.trim().length < 3) {
-      setError('Enter an audit reason of at least three characters.');
+      setError('Enter a reason of at least 3 characters.');
       return;
     }
     if (!draftBranchId.trim()) {
-      setError('Select a primary branch.');
+      setError('Select a primary department.');
       return;
     }
 
     setSaving(true);
     setError('');
-    setFeedback('');
     try {
       const bodyPayload: Record<string, unknown> = {
         email: target.email,
@@ -540,19 +609,19 @@ function UserManagementView({
         },
       );
       if (!payload?.assignment) {
-        throw new Error('The server did not confirm the user assignment update.');
+        throw new Error('The server did not confirm the user update.');
       }
       setUsers((current) =>
         current.map((user) =>
           user.uid === payload.assignment?.uid ? payload.assignment : user,
         ),
       );
-      setFeedback(`Assignment updated for ${payload.assignment.displayName}. The server audit trail records this change.`);
+      toast.success(`Updated access for ${payload.assignment.displayName}.`);
       setEditingUid('');
     } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : 'Unable to update the server user assignment.',
-      );
+      const msg = saveError instanceof Error ? saveError.message : 'Unable to update user assignment.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -561,9 +630,9 @@ function UserManagementView({
   if (!canManageUsers) {
     return (
       <div className="space-y-4">
-        <PageHeader icon={<Users />} title="Users & Access" subtitle="AMU users and group memberships are managed by AMU Administrators." />
+        <PageHeader icon={<Users />} title="Users & Access" subtitle="Users, departments, and group memberships are managed by Platform Administrators." />
         <SystemNotice tone="warning" title="Restricted administration">
-          The existing user-directory and assignment APIs require AMU Administrator authorization. No client-side
+          The existing user-directory and assignment APIs require Platform Administrator authorization. No client-side
           user database or alternate role-management path is available.
         </SystemNotice>
       </div>
@@ -576,77 +645,80 @@ function UserManagementView({
     <div className="amu-admin space-y-4">
       <PageHeader
         icon={<Users />}
-        title="Users & Access"
-        subtitle="Provision AMU employee accounts, assign independent AMU groups, and manage branch scopes. Users do not require Odoo accounts."
-        badge={<StatusBadge tone="info">AMU Administrator</StatusBadge>}
+        title="Users"
+        subtitle="Add users and assign their department and access group."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowInviteForm((open) => !open)}
-              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
+              onClick={() => {
+                setEditingUid('');
+                setError('');
+                setShowInviteForm((open) => !open);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
             >
               <UserPlus className="h-4 w-4" />
-              {showInviteForm ? 'Close Form' : ACTIONS.addUser}
+              {showInviteForm ? 'Close' : ACTIONS.addUser}
             </button>
             <button
               type="button"
+              title="Refresh users"
+              aria-label="Refresh users"
               onClick={() => void loadUsers()}
               disabled={loading}
-              className="inline-flex items-center gap-2 rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-md border border-edge bg-wash p-2 text-slate-700 hover:bg-brand-soft disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
             </button>
           </div>
         }
       />
 
-      <SystemNotice tone="info" title="AMU-owned user & group governance">
-        Platform administration (<strong>AMU Administrator</strong>) is separate from business-agent access. Assign business groups (such as Sales Representative, Sales Manager, or General Manager) to grant access to the six business agents. Self-edits are blocked server-side and require another administrator or a separate business account.
-      </SystemNotice>
-      {error && <SystemNotice tone="error" title="User directory action failed">{error}</SystemNotice>}
+      {error && <SystemNotice tone="error">{error}</SystemNotice>}
 
       {showInviteForm && (
-        <section className="space-y-4 rounded-xl border border-brand-line bg-brand-soft/40 p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <UserPlus className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Provision / Invite AMU User</h2>
-              <p className="text-xs text-slate-600">
-                Pre-assign AMU groups and branch access for an employee email before or after their first AMU sign-in.
-              </p>
-            </div>
+        <section className="space-y-4 rounded-xl border border-brand-line bg-surface p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-ink">Add User</h2>
+            <button
+              type="button"
+              aria-label="Close add user form"
+              onClick={() => setShowInviteForm(false)}
+              className="rounded-md p-1 text-slate-500 hover:bg-wash hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
-            <label className="space-y-1.5 text-xs font-medium text-slate-700">
-              Employee Email
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Email <span className="text-danger">*</span>
               <input
                 type="email"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="sales.rep@amu.company"
+                placeholder="name@company.com"
                 className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-slate-700">
-              Full Name <span className="font-normal text-slate-500">(optional)</span>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Full Name
               <input
                 type="text"
                 value={inviteName}
                 onChange={(e) => setInviteName(e.target.value)}
-                placeholder="Hanna Tesfaye"
+                placeholder="Optional"
                 className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-slate-700">
-              Primary Branch
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Department
               <select
                 value={inviteBranchId}
                 onChange={(e) => setInviteBranchId(e.target.value)}
                 className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               >
-                {branchOptions.map((b) => (
+                {activeBranchOptions.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.label}
                   </option>
@@ -654,38 +726,31 @@ function UserManagementView({
               </select>
             </label>
             <div className="space-y-2 md:col-span-3">
-              <div className="text-xs font-medium text-slate-700">Assign {ACTIONS.accessGroups}</div>
+              <div className="text-xs font-medium text-slate-700">Access Groups</div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {groups.map((g) => (
                   <label
                     key={g.id}
-                    className="flex items-start gap-2 rounded-xl border border-line bg-surface p-2.5 text-xs text-slate-700"
+                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-wash/60 px-3 py-2 text-xs text-slate-700 hover:border-brand/40"
                   >
                     <input
                       type="checkbox"
                       checked={inviteGroupIds.includes(g.id)}
                       onChange={() => toggleInviteGroup(g.id)}
-                      className="mt-0.5 rounded border-edge text-brand focus:ring-brand/20"
+                      className="rounded border-edge text-brand focus:ring-brand/20"
                     />
-                    <span>
-                      <span className="block font-semibold text-ink">{g.name}</span>
-                      <span className="block text-[11px] text-slate-500">
-                        {g.allowedAgents.length > 0
-                          ? `Agents: ${g.allowedAgents.join(', ')}`
-                          : 'Admin only (no confidential agents)'}
-                      </span>
-                    </span>
+                    <span className="font-medium text-ink">{g.name}</span>
                   </label>
                 ))}
               </div>
             </div>
-            <label className="space-y-1.5 text-xs font-medium text-slate-700 md:col-span-3">
-              Audit Reason <span className="font-normal text-slate-500">(required; min 3 chars)</span>
+            <label className="space-y-1 text-xs font-medium text-slate-700 md:col-span-3">
+              Reason <span className="font-normal text-slate-500">(required)</span>
               <input
                 type="text"
                 value={inviteReason}
                 onChange={(e) => setInviteReason(e.target.value)}
-                placeholder="New sales representative onboarding"
+                placeholder="e.g. New team member onboarding"
                 className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
               />
             </label>
@@ -703,80 +768,68 @@ function UserManagementView({
               type="button"
               onClick={() => void provisionUser()}
               disabled={inviting || inviteReason.trim().length < 3 || inviteGroupIds.length === 0}
-              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              {inviting ? 'Provisioning…' : 'Provision User'}
+              {inviting ? 'Adding…' : 'Add User'}
             </button>
           </div>
         </section>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <KpiCard featured icon={<Users className="h-4 w-4" />} label="Directory records loaded" value={users.length} subtext="Up to 200 accounts per request." />
-        <KpiCard icon={<UserCheck className="h-4 w-4" />} label="Active accounts" value={users.filter((user) => user.active).length} tone="success" />
-        <KpiCard icon={<UserMinus className="h-4 w-4" />} label="Inactive accounts" value={users.filter((user) => !user.active).length} tone="warning" />
-      </div>
-
       <section className="rounded-xl border border-line bg-surface">
-        <div className="flex flex-col gap-3 border-b border-edge p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b border-edge p-3.5 sm:flex-row sm:items-center sm:justify-between">
           <SearchField
             label="Search users"
             value={search}
             onChange={setSearch}
-            placeholder="Search name, email, role, or branch"
+            placeholder="Search name, email, group, or department"
             className="min-w-0 flex-1 sm:max-w-md"
           />
           <FilterSelect
-            label="Filter by account status"
+            label="Filter by status"
             value={statusFilter}
             onChange={(value) => setStatusFilter(value as typeof statusFilter)}
             options={[
-              { value: 'all', label: 'All account statuses' },
+              { value: 'all', label: 'All statuses' },
               { value: 'active', label: 'Active' },
               { value: 'inactive', label: 'Inactive' },
             ]}
-            className="sm:w-52"
+            className="sm:w-44"
           />
         </div>
 
         {loading ? (
-          <div className="p-6 text-sm text-slate-600" role="status">Loading server user directory…</div>
+          <div className="p-6 text-sm text-slate-600" role="status">Loading users…</div>
         ) : visibleUsers.length === 0 ? (
           <div className="p-4">
             <EmptyState
-              title={users.length === 0 ? 'No directory records returned' : 'No users match these filters'}
-              description={users.length === 0 ? 'The authorized server directory is empty or unavailable.' : 'Adjust the search or account status filter.'}
+              title={users.length === 0 ? 'No users yet' : 'No matching users'}
+              description={users.length === 0 ? 'Add a user to get started.' : 'Try adjusting your search or status filter.'}
             />
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
               <thead className="bg-brand-soft text-xs uppercase tracking-wide text-slate-700">
                 <tr>
                   <th className="px-4 py-3 font-semibold">User</th>
-                  <th className="px-4 py-3 font-semibold">{ACTIONS.accessGroups} &amp; Role</th>
-                  <th className="px-4 py-3 font-semibold">Effective Agents</th>
-                  <th className="px-4 py-3 font-semibold">Branch access</th>
+                  <th className="px-4 py-3 font-semibold">Access Group</th>
+                  <th className="px-4 py-3 font-semibold">Department</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 text-right font-semibold">Action</th>
+                  <th className="px-4 py-3 text-right font-semibold">Edit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {userPage.pageItems.map((user) => {
                   const userGroups = (user.groupIds ?? []).map((gid) => groupMap.get(gid)?.name ?? gid);
-                  const effectiveAgents = summarizeAgentsForUser(user.groupIds);
                   return (
-                    <tr key={user.uid} className={editingUid === user.uid ? 'bg-brand-soft/70' : 'hover:bg-brand-soft'}>
+                    <tr key={user.uid} className={editingUid === user.uid ? 'bg-brand-soft/70' : 'hover:bg-brand-soft/40'}>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-ink">{user.displayName}</span>
-                          {user.uid === authContext.uid && (
-                            <StatusBadge tone="info">You</StatusBadge>
-                          )}
-                          {user.invitedPending && (
-                            <StatusBadge tone="neutral">Invited</StatusBadge>
-                          )}
+                          {user.uid === authContext.uid && <StatusBadge tone="info">You</StatusBadge>}
+                          {user.invitedPending && <StatusBadge tone="neutral">Pending</StatusBadge>}
                         </div>
                         <div className="text-xs text-slate-500">{user.email}</div>
                       </td>
@@ -793,25 +846,16 @@ function UserManagementView({
                             ))}
                           </div>
                         ) : (
-                          <span className="text-slate-700">{user.role} (Legacy role)</span>
+                          <span className="text-slate-600">{user.role}</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
-                        {user.groupIds && user.groupIds.length > 0 ? (
-                          effectiveAgents.length > 0 ? (
-                            effectiveAgents.map((a) => AGENT_LABELS[a]).join(', ')
-                          ) : (
-                            <span className="text-slate-400">Admin only (no confidential agents)</span>
-                          )
-                        ) : (
-                          <span className="text-slate-500">Derived from {user.role}</span>
+                        <div className="font-medium text-ink">{getDeptName(user.branchId)}</div>
+                        {user.allowedBranchIds && user.allowedBranchIds.length > 1 && (
+                          <div className="text-slate-500">
+                            +{user.allowedBranchIds.length - 1} more
+                          </div>
                         )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        <div>Primary: {user.branchId}</div>
-                        <div className="text-slate-400">
-                          Permitted: {(user.allowedBranchIds?.length ? user.allowedBranchIds : [user.branchId]).join(', ')}
-                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge tone={user.active ? 'success' : 'neutral'}>
@@ -821,10 +865,15 @@ function UserManagementView({
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => startEditing(user)}
-                          className="rounded-md border border-edge bg-wash px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-brand-soft"
+                          title={`Edit ${user.displayName}`}
+                          aria-label={`Edit ${user.displayName}`}
+                          onClick={() => {
+                            setShowInviteForm(false);
+                            startEditing(user);
+                          }}
+                          className="rounded-md border border-edge bg-wash p-1.5 text-slate-700 hover:bg-brand-soft hover:text-brand"
                         >
-                          {editingUid === user.uid ? 'Editing' : 'Edit assignment'}
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
                       </td>
                     </tr>
@@ -847,17 +896,24 @@ function UserManagementView({
       </section>
 
       {selectedUser && (
-        <section className="space-y-4 amu-section-band rounded-xl p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <UserRoundCog className="mt-0.5 h-5 w-5 shrink-0 text-brand" />
+        <section className="space-y-4 rounded-xl border border-brand-line bg-surface p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-ink">Edit assignment: {selectedUser.displayName}</h2>
-              <p className="text-xs text-slate-500">{selectedUser.email} · UID {selectedUser.uid}</p>
+              <h2 className="text-sm font-semibold text-ink">Edit: {selectedUser.displayName}</h2>
+              <p className="text-xs text-slate-500">{selectedUser.email}</p>
             </div>
+            <button
+              type="button"
+              aria-label="Close edit user form"
+              onClick={() => setEditingUid('')}
+              className="rounded-md p-1 text-slate-500 hover:bg-wash hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
           {selectedUser.uid === authContext.uid && (
-            <SystemNotice tone="warning" title="Self-edit protection active">
-              You cannot modify your own role, groups, branch scope, or status. To access business agents, have another administrator assign a business group or sign in with a separate business account.
+            <SystemNotice tone="warning">
+              You cannot edit your own access. Ask another administrator to make changes to your account.
             </SystemNotice>
           )}
           <fieldset
@@ -865,38 +921,27 @@ function UserManagementView({
             className="grid gap-4 md:grid-cols-2 disabled:opacity-60"
           >
             <div className="space-y-2 md:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700">Assigned {ACTIONS.accessGroups}</span>
-                <span className="text-[11px] text-slate-500">
-                  Effective agents:{' '}
-                  {draftGroupIds.length > 0
-                    ? summarizeAgentsForUser(draftGroupIds).map((a) => AGENT_LABELS[a]).join(', ') || 'None (Technical Administration)'
-                    : `Legacy fallback (${draftRole})`}
-                </span>
-              </div>
+              <div className="text-xs font-medium text-slate-700">Access Groups</div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {groups.map((g) => (
                   <label
                     key={g.id}
-                    className="flex items-start gap-2 rounded-xl border border-line bg-surface p-2.5 text-xs text-slate-700"
+                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-wash/60 px-3 py-2 text-xs text-slate-700 hover:border-brand/40"
                   >
                     <input
                       type="checkbox"
                       checked={draftGroupIds.includes(g.id)}
                       onChange={() => toggleDraftGroup(g.id)}
-                      className="mt-0.5 rounded border-edge text-brand focus:ring-brand/20"
+                      className="rounded border-edge text-brand focus:ring-brand/20"
                     />
-                    <span>
-                      <span className="block font-semibold text-ink">{g.name}</span>
-                      <span className="block text-[11px] text-slate-500">{g.baseRole}</span>
-                    </span>
+                    <span className="font-medium text-ink">{g.name}</span>
                   </label>
                 ))}
               </div>
             </div>
             {draftGroupIds.length === 0 && (
-              <label className="space-y-1.5 text-xs font-medium text-slate-700">
-                Legacy fallback role
+              <label className="space-y-1 text-xs font-medium text-slate-700">
+                Role
                 <select
                   value={draftRole}
                   onChange={(event) => setDraftRole(event.target.value as EnterpriseRole)}
@@ -906,8 +951,8 @@ function UserManagementView({
                 </select>
               </label>
             )}
-            <label className="space-y-1.5 text-xs font-medium text-slate-700">
-              Primary branch
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Primary Department
               <select
                 value={draftBranchId}
                 onChange={(event) => {
@@ -921,7 +966,7 @@ function UserManagementView({
               </select>
             </label>
             <div className="space-y-2 md:col-span-2">
-              <div className="text-xs font-medium text-slate-700">Permitted branches</div>
+              <div className="text-xs font-medium text-slate-700">Additional Departments</div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {branchOptions.map((branch) => (
                   <label key={branch.id} className="flex items-center gap-2 text-xs text-slate-700">
@@ -932,12 +977,12 @@ function UserManagementView({
                       onChange={() => toggleAllowedBranch(branch.id)}
                       className="rounded border-edge text-brand focus:ring-brand/20"
                     />
-                    {branch.label}{branch.id === draftBranchId ? ' · primary' : ''}
+                    {branch.label}{branch.id === draftBranchId ? ' (primary)' : ''}
                   </label>
                 ))}
               </div>
             </div>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 md:col-span-2">
               <input
                 type="checkbox"
                 checked={draftActive}
@@ -946,19 +991,19 @@ function UserManagementView({
               />
               Account active
             </label>
-            <label className="space-y-1.5 text-xs font-medium text-slate-700 md:col-span-2">
-              Audit reason <span className="font-normal text-slate-500">(required; at least 3 characters)</span>
-              <textarea
+            <label className="space-y-1 text-xs font-medium text-slate-700 md:col-span-2">
+              Reason <span className="font-normal text-slate-500">(required)</span>
+              <input
+                type="text"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                rows={2}
                 maxLength={240}
                 className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
-                placeholder="Explain why this assignment is changing"
+                placeholder="Reason for this change"
               />
             </label>
           </fieldset>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setEditingUid('')}
@@ -971,10 +1016,10 @@ function UserManagementView({
               type="button"
               onClick={() => void saveAssignment()}
               disabled={saving || selectedUser.uid === authContext.uid || reason.trim().length < 3}
-              className="inline-flex items-center gap-2 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              {saving ? 'Saving…' : 'Save assignment'}
+              {saving ? 'Saving…' : 'Save'}
             </button>
           </div>
         </section>
@@ -983,18 +1028,403 @@ function UserManagementView({
   );
 }
 
+interface DepartmentFormState {
+  name: string;
+  shortName: string;
+  code: string;
+  leadName: string;
+  focusLabel: string;
+  description: string;
+  active: boolean;
+}
+
+const EMPTY_DEPARTMENT_FORM: DepartmentFormState = {
+  name: '',
+  shortName: '',
+  code: '',
+  leadName: '',
+  focusLabel: '',
+  description: '',
+  active: true,
+};
+
+function DepartmentsManagementView() {
+  const toast = useToast();
+  const [departments, setDepartments] = useState<DepartmentDefinition[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [formMode, setFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
+  const [editingId, setEditingId] = useState('');
+  const [form, setForm] = useState<DepartmentFormState>(EMPTY_DEPARTMENT_FORM);
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
+
+  const loadDepartments = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const payload = await apiRequestJson<{ departments?: DepartmentDefinition[] }>(
+        '/api/admin/departments',
+        { method: 'GET' },
+      );
+      if (!Array.isArray(payload?.departments)) {
+        throw new Error('The departments response was incomplete.');
+      }
+      setDepartments(payload.departments);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load departments.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDepartments();
+  }, [loadDepartments]);
+
+  function closeForm() {
+    setFormMode('closed');
+    setEditingId('');
+    setForm(EMPTY_DEPARTMENT_FORM);
+  }
+
+  function openCreate() {
+    setConfirmDeleteId('');
+    setEditingId('');
+    setForm(EMPTY_DEPARTMENT_FORM);
+    setFormMode((current) => (current === 'create' ? 'closed' : 'create'));
+    setError('');
+  }
+
+  function openEdit(dept: DepartmentDefinition) {
+    setConfirmDeleteId('');
+    setEditingId(dept.id);
+    setForm({
+      name: dept.name,
+      shortName: dept.shortName || '',
+      code: dept.code || '',
+      leadName: dept.leadName || '',
+      focusLabel: dept.focusLabel || '',
+      description: dept.description || '',
+      active: dept.active !== false,
+    });
+    setFormMode('edit');
+    setError('');
+  }
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (form.name.trim().length < 2) {
+      setError('Enter a department name of at least 2 characters.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const body = JSON.stringify({
+        name: form.name.trim(),
+        shortName: form.shortName.trim() || undefined,
+        code: form.code.trim().toUpperCase() || undefined,
+        leadName: form.leadName.trim(),
+        focusLabel: form.focusLabel.trim(),
+        description: form.description.trim(),
+        active: form.active,
+      });
+      if (formMode === 'edit' && editingId) {
+        const payload = await apiRequestJson<{ department: DepartmentDefinition }>(
+          `/api/admin/departments/${encodeURIComponent(editingId)}`,
+          { method: 'PUT', body },
+        );
+        setDepartments((current) =>
+          current.map((dept) => (dept.id === payload.department.id ? payload.department : dept)),
+        );
+        toast.success(`Updated "${payload.department.name}".`);
+      } else {
+        const payload = await apiRequestJson<{ department: DepartmentDefinition }>(
+          '/api/admin/departments',
+          { method: 'POST', body },
+        );
+        setDepartments((current) => [...current, payload.department]);
+        toast.success(`Added "${payload.department.name}".`);
+      }
+      closeForm();
+      notifyDepartmentsUpdated();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save department.';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(dept: DepartmentDefinition) {
+    setDeletingId(dept.id);
+    setError('');
+    try {
+      await apiRequestJson(`/api/admin/departments/${encodeURIComponent(dept.id)}`, {
+        method: 'DELETE',
+      });
+      setDepartments((current) => current.filter((item) => item.id !== dept.id));
+      setConfirmDeleteId('');
+      if (editingId === dept.id) closeForm();
+      notifyDepartmentsUpdated();
+      toast.success(`Removed "${dept.name}".`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not delete department.';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setDeletingId('');
+    }
+  }
+
+  return (
+    <div className="amu-admin space-y-4">
+      <PageHeader
+        icon={<Building2 />}
+        title="Departments"
+        subtitle="Manage the departments used in sign-up, user assignments, and workspace filters."
+        actions={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
+            >
+              <Plus className="h-4 w-4" />
+              {formMode === 'create' ? 'Close' : 'Add Department'}
+            </button>
+            <button
+              type="button"
+              title="Refresh departments"
+              aria-label="Refresh departments"
+              onClick={() => void loadDepartments()}
+              disabled={loading}
+              className="inline-flex items-center justify-center rounded-md border border-edge bg-wash p-2 text-slate-700 hover:bg-brand-soft disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        }
+      />
+
+      {error && <SystemNotice tone="error">{error}</SystemNotice>}
+
+      {formMode !== 'closed' && (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 rounded-xl border border-brand-line bg-surface p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-ink">
+              {formMode === 'edit' ? `Edit Department: ${form.name}` : 'Add Department'}
+            </h2>
+            <button
+              type="button"
+              aria-label="Close department form"
+              onClick={closeForm}
+              className="rounded-md p-1 text-slate-500 hover:bg-wash hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Name <span className="text-danger">*</span>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={form.name}
+                onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                placeholder="e.g. Cybersecurity Solutions"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Code <span className="font-normal text-slate-500">(auto if blank)</span>
+              <input
+                type="text"
+                maxLength={20}
+                value={form.code}
+                onChange={(e) => setForm((prev) => ({ ...prev, code: e.target.value.toUpperCase() }))}
+                placeholder="DEPT-CYB"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 font-mono text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Lead
+              <input
+                type="text"
+                maxLength={80}
+                value={form.leadName}
+                onChange={(e) => setForm((prev) => ({ ...prev, leadName: e.target.value }))}
+                placeholder="Lead name"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700 md:col-span-3">
+              Description
+              <input
+                type="text"
+                maxLength={300}
+                value={form.description}
+                onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+                placeholder="Short summary shown when users choose their department."
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={form.active}
+                onChange={(e) => setForm((prev) => ({ ...prev, active: e.target.checked }))}
+                className="rounded border-edge text-brand focus:ring-brand/20"
+              />
+              Active
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={closeForm}
+                disabled={saving}
+                className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || form.name.trim().length < 2}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? 'Saving…' : formMode === 'edit' ? 'Save' : 'Add Department'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      <section className="rounded-xl border border-line bg-surface">
+        {loading ? (
+          <div className="p-6 text-sm text-slate-600" role="status">Loading departments…</div>
+        ) : departments.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              title="No departments yet"
+              description="Add your first department to organize users and data."
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+              <thead className="bg-brand-soft text-xs uppercase tracking-wide text-slate-700">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Department</th>
+                  <th className="px-4 py-3 font-semibold">Code</th>
+                  <th className="px-4 py-3 font-semibold">Lead</th>
+                  <th className="px-4 py-3 font-semibold">Users</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {departments.map((dept) => {
+                  const isActive = dept.active !== false;
+                  const isEditing = formMode === 'edit' && editingId === dept.id;
+                  const isConfirmingDelete = confirmDeleteId === dept.id;
+                  return (
+                    <tr key={dept.id} className={isEditing ? 'bg-brand-soft/70' : 'hover:bg-brand-soft/40'}>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-ink">{dept.name}</div>
+                        {(dept.description || dept.focusLabel) && (
+                          <div className="max-w-md truncate text-xs text-slate-500">
+                            {dept.description || dept.focusLabel}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600">{dept.code}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{dept.leadName || '—'}</td>
+                      <td className="px-4 py-3 text-xs font-medium text-ink">{dept.userCount ?? 0}</td>
+                      <td className="px-4 py-3">
+                        <StatusBadge tone={isActive ? 'success' : 'neutral'}>
+                          {isActive ? 'Active' : 'Inactive'}
+                        </StatusBadge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {isConfirmingDelete ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-xs text-danger">Delete?</span>
+                            <button
+                              type="button"
+                              disabled={deletingId === dept.id}
+                              onClick={() => void handleDelete(dept)}
+                              className="rounded-md bg-danger px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              {deletingId === dept.id ? 'Removing…' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === dept.id}
+                              onClick={() => setConfirmDeleteId('')}
+                              className="rounded-md border border-edge bg-wash px-2 py-1 text-xs text-slate-700 hover:bg-brand-soft"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              title={`Edit ${dept.name}`}
+                              aria-label={`Edit ${dept.name}`}
+                              onClick={() => openEdit(dept)}
+                              className="rounded-md border border-edge bg-wash p-1.5 text-slate-700 hover:bg-brand-soft hover:text-brand"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title={(dept.userCount ?? 0) > 0 ? 'Reassign users before deleting' : `Delete ${dept.name}`}
+                              aria-label={`Delete ${dept.name}`}
+                              disabled={(dept.userCount ?? 0) > 0 || departments.length <= 1}
+                              onClick={() => {
+                                closeForm();
+                                setConfirmDeleteId(dept.id);
+                              }}
+                              className="rounded-md border border-edge bg-wash p-1.5 text-slate-600 hover:border-danger/40 hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 const ALL_PERMISSION_KEYS: Array<{ key: keyof RolePermissions; label: string }> = [
-  { key: 'viewCustomerPii', label: 'Customer PII' },
-  { key: 'createQuotations', label: 'Prepare Quotations' },
-  { key: 'approveQuotations', label: 'Approve Quotations' },
-  { key: 'viewCostsAndMargins', label: 'View Costs & Margins' },
-  { key: 'approveOutreach', label: 'Approve Outreach' },
-  { key: 'manageInventory', label: 'Manage AMU inventory and local products' },
-  { key: 'approvePurchaseOrders', label: 'Approve PO Insights' },
-  { key: 'manageAssetsAndService', label: 'Assets & Service Insights' },
-  { key: 'exportReports', label: 'Export Reports' },
-  { key: 'manageUsersAndIntegrations', label: 'Manage Users, Groups & Integrations' },
-  { key: 'viewAuditLogs', label: 'View Audit Logs' },
+  { key: 'viewCustomerPii', label: 'Customer details' },
+  { key: 'createQuotations', label: 'Prepare quotations' },
+  { key: 'approveQuotations', label: 'Approve quotations' },
+  { key: 'viewCostsAndMargins', label: 'Costs & margins' },
+  { key: 'approveOutreach', label: 'Approve outreach' },
+  { key: 'manageInventory', label: 'Products & inventory' },
+  { key: 'approvePurchaseOrders', label: 'Purchase order insights' },
+  { key: 'manageAssetsAndService', label: 'Assets & service' },
+  { key: 'exportReports', label: 'Export reports' },
+  { key: 'manageUsersAndIntegrations', label: 'Users, groups & settings' },
+  { key: 'viewAuditLogs', label: 'Audit logs' },
 ];
 
 function createDefaultPermissions(): RolePermissions {
@@ -1013,57 +1443,14 @@ function createDefaultPermissions(): RolePermissions {
   };
 }
 
-function getGroupCardStyle(group: AmuGroup): { card: string; header: string; title: string; badge: 'coral' | 'info' | 'success' | 'warning' | 'neutral' } {
-  if (group.allowedAgents.length === 0) {
-    return {
-      card: 'amu-card-coral',
-      header: 'border-edge bg-success-soft',
-      title: 'text-danger',
-      badge: 'coral',
-    };
-  }
-  const lower = group.name.toLowerCase();
-  if (lower.includes('general') || lower.includes('executive') || lower.includes('director')) {
-    return {
-      card: 'amu-card-sky',
-      header: 'border-edge bg-brand-soft',
-      title: 'text-brand-dark',
-      badge: 'info',
-    };
-  }
-  if (lower.includes('sales') || lower.includes('customer')) {
-    return {
-      card: 'amu-card-teal',
-      header: 'border-edge bg-success-soft',
-      title: 'text-success-dark',
-      badge: 'success',
-    };
-  }
-  if (lower.includes('inventory') || lower.includes('warehouse') || lower.includes('service') || lower.includes('operations')) {
-    return {
-      card: 'amu-card-amber',
-      header: 'border-edge bg-warning-soft',
-      title: 'text-warning',
-      badge: 'warning',
-    };
-  }
-  return {
-    card: 'amu-card-slate',
-    header: 'border-edge bg-brand-soft',
-    title: 'text-brand-dark',
-    badge: 'neutral',
-  };
-}
-
 function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
+  const toast = useToast();
   const role = authContext.role;
   const canEditGroups = role === EnterpriseRole.SYSTEM_ADMIN;
-  const [activeTab, setActiveTab] = useState<'groups' | 'matrix'>('groups');
-  const [matrixCategory, setMatrixCategory] = useState<string>('ALL');
+  const [showRoleDefaults, setShowRoleDefaults] = useState(false);
   const [groups, setGroups] = useState<AmuGroup[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState('');
 
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -1085,7 +1472,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
         setGroups(payload.groups);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load AMU groups.');
+      setError(err instanceof Error ? err.message : 'Unable to load access groups.');
     } finally {
       setLoading(false);
     }
@@ -1096,7 +1483,6 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
   }, [loadGroups]);
 
   function openCreateGroup() {
-    setActiveTab('groups');
     setEditingGroupId(null);
     setCreatingGroup(true);
     setDraftName('');
@@ -1107,11 +1493,9 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
     setDraftPerms(createDefaultPermissions());
     setDraftReason('');
     setError('');
-    setFeedback('');
   }
 
   function openEditGroup(group: AmuGroup) {
-    setActiveTab('groups');
     setCreatingGroup(false);
     setEditingGroupId(group.id);
     setDraftName(group.name);
@@ -1122,7 +1506,6 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
     setDraftPerms({ ...group.permissions });
     setDraftReason('');
     setError('');
-    setFeedback('');
   }
 
   function closeEditor() {
@@ -1146,16 +1529,15 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
       return;
     }
     if (draftReason.trim().length < 3) {
-      setError('Enter an audit reason of at least 3 characters.');
+      setError('Enter a reason of at least 3 characters.');
       return;
     }
     setSavingGroup(true);
     setError('');
-    setFeedback('');
     try {
       const payloadBody = {
         name: draftName.trim(),
-        description: draftDescription.trim() || `${draftName.trim()} AMU access group`,
+        description: draftDescription.trim() || `${draftName.trim()} access group`,
         baseRole: draftBaseRole,
         allowedAgents: draftAgents,
         allowAllBranches: draftAllowAllBranches,
@@ -1171,7 +1553,7 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
         body: JSON.stringify(payloadBody),
       });
       if (!result?.group) {
-        throw new Error('Server did not return the saved AMU group.');
+        throw new Error('Server did not return the saved access group.');
       }
       setGroups((current) => {
         const exists = current.some((g) => g.id === result.group!.id);
@@ -1179,445 +1561,346 @@ function RolesPermissionsView({ authContext }: { authContext: AuthContext }) {
           ? current.map((g) => (g.id === result.group!.id ? result.group! : g))
           : [...current, result.group!];
       });
-      setFeedback(`Saved AMU group "${result.group.name}".`);
+      toast.success(`Saved "${result.group.name}".`);
       closeEditor();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save AMU group.');
+      const msg = err instanceof Error ? err.message : 'Unable to save access group.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSavingGroup(false);
     }
   }
 
-  const builtInCount = groups.filter((g) => g.isSystemBuiltIn).length;
-  const customCount = groups.length - builtInCount;
-  const filteredMatrixGroups =
-    matrixCategory === 'ALL'
-      ? PERMISSION_GROUPS
-      : PERMISSION_GROUPS.filter((g) => g.title === matrixCategory);
   const editorOpen = (creatingGroup || Boolean(editingGroupId)) && canEditGroups;
 
   return (
     <div className="amu-admin space-y-4">
       <PageHeader
         icon={<ShieldCheck />}
-        title="Roles & Permissions"
-        subtitle="Manage AMU access groups, authorized business agents, and server-enforced capabilities."
-        badge={<StatusBadge tone="info">AMU Governance</StatusBadge>}
+        title="Access Groups"
+        subtitle="Define what assistants and actions each group can use."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadGroups()}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-brand-soft px-3 py-2 text-xs font-semibold text-brand-dark hover:bg-brand-soft disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+          <div className="flex items-center gap-2">
             {canEditGroups && (
               <button
                 type="button"
                 onClick={openCreateGroup}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-success-dark"
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
               >
                 <Plus className="h-4 w-4" />
-                New AMU Group
+                Add Group
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowRoleDefaults((open) => !open)}
+              className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft"
+            >
+              {showRoleDefaults ? 'Hide Role Defaults' : 'Role Defaults'}
+            </button>
+            <button
+              type="button"
+              title="Refresh groups"
+              aria-label="Refresh groups"
+              onClick={() => void loadGroups()}
+              disabled={loading}
+              className="inline-flex items-center justify-center rounded-md border border-edge bg-wash p-2 text-slate-700 hover:bg-brand-soft disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
         }
       />
 
-      {/* Section 1: Summary KPIs */}
-      <section aria-label="Group summary" className="grid gap-4 sm:grid-cols-3">
-        <KpiCard
-          icon={<Users className="h-4 w-4" />}
-          label={`Total ${ACTIONS.accessGroups}`}
-          value={groups.length}
-          subtext="Server-enforced access policies"
-          variant="blue-teal"
-        />
-        <KpiCard
-          icon={<ShieldCheck className="h-4 w-4" />}
-          label="Built-in Groups"
-          value={builtInCount}
-          subtext="System baseline policies"
-          tone="success"
-        />
-        <KpiCard
-          icon={<Settings2 className="h-4 w-4" />}
-          label="Custom Groups"
-          value={customCount}
-          subtext="Organization-defined policies"
-          variant="coral"
-        />
-      </section>
+      {error && <SystemNotice tone="error">{error}</SystemNotice>}
 
-      {error && <SystemNotice tone="error" title="Group operation failed">{error}</SystemNotice>}
+      {editorOpen && (
+        <section className="space-y-4 rounded-xl border border-brand-line bg-surface p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-ink">
+              {creatingGroup ? 'Add Access Group' : `Edit: ${draftName}`}
+            </h2>
+            <button
+              type="button"
+              onClick={closeEditor}
+              disabled={savingGroup}
+              aria-label="Close group editor"
+              className="rounded-md p-1 text-slate-500 hover:bg-wash hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-      {/* Section 2: Clear Tab Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <ViewTabs
-          label="Roles and permissions sections"
-          activeId={activeTab}
-          onChange={setActiveTab}
-          items={[
-            { id: 'groups', label: `${ACTIONS.accessGroups} (${groups.length})` },
-            { id: 'matrix', label: ACTIONS.defaultRolePermissions },
-          ]}
-        />
-        {activeTab === 'matrix' && (
-          <FilterSelect
-            label="Filter permission category"
-            value={matrixCategory}
-            onChange={setMatrixCategory}
-            className="sm:w-64"
-            options={[
-              { value: 'ALL', label: 'All permission categories' },
-              ...PERMISSION_GROUPS.map((g) => ({ value: g.title, label: g.title })),
-            ]}
-          />
-        )}
-      </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Name <span className="text-danger">*</span>
+              <input
+                type="text"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder="e.g. Sales Lead"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
+              />
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Base Role
+              <select
+                value={draftBaseRole}
+                onChange={(e) => setDraftBaseRole(e.target.value as EnterpriseRole)}
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
+              >
+                {ALL_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              Description
+              <input
+                type="text"
+                value={draftDescription}
+                onChange={(e) => setDraftDescription(e.target.value)}
+                placeholder="Short description"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
+              />
+            </label>
+          </div>
 
-      {/* Section 3A: AMU Groups Workspace */}
-      {activeTab === 'groups' && (
-        <div className="space-y-6">
-          {/* Active Group Editor Panel (3 clearly separated bands) */}
-          {editorOpen && (
-            <section className="amu-section-band overflow-hidden rounded-xl border-2 border-brand/40">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-brand-soft px-5 py-3.5">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
-                    <ShieldCheck className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-bold text-ink">
-                      {creatingGroup ? 'Create New AMU Group' : `Edit Group: ${draftName}`}
-                    </h2>
-                    <p className="text-[11px] text-copy">
-                      Changes take effect immediately on each member&apos;s next request.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeEditor}
-                  disabled={savingGroup}
-                  aria-label="Close group editor"
-                  className="rounded-lg p-1.5 text-copy hover:bg-brand-soft hover:text-ink"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="divide-y divide-line">
-                {/* Editor Band 1: Identity */}
-                <div className="space-y-3 bg-wash p-5">
-                  <div className="text-xs font-bold uppercase tracking-wide text-brand-dark">
-                    01 · Group Identity
-                  </div>
-                  <div className="grid gap-4 md:grid-cols-3">
-                    <label className="space-y-1 text-xs font-semibold text-copy">
-                      Group Name
-                      <input
-                        type="text"
-                        value={draftName}
-                        onChange={(e) => setDraftName(e.target.value)}
-                        placeholder="e.g. Regional Sales Lead"
-                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
-                      />
-                    </label>
-                    <label className="space-y-1 text-xs font-semibold text-copy">
-                      Base Audit Role
-                      <select
-                        value={draftBaseRole}
-                        onChange={(e) => setDraftBaseRole(e.target.value as EnterpriseRole)}
-                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
-                      >
-                        {ALL_ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="space-y-1 text-xs font-semibold text-copy">
-                      Description
-                      <input
-                        type="text"
-                        value={draftDescription}
-                        onChange={(e) => setDraftDescription(e.target.value)}
-                        placeholder="Short purpose of this group"
-                        className="block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {/* Editor Band 2: Business Agents */}
-                <div className="space-y-3 bg-success-soft p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-success-dark">
-                      02 · Authorized Business Agents
-                    </span>
-                    <span className="text-xs font-semibold text-success-dark">
-                      {draftAgents.length} of {ALL_AGENT_KEYS.length} selected
-                    </span>
-                  </div>
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {ALL_AGENT_KEYS.map((agent) => {
-                      const active = draftAgents.includes(agent);
-                      return (
-                        <label
-                          key={agent}
-                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
-                            active
-                              ? 'border-success bg-success-soft text-success-dark'
-                              : 'border-edge bg-success-soft text-success-dark hover:bg-success-soft'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={() => toggleAgent(agent)}
-                            className="rounded border-edge text-success"
-                          />
-                          <span>{AGENT_LABELS[agent]}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Editor Band 3: Capabilities & Audit Reason */}
-                <div className="space-y-4 bg-danger-soft p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wide text-danger">
-                      03 · Capabilities, Branch Scope &amp; Audit Reason
-                    </span>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-edge bg-danger-soft px-3 py-1.5 text-xs font-bold text-success-dark">
-                      <input
-                        type="checkbox"
-                        checked={draftAllowAllBranches}
-                        onChange={(e) => setDraftAllowAllBranches(e.target.checked)}
-                        className="rounded border-edge text-success"
-                      />
-                      Allow all branches (Company-wide)
-                    </label>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {ALL_PERMISSION_KEYS.map((perm) => {
-                      const checked = draftPerms[perm.key];
-                      return (
-                        <label
-                          key={perm.key}
-                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                            checked
-                              ? 'border-edge bg-danger-soft text-danger'
-                              : 'border-edge bg-danger-soft text-danger hover:bg-danger-soft'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => togglePerm(perm.key)}
-                            className="rounded border-edge text-success"
-                          />
-                          <span>{perm.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <div className="flex flex-col gap-3 border-t border-edge pt-4 sm:flex-row sm:items-end sm:justify-between">
-                    <label className="flex-1 space-y-1 text-xs font-semibold text-danger">
-                      Audit Reason <span className="font-normal text-danger">(required; min 3 characters)</span>
-                      <input
-                        type="text"
-                        value={draftReason}
-                        onChange={(e) => setDraftReason(e.target.value)}
-                        placeholder="e.g. Grant regional sales manager reporting access"
-                        className="block w-full rounded-lg border border-edge bg-danger-soft px-3 py-2 text-sm font-normal text-ink"
-                      />
-                    </label>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={closeEditor}
-                        disabled={savingGroup}
-                        className="rounded-lg border border-edge bg-danger-soft px-3.5 py-2 text-xs font-semibold text-danger hover:bg-danger-soft"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void saveGroup()}
-                        disabled={savingGroup || draftReason.trim().length < 3}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-success px-4 py-2 text-xs font-bold text-white hover:bg-success-dark disabled:opacity-50"
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        {savingGroup ? 'Saving…' : 'Save AMU Group'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* Clean 2-Column Color-Coded Group Directory */}
-          <section className="amu-section-band overflow-hidden rounded-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-brand-soft px-5 py-3">
-              <div>
-                <h2 className="text-sm font-bold text-ink">Active Access Groups</h2>
-                <p className="text-[11px] text-copy">
-                  AMU Administrator stays isolated from business agents unless paired with a business group.
-                </p>
-              </div>
-              {loading && <span className="text-xs font-semibold text-brand">Loading…</span>}
-            </div>
-            <div className="grid gap-4 p-5 md:grid-cols-2">
-              {groups.map((group) => {
-                const style = getGroupCardStyle(group);
-                const grantedCount = ALL_PERMISSION_KEYS.filter((p) => group.permissions[p.key]).length;
+          <div className="space-y-2 border-t border-line pt-4">
+            <div className="text-xs font-medium text-slate-700">Assistants ({draftAgents.length}/{ALL_AGENT_KEYS.length})</div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {ALL_AGENT_KEYS.map((agent) => {
+                const active = draftAgents.includes(agent);
                 return (
-                  <article key={group.id} className={`${style.card} flex flex-col overflow-hidden rounded-xl`}>
-                    <div className={`flex items-start justify-between gap-3 border-b px-4 py-3 ${style.header}`}>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className={`text-sm font-bold ${style.title}`}>{group.name}</h3>
-                          <StatusBadge tone={style.badge}>
-                            {group.allowedAgents.length === 0 ? 'Tech admin' : group.isSystemBuiltIn ? 'Built-in' : 'Custom'}
-                          </StatusBadge>
-                        </div>
-                        <p className="mt-0.5 line-clamp-2 text-xs text-copy">{group.description}</p>
-                      </div>
-                      {canEditGroups && (
-                        <button
-                          type="button"
-                          onClick={() => openEditGroup(group)}
-                          className="shrink-0 rounded-lg border border-black/10 bg-surface/65 px-2.5 py-1 text-xs font-bold text-ink hover:bg-surface/90"
-                        >
-                          Edit
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 divide-x divide-black/10 px-2 py-3 text-center text-xs">
-                      <div className="px-2">
-                        <div className="text-[11px] font-semibold text-copy">Agents</div>
-                        <div className={`mt-0.5 text-sm font-bold tabular-nums ${style.title}`}>
-                          {group.allowedAgents.length} / {ALL_AGENT_KEYS.length}
-                        </div>
-                      </div>
-                      <div className="px-2">
-                        <div className="text-[11px] font-semibold text-copy">Capabilities</div>
-                        <div className={`mt-0.5 text-sm font-bold tabular-nums ${style.title}`}>
-                          {grantedCount} granted
-                        </div>
-                      </div>
-                      <div className="px-2">
-                        <div className="text-[11px] font-semibold text-copy">Branch Scope</div>
-                        <div className={`mt-0.5 truncate text-xs font-bold ${style.title}`}>
-                          {group.allowAllBranches ? 'All branches' : 'Assigned'}
-                        </div>
-                      </div>
-                    </div>
-                    {group.allowedAgents.length > 0 && (
-                      <div className="mt-auto border-t border-black/10 bg-black/[0.025] px-4 py-2 text-[11px] font-medium text-copy">
-                        {group.allowedAgents.map((a) => AGENT_LABELS[a]).join(' · ')}
-                      </div>
-                    )}
-                  </article>
+                  <label
+                    key={agent}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-brand/40 bg-brand-soft/70 text-ink'
+                        : 'border-line bg-wash/60 text-slate-600 hover:border-edge'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() => toggleAgent(agent)}
+                      className="rounded border-edge text-brand focus:ring-brand/20"
+                    />
+                    <span>{AGENT_LABELS[agent]}</span>
+                  </label>
                 );
               })}
             </div>
-          </section>
-        </div>
+          </div>
+
+          <div className="space-y-2 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-700">Permissions</span>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={draftAllowAllBranches}
+                  onChange={(e) => setDraftAllowAllBranches(e.target.checked)}
+                  className="rounded border-edge text-brand focus:ring-brand/20"
+                />
+                Access all departments
+              </label>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {ALL_PERMISSION_KEYS.map((perm) => {
+                const checked = draftPerms[perm.key];
+                return (
+                  <label
+                    key={perm.key}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      checked
+                        ? 'border-brand/40 bg-brand-soft/70 text-ink'
+                        : 'border-line bg-wash/60 text-slate-600 hover:border-edge'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePerm(perm.key)}
+                      className="rounded border-edge text-brand focus:ring-brand/20"
+                    />
+                    <span>{perm.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-end sm:justify-between">
+            <label className="flex-1 space-y-1 text-xs font-medium text-slate-700">
+              Reason <span className="font-normal text-slate-500">(required)</span>
+              <input
+                type="text"
+                value={draftReason}
+                onChange={(e) => setDraftReason(e.target.value)}
+                placeholder="Reason for this change"
+                className="block w-full rounded-md border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink"
+              />
+            </label>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={closeEditor}
+                disabled={savingGroup}
+                className="rounded-md border border-edge bg-wash px-3 py-2 text-xs font-medium text-slate-700 hover:bg-brand-soft"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveGroup()}
+                disabled={savingGroup || draftReason.trim().length < 3}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingGroup ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
-      {/* Section 3B: Base Role Reference Matrix (Dedicated Clean Tab) */}
-      {activeTab === 'matrix' && (
-        <div className="space-y-4">
-          <SystemNotice tone="info" title="Read-only reference defaults">
-            Built-in base roles shown below are system defaults. To customize access for users, create or edit an access policy in the <strong>{ACTIONS.accessGroups}</strong> tab.
-          </SystemNotice>
-          <section className="amu-section-band overflow-hidden rounded-xl">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] border-collapse text-left text-xs">
-                <thead>
-                  <tr>
-                    <th className="sticky left-0 z-10 min-w-72 bg-brand-soft px-4 py-3 font-bold text-ink">
-                      Capability
-                    </th>
-                    {ALL_ROLES.map((roleName) => (
-                      <th
-                        key={roleName}
-                        className={`min-w-28 px-3 py-3 text-center font-bold ${
-                          roleName === role ? 'bg-success/15 text-success-dark' : ''
-                        }`}
-                      >
-                        <span className="block">{roleName}</span>
-                        {roleName === role && (
-                          <span className="mt-0.5 block text-[10px] font-semibold text-warning">
-                            Your role
-                          </span>
+      <section className="rounded-xl border border-line bg-surface">
+        {loading ? (
+          <div className="p-6 text-sm text-slate-600" role="status">Loading access groups…</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+              <thead className="bg-brand-soft text-xs uppercase tracking-wide text-slate-700">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Group</th>
+                  <th className="px-4 py-3 font-semibold">Assistants</th>
+                  <th className="px-4 py-3 font-semibold">Permissions</th>
+                  <th className="px-4 py-3 font-semibold">Scope</th>
+                  {canEditGroups && <th className="px-4 py-3 text-right font-semibold">Edit</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {groups.map((group) => {
+                  const grantedCount = ALL_PERMISSION_KEYS.filter((p) => group.permissions[p.key]).length;
+                  return (
+                    <tr key={group.id} className={editingGroupId === group.id ? 'bg-brand-soft/70' : 'hover:bg-brand-soft/40'}>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-ink">{group.name}</span>
+                          <StatusBadge tone={group.isSystemBuiltIn ? 'neutral' : 'info'}>
+                            {group.isSystemBuiltIn ? 'Built-in' : 'Custom'}
+                          </StatusBadge>
+                        </div>
+                        {group.description && (
+                          <div className="mt-0.5 max-w-md truncate text-xs text-slate-500">
+                            {group.description}
+                          </div>
                         )}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {filteredMatrixGroups.map((group) => (
-                    <Fragment key={group.title}>
-                      <tr className="!bg-brand-soft">
-                        <th
-                          colSpan={ALL_ROLES.length + 1}
-                          className="px-4 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-brand-dark"
-                        >
-                          {group.title}
-                        </th>
-                      </tr>
-                      {group.rows.map((permission) => (
-                        <tr key={permission.key}>
-                          <th className="sticky left-0 z-10 bg-inherit px-4 py-3 text-left font-bold text-ink">
-                            {permission.label}
-                            <span className="mt-0.5 block max-w-72 font-normal leading-relaxed text-copy">
-                              {permission.description}
-                            </span>
-                          </th>
-                          {ALL_ROLES.map((roleName) => {
-                            const allowed = ROLE_PERMISSIONS[roleName][permission.key];
-                            return (
-                              <td
-                                key={roleName}
-                                className={`px-3 py-3 text-center ${
-                                  roleName === role ? 'bg-success/[0.05]' : ''
-                                }`}
-                              >
-                                {allowed ? (
-                                  <span
-                                    aria-label="Allowed"
-                                    className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-success text-white"
-                                  >
-                                    <Check className="h-3.5 w-3.5" />
-                                  </span>
-                                ) : (
-                                  <span className="text-quiet" aria-label="Not granted">
-                                    —
-                                  </span>
-                                )}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </Fragment>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {group.allowedAgents.length > 0
+                          ? group.allowedAgents.map((a) => AGENT_LABELS[a]).join(', ')
+                          : 'Admin only'}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-ink">
+                        {grantedCount} / {ALL_PERMISSION_KEYS.length}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {group.allowAllBranches ? 'All departments' : 'Assigned'}
+                      </td>
+                      {canEditGroups && (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            title={`Edit ${group.name}`}
+                            aria-label={`Edit ${group.name}`}
+                            onClick={() => openEditGroup(group)}
+                            className="rounded-md border border-edge bg-wash p-1.5 text-slate-700 hover:bg-brand-soft hover:text-brand"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {showRoleDefaults && (
+        <section className="overflow-hidden rounded-xl border border-line bg-surface">
+          <div className="border-b border-edge bg-brand-soft px-4 py-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Default Role Permissions (Read-only)
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[840px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-line">
+                  <th className="sticky left-0 z-10 min-w-60 bg-surface px-4 py-3 font-semibold text-ink">
+                    Capability
+                  </th>
+                  {ALL_ROLES.map((roleName) => (
+                    <th
+                      key={roleName}
+                      className={`min-w-24 px-2 py-3 text-center font-semibold ${
+                        roleName === role ? 'bg-brand-soft text-brand' : 'text-slate-700'
+                      }`}
+                    >
+                      {roleName}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {PERMISSION_GROUPS.map((group) => (
+                  <Fragment key={group.title}>
+                    <tr className="bg-wash">
+                      <th
+                        colSpan={ALL_ROLES.length + 1}
+                        className="px-4 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600"
+                      >
+                        {group.title}
+                      </th>
+                    </tr>
+                    {group.rows.map((permission) => (
+                      <tr key={permission.key}>
+                        <th className="sticky left-0 z-10 bg-surface px-4 py-2.5 text-left font-medium text-ink">
+                          {permission.label}
+                        </th>
+                        {ALL_ROLES.map((roleName) => {
+                          const allowed = ROLE_PERMISSIONS[roleName][permission.key];
+                          return (
+                            <td
+                              key={roleName}
+                              className={`px-2 py-2.5 text-center ${
+                                roleName === role ? 'bg-brand-soft/40' : ''
+                              }`}
+                            >
+                              {allowed ? (
+                                <Check className="mx-auto h-4 w-4 text-success" aria-label="Allowed" />
+                              ) : (
+                                <span className="text-slate-300" aria-label="Not granted">—</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );
@@ -1902,9 +2185,11 @@ function AuditLogsView({
 function PlatformSettingsView({
   data,
   authContext,
+  onOpenDepartments,
 }: {
   data: WorkspaceDataset;
   authContext: AuthContext;
+  onOpenDepartments?: () => void;
 }) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -2019,12 +2304,44 @@ function PlatformSettingsView({
       />
       {error && <SystemNotice tone="error" title="API health check failed">{error}</SystemNotice>}
 
+      <section className="amu-section-band rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Department Groups</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {data.branches.length} configured department group{data.branches.length === 1 ? '' : 's'} used across sign-up, user creation, products, quotations, and RFPs.
+            </p>
+          </div>
+          {canManageRetention && onOpenDepartments && (
+            <button
+              type="button"
+              onClick={onOpenDepartments}
+              className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-wash px-3 py-2 text-xs font-semibold text-ink hover:bg-brand-soft hover:text-brand"
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Manage Departments
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {data.branches.map((branch) => (
+            <span
+              key={branch.id}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink"
+            >
+              {getDepartmentLabel(branch.id, branch.name)}
+              <span className="font-mono text-[10px] text-slate-500">{branch.warehouseCode}</span>
+            </span>
+          ))}
+        </div>
+      </section>
+
       <section className="amu-section-band rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-ink">Draft Retention &amp; Archiving Policy</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Centralized inactivity policy for eligible AMU working drafts. Defaults to archiving rather than deleting. Approved technical assessments, audit history, and Odoo-linked records are always preserved.
+              Centralized inactivity policy for eligible working drafts. Defaults to archiving rather than deleting. Approved technical assessments, audit history, and Odoo-linked records are always preserved.
             </p>
           </div>
           {retentionLoading ? (
@@ -2108,7 +2425,7 @@ function PlatformSettingsView({
 
       <div className="grid gap-4 md:grid-cols-2">
         <SettingsSection title="General">
-          <SettingRow label="Platform" value="AMU Sales Intelligence Platform" />
+          <SettingRow label="Platform" value="Sales Intelligence Platform" />
           <SettingRow label="Environment" value={health?.nodeEnv ?? 'Not checked'} />
         </SettingsSection>
         <SettingsSection title="Business configuration">
@@ -2142,7 +2459,7 @@ function PlatformSettingsView({
             value={authContext.groupNames && authContext.groupNames.length > 0 ? authContext.groupNames.join(', ') : authContext.role}
           />
           <SettingRow
-            label="Authorized AMU agents"
+            label="Authorized assistants"
             value={
               Array.isArray(authContext.allowedAgents)
                 ? authContext.allowedAgents.length > 0

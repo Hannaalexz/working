@@ -260,7 +260,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
           </section>
 
           <p className="text-[11px] leading-relaxed text-slate-500">
-            AMU-managed reference document linked to business records by stable ID. Manufacturer documentation provides advisory technical evidence and does not override official Odoo 18 records.
+            Managed reference document linked to business records by stable ID. Manufacturer documentation provides advisory technical evidence and does not override official Odoo 18 records.
           </p>
         </div>
 
@@ -303,7 +303,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-success px-3 py-1.5 text-xs font-semibold text-white hover:bg-success-dark"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Ask AMU about this document
+                Ask AI about this document
               </button>
             )}
             <button

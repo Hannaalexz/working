@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from './ui/ToastProvider.tsx';
 import {
   AlertTriangle,
   Archive,
@@ -285,8 +286,8 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   reindexing,
   uploadingDoc,
   onAskWithResults,
-  onSetNotice,
-  onSetError,
+  onSetNotice: onSetNoticeProp,
+  onSetError: onSetErrorProp,
   onBuildSolutionFromRfp,
   buildSolutionButtonLabel,
   documentFilter,
@@ -299,6 +300,20 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
   simplifiedUploadForm = false,
   fallbackDocs,
 }) => {
+  const onSetNotice = useCallback(
+    (msg: string) => {
+      onSetNoticeProp(msg);
+      if (msg) toast.success(msg);
+    },
+    [onSetNoticeProp],
+  );
+  const onSetError = useCallback(
+    (msg: string) => {
+      onSetErrorProp(msg);
+      if (msg) toast.error(msg);
+    },
+    [onSetErrorProp],
+  );
   const effectiveTabs = useMemo<ResourceWorkspaceTab[]>(
     () =>
       allowedTabs && allowedTabs.length > 0

@@ -1,5 +1,6 @@
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import { PaginationControls } from './ui/WorkspacePrimitives.tsx';
+import { toast } from './ui/ToastProvider.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -784,17 +785,20 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     if (!doc) return;
     const extracted = doc.extractedRequirements ?? [];
     if (extracted.length === 0) {
-      setRfpUploadNotice(
-        `"${doc.title}" has no extracted requirements yet. You can add requirements manually below.`,
-      );
+      const msg = `"${doc.title}" has no extracted requirements yet. You can add requirements manually below.`;
+      setRfpUploadNotice(msg);
+      toast.info(msg);
       return;
     }
     const existingIds = new Set(requirements.map((r) => r.id));
-    const additions: SolutionRequirementEntry[] = extracted
+    const room = Math.max(0, 5 - activeRequirements.length);
+    const prioritized = [...extracted]
       .filter((r) => !existingIds.has(r.id))
-      .map((r) => ({
+      .sort((a, b) => Number(b.mandatory) - Number(a.mandatory));
+    const additions: SolutionRequirementEntry[] = (room > 0 ? prioritized.slice(0, room) : prioritized.slice(0, 5))
+      .map((r, idx) => ({
         id: r.id,
-        requirementCode: r.requirementCode,
+        requirementCode: r.requirementCode || `REQ-${String(activeRequirements.length + idx + 1).padStart(2, '0')}`,
         title: r.title,
         specification: r.specification,
         category: r.category,
@@ -806,7 +810,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         sourcePage: r.sourcePage,
       }));
     if (additions.length === 0) {
-      setRfpUploadNotice(`All requirements from "${doc.title}" are already added.`);
+      const msg = `All key checklist items from "${doc.title}" are already added.`;
+      setRfpUploadNotice(msg);
+      toast.info(msg);
       return;
     }
     setDraft((prev) => ({
@@ -814,9 +820,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       requirements: [...(prev.requirements ?? []), ...additions],
       updatedAt: new Date().toISOString(),
     }));
-    setRfpUploadNotice(
-      `Imported ${additions.length} requirement(s) from "${doc.title}". Review and confirm each extracted item below.`,
-    );
+    const msg = `Imported ${additions.length} requirement(s) from "${doc.title}". Review and confirm each extracted item below.`;
+    setRfpUploadNotice(msg);
+    toast.success(`Imported ${additions.length} requirement(s) from "${doc.title}".`);
   }
 
   async function handleUploadRfpFile(e: React.FormEvent) {
@@ -824,7 +830,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
     const title = rfpUploadTitle.trim();
     const content = rfpUploadText.trim();
     if (!title || !content) {
-      setRfpUploadError('Enter both a document title and the requirements text (or upload a text/markdown file).');
+      const msg = 'Enter both a document title and the requirements text (or upload a text/markdown file).';
+      setRfpUploadError(msg);
+      toast.error(msg);
       return;
     }
     setRfpUploading(true);
@@ -835,7 +843,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         draft.targetBranchId ||
         (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : '') ||
         branches[0]?.id ||
-        'branch_addis_hq';
+        'dept_ict';
       const res = await apiRequestJson<{
         document: KnowledgeDoc;
         chunksCreated: number;
@@ -856,31 +864,34 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       setLocalUploadedDocs((prev) => [res.document, ...prev]);
       const extracted = res.document.extractedRequirements ?? [];
       if (extracted.length > 0) {
-        const mapped: SolutionRequirementEntry[] = extracted.map((r) => ({
-          id: r.id,
-          requirementCode: r.requirementCode,
-          title: r.title,
-          specification: r.specification,
-          category: r.category,
-          mandatory: r.mandatory,
-          source: 'extracted-document',
-          reviewStatus: 'needs-review',
-          sourceDocumentId: res.document.id,
-          sourceDocumentTitle: res.document.title,
-          sourcePage: r.sourcePage,
-        }));
+        const mapped: SolutionRequirementEntry[] = [...extracted]
+          .sort((a, b) => Number(b.mandatory) - Number(a.mandatory))
+          .slice(0, 5)
+          .map((r, idx) => ({
+            id: r.id,
+            requirementCode: `REQ-${String(idx + 1).padStart(2, '0')}`,
+            title: r.title,
+            specification: r.specification,
+            category: r.category,
+            mandatory: r.mandatory,
+            source: 'extracted-document',
+            reviewStatus: 'needs-review',
+            sourceDocumentId: res.document.id,
+            sourceDocumentTitle: res.document.title,
+            sourcePage: r.sourcePage,
+          }));
         setDraft((prev) => ({
           ...prev,
           requirements: [...(prev.requirements ?? []), ...mapped],
           updatedAt: new Date().toISOString(),
         }));
-        setRfpUploadNotice(
-          `Saved "${res.document.title}" and found ${mapped.length} requirement(s) to review. Nothing is auto-approved.`,
-        );
+        const msg = `Saved "${res.document.title}" and found ${mapped.length} requirement(s) to review. Nothing is auto-approved.`;
+        setRfpUploadNotice(msg);
+        toast.success(`Saved "${res.document.title}" with ${mapped.length} requirement(s).`);
       } else {
-        setRfpUploadNotice(
-          `Saved "${res.document.title}" (${res.chunksCreated} section(s)). No requirements were auto-extracted from this file — add requirements manually below.`,
-        );
+        const msg = `Saved "${res.document.title}" (${res.chunksCreated} section(s)). No requirements were auto-extracted from this file — add requirements manually below.`;
+        setRfpUploadNotice(msg);
+        toast.success(`Saved "${res.document.title}".`);
       }
       setRfpUploadTitle('');
       setRfpUploadText('');
@@ -888,11 +899,12 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       setRfpUploadFileSize(undefined);
       setShowRfpUploadForm(false);
     } catch (err) {
-      setRfpUploadError(
+      const msg =
         err instanceof Error
           ? `Upload failed: ${err.message}`
-          : 'Could not upload the requirements document right now.',
-      );
+          : 'Could not upload the requirements document right now.';
+      setRfpUploadError(msg);
+      toast.error(msg);
     } finally {
       setRfpUploading(false);
     }
@@ -912,7 +924,9 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
       }
     };
     reader.onerror = () => {
-      setRfpUploadError('Could not read the selected file. Try a .txt, .md, or paste the requirements text.');
+      const msg = 'Could not read the selected file. Try a .txt, .md, or paste the requirements text.';
+      setRfpUploadError(msg);
+      toast.error(msg);
     };
     reader.readAsText(file);
   }
@@ -1566,29 +1580,71 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
             {/* Requirements Review List */}
             <div className="border-t border-line pt-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-semibold text-ink">
-                  Customer requirements ({activeRequirements.length})
-                </h4>
-                {needsReviewReqCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        requirements: (prev.requirements ?? []).map((r) =>
-                          r.reviewStatus === 'needs-review'
-                            ? { ...r, reviewStatus: 'confirmed' }
-                            : r,
-                        ),
-                        updatedAt: new Date().toISOString(),
-                      }))
-                    }
-                    className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark"
-                  >
-                    <Check className="h-3 w-3" />
-                    Confirm all ({needsReviewReqCount})
-                  </button>
-                )}
+                <div>
+                  <h4 className="text-xs font-semibold text-ink">
+                    Management approval checklist ({activeRequirements.length})
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    Only key items requiring management approval (up to 5). Routine hardware and compatibility choices are decided automatically by the builder.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeRequirements.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const priorityCategories = new Set(['warranty', 'software', 'power', 'general']);
+                        const scored = activeRequirements
+                          .map((r, idx) => ({
+                            r,
+                            idx,
+                            score:
+                              (r.reviewStatus === 'confirmed' ? 10 : 0) +
+                              (r.mandatory ? 5 : 0) +
+                              (priorityCategories.has(r.category) ? 3 : 0) +
+                              (/warranty|sla|deliver|timeline|certif|iso|compliance|budget|price|payment|install|training|license|approval/i.test(
+                                r.specification,
+                              )
+                                ? 4
+                                : 0),
+                          }))
+                          .sort((a, b) => b.score - a.score || a.idx - b.idx);
+                        const keepIds = new Set(scored.slice(0, 5).map((item) => item.r.id));
+                        setDraft((prev) => ({
+                          ...prev,
+                          requirements: (prev.requirements ?? []).filter(
+                            (r) => keepIds.has(r.id) || r.reviewStatus === 'rejected',
+                          ),
+                          updatedAt: new Date().toISOString(),
+                        }));
+                        toast.success('Checklist trimmed to the top 5 management-approval items.');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-mist"
+                    >
+                      Keep top 5
+                    </button>
+                  )}
+                  {needsReviewReqCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          requirements: (prev.requirements ?? []).map((r) =>
+                            r.reviewStatus === 'needs-review'
+                              ? { ...r, reviewStatus: 'confirmed' }
+                              : r,
+                          ),
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-success-dark"
+                    >
+                      <Check className="h-3 w-3" />
+                      Confirm all ({needsReviewReqCount})
+                    </button>
+                  )}
+                </div>
               </div>
 
               {requirements.length === 0 ? (
@@ -2115,11 +2171,19 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                         </dd>
                       </div>
                       <div className="flex justify-between py-2 gap-4">
-                        <dt className="text-slate-500">Warranty</dt>
+                        <dt className="text-slate-500">Manufacturer warranty</dt>
                         <dd className="text-ink">
-                          {detailProduct.warrantyMonths
-                            ? `${detailProduct.warrantyMonths} months`
+                          {(detailProduct.manufacturerWarrantyMonths ?? detailProduct.warrantyMonths) > 0
+                            ? `${detailProduct.manufacturerWarrantyMonths ?? detailProduct.warrantyMonths} months`
                             : 'Not specified'}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between py-2 gap-4">
+                        <dt className="text-slate-500">Company warranty (optional)</dt>
+                        <dd className="text-ink">
+                          {(detailProduct.companyWarrantyMonths ?? 0) > 0
+                            ? `${detailProduct.companyWarrantyMonths} months`
+                            : 'Not included'}
                         </dd>
                       </div>
                       <div className="flex justify-between py-2 gap-4">
@@ -2491,7 +2555,7 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      Explain with AMU
+                      Explain with AI
                     </button>
                   </div>
 
@@ -2967,8 +3031,8 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
                 </div>
                 <p className="text-copy">
                   {isRfpBid
-                    ? 'Review the extracted RFP Checklist, verify compliance, and export your bid/solution report instead of creating an AMU quotation draft.'
-                    : 'Save this solution back to the tender record in Opportunities so it stays attached in a noticeable place without creating an AMU quotation draft.'}
+                    ? 'Review the extracted RFP Checklist, verify compliance, and export your bid/solution report instead of creating a quotation draft.'
+                    : 'Save this solution back to the tender record in Opportunities so it stays attached in a noticeable place without creating a quotation draft.'}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {onSaveBackToTender && (

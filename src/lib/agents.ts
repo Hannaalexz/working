@@ -159,12 +159,44 @@ export function isAgentKey(value: unknown): value is AgentKey {
 export function questionOwner(question: string): AgentKey | undefined {
   const text = question.toLowerCase();
   if (/\b(executive|business performance|business overview|company performance|dashboard|briefing|prioriti[sz]e|kpis?)\b/.test(text)) return 'executive';
-  if (/\b(warrant\w+|asset[s]?|repairs?|installed|service history|service tickets?|maintenance|equipment|serial number|hardware refresh)\b/.test(text)) return 'assets';
-  if (/\b(quot\w+|discounts?|draft an offer|sales orders?|sales pipeline|pricing|revenue|opportunit\w+|tenders?)\b/.test(text)) return 'sales';
+  if (/\b(quot\w+|rfq\b|draft an offer|prepare (?:a |an )?(?:quote|quotation)|sales orders?|sales pipeline|pricing|proforma|revenue|opportunit\w+)\b/.test(text)) return 'sales';
+  if (/\b(rfps?|request for proposal|technical proposal|bid (?:solution|document|package|submission|checklist)|datasheets?|data\s*sheets?|spec\s*sheets?|product manuals?)\b/.test(text)) return 'product';
+  if (/\b(warrant\w+|asset[s]?|repairs?|installed|service history|service tickets?|serial number|hardware refresh)\b/.test(text)) return 'assets';
   if (/\b(stock\w*|inventory|demand|forecast\w*|warehouses?|shortages?|running low|on hand|reorder point|purchase orders?)\b/.test(text)) return 'inventory';
-  if (/\b(compatib\w+|specs?|specifications?|datasheets?|catalog\w*|solution design|manuals?|printers?|laptops?|routers?|toner)\b/.test(text)) return 'product';
+  if (/\b(compatib\w+|specs?|specifications?|catalog\w*|solution design|manuals?|printers?|laptops?|routers?|toner)\b/.test(text)) return 'product';
   if (/\b(customers?|clients?|retention|replenishment|churn|at.risk accounts?|contacts?|intakes?)\b/.test(text)) return 'customer';
-  if (/\b(products?|compare|sku|models?|documents?|compatibility|specifications?|rfps?|requirements?)\b/.test(text)) return 'product';
+  if (/\b(products?|compare|sku|models?|documents?|compatibility|specifications?|requirements?|tenders?)\b/.test(text)) return 'product';
+  if (/\b(maintenance|equipment)\b/.test(text)) return 'assets';
   if (/\b(sales|orders?|deals?)\b/.test(text)) return 'sales';
   return undefined;
 }
+
+const REFERRAL_HINT_RE = /\b(switch to|ask|reach out to|talk to|speak with|check with|hand(?:\s+this)?\s+off|can help|best(?:\s+person|\s+teammate|\s+suited)?|handle(?:s|d)?|right teammate|outside my|not my lane|my focus is|i(?:'m| am) only|refer you to)\b/i;
+
+/**
+ * Detects if a specialist reply suggests switching to another enabled teammate by name.
+ */
+export function detectRecommendedAgent(
+  reply: string,
+  currentAgentKey: AgentKey | undefined,
+  availableAgents: AgentProfile[],
+): AgentProfile | null {
+  if (!reply || !REFERRAL_HINT_RE.test(reply)) return null;
+  const lower = reply.toLowerCase();
+  let bestMatch: { agent: AgentProfile; index: number } | null = null;
+  for (const candidate of availableAgents) {
+    if (candidate.key === currentAgentKey) continue;
+    const names = Array.from(
+      new Set([candidate.name.trim(), SPECIALISTS[candidate.key].name].filter(Boolean)),
+    );
+    for (const rawName of names) {
+      const escaped = rawName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(`\\b${escaped}\\b`, 'i').exec(lower);
+      if (match && (!bestMatch || match.index < bestMatch.index)) {
+        bestMatch = { agent: candidate, index: match.index };
+      }
+    }
+  }
+  return bestMatch?.agent ?? null;
+}
+

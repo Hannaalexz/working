@@ -1,5 +1,6 @@
 import { readBrowserTheme, storeBrowserTheme } from './lib/browserTheme.ts';
 import { ThemeContext, ThemePicker, type Theme } from './components/ui/ThemePicker.tsx';
+import { ToastProvider } from './components/ui/ToastProvider.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
@@ -31,7 +32,11 @@ import { DocumentPreviewModal } from './components/DocumentPreviewModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
 import { HomeWorkspaceView } from './components/HomeWorkspaceView.tsx';
-import { LoginView, SessionLoadingView } from './components/LoginView.tsx';
+import {
+  DepartmentSelectionModal,
+  LoginView,
+  SessionLoadingView,
+} from './components/LoginView.tsx';
 import { NotificationCenter } from './components/NotificationCenter.tsx';
 import { OpportunitiesWorkspaceView } from './components/OpportunitiesWorkspaceView.tsx';
 import { PlatformAdministrationView } from './components/PlatformAdministrationView.tsx';
@@ -68,6 +73,7 @@ import {
   type NavigationKey,
   type PrimaryNavigationKey,
 } from './navigation.ts';
+import { getDepartmentLabel } from './lib/departments.ts';
 import { TERMS } from './lib/terminology.ts';
 import {
   createSessionSnapshotGuard,
@@ -158,7 +164,7 @@ function AmuWorkspace() {
   const [opportunityInitialSection, setOpportunityInitialSection] = useState<'discover' | 'saved' | 'pipeline' | 'followups'>('discover');
   const [quotationInitialSection, setQuotationInitialSection] = useState<'overview' | 'prepare' | 'drafts' | 'official' | 'followups'>('overview');
   const [inventoryInitialSection, setInventoryInitialSection] = useState<'availability' | 'warehouse' | 'risks' | 'forecast'>('availability');
-  const [adminUsersInitialTab, setAdminUsersInitialTab] = useState<'users' | 'roles'>('users');
+  const [adminUsersInitialTab, setAdminUsersInitialTab] = useState<'users' | 'departments' | 'roles'>('users');
   const [settingsInitialTab, setSettingsInitialTab] = useState<WorkspaceSettingsTab>('company');
   const [solutionPrefill, setSolutionPrefill] = useState<SolutionPrefillPayload | null>(null);
   const [solutionCartItems, setSolutionCartItems] = useState<SolutionCartItem[]>(() => {
@@ -194,6 +200,7 @@ function AmuWorkspace() {
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [nameInput, setNameInput] = useState('');
+  const [departmentInput, setDepartmentInput] = useState('');
   const [submittingEmailAuth, setSubmittingEmailAuth] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [verificationMessage, setVerificationMessage] = useState('');
@@ -400,7 +407,7 @@ function AmuWorkspace() {
           setDataset(EMPTY_DATASET);
           setAuthorizedBranches([]);
           setAuthStatusCode(403);
-          setAuthError('Your account is inactive. Contact your AMU System Administrator.');
+          setAuthError('Your account is inactive. Contact your platform administrator.');
           setAuthReady(true);
           return;
         }
@@ -543,13 +550,37 @@ function AmuWorkspace() {
     setAuthStatusCode(null);
     const trimmedEmail = emailInput.trim();
     if (!trimmedEmail || !passwordInput) {
-      setAuthError('Enter both your AMU email address and password.');
+      setAuthError('Enter both your work email address and password.');
+      return;
+    }
+    if (authMode === 'register' && !departmentInput) {
+      setAuthError('Please select your department group before creating your account.');
       return;
     }
     setSubmittingEmailAuth(true);
     try {
       if (authMode === 'register') {
-        await registerWithEmail(trimmedEmail, passwordInput, nameInput.trim() || undefined);
+        const cred = await registerWithEmail(
+          trimmedEmail,
+          passwordInput,
+          nameInput.trim() || undefined,
+        );
+        try {
+          const token = await cred.user.getIdToken();
+          await fetch('/api/auth/register-department', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              departmentId: departmentInput,
+              displayName: nameInput.trim() || undefined,
+            }),
+          });
+        } catch {
+          // If network fails during initial registration, the onboarding modal will prompt again.
+        }
       } else {
         await signInWithEmail(trimmedEmail, passwordInput);
       }
@@ -557,7 +588,7 @@ function AmuWorkspace() {
     } catch (err) {
       const code = (err as { code?: string } | null)?.code;
       if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        setAuthError('Invalid AMU email or password.');
+        setAuthError('Invalid work email or password.');
       } else if (code === 'auth/invalid-email') {
         setAuthError('Enter a valid email address.');
       } else if (code === 'auth/email-already-in-use') {
@@ -571,7 +602,7 @@ function AmuWorkspace() {
       } else if (code === 'auth/too-many-requests') {
         setAuthError('Too many authentication attempts. Please wait a moment before retrying.');
       } else if (code === 'auth/operation-not-allowed') {
-        setAuthError('Email sign-in is unavailable. Continue with Google or contact your AMU administrator.');
+        setAuthError('Email sign-in is unavailable. Continue with Google or contact your administrator.');
       } else {
         setAuthError('We could not complete your request. Check your connection and try again.');
       }
@@ -637,6 +668,19 @@ function AmuWorkspace() {
     }
     await loadDataForContext(authContext, branchFilter || undefined, seq);
   }
+
+  useEffect(() => {
+    const onDepartmentsUpdated = () => {
+      if (!authContext) return;
+      void loadDataForContext(
+        authContext,
+        branchFilter || undefined,
+        sessionGuardRef.current.currentSessionSeq(),
+      );
+    };
+    window.addEventListener('si:departments-updated', onDepartmentsUpdated);
+    return () => window.removeEventListener('si:departments-updated', onDepartmentsUpdated);
+  }, [authContext, branchFilter, loadDataForContext]);
 
   async function handleBranchFilterChange(nextBranchId: string) {
     if (!authContext) return;
@@ -898,6 +942,8 @@ function AmuWorkspace() {
         onChangeEmail={setEmailInput}
         passwordInput={passwordInput}
         onChangePassword={setPasswordInput}
+        departmentId={departmentInput}
+        onChangeDepartment={setDepartmentInput}
         authError={authError}
         submittingEmailAuth={submittingEmailAuth}
         onGoogleSignIn={handleSignIn}
@@ -959,6 +1005,40 @@ function AmuWorkspace() {
           </div>
         </div>
       </div>
+    );
+  }
+
+  if (!authContext.allowAllBranches && !authContext.departmentSelected) {
+    return (
+      <DepartmentSelectionModal
+        userEmail={authContext.email || firebaseUser.email || ''}
+        onSignOut={handleSignOut}
+        onSelect={async (selectedDeptId) => {
+          const currentUser = auth.currentUser;
+          if (!currentUser) throw new Error('Please sign in again.');
+          const token = await currentUser.getIdToken();
+          const res = await fetch('/api/auth/register-department', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              departmentId: selectedDeptId,
+              displayName: authContext.displayName || currentUser.displayName || undefined,
+            }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof body?.error === 'string'
+                ? body.error
+                : 'Could not save your department group.',
+            );
+          }
+          await verifyAndInitializeSession(currentUser);
+        }}
+      />
     );
   }
 
@@ -1166,8 +1246,8 @@ function AmuWorkspace() {
           </div>
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-semibold tracking-tight text-white">
-                AMU
+              <div className="truncate text-[14px] font-semibold tracking-tight text-white">
+                Sales Intelligence
               </div>
             </div>
           )}
@@ -1211,7 +1291,7 @@ function AmuWorkspace() {
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20">
                   <BarChart3 className="h-4.5 w-4.5 text-white" />
                 </div>
-                <span className="text-[15px] font-bold tracking-tight text-white">AMU Intelligence</span>
+                <span className="text-[15px] font-bold tracking-tight text-white">Sales Intelligence</span>
               </div>
               <button
                 type="button"
@@ -1255,7 +1335,7 @@ function AmuWorkspace() {
               )}
               {(!isOnSubmenu && activePrimaryNav !== 'home') ? null : (
                 <span className="truncate font-semibold text-ink">
-                  {safeNav === 'assistant' ? 'Ask AMU' : activeNavTitle}
+                  {safeNav === 'assistant' ? 'Sales Assistant' : activeNavTitle}
                 </span>
               )}
               {dataset.provenance?.isSynthetic !== false && (
@@ -1279,12 +1359,12 @@ function AmuWorkspace() {
             ) : (
               <button
                 type="button"
-                onClick={() => handleOpenAiWithPrompt('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized AMU evidence and explain any gaps.')}
-                aria-label="Ask AMU"
+                onClick={() => handleOpenAiWithPrompt('I need help with a business decision. Ask one clarifying question if needed, then use relevant authorized department data and explain any gaps.')}
+                aria-label="Ask Sales Assistant"
                 className="amu-ask inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-2 sm:px-3.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark whitespace-nowrap"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Ask AMU</span>
+                <span className="hidden sm:inline">Ask AI</span>
                 <span className="sm:hidden">Ask</span>
               </button>
             )}
@@ -1295,21 +1375,21 @@ function AmuWorkspace() {
                 value={branchFilter}
                 disabled={singleBranchLocked}
                 onChange={(e) => void handleBranchFilterChange(e.target.value)}
-                aria-label="Filter by Branch"
-                className="h-10 max-w-48 appearance-none rounded-lg border border-line bg-wash pl-9 pr-7 text-xs font-semibold text-copy transition-colors hover:border-edge disabled:opacity-70"
+                aria-label="Filter by Department Group"
+                className="h-10 max-w-60 appearance-none rounded-lg border border-line bg-wash pl-9 pr-7 text-xs font-semibold text-copy transition-colors hover:border-edge disabled:opacity-80"
               >
-                {authContext.allowAllBranches && <option value="">All Branches</option>}
+                {authContext.allowAllBranches && <option value="">All Departments</option>}
                 {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
-                  <option value="">All Authorized Branches</option>
+                  <option value="">All My Departments</option>
                 )}
                 {branchOptions.length > 0 ? (
                   branchOptions.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.city}
+                      {getDepartmentLabel(b.id, b.name)}
                     </option>
                   ))
                 ) : (
-                  <option value={authContext.branchId}>{authContext.branchId}</option>
+                  <option value={authContext.branchId}>{getDepartmentLabel(authContext.branchId)}</option>
                 )}
               </select>
             </div>
@@ -1389,7 +1469,7 @@ function AmuWorkspace() {
                   </div>
                   <div className="py-2 sm:hidden">
                     <label className="block text-[11px] font-medium text-muted" htmlFor="mobile-branch-filter">
-                      Branch
+                      Department group
                     </label>
                     <select
                       id="mobile-branch-filter"
@@ -1398,13 +1478,13 @@ function AmuWorkspace() {
                       onChange={(event) => void handleBranchFilterChange(event.target.value)}
                       className="mt-1 w-full rounded-lg border border-edge bg-surface px-2 py-2 text-xs text-ink disabled:opacity-70"
                     >
-                      {authContext.allowAllBranches && <option value="">All Branches</option>}
+                      {authContext.allowAllBranches && <option value="">All Departments</option>}
                       {!authContext.allowAllBranches && authContext.allowedBranchIds.length > 1 && (
-                        <option value="">All Authorized Branches</option>
+                        <option value="">All My Departments</option>
                       )}
                       {branchOptions.map((branch) => (
                         <option key={branch.id} value={branch.id}>
-                          {branch.city}
+                          {getDepartmentLabel(branch.id, branch.name)}
                         </option>
                       ))}
                     </select>
@@ -2035,6 +2115,10 @@ function AmuWorkspace() {
               authContext={authContext}
               branchFilter={branchFilter}
               onThemeChange={(next) => { void changeTheme(next); }}
+              onOpenDepartments={() => {
+                setAdminUsersInitialTab('departments');
+                handleSelectNav('admin-users');
+              }}
               onPreferencesUpdated={(prefs: UserWorkspacePreferences) => {
                 if (prefs.theme) {
                   storeBrowserTheme(null, authContext.uid);
@@ -2093,7 +2177,9 @@ function AmuWorkspace() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AmuWorkspace />
+      <ToastProvider>
+        <AmuWorkspace />
+      </ToastProvider>
     </ErrorBoundary>
   );
 }

@@ -1469,7 +1469,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                           }}
                           className="font-medium text-brand hover:underline"
                         >
-                          Ask AMU →
+                          Ask AI →
                         </button>
                       )}
                     </div>

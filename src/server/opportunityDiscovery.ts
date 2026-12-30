@@ -89,7 +89,7 @@ export const PUBLIC_OPPORTUNITY_SOURCES: OpportunitySourceDefinition[] = [
   },
   {
     id: 'demo-fixtures',
-    name: 'AMU Demonstration Fixtures',
+    name: 'Demonstration Fixtures',
     sourceType: 'public-portal',
     region: 'Demo / Ethiopia',
     baseUrl: 'https://example.org/amu-demo-opportunities',
@@ -104,7 +104,7 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
   {
     id: 'demo_opp_wb_it_01',
     sourceId: 'demo-fixtures',
-    sourceName: 'AMU Demonstration Fixtures',
+    sourceName: 'Demonstration Fixtures',
     sourceType: 'institutional-procurement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
@@ -129,7 +129,7 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
   {
     id: 'demo_opp_edu_02',
     sourceId: 'demo-fixtures',
-    sourceName: 'AMU Demonstration Fixtures',
+    sourceName: 'Demonstration Fixtures',
     sourceType: 'government-tender',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
@@ -154,7 +154,7 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
   {
     id: 'demo_opp_corp_03',
     sourceId: 'demo-fixtures',
-    sourceName: 'AMU Demonstration Fixtures',
+    sourceName: 'Demonstration Fixtures',
     sourceType: 'corporate-announcement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
@@ -798,7 +798,7 @@ export async function discoverPublicOpportunities(
     collected.push(...filteredDemo);
     sourcesQueried.push({
       sourceId: 'demo-fixtures',
-      sourceName: 'AMU Demonstration Fixtures',
+      sourceName: 'Demonstration Fixtures',
       status: 'demo-fixture',
       resultCount: filteredDemo.length,
       message: 'Sample records clearly labeled as demonstration fixtures.',

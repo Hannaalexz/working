@@ -103,7 +103,7 @@ const DEFAULT_BUILT_IN_GROUPS: AmuGroup[] = [
   },
   {
     id: BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN,
-    name: 'AMU Administrator',
+    name: 'Platform Administrator',
     description:
       'Technical platform administration (Users & Access, Roles & Permissions, Integrations, Platform Settings, Audit Logs). Does not automatically grant access to confidential business data.',
     isSystemBuiltIn: true,
@@ -229,7 +229,7 @@ export function normalizeAndValidateAmuGroup(input: {
   const cleanDesc =
     typeof input.description === 'string' && input.description.trim()
       ? input.description.trim().slice(0, 400)
-      : 'Custom AMU access group.';
+      : 'Custom access group.';
 
   const resolvedBaseRole: EnterpriseRole =
     typeof input.baseRole === 'string' &&
@@ -238,7 +238,7 @@ export function normalizeAndValidateAmuGroup(input: {
       : input.existing?.baseRole ?? EnterpriseRole.AUDITOR;
 
   if (!Array.isArray(input.allowedAgents)) {
-    throw new Error('allowedAgents must be an array of AMU agent keys.');
+    throw new Error('allowedAgents must be an array of assistant keys.');
   }
   const cleanAgents: AgentKey[] = [];
   for (const raw of input.allowedAgents) {

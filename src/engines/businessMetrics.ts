@@ -34,7 +34,7 @@ export interface MetricsSourceInput {
 }
 
 /**
- * Canonical definitions for every KPI and intelligence indicator across AMU Sales Intelligence.
+ * Canonical definitions for every KPI and intelligence indicator across Sales Intelligence.
  * Kept alongside deterministic calculation code so frontend and backend stay synchronized.
  */
 export const BUSINESS_METRIC_DEFINITIONS: MetricDefinition[] = [
@@ -781,7 +781,7 @@ function computeProductsSummary(
 }
 
 /**
- * Computes canonical, branch-scoped business intelligence indicators for the AMU workspace.
+ * Computes canonical, department-scoped business intelligence indicators for the workspace.
  * Pure, database-independent function safe for both server endpoints and deterministic tests.
  */
 export function computeEnterpriseMetricsSummary(
@@ -819,7 +819,7 @@ export function computeEnterpriseMetricsSummary(
   const isSynthetic = dataset.provenance?.isSynthetic ?? provenanceSource === 'synthetic-demo';
   const provenanceLabel =
     dataset.provenance?.label ||
-    (isSynthetic ? 'Synthetic Demo Dataset (Not Authoritative AMU Data)' : 'Odoo 18 Read-Only Live');
+    (isSynthetic ? 'Synthetic Demo Dataset (Not Authoritative Data)' : 'Odoo 18 Read-Only Live');
 
   return {
     provenance: {

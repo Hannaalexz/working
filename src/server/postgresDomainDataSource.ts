@@ -39,7 +39,7 @@ const POSTGRES_SYNTHETIC_PROVENANCE: DataProvenance = {
   mode: 'synthetic-demo',
   isSynthetic: true,
   authoritativeForBusinessOps: false,
-  label: 'AMU PostgreSQL Synthetic Demonstration Dataset',
+  label: 'PostgreSQL Synthetic Demonstration Dataset',
   note: 'Synthetic demonstration data persisted in PostgreSQL (ETB commercial scenarios). Not official ALTA prices, stock, or live Odoo 18 records.',
 };
 

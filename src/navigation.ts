@@ -290,7 +290,7 @@ export const PRIMARY_NAVIGATION: NavigationItem[] = [
   },
   {
     key: 'assistant',
-    title: 'Ask AMU',
+    title: 'Sales Assistant',
     icon: Sparkles,
   },
   {

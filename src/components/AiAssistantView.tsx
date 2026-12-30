@@ -1,5 +1,14 @@
 import { useAgents } from './AgentSettings.tsx';
-import { actionLabels, formatAgentIntro, SPECIALISTS, isAgentKey, questionOwner, type AgentProfile } from '../lib/agents.ts';
+import {
+  actionLabels,
+  detectRecommendedAgent,
+  formatAgentIntro,
+  SPECIALISTS,
+  isAgentKey,
+  questionOwner,
+  type AgentProfile,
+} from '../lib/agents.ts';
+import { toast } from './ui/ToastProvider.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -20,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequestJson, auth } from '../lib/firebase.ts';
-import { classifyRfpOrRfq } from '../lib/documentMetadata.ts';
+import { classifyRfpOrRfq, detectProductDatasheet } from '../lib/documentMetadata.ts';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import {
   appendAiConversationMessage,
@@ -94,6 +103,28 @@ interface Props {
 
 
 // KnowledgeApiPayload and KnowledgeSearchCitation imported from ResourceIntelligenceWorkspace.tsx
+
+type AttachedDocCategory = 'Customer RFP' | 'Customer RFQ' | 'Product Datasheet';
+type AttachedTargetMenu = 'RFP Documents' | 'RFQ Documents' | 'Product Datasheets';
+
+interface AttachedRfqState {
+  filename: string;
+  title: string;
+  docId?: string;
+  docCategory: AttachedDocCategory;
+  targetMenu: AttachedTargetMenu;
+  classificationReason?: string;
+  extractedText: string;
+  extractedRequirements?: Array<{
+    id: string;
+    requirementCode: string;
+    title: string;
+    specification: string;
+    category: string;
+    mandatory: boolean;
+    sourcePage?: number;
+  }>;
+}
 
 const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
   'Product Datasheet',
@@ -267,30 +298,23 @@ export const AiAssistantView: React.FC<Props> = ({
   const [showUploadForm, setShowUploadForm] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const rfqInputRef = useRef<HTMLInputElement | null>(null);
-  const [attachedRfq, setAttachedRfq] = useState<{
-    filename: string;
-    title: string;
-    docId?: string;
-    docCategory: 'Customer RFP' | 'Customer RFQ';
-    targetMenu: 'RFP Documents' | 'RFQ Documents';
-    classificationReason?: string;
-    extractedText: string;
-    extractedRequirements?: Array<{
-      id: string;
-      requirementCode: string;
-      title: string;
-      specification: string;
-      category: string;
-      mandatory: boolean;
-      sourcePage?: number;
-    }>;
-  } | null>(null);
+  const [attachedRfq, setAttachedRfq] = useState<AttachedRfqState | null>(null);
+  const [messageMetaById, setMessageMetaById] = useState<
+    Record<
+      string,
+      {
+        agentKey?: AgentProfile['key'];
+        userPrompt?: string;
+        attachedRfq?: AttachedRfqState | null;
+      }
+    >
+  >({});
   const [uploadingRfq, setUploadingRfq] = useState(false);
   const [lastChatRequest, setLastChatRequest] = useState<{
     prompt: string;
     title: string;
     docId?: string;
-    docCategory?: 'Customer RFP' | 'Customer RFQ';
+    docCategory?: AttachedDocCategory;
     requirements?: Array<{
       id: string;
       requirementCode: string;
@@ -500,9 +524,9 @@ export const AiAssistantView: React.FC<Props> = ({
         body: JSON.stringify(body),
       });
 
-      setKbNotice(
-        `Indexed "${res.document.title}" (${res.chunksCreated} chunks, status=${res.document.status}).${res.warnings.length > 0 ? ` ${res.warnings[0]}` : ''}`,
-      );
+      const msg = `Indexed "${res.document.title}" (${res.chunksCreated} chunks, status=${res.document.status}).${res.warnings.length > 0 ? ` ${res.warnings[0]}` : ''}`;
+      setKbNotice(msg);
+      toast.success(`Saved "${res.document.title}" to references.`);
       setUploadTitle('');
       setUploadFilename('');
       setUploadSourceUrl('');
@@ -511,7 +535,9 @@ export const AiAssistantView: React.FC<Props> = ({
       await fetchKnowledgeBase();
       await onRefreshData();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Document ingestion failed.');
+      const msg = err instanceof Error ? err.message : 'Document ingestion failed.';
+      setKbError(msg);
+      toast.error(msg);
       await fetchKnowledgeBase();
     } finally {
       setUploadingDoc(false);
@@ -527,10 +553,14 @@ export const AiAssistantView: React.FC<Props> = ({
         `/api/knowledge/documents/${encodeURIComponent(docId)}/reprocess`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) },
       );
-      setKbNotice(`Reprocessed "${res.document.title}" (${res.chunksCreated} chunks).`);
+      const msg = `Reprocessed "${res.document.title}" (${res.chunksCreated} chunks).`;
+      setKbNotice(msg);
+      toast.success(msg);
       await fetchKnowledgeBase();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Reprocess failed.');
+      const msg = err instanceof Error ? err.message : 'Reprocess failed.';
+      setKbError(msg);
+      toast.error(msg);
     } finally {
       setReprocessingDocId(null);
     }
@@ -544,10 +574,13 @@ export const AiAssistantView: React.FC<Props> = ({
         method: 'DELETE',
       });
       setKbNotice(`Deleted knowledge document '${docId}' and its chunks/vectors.`);
+      toast.success('Document deleted.');
       await fetchKnowledgeBase();
       await onRefreshData();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Delete failed.');
+      const msg = err instanceof Error ? err.message : 'Delete failed.';
+      setKbError(msg);
+      toast.error(msg);
     }
   }
 
@@ -570,9 +603,12 @@ export const AiAssistantView: React.FC<Props> = ({
           res.indexConfig?.modelId ? ` (${res.indexConfig.modelId})` : ''
         }.`,
       );
+      toast.success(`Search index rebuilt (${res.reindexedDocs} documents).`);
       await fetchKnowledgeBase();
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Vector index rebuild failed.');
+      const msg = err instanceof Error ? err.message : 'Vector index rebuild failed.';
+      setKbError(msg);
+      toast.error(msg);
     } finally {
       setReindexing(false);
     }
@@ -611,6 +647,7 @@ export const AiAssistantView: React.FC<Props> = ({
     conversationLoadSeq.current += 1;
     setActiveConvId(makeId('conv'));
     setMessages([]);
+    setMessageMetaById({});
     setProposals([]);
     setAttachedRfq(null);
     setLastChatRequest(null);
@@ -618,6 +655,42 @@ export const AiAssistantView: React.FC<Props> = ({
     setDraftNotice('');
     setHistoryError('');
     setLoadingConversationId('');
+  }
+
+  async function findExistingDocumentForDuplicateError(
+    errMsg: string,
+    fileName: string,
+    cleanTitle: string,
+  ): Promise<KnowledgeDoc | null> {
+    if (!/duplicate document|already exists/i.test(errMsg)) return null;
+    const idMatch = errMsg.match(/\(([^()\s]+)\)\s*\.?(?:\s*Use\s+reprocess.*)?$/i);
+    const parsedId = idMatch?.[1] || '';
+    const lowerName = fileName.trim().toLowerCase();
+    const lowerTitle = cleanTitle.trim().toLowerCase();
+
+    const pickMatch = (docs: KnowledgeDoc[]): KnowledgeDoc | null => {
+      if (parsedId) {
+        const byId = docs.find((d) => d.id === parsedId);
+        if (byId) return byId;
+      }
+      return (
+        docs.find((d) => d.sourceFilename?.trim().toLowerCase() === lowerName) ||
+        docs.find((d) => d.title?.trim().toLowerCase() === lowerTitle) ||
+        null
+      );
+    };
+
+    const localDocs = [...(kbData?.documents ?? []), ...data.knowledgeDocs];
+    const localHit = pickMatch(localDocs);
+    if (localHit) return localHit;
+
+    try {
+      const fresh = await apiRequestJson<KnowledgeApiPayload>('/api/knowledge/documents');
+      setKbData(fresh);
+      return pickMatch(fresh.documents ?? []);
+    } catch {
+      return null;
+    }
   }
 
   async function handleAttachRfqFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -628,39 +701,39 @@ export const AiAssistantView: React.FC<Props> = ({
     const isPdf = lower.endsWith('.pdf');
     const isText = lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.csv');
     if (!isPdf && !isText) {
-      setError('Attach a PDF, TXT, MD, or CSV RFP/RFQ file.');
+      const msg = 'Attach a PDF, TXT, MD, or CSV RFP/RFQ file.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setError('File is too large (max 10 MB).');
+      const msg = 'File is too large (max 10 MB).';
+      setError(msg);
+      toast.error(msg);
       return;
     }
     setUploadingRfq(true);
     setError('');
     setDraftNotice('');
     try {
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Customer Document';
-      let resolvedCategory: 'Customer RFP' | 'Customer RFQ' = 'Customer RFQ';
-      let resolvedMenu: 'RFP Documents' | 'RFQ Documents' = 'RFQ Documents';
+      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Document';
+      let resolvedCategory: AttachedDocCategory = 'Customer RFQ';
+      let resolvedMenu: AttachedTargetMenu = 'RFQ Documents';
       let resolvedReason = '';
 
       if (isText) {
         const text = (await file.text()).slice(0, 12000);
+        const dsCheck = detectProductDatasheet(text, file.name);
         const preClass = classifyRfpOrRfq(text, file.name);
-        resolvedCategory = preClass.category;
-        resolvedMenu = preClass.targetMenu;
-        resolvedReason = preClass.reason;
+        const isDatasheet = dsCheck.isDatasheet;
+        resolvedCategory = isDatasheet ? 'Product Datasheet' : preClass.category;
+        resolvedMenu = isDatasheet ? 'Product Datasheets' : preClass.targetMenu;
+        resolvedReason = isDatasheet ? dsCheck.reason : preClass.reason;
         let savedDocId: string | undefined;
-        let savedReqs: Array<{
-          id: string;
-          requirementCode: string;
-          title: string;
-          specification: string;
-          category: string;
-          mandatory: boolean;
-          sourcePage?: number;
-        }> | undefined;
+        let savedReqs: AttachedRfqState['extractedRequirements'];
         let saveWarning = '';
+        let reusedExisting = false;
+        let resolvedTitle = cleanTitle;
         try {
           const uploaded = await apiRequestJson<{
             document: KnowledgeDoc;
@@ -668,33 +741,67 @@ export const AiAssistantView: React.FC<Props> = ({
           }>('/api/knowledge/documents', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              title: cleanTitle,
-              category: preClass.category,
-              resourceGroup: 'customer-requirements',
-              autoClassifyRfpOrRfq: true,
-              sourceFilename: file.name,
-              mimeType: 'text/plain',
-              textContent: text,
-            }),
+            body: JSON.stringify(
+              isDatasheet
+                ? {
+                    title: cleanTitle,
+                    category: 'Product Datasheet',
+                    resourceGroup: 'product-docs',
+                    sourceFilename: file.name,
+                    mimeType: 'text/plain',
+                    textContent: text,
+                  }
+                : {
+                    title: cleanTitle,
+                    category: preClass.category,
+                    resourceGroup: 'customer-requirements',
+                    autoClassifyRfpOrRfq: true,
+                    sourceFilename: file.name,
+                    mimeType: 'text/plain',
+                    textContent: text,
+                  },
+            ),
           });
           savedDocId = uploaded.document.id;
+          resolvedTitle = uploaded.document.title || cleanTitle;
           savedReqs = uploaded.document.extractedRequirements;
-          if (uploaded.classification) {
-            resolvedCategory = uploaded.classification.category;
-            resolvedMenu = uploaded.classification.targetMenu;
-            resolvedReason = uploaded.classification.reason;
-          } else if (uploaded.document.category === 'Customer RFP') {
-            resolvedCategory = 'Customer RFP';
-            resolvedMenu = 'RFP Documents';
+          if (!isDatasheet) {
+            if (uploaded.classification) {
+              resolvedCategory = uploaded.classification.category;
+              resolvedMenu = uploaded.classification.targetMenu;
+              resolvedReason = uploaded.classification.reason;
+            } else if (uploaded.document.category === 'Customer RFP') {
+              resolvedCategory = 'Customer RFP';
+              resolvedMenu = 'RFP Documents';
+            }
           }
           void onRefreshData();
         } catch (saveErr) {
-          saveWarning = saveErr instanceof Error ? saveErr.message : `Could not save to ${resolvedMenu}.`;
+          const errMsg = saveErr instanceof Error ? saveErr.message : `Could not save to ${resolvedMenu}.`;
+          const existing = await findExistingDocumentForDuplicateError(errMsg, file.name, cleanTitle);
+          if (existing) {
+            savedDocId = existing.id;
+            resolvedTitle = existing.title || cleanTitle;
+            savedReqs = existing.extractedRequirements;
+            if (existing.category === 'Product Datasheet' || existing.resourceGroup === 'product-docs') {
+              resolvedCategory = 'Product Datasheet';
+              resolvedMenu = 'Product Datasheets';
+            } else if (existing.category === 'Customer RFP') {
+              resolvedCategory = 'Customer RFP';
+              resolvedMenu = 'RFP Documents';
+            } else if (existing.category === 'Customer RFQ') {
+              resolvedCategory = 'Customer RFQ';
+              resolvedMenu = 'RFQ Documents';
+            }
+            resolvedReason = 'already saved in your library';
+            reusedExisting = true;
+          } else {
+            saveWarning = errMsg;
+          }
         }
         setAttachedRfq({
           filename: file.name,
-          title: cleanTitle,
+          title: resolvedTitle,
           docId: savedDocId,
           docCategory: resolvedCategory,
           targetMenu: resolvedMenu,
@@ -702,12 +809,28 @@ export const AiAssistantView: React.FC<Props> = ({
           extractedText: text,
           extractedRequirements: savedReqs,
         });
-        setDraftNotice(
-          savedDocId
-            ? `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} (${resolvedReason}) — saved "${file.name}" to ${resolvedMenu}.`
-            : `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} — attached "${file.name}" (${saveWarning || `not saved to ${resolvedMenu}`}).`,
-        );
+        if (reusedExisting) {
+          const msg = `This file is already uploaded — attached the existing document ("${resolvedTitle}") from ${resolvedMenu}.`;
+          setDraftNotice(msg);
+          toast.info(msg);
+        } else if (savedDocId) {
+          const shortLabel =
+            resolvedCategory === 'Product Datasheet'
+              ? 'Datasheet'
+              : resolvedCategory === 'Customer RFP'
+                ? 'RFP'
+                : 'RFQ';
+          const msg = `Detected ${shortLabel} — saved "${file.name}" to ${resolvedMenu}.`;
+          setDraftNotice(msg);
+          toast.success(msg);
+        } else {
+          const msg = `Attached "${file.name}" for this chat (${saveWarning || `not saved to ${resolvedMenu}`}).`;
+          setDraftNotice(msg);
+          toast.warning(msg);
+        }
       } else {
+        const dsCheck = detectProductDatasheet('', file.name);
+        const isDatasheetByName = dsCheck.isDatasheet;
         const preClass = classifyRfpOrRfq('', file.name);
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -715,56 +838,149 @@ export const AiAssistantView: React.FC<Props> = ({
           reader.onerror = () => reject(new Error('Could not read PDF file.'));
           reader.readAsDataURL(file);
         });
-        const uploaded = await apiRequestJson<{
-          document: KnowledgeDoc;
-          classification?: { category: 'Customer RFP' | 'Customer RFQ'; targetMenu: 'RFP Documents' | 'RFQ Documents'; reason: string };
-        }>('/api/knowledge/documents', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: cleanTitle,
-            category: preClass.category,
-            resourceGroup: 'customer-requirements',
-            autoClassifyRfpOrRfq: true,
-            sourceFilename: file.name,
-            mimeType: 'application/pdf',
-            fileBase64: dataUrl,
-          }),
-        });
-        resolvedCategory =
-          uploaded.classification?.category ??
-          (uploaded.document.category === 'Customer RFP' ? 'Customer RFP' : 'Customer RFQ');
-        resolvedMenu = resolvedCategory === 'Customer RFP' ? 'RFP Documents' : 'RFQ Documents';
-        resolvedReason = uploaded.classification?.reason || 'classified from extracted PDF text';
-        const reqs = uploaded.document.extractedRequirements ?? [];
+        let docRecord: KnowledgeDoc | null = null;
+        let classification:
+          | { category: 'Customer RFP' | 'Customer RFQ'; targetMenu: 'RFP Documents' | 'RFQ Documents'; reason: string }
+          | undefined;
+        let reusedExisting = false;
+        try {
+          const uploaded = await apiRequestJson<{
+            document: KnowledgeDoc;
+            classification?: { category: 'Customer RFP' | 'Customer RFQ'; targetMenu: 'RFP Documents' | 'RFQ Documents'; reason: string };
+          }>('/api/knowledge/documents', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              isDatasheetByName
+                ? {
+                    title: cleanTitle,
+                    category: 'Product Datasheet',
+                    resourceGroup: 'product-docs',
+                    sourceFilename: file.name,
+                    mimeType: 'application/pdf',
+                    fileBase64: dataUrl,
+                  }
+                : {
+                    title: cleanTitle,
+                    category: preClass.category,
+                    resourceGroup: 'customer-requirements',
+                    autoClassifyRfpOrRfq: true,
+                    sourceFilename: file.name,
+                    mimeType: 'application/pdf',
+                    fileBase64: dataUrl,
+                  },
+            ),
+          });
+          docRecord = uploaded.document;
+          classification = uploaded.classification;
+          void onRefreshData();
+        } catch (pdfErr) {
+          const errMsg = pdfErr instanceof Error ? pdfErr.message : 'Could not attach PDF file.';
+          const existing = await findExistingDocumentForDuplicateError(errMsg, file.name, cleanTitle);
+          if (existing) {
+            docRecord = existing;
+            reusedExisting = true;
+          } else {
+            throw pdfErr;
+          }
+        }
+        // If extracted PDF text turns out to be a product datasheet, reclassify into product-docs automatically
+        const extractedBody = (docRecord.contentText || '').slice(0, 8000);
+        const isDetectedDatasheet =
+          isDatasheetByName ||
+          docRecord.category === 'Product Datasheet' ||
+          docRecord.resourceGroup === 'product-docs' ||
+          (!reusedExisting && detectProductDatasheet(extractedBody, file.name).isDatasheet);
+
+        if (isDetectedDatasheet && !reusedExisting && docRecord.resourceGroup !== 'product-docs') {
+          try {
+            await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(docRecord.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                category: 'Product Datasheet',
+                resourceGroup: 'product-docs',
+              }),
+            });
+            void onRefreshData();
+          } catch {
+            // Keep UI state consistent even if metadata patch fails
+          }
+        }
+
+        if (isDetectedDatasheet) {
+          resolvedCategory = 'Product Datasheet';
+          resolvedMenu = 'Product Datasheets';
+          resolvedReason = reusedExisting ? 'already saved in your library' : dsCheck.reason || 'detected from PDF specifications';
+        } else {
+          resolvedCategory =
+            classification?.category ??
+            (docRecord.category === 'Customer RFP' ? 'Customer RFP' : 'Customer RFQ');
+          resolvedMenu = resolvedCategory === 'Customer RFP' ? 'RFP Documents' : 'RFQ Documents';
+          resolvedReason = reusedExisting
+            ? 'already saved in your library'
+            : classification?.reason || 'classified from extracted PDF text';
+        }
+        const reqs = docRecord.extractedRequirements ?? [];
         const summary =
-          reqs.length > 0
+          !isDetectedDatasheet && reqs.length > 0
             ? reqs.map((r) => `${r.requirementCode}: ${r.specification}`).join('\n')
-            : (uploaded.document.contentText || '').slice(0, 6000);
+            : (docRecord.contentText || '').slice(0, 6000);
         setAttachedRfq({
           filename: file.name,
-          title: uploaded.document.title || cleanTitle,
-          docId: uploaded.document.id,
+          title: docRecord.title || cleanTitle,
+          docId: docRecord.id,
           docCategory: resolvedCategory,
           targetMenu: resolvedMenu,
           classificationReason: resolvedReason,
           extractedText: summary,
-          extractedRequirements: reqs,
+          extractedRequirements: isDetectedDatasheet ? undefined : reqs,
         });
-        setDraftNotice(
-          `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} (${resolvedReason}) — saved "${file.name}" to ${resolvedMenu} and extracted ${reqs.length} item(s).`,
-        );
-        void onRefreshData();
+        if (reusedExisting) {
+          const msg = `This file is already uploaded — attached the existing document ("${docRecord.title || cleanTitle}") from ${resolvedMenu}.`;
+          setDraftNotice(msg);
+          toast.info(msg);
+        } else if (isDetectedDatasheet) {
+          const msg = `Saved datasheet "${file.name}" to Product Catalogue Datasheets.`;
+          setDraftNotice(msg);
+          toast.success(msg);
+        } else {
+          const msg = `Detected ${resolvedCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} — saved "${file.name}" to ${resolvedMenu} and extracted ${reqs.length} item(s).`;
+          setDraftNotice(msg);
+          toast.success(msg);
+        }
       }
+
+      // Immediately steer the active specialist to match the attached file type
+      const preferredKey: AgentProfile['key'] =
+        resolvedCategory === 'Customer RFQ' ? 'sales' : 'product';
+      const preferredAgent = available.find((a) => a.key === preferredKey);
+      if (preferredAgent && agentKey !== preferredAgent.key) {
+        setAgentKey(preferredAgent.key);
+        toast.info(
+          `Switched to ${preferredAgent.name} for your ${
+            resolvedCategory === 'Product Datasheet'
+              ? 'datasheet'
+              : resolvedCategory === 'Customer RFP'
+                ? 'RFP'
+                : 'RFQ'
+          }.`,
+        );
+      }
+
       if (!input.trim()) {
         setInput(
-          resolvedCategory === 'Customer RFP'
-            ? 'Here is a customer RFP. Please review the checklist requirements and build a bid solution (no quotation).'
-            : 'Here is a customer RFQ. What products should I sell, and please help me prepare an editable ETB quotation.',
+          resolvedCategory === 'Product Datasheet'
+            ? 'Please summarize this product datasheet and highlight the key specifications.'
+            : resolvedCategory === 'Customer RFP'
+              ? 'Here is a customer RFP. Please review the checklist requirements and build a bid solution (no quotation).'
+              : 'Here is a customer RFQ. What products should I sell, and please help me prepare an editable ETB quotation.',
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not attach RFP/RFQ file.');
+      const msg = err instanceof Error ? err.message : 'Could not attach document.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setUploadingRfq(false);
     }
@@ -772,57 +988,132 @@ export const AiAssistantView: React.FC<Props> = ({
 
   async function handleToggleAttachedDocType() {
     if (!attachedRfq) return;
-    const nextCategory: 'Customer RFP' | 'Customer RFQ' =
-      attachedRfq.docCategory === 'Customer RFP' ? 'Customer RFQ' : 'Customer RFP';
-    const nextMenu: 'RFP Documents' | 'RFQ Documents' =
-      nextCategory === 'Customer RFP' ? 'RFP Documents' : 'RFQ Documents';
+    const cycle: Array<{
+      category: AttachedDocCategory;
+      menu: AttachedTargetMenu;
+      resourceGroup: 'customer-requirements' | 'product-docs';
+      agent: AgentProfile['key'];
+    }> = [
+      { category: 'Customer RFP', menu: 'RFP Documents', resourceGroup: 'customer-requirements', agent: 'product' },
+      { category: 'Customer RFQ', menu: 'RFQ Documents', resourceGroup: 'customer-requirements', agent: 'sales' },
+      { category: 'Product Datasheet', menu: 'Product Datasheets', resourceGroup: 'product-docs', agent: 'product' },
+    ];
+    const currentIdx = cycle.findIndex((c) => c.category === attachedRfq.docCategory);
+    const next = cycle[(currentIdx + 1) % cycle.length];
+
     if (attachedRfq.docId) {
       try {
         await apiRequestJson(`/api/knowledge/documents/${encodeURIComponent(attachedRfq.docId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            category: nextCategory,
-            resourceGroup: 'customer-requirements',
+            category: next.category,
+            resourceGroup: next.resourceGroup,
           }),
         });
         void onRefreshData();
       } catch (err) {
-        setError(err instanceof Error ? err.message : `Could not move document to ${nextMenu}.`);
+        const msg = err instanceof Error ? err.message : `Could not move document to ${next.menu}.`;
+        setError(msg);
+        toast.error(msg);
         return;
       }
     }
     setAttachedRfq({
       ...attachedRfq,
-      docCategory: nextCategory,
-      targetMenu: nextMenu,
+      docCategory: next.category,
+      targetMenu: next.menu,
       classificationReason: 'manually selected',
     });
-    setDraftNotice(`Moved "${attachedRfq.filename}" to ${nextMenu}.`);
+    const nextAgent = available.find((a) => a.key === next.agent);
+    if (nextAgent) setAgentKey(nextAgent.key);
+    const msg = `Moved "${attachedRfq.filename}" to ${next.menu}.`;
+    setDraftNotice(msg);
+    toast.success(msg);
   }
 
-  async function handleSend(promptOverride?: string, suggestedAgent?: AgentProfile['key']) {
+  async function handleSend(
+    promptOverride?: string,
+    suggestedAgent?: AgentProfile['key'],
+    options?: {
+      attachedOverride?: AttachedRfqState | null;
+      forceNewConversation?: boolean;
+    },
+  ) {
+    const isRedirect = Boolean(options?.forceNewConversation);
     const rawUserText = (promptOverride ?? input).trim();
-    const currentRfq = promptOverride ? null : attachedRfq;
+    const currentRfq =
+      options?.attachedOverride !== undefined
+        ? options.attachedOverride
+        : promptOverride
+          ? null
+          : attachedRfq;
     if ((!rawUserText && !currentRfq) || sending || loadingConversationId || !uid) return;
 
-    const docShortLabel = currentRfq?.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ';
+    const docShortLabel =
+      currentRfq?.docCategory === 'Product Datasheet'
+        ? 'Datasheet'
+        : currentRfq?.docCategory === 'Customer RFP'
+          ? 'RFP'
+          : 'RFQ';
     const baseText =
       rawUserText ||
-      (docShortLabel === 'RFP'
-        ? 'Please review this customer RFP, extract checklist items, and build a bid solution (no quotation).'
-        : 'Please review this customer RFQ, recommend what I should sell from the catalog, and help prepare an editable ETB quotation.');
+      (docShortLabel === 'Datasheet'
+        ? 'Please summarize this product datasheet and highlight the key specifications.'
+        : docShortLabel === 'RFP'
+          ? 'Please review this customer RFP, extract checklist items, and build a bid solution (no quotation).'
+          : 'Please review this customer RFQ, recommend what I should sell from the catalog, and help prepare an editable ETB quotation.');
     const promptText = currentRfq
-      ? `${baseText}\n\n[Attached Customer ${docShortLabel}: ${currentRfq.filename}]\n${currentRfq.extractedText.slice(0, 6000)}`
+      ? `${baseText}\n\n[Attached ${
+          docShortLabel === 'Datasheet' ? 'Product Datasheet' : `Customer ${docShortLabel}`
+        }: ${currentRfq.filename}]\n${currentRfq.extractedText.slice(0, 6000)}`
       : baseText;
 
-    const owner = suggestedAgent ?? questionOwner(promptText);
-    const selected = specialist ?? (owner ? available.find(a => a.key === owner) : available[0]);
-    if (!selected || (agentKey && !specialist)) {
-      setError('This specialist is unavailable for your account.');
+    // Route on the user's explicit request first; if an RFP, RFQ, or Datasheet is attached,
+    // steer automatically to the owning teammate even if another agent was open.
+    const docOwnerKey: AgentProfile['key'] | undefined = currentRfq
+      ? currentRfq.docCategory === 'Customer RFQ'
+        ? 'sales'
+        : 'product'
+      : undefined;
+    const owner = suggestedAgent ?? docOwnerKey ?? questionOwner(baseText) ?? questionOwner(promptText);
+    const requestedAgent = suggestedAgent ? available.find(a => a.key === suggestedAgent) : undefined;
+    const docOwnerAgent = docOwnerKey && !suggestedAgent ? available.find(a => a.key === docOwnerKey) : undefined;
+    const shouldAutoRedirect = Boolean(
+      !isRedirect &&
+        docOwnerAgent &&
+        specialist &&
+        specialist.key !== docOwnerAgent.key,
+    );
+    const selected = isRedirect
+      ? requestedAgent
+      : shouldAutoRedirect
+        ? docOwnerAgent
+        : specialist ?? (owner ? available.find(a => a.key === owner) : available[0]);
+    if (!selected || (!isRedirect && !shouldAutoRedirect && agentKey && !specialist)) {
+      const msg = 'This specialist is unavailable for your account.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
+
+    if (shouldAutoRedirect && selected) {
+      toast.info(
+        `Redirected to ${selected.name} to continue with your ${docShortLabel}.`,
+      );
+    }
+
     const capturedUid = uid;
+    const effectiveNewConv = isRedirect || shouldAutoRedirect;
+    const targetConvId = effectiveNewConv ? makeId('conv') : activeConvId;
+    if (effectiveNewConv) {
+      onClearWorkflowContext?.();
+      conversationLoadSeq.current += 1;
+      setActiveConvId(targetConvId);
+      setProposals([]);
+      setMessageMetaById({});
+      setLoadingConversationId('');
+    }
     setAgentKey(selected.key);
     setSending(true);
     setError('');
@@ -847,18 +1138,19 @@ export const AiAssistantView: React.FC<Props> = ({
         ? `${baseText}\n\n📎 Attached ${docShortLabel}: ${currentRfq.filename} (saved to ${currentRfq.targetMenu})`
         : promptText,
     };
-    const nextHistory = [...messages, userMsg];
+    const baseMessages = effectiveNewConv ? [] : messages;
+    const nextHistory = [...baseMessages, userMsg];
     setMessages(nextHistory);
 
     try {
       const title =
-        messages.length === 0
-          ? promptText.slice(0, 60)
-          : conversations.find((c) => c.id === activeConvId)?.title || promptText.slice(0, 60);
+        baseMessages.length === 0
+          ? baseText.slice(0, 60)
+          : conversations.find((c) => c.id === targetConvId)?.title || baseText.slice(0, 60);
 
       try {
         await appendAiConversationMessage({
-          convId: activeConvId,
+          convId: targetConvId,
           title,
           moduleContext: selected.key,
           message: { role: 'user', content: promptText },
@@ -881,7 +1173,10 @@ export const AiAssistantView: React.FC<Props> = ({
         body: JSON.stringify({
           agent: selected.key,
           prompt: promptText,
-          history: !specialist ? [] : messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          history:
+            effectiveNewConv || !specialist
+              ? []
+              : messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
           ...(branchFilter ? { branchFilter } : {}),
           ...(workflowContext?.activeCustomerId ? { activeCustomerId: workflowContext.activeCustomerId } : {}),
           ...(workflowContext?.activeIntakeId ? { activeIntakeId: workflowContext.activeIntakeId } : {}),
@@ -901,15 +1196,37 @@ export const AiAssistantView: React.FC<Props> = ({
         toolCalls: json.toolCalls ?? [],
         citations: json.citations ?? [],
       };
+      setMessageMetaById((prev) => ({
+        ...prev,
+        [assistantMsg.id]: {
+          agentKey: selected.key,
+          userPrompt: baseText,
+          attachedRfq: currentRfq,
+        },
+      }));
       setMessages([...nextHistory, assistantMsg]);
       if (Array.isArray(json.pendingProposals) && json.pendingProposals.length > 0) {
         const incomingProposals = json.pendingProposals;
         setProposals((prev) => [...prev, ...incomingProposals]);
       }
 
+      // If the specialist says another teammate should handle this turn (and we weren't already redirected),
+      // automatically continue on the right teammate with the attached file carried over!
+      if (!options?.forceNewConversation) {
+        const suggested = detectRecommendedAgent(json.reply, selected.key, available);
+        if (suggested && currentRfq) {
+          toast.info(`Continuing with ${suggested.name} for "${currentRfq.filename}"…`);
+          void handleSend(baseText, suggested.key, {
+            attachedOverride: currentRfq,
+            forceNewConversation: true,
+          });
+          return;
+        }
+      }
+
       try {
         await appendAiConversationMessage({
-          convId: activeConvId,
+          convId: targetConvId,
           title,
           moduleContext: selected.key,
           message: {
@@ -929,7 +1246,9 @@ export const AiAssistantView: React.FC<Props> = ({
       }
     } catch (err) {
       if (auth.currentUser?.uid === capturedUid) {
-        setError(err instanceof Error ? err.message : 'Unable to reach AI Gateway.');
+        const msg = err instanceof Error ? err.message : 'Unable to reach AI Gateway.';
+        setError(msg);
+        toast.error(msg);
       }
     } finally {
       if (auth.currentUser?.uid === capturedUid) {
@@ -947,7 +1266,7 @@ export const AiAssistantView: React.FC<Props> = ({
       version: 1,
       customerId: String(p.customerId || ''),
       customerName: String(p.customerName || 'Customer'),
-      branchId: String(p.branchId || branchFilter || 'branch_addis_hq'),
+      branchId: String(p.branchId || branchFilter || 'dept_ict'),
       status: 'Draft',
       items: Array.isArray(p.items) ? (p.items as FilteredQuotation['items']) : [],
       subtotal: Number(p.subtotal ?? 0),
@@ -963,7 +1282,9 @@ export const AiAssistantView: React.FC<Props> = ({
       isDraftProposal: true,
       isSynthetic: data.provenance?.isSynthetic,
     });
-    setDraftNotice('Exported AI Draft Proposal PDF (Draft Only — not committed to Odoo 18).');
+    const msg = 'Exported AI Draft Proposal PDF (Draft Only — not committed to Odoo 18).';
+    setDraftNotice(msg);
+    toast.success('Draft proposal PDF downloaded.');
   }
 
   const canManageKb = kbData?.canManageKnowledge ?? perms.manageUsersAndIntegrations;
@@ -986,7 +1307,7 @@ export const AiAssistantView: React.FC<Props> = ({
           <div className="min-w-0">
           <div className="amu-chat-copy flex flex-wrap items-baseline gap-2.5">
             <h1 className="text-lg font-bold tracking-tight text-white">
-              {activeTab === 'assistant' ? 'Ask AMU' : 'Resources & Product Intelligence'}
+              {activeTab === 'assistant' ? 'Sales Assistant' : 'Resources & Product Intelligence'}
             </h1>
             {aiStatus && activeTab === 'assistant' && (
               <span className="text-xs font-medium text-brand-dark">
@@ -1020,7 +1341,7 @@ export const AiAssistantView: React.FC<Props> = ({
             </button>
           )}
           <ViewTabs
-            label="Ask AMU views"
+            label="Sales Assistant views"
             activeId={activeTab}
             onChange={setActiveTab}
             items={[
@@ -1119,7 +1440,7 @@ export const AiAssistantView: React.FC<Props> = ({
           )}
 
           {/* Main open chat canvas */}
-          <section className="flex min-w-0 flex-1 flex-col bg-wash" aria-label="Ask AMU conversation">
+          <section className="flex min-w-0 flex-1 flex-col bg-wash" aria-label="Sales Assistant conversation">
             <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-surface px-4 py-3 text-xs">
               <label className="flex max-w-full items-center gap-2 font-semibold text-ink">Agent
                 <select value={agentKey} disabled={sending || !!loadingConversationId}
@@ -1135,7 +1456,7 @@ export const AiAssistantView: React.FC<Props> = ({
                 </select>
               </label>
               <span className="text-muted">{agentError || (specialist ? SPECIALISTS[specialist.key].title :
-                agents.length && !available.length ? 'No agents assigned. Contact your administrator.' : 'Pick a teammate or let AMU route your question.')}</span>
+                agents.length && !available.length ? 'No agents assigned. Contact your administrator.' : 'Pick a teammate or let the assistant route your question.')}</span>
             </div>
             {/* Slim toolbar shown when sidebar is collapsed or on mobile */}
             <div
@@ -1176,7 +1497,7 @@ export const AiAssistantView: React.FC<Props> = ({
               {messages.length === 0 ? (
                 <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-6 py-10">
                   <h2 className="text-xl font-bold tracking-tight text-ink">
-                    {specialist ? `${SPECIALISTS[specialist.key].emoji} Hey, I'm ${specialist.name}!` : 'Meet your Ask AMU team'}
+                    {specialist ? `${SPECIALISTS[specialist.key].emoji} Hey, I'm ${specialist.name}!` : 'Meet your Sales Intelligence team'}
                   </h2>
                   <p className="mt-1.5 max-w-lg text-center text-sm text-copy">
                     {specialist ? scope(specialist) : 'Pick anyone below to chat, or just ask a question and the right teammate will jump in.'}
@@ -1225,7 +1546,25 @@ export const AiAssistantView: React.FC<Props> = ({
                 </div>
               ) : (
                 <div className="mx-auto max-w-3xl space-y-6 px-5 py-6 sm:px-6">
-                  {messages.map((msg) => (
+                  {messages.map((msg) => {
+                    const msgMeta = messageMetaById[msg.id];
+                    const msgAgentKey = msgMeta?.agentKey ?? specialist?.key;
+                    const msgAgent = msgAgentKey ? available.find((a) => a.key === msgAgentKey) : undefined;
+                    const recommendedAgent =
+                      msg.role === 'assistant'
+                        ? detectRecommendedAgent(msg.content, msgAgentKey, available)
+                        : null;
+                    const redirectRfq = msgMeta?.attachedRfq ?? null;
+                    const redirectPrompt =
+                      msgMeta?.userPrompt ||
+                      lastChatRequest?.prompt ||
+                      (redirectRfq
+                        ? redirectRfq.docCategory === 'Customer RFP'
+                          ? 'Please review this customer RFP, extract checklist items, and build a bid solution (no quotation).'
+                          : 'Please review this customer RFQ, recommend what I should sell from the catalog, and help prepare an editable ETB quotation.'
+                        : '');
+
+                    return (
                     <div
                       key={msg.id}
                       className={msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
@@ -1237,14 +1576,14 @@ export const AiAssistantView: React.FC<Props> = ({
                       ) : (
                         <div className="w-full space-y-2 rounded-2xl border border-line bg-wash px-5 py-4 shadow-xs">
                           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-success-dark">
-                            {specialist && <span aria-hidden="true" className="text-sm leading-none">{SPECIALISTS[specialist.key].emoji}</span>}
-                            <span>{specialist?.name || 'AMU'}</span>
+                            {msgAgent && <span aria-hidden="true" className="text-sm leading-none">{SPECIALISTS[msgAgent.key].emoji}</span>}
+                            <span>{msgAgent?.name || 'Assistant'}</span>
                           </div>
                           <FormattedAssistantMessage content={msg.content} />
                           {((msg.toolCalls?.length ?? 0) > 0 || (msg.citations?.length ?? 0) > 0) && (
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-slate-500">
                               {msg.toolCalls && msg.toolCalls.length > 0 && (
-                                <span>Authorized AMU data</span>
+                                <span>Authorized department data</span>
                               )}
                               {msg.toolCalls &&
                                 msg.toolCalls.length > 0 &&
@@ -1255,10 +1594,60 @@ export const AiAssistantView: React.FC<Props> = ({
                               )}
                             </div>
                           )}
+                          {recommendedAgent && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/25 bg-brand-soft/60 px-3 py-2">
+                              <span className="text-xs text-ink">
+                                <strong className="font-semibold">
+                                  {SPECIALISTS[recommendedAgent.key].emoji} {recommendedAgent.name}
+                                </strong>{' '}
+                                can help with this{redirectRfq ? ` using "${redirectRfq.filename}"` : ''}.
+                              </span>
+                              <button
+                                type="button"
+                                disabled={sending}
+                                onClick={() => {
+                                  toast.info(
+                                    redirectRfq
+                                      ? `Switching to ${recommendedAgent.name} with "${redirectRfq.filename}"…`
+                                      : `Switching to ${recommendedAgent.name}…`,
+                                  );
+                                  void handleSend(redirectPrompt, recommendedAgent.key, {
+                                    attachedOverride: redirectRfq,
+                                    forceNewConversation: true,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-dark disabled:opacity-50"
+                              >
+                                <span>
+                                  {redirectRfq
+                                    ? `Send to ${SPECIALISTS[recommendedAgent.key].emoji} ${recommendedAgent.name} with ${redirectRfq.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ'}`
+                                    : `Switch to ${SPECIALISTS[recommendedAgent.key].emoji} ${recommendedAgent.name}`}
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                          {redirectRfq?.docCategory === 'Product Datasheet' && onOpenProductsReferences && (
+                            <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] text-muted">
+                                Stored in <strong>Products → Datasheets &amp; Docs</strong>.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={onOpenProductsReferences}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                Open in Products &amp; Datasheets
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
                           {onBuildSolutionFromChat &&
                             lastChatRequest &&
+                            lastChatRequest.docCategory !== 'Product Datasheet' &&
                             msg.id === messages[messages.length - 1]?.id &&
-                            /rfq|quote|quotation|sell|sale|buy|office|infrastructure|laptop|printer|server|switch|ups|solution/i.test(
+                            /rfq|rfp|quote|quotation|sell|sale|buy|office|infrastructure|laptop|printer|server|switch|ups|solution/i.test(
                               `${lastChatRequest.prompt} ${msg.content}`,
                             ) && (
                               <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
@@ -1273,7 +1662,10 @@ export const AiAssistantView: React.FC<Props> = ({
                                     onBuildSolutionFromChat({
                                       title: lastChatRequest.title,
                                       notes: lastChatRequest.prompt,
-                                      documentCategory: lastChatRequest.docCategory,
+                                      documentCategory:
+                                        lastChatRequest.docCategory === 'Customer RFP'
+                                          ? 'Customer RFP'
+                                          : 'Customer RFQ',
                                       sourceDocumentIds: lastChatRequest.docId ? [lastChatRequest.docId] : undefined,
                                       requirements: lastChatRequest.requirements?.map((r) => ({
                                         id: r.id,
@@ -1300,13 +1692,13 @@ export const AiAssistantView: React.FC<Props> = ({
                         </div>
                       )}
                     </div>
-                  ))}
+                  );})}
 
                   {sending && (
                     <div className="space-y-1" role="status">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
                         {specialist && <span aria-hidden="true" className="text-sm leading-none">{SPECIALISTS[specialist.key].emoji}</span>}
-                        <span>{specialist?.name || 'AMU'}</span>
+                        <span>{specialist?.name || 'Assistant'}</span>
                       </div>
                       <p className="text-sm text-muted">Looking that up for you…</p>
                     </div>
@@ -1344,6 +1736,7 @@ export const AiAssistantView: React.FC<Props> = ({
                           onClick={() => {
                             void navigator.clipboard?.writeText(`${prop.title}\n${prop.summary}`);
                             setDraftNotice('Copied draft summary to clipboard.');
+                            toast.success('Copied draft summary to clipboard.');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-edge bg-line px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-brand-soft whitespace-nowrap"
                         >
@@ -1406,16 +1799,27 @@ export const AiAssistantView: React.FC<Props> = ({
                       <Paperclip className="h-3.5 w-3.5 shrink-0 text-brand" />
                       <strong className="truncate">{attachedRfq.filename}</strong>
                       <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand-dark">
-                        Detected: {attachedRfq.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} → {attachedRfq.targetMenu}
+                        {attachedRfq.docCategory === 'Product Datasheet'
+                          ? 'Datasheet → Products'
+                          : `${attachedRfq.docCategory === 'Customer RFP' ? 'RFP' : 'RFQ'} → ${attachedRfq.targetMenu}`}
                       </span>
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
+                      {attachedRfq.docCategory === 'Product Datasheet' && onOpenProductsReferences && (
+                        <button
+                          type="button"
+                          onClick={onOpenProductsReferences}
+                          className="text-[11px] font-semibold text-success-dark hover:underline"
+                        >
+                          Open Products
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleToggleAttachedDocType()}
                         className="text-[11px] font-semibold text-brand hover:underline"
                       >
-                        Switch to {attachedRfq.docCategory === 'Customer RFP' ? 'RFQ' : 'RFP'}
+                        Change type
                       </button>
                       <button
                         type="button"
@@ -1460,14 +1864,14 @@ export const AiAssistantView: React.FC<Props> = ({
                         void handleSend();
                       }
                     }}
-                    aria-label="Ask AMU a question"
+                    aria-label="Ask the Sales Assistant a question"
                     placeholder='Ask what to sell or attach an RFP / RFQ (auto-saved to the right menu)…'
                     className="max-h-36 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:ring-0"
                   />
                   <button
                     type="submit"
                     disabled={sending || uploadingRfq || !!loadingConversationId || !available.length || (!input.trim() && !attachedRfq)}
-                    aria-label={sending ? 'Sending question' : 'Send message to AMU'}
+                    aria-label={sending ? 'Sending question' : 'Send message'}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-success text-white shadow-xs transition-colors hover:bg-success-dark disabled:bg-brand-soft disabled:text-slate-500"
                   >
                     <ArrowUp className="h-4 w-4" />
@@ -1516,16 +1920,18 @@ export const AiAssistantView: React.FC<Props> = ({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
               });
-              setKbNotice(
-                `Indexed "${res.document.title}" (${res.chunksCreated} chunk(s), status=${res.document.status}).${
-                  res.warnings.length > 0 ? ` ${res.warnings[0]}` : ''
-                }`,
-              );
+              const notice = `Indexed "${res.document.title}" (${res.chunksCreated} chunk(s), status=${res.document.status}).${
+                res.warnings.length > 0 ? ` ${res.warnings[0]}` : ''
+              }`;
+              setKbNotice(notice);
+              toast.success(`Saved "${res.document.title}" to references.`);
               await fetchKnowledgeBase();
               await onRefreshData();
               return true;
             } catch (err) {
-              setKbError(err instanceof Error ? err.message : 'Document ingestion failed.');
+              const msg = err instanceof Error ? err.message : 'Document ingestion failed.';
+              setKbError(msg);
+              toast.error(msg);
               await fetchKnowledgeBase();
               return false;
             } finally {
@@ -1540,8 +1946,14 @@ export const AiAssistantView: React.FC<Props> = ({
             setInput(promptText);
             setActiveTab('assistant');
           }}
-          onSetNotice={setKbNotice}
-          onSetError={setKbError}
+          onSetNotice={(msg) => {
+            setKbNotice(msg);
+            if (msg) toast.success(msg);
+          }}
+          onSetError={(msg) => {
+            setKbError(msg);
+            if (msg) toast.error(msg);
+          }}
         />
       )}
     </div>

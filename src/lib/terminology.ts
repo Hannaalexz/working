@@ -23,7 +23,7 @@ export const TERMS = {
   referenceDocumentSearch: 'Reference Document Search',
   demoDataNotice: 'Demo Data – Not Live Business Records',
   aiUnavailableBasicAnalysis: 'AI Unavailable – Basic Analysis Active',
-  selectedBranch: 'Selected Branch',
+  selectedBranch: 'Selected Department',
 } as const;
 
 export const ACTIONS = {
@@ -61,7 +61,7 @@ export const ACTIONS = {
   saveDocument: 'Save Document',
   extractDocAgain: 'Re-read Document',
   updateDocumentSearch: 'Update Document Search',
-  askAmuAboutDocs: 'Ask AMU About These Documents',
+  askAmuAboutDocs: 'Ask AI About These Documents',
   checkPricingApprovalRules: 'Check Pricing & Approval Rules',
   checkAndSaveQuotationDraft: 'Check & Save Quotation Draft',
   exportSolutionReport: 'Export Solution Report',
@@ -84,9 +84,9 @@ export const ACTION_HINTS = {
   confirmAndSendToOdoo:
     'Submit this approved quotation draft to Odoo. This action may create an official business record.',
   saveCustomerLead:
-    'Save this customer information in AMU. This does not create a customer in Odoo.',
+    'Save this customer information in your department workspace. This does not create a customer in Odoo.',
   saveDocument:
-    'Store this document in AMU and make its contents searchable.',
+    'Store this document in your department workspace and make its contents searchable.',
   createCustomerInOdoo:
     'Send this qualified lead to Odoo so an official customer record can be created.',
   checkPricingApprovalRules:

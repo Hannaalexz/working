@@ -134,7 +134,7 @@ export function createAuthenticatedApiClient(
         throw new ApiRequestError(
           503,
           'BACKEND_UNREACHABLE',
-          'Unable to reach the AMU backend server. Ensure the backend is running (npm run dev) and retry.',
+          'Unable to reach the backend server. Ensure the backend is running (npm run dev) and retry.',
         );
       }
     };
@@ -155,7 +155,7 @@ export function createAuthenticatedApiClient(
         throw new ApiRequestError(
           response.status,
           'BACKEND_HTML_ERROR',
-          'API request returned an HTML page instead of JSON. Ensure the AMU Express server (npm run dev) is running and handling /api routes.',
+          'API request returned an HTML page instead of JSON. Ensure the Express server (npm run dev) is running and handling /api routes.',
         );
       }
       const { code, message } = buildErrorMessageForStatus(response.status, serverMessage);
@@ -173,7 +173,7 @@ export function createAuthenticatedApiClient(
       throw new ApiRequestError(
         502,
         'INVALID_API_RESPONSE',
-        'Backend API returned HTML instead of JSON. Ensure the AMU Express server (npm run dev) is running and /api requests are routed to Express rather than frontend index.html.',
+        'Backend API returned HTML instead of JSON. Ensure the Express server (npm run dev) is running and /api requests are routed to Express rather than frontend index.html.',
       );
     }
 

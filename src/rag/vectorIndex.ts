@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AuthContext } from '../types/enterprise.ts';
+import { normalizeDepartmentId } from '../lib/departments.ts';
 import { cosineSimilarity } from './embeddings.ts';
 import type {
   ChunkMetadata,
@@ -45,17 +46,17 @@ export function isChunkMetadataAuthorized(
     return false;
   }
   if (metadata.allowedBranchIds && metadata.allowedBranchIds.length > 0) {
+    const normalizedDocDepts = metadata.allowedBranchIds.map((b) => normalizeDepartmentId(b));
     if (
       branchFilter &&
       branchFilter !== 'ALL' &&
-      !metadata.allowedBranchIds.includes(branchFilter)
+      !normalizedDocDepts.includes(normalizeDepartmentId(branchFilter))
     ) {
       return false;
     }
     if (!authContext.allowAllBranches) {
-      const hasSharedBranch = metadata.allowedBranchIds.some((b) =>
-        authContext.allowedBranchIds.includes(b),
-      );
+      const userDepts = new Set(authContext.allowedBranchIds.map((b) => normalizeDepartmentId(b)));
+      const hasSharedBranch = normalizedDocDepts.some((b) => userDepts.has(b));
       if (!hasSharedBranch) return false;
     }
   }

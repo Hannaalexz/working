@@ -31,6 +31,15 @@ import {
   type ServerUserAssignment,
 } from './authPersistence.ts';
 
+import {
+  DEFAULT_DEPARTMENT_ID,
+  normalizeDepartmentId,
+} from '../lib/departments.ts';
+import {
+  getConfiguredDepartmentLabel,
+  isValidConfiguredDepartmentId,
+} from './departmentDirectory.ts';
+
 const adminApp = getApps().length
   ? getApp()
   : initializeApp({
@@ -41,7 +50,7 @@ export const adminAuth = getAuth(adminApp);
 
 // Test fixture constant only; never acts as a hardcoded personal admin in production runtime.
 export const BOOTSTRAP_ADMIN_EMAIL = 'bootstrap-admin@amu.test';
-const DEFAULT_BRANCH_ID = 'branch_addis_hq';
+const DEFAULT_BRANCH_ID = DEFAULT_DEPARTMENT_ID;
 const ENTERPRISE_WIDE_BRANCH_ROLES = new Set<EnterpriseRole>([
   EnterpriseRole.SYSTEM_ADMIN,
   EnterpriseRole.EXECUTIVE,
@@ -328,6 +337,7 @@ function validateAndBuildAssignment(
         : {}),
     branchId: resolvedBranchId,
     ...(normalizedAllowedBranches ? { allowedBranchIds: normalizedAllowedBranches } : {}),
+    departmentSelected: true,
     active: input.active ?? existing?.active ?? true,
     provisioned: true,
     updatedAt: new Date().toISOString(),
@@ -362,7 +372,7 @@ export async function saveServerAmuGroupAsync(input: {
   }
   const existing = input.id ? await activePersistence.groups.getGroupById(input.id.trim()) : null;
   if (input.id && !existing) {
-    throw new AuthActionError(`AMU group '${input.id}' not found.`, 404);
+    throw new AuthActionError(`access group '${input.id}' not found.`, 404);
   }
   let normalized: AmuGroup;
   try {
@@ -371,12 +381,12 @@ export async function saveServerAmuGroupAsync(input: {
       existing,
     });
   } catch (err) {
-    throw new AuthActionError(err instanceof Error ? err.message : 'Invalid AMU group payload.', 400);
+    throw new AuthActionError(err instanceof Error ? err.message : 'Invalid access group payload.', 400);
   }
   if (!existing) {
     const duplicate = await activePersistence.groups.getGroupById(normalized.id);
     if (duplicate) {
-      throw new AuthActionError(`AMU group '${normalized.name}' already exists.`, 409);
+      throw new AuthActionError(`access group '${normalized.name}' already exists.`, 409);
     }
   }
   if (
@@ -399,7 +409,7 @@ export async function saveServerAmuGroupAsync(input: {
     outcome: 'SUCCESS',
     path: existing ? `/api/admin/groups/${saved.id}` : '/api/admin/groups',
     resourceId: saved.id,
-    detail: `${existing ? 'Updated' : 'Created'} AMU group '${saved.name}' (agents=[${saved.allowedAgents.join(',')}])${input.reason ? `; reason: ${input.reason}` : ''}`,
+    detail: `${existing ? 'Updated' : 'Created'} access group '${saved.name}' (agents=[${saved.allowedAgents.join(',')}])${input.reason ? `; reason: ${input.reason}` : ''}`,
     metadata: {
       groupId: saved.id,
       groupName: saved.name,
@@ -503,7 +513,7 @@ export async function setServerUserAssignmentAsync(input: {
   let validatedGroupIds: string[] | undefined = undefined;
   if (input.groupIds !== undefined) {
     if (!Array.isArray(input.groupIds) || input.groupIds.length === 0) {
-      throw new AuthActionError('Select at least one AMU group when assigning groups.', 400);
+      throw new AuthActionError('Select at least one access group when assigning groups.', 400);
     }
     const allGroups = await listServerAmuGroupsAsync();
     const byId = new Map(allGroups.map((g) => [g.id, g]));
@@ -512,7 +522,7 @@ export async function setServerUserAssignmentAsync(input: {
       const gid = String(rawId || '').trim();
       const found = byId.get(gid);
       if (!found) {
-        throw new AuthActionError(`Unknown AMU group '${gid}'.`, 400);
+        throw new AuthActionError(`Unknown access group '${gid}'.`, 400);
       }
       if (!matchedGroups.some((g) => g.id === found.id)) {
         matchedGroups.push(found);
@@ -747,11 +757,108 @@ export function resetServerAuthStateForTests(options: {
   activePersistence = new InMemoryAuthPersistence();
 }
 
+export async function setOwnInitialDepartmentAsync(input: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  departmentId: unknown;
+}): Promise<{
+  uid: string;
+  email: string;
+  branchId: string;
+  departmentId: string;
+  departmentName: string;
+  departmentSelected: true;
+}> {
+  const cleanUid = input.uid.trim();
+  const normalizedEmail = input.email.trim().toLowerCase();
+  if (!cleanUid || !normalizedEmail) {
+    throw new AuthActionError('Verified account identity is required.', 401);
+  }
+  const cleanDept = typeof input.departmentId === 'string' ? input.departmentId.trim() : '';
+  if (!isValidConfiguredDepartmentId(cleanDept)) {
+    throw new AuthActionError(
+      'Select a valid active department group configured by your administrator.',
+      400,
+    );
+  }
+
+  let alreadyLocked = false;
+  const txResult = await activePersistence.users.updateUserAssignment(cleanUid, (existing) => {
+    if (existing) {
+      if (existing.departmentSelected || existing.role === EnterpriseRole.SYSTEM_ADMIN) {
+        alreadyLocked = true;
+        return existing;
+      }
+      if (
+        existing.updatedByUid &&
+        existing.updatedByUid !== 'auto-provision-auditor' &&
+        existing.updatedByUid !== 'self-registration-department'
+      ) {
+        alreadyLocked = true;
+        return existing;
+      }
+      return {
+        ...existing,
+        branchId: cleanDept,
+        allowedBranchIds: [cleanDept],
+        departmentSelected: true,
+        updatedAt: new Date().toISOString(),
+        updatedByUid: 'self-registration-department',
+      };
+    }
+    return {
+      uid: cleanUid,
+      email: normalizedEmail,
+      displayName: (input.displayName?.trim() || normalizedEmail.split('@')[0] || 'User').slice(0, 120),
+      role: EnterpriseRole.SALES_REP,
+      groupIds: [BUILT_IN_AMU_GROUP_IDS.SALES_REP],
+      branchId: cleanDept,
+      allowedBranchIds: [cleanDept],
+      departmentSelected: true,
+      active: true,
+      provisioned: true,
+      updatedAt: new Date().toISOString(),
+      updatedByUid: 'self-registration-department',
+    };
+  });
+
+  if (alreadyLocked) {
+    throw new AuthActionError(
+      'Your department group is already assigned. Contact your administrator to change departments.',
+      409,
+    );
+  }
+
+  await recordAuditAsync({
+    actorUid: cleanUid,
+    actorEmail: normalizedEmail,
+    actorRole: txResult.current.role,
+    targetUid: cleanUid,
+    category: 'AUTH',
+    action: 'DEPARTMENT_SELECTED',
+    outcome: 'SUCCESS',
+    path: '/api/auth/register-department',
+    resourceId: cleanDept,
+    branchId: cleanDept,
+    detail: `User selected initial department group '${getConfiguredDepartmentLabel(cleanDept)}'.`,
+  });
+
+  return {
+    uid: cleanUid,
+    email: normalizedEmail,
+    branchId: cleanDept,
+    departmentId: cleanDept,
+    departmentName: getConfiguredDepartmentLabel(cleanDept),
+    departmentSelected: true,
+  };
+}
+
 export function isBranchAuthorized(authContext: AuthContext, branchId: string): boolean {
-  const cleanBranchId = branchId.trim();
+  const cleanBranchId = normalizeDepartmentId(branchId);
   if (!cleanBranchId) return false;
   if (authContext.allowAllBranches) return true;
-  return authContext.allowedBranchIds.includes(cleanBranchId);
+  return authContext.allowedBranchIds.some((id) => normalizeDepartmentId(id) === cleanBranchId);
 }
 
 export function recordBranchDenialAudit(
@@ -769,7 +876,7 @@ export function recordBranchDenialAudit(
     path,
     resourceId: requestedBranchId,
     branchId: authContext.branchId,
-    detail: `Unauthorized branch request '${requestedBranchId}' (allowed: [${authContext.allowedBranchIds.join(', ')}])`,
+    detail: `Unauthorized department request '${requestedBranchId}' (allowed: [${authContext.allowedBranchIds.join(', ')}])`,
   });
 }
 
@@ -778,9 +885,10 @@ function toAuthContext(
   emailVerified: boolean,
   allGroups?: AmuGroup[],
 ): AuthContext {
+  const primaryBranchId = normalizeDepartmentId(record.branchId);
   const allowedBranchIds = record.allowedBranchIds?.length
-    ? Array.from(new Set([record.branchId, ...record.allowedBranchIds]))
-    : [record.branchId];
+    ? Array.from(new Set([primaryBranchId, ...record.allowedBranchIds.map((id) => normalizeDepartmentId(id))]))
+    : [primaryBranchId];
 
   if (record.groupIds && record.groupIds.length > 0) {
     const groupPool = allGroups ?? getDefaultBuiltInAmuGroups();
@@ -792,15 +900,18 @@ function toAuthContext(
       groups: assignedGroups,
       fallbackRole: record.role,
     });
+    const allowAllBranches =
+      resolved.allowAllBranches || ENTERPRISE_WIDE_BRANCH_ROLES.has(resolved.role);
     return {
       uid: record.uid,
       email: record.email,
       emailVerified,
       displayName: record.displayName,
       role: resolved.role,
-      branchId: record.branchId,
+      branchId: primaryBranchId,
       allowedBranchIds,
-      allowAllBranches: resolved.allowAllBranches,
+      allowAllBranches,
+      departmentSelected: Boolean(record.departmentSelected || allowAllBranches),
       active: record.active,
       permissions: resolved.permissions,
       groupIds: resolved.groupIds,
@@ -816,9 +927,10 @@ function toAuthContext(
     emailVerified,
     displayName: record.displayName,
     role: record.role,
-    branchId: record.branchId,
+    branchId: primaryBranchId,
     allowedBranchIds,
     allowAllBranches,
+    departmentSelected: Boolean(record.departmentSelected || allowAllBranches),
     active: record.active,
     permissions: { ...ROLE_PERMISSIONS[record.role] },
   };
@@ -939,7 +1051,7 @@ export async function resolveServerAuthContextAsync(
         path: '/api/auth',
         resourceId: uid,
         branchId: boundRecord.branchId,
-        detail: `Verified login claimed pre-provisioned AMU account (${boundRecord.groupIds?.join(', ') || boundRecord.role}).`,
+        detail: `Verified login claimed pre-provisioned workspace account (${boundRecord.groupIds?.join(', ') || boundRecord.role}).`,
       });
       record = boundRecord;
     }
@@ -1245,7 +1357,7 @@ export function requireAnyAgent(...candidates: AgentKey[]) {
           detail: `Agent access denied. Requires one of [${candidates.join(', ')}]; granted=[${ctx.allowedAgents.join(', ') || 'none'}].`,
         });
         res.status(403).json({
-          error: `Forbidden: Your assigned AMU groups do not authorize access to the required agent (${candidates.join(' or ')}).`,
+          error: `Forbidden: Your assigned access groups do not authorize access to the required assistant (${candidates.join(' or ')}).`,
         });
         return;
       }

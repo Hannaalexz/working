@@ -1099,7 +1099,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       draft.targetBranchId ||
       (branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all' ? branchFilter : '') ||
       data.branches[0]?.id ||
-      'branch_addis_hq';
+      'dept_ict';
     const now = new Date().toISOString();
     const payloadToSave: SolutionDraft = {
       ...draft,
@@ -1422,7 +1422,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       cleanText.length < 160;
     if (looksLikeUnattachedDocRef) {
       setSolutionDraftError(
-        'No RFP/RFQ document is attached to this solution yet. Select your uploaded document below (or click "Open in Ask AMU Chat" to attach it and prepare together) so AI uses real requirements instead of guessing.',
+        'No RFP/RFQ document is attached to this solution yet. Select your uploaded document below (or click "Open in Sales Assistant" to attach it and prepare together) so AI uses real requirements instead of guessing.',
       );
       return;
     }
@@ -1650,7 +1650,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       setSolutionDraftNotice(
         draft.allowQuotation === false
           ? 'Solution approved (documented only — no quotation created).'
-          : 'Solution approved! You can now continue to prepare an AMU quotation draft.',
+          : 'Solution approved! You can now continue to prepare a quotation draft.',
       );
     }
   }
@@ -1908,7 +1908,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           <div className="flex justify-between gap-3">
                             <dt className="text-slate-500">Source</dt>
                             <dd className="font-semibold text-ink">
-                              {selectedNormalized.product.localBranchId ? 'AMU local catalogue' : selectedNormalized.provenance.isSynthetic
+                              {selectedNormalized.product.localBranchId ? 'Department catalogue' : selectedNormalized.provenance.isSynthetic
                                 ? 'Demo Catalogue (Sample Data)'
                                 : 'Live Odoo Catalogue'}
                             </dd>
@@ -2026,10 +2026,16 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                           title: 'Warranty',
                           rows: [
                             [
-                              'Standard Warranty',
-                              selectedNormalized.product.warrantyMonths > 0
-                                ? `${selectedNormalized.product.warrantyMonths} months`
+                              'Manufacturer Warranty',
+                              (selectedNormalized.product.manufacturerWarrantyMonths ?? selectedNormalized.product.warrantyMonths) > 0
+                                ? `${selectedNormalized.product.manufacturerWarrantyMonths ?? selectedNormalized.product.warrantyMonths} months`
                                 : undefined,
+                            ],
+                            [
+                              'Company Warranty (optional)',
+                              (selectedNormalized.product.companyWarrantyMonths ?? 0) > 0
+                                ? `${selectedNormalized.product.companyWarrantyMonths} months`
+                                : 'Not included',
                             ],
                           ],
                         },
@@ -2653,7 +2659,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                     >
                                       {p.name}
                                     </button>
-                                    {p.localBranchId && <StatusBadge tone="info">AMU local</StatusBadge>}
+                                    {p.localBranchId && <StatusBadge tone="info">Dept local</StatusBadge>}
                                     {item.lifecycleStatus !== 'Active' && (
                                       <span
                                         className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getLifecycleBadgeClass(

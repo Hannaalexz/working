@@ -168,6 +168,14 @@ export interface InstalledAssetIntelligence {
   warrantyExpiry: string | null;
   warrantyStatus: WarrantyStatus;
   daysUntilWarrantyExpiry: number | null;
+  manufacturerWarrantyStart: string | null;
+  manufacturerWarrantyExpiry: string | null;
+  manufacturerWarrantyStatus: WarrantyStatus;
+  manufacturerDaysUntilExpiry: number | null;
+  companyWarrantyStart: string | null;
+  companyWarrantyExpiry: string | null;
+  companyWarrantyStatus: WarrantyStatus | 'none';
+  companyDaysUntilExpiry: number | null;
   equipmentAgeYears: number | null;
   assetStatus: string;
   lifecycleStatus: InstalledLifecycleStatus;
@@ -306,36 +314,71 @@ export function buildInstalledBaseIntelligence(params: {
     }
     if (!customer) missingInformation.push('Customer ownership is missing or unconfirmed.');
     if (!product) missingInformation.push('Confirmed catalog/product relationship.');
-    const invalidWarrantyStart = rawWarrantyStart !== null && warrantyStart === null;
-    if (invalidWarrantyStart) {
-      missingInformation.push('Recorded warranty start date is invalid.');
-    }
+    const rawMfrStart = meaningfulText(asset.manufacturerWarrantyStart) ?? rawWarrantyStart;
+    const rawMfrExpiry = meaningfulText(asset.manufacturerWarrantyExpiry) ?? rawWarrantyExpiry;
+    const mfrStart = normalizeDate(asset.manufacturerWarrantyStart) ?? warrantyStart;
+    const mfrExpiry = normalizeDate(asset.manufacturerWarrantyExpiry) ?? warrantyExpiry;
 
-    let warrantyStatus: WarrantyStatus = 'missing';
-    let daysUntilWarrantyExpiry: number | null = null;
-    if (warrantyExpiry) {
-      const expiryTime = Date.parse(`${warrantyExpiry}T00:00:00Z`);
-      if (!Number.isFinite(expiryTime)) {
-        warrantyStatus = 'invalid';
-      } else if (invalidWarrantyStart) {
-        warrantyStatus = 'invalid';
-      } else if (warrantyStart && Date.parse(`${warrantyStart}T00:00:00Z`) > expiryTime) {
-        warrantyStatus = 'invalid';
-        missingInformation.push('Warranty start is inconsistent with warranty expiry.');
-      } else {
-        daysUntilWarrantyExpiry = Math.round((expiryTime - refTime) / 86400000);
-        warrantyStatus =
-          daysUntilWarrantyExpiry < 0
-            ? 'expired'
-            : daysUntilWarrantyExpiry <= attentionDays
-              ? 'approaching-expiry'
-              : 'active';
+    const rawCompanyStart = meaningfulText(asset.companyWarrantyStart);
+    const rawCompanyExpiry = meaningfulText(asset.companyWarrantyExpiry);
+    const companyStart = normalizeDate(asset.companyWarrantyStart);
+    const companyExpiry = normalizeDate(asset.companyWarrantyExpiry);
+
+    const evaluateWarrantyWindow = (
+      rawStart: string | null,
+      start: string | null,
+      rawExpiry: string | null,
+      expiry: string | null,
+      label: string,
+    ): { status: WarrantyStatus; daysLeft: number | null } => {
+      const badStart = rawStart !== null && start === null;
+      if (badStart) {
+        missingInformation.push(`Recorded ${label} start date is invalid.`);
       }
-    } else if (!rawWarrantyExpiry) {
-      warrantyStatus = 'unknown';
-    } else {
-      warrantyStatus = 'invalid';
-    }
+      if (expiry) {
+        const expiryTime = Date.parse(`${expiry}T00:00:00Z`);
+        if (!Number.isFinite(expiryTime) || badStart) {
+          return { status: 'invalid', daysLeft: null };
+        }
+        if (start && Date.parse(`${start}T00:00:00Z`) > expiryTime) {
+          missingInformation.push(`${label} start is inconsistent with expiry.`);
+          return { status: 'invalid', daysLeft: null };
+        }
+        const daysLeft = Math.round((expiryTime - refTime) / 86400000);
+        return {
+          status: daysLeft < 0 ? 'expired' : daysLeft <= attentionDays ? 'approaching-expiry' : 'active',
+          daysLeft,
+        };
+      }
+      if (!rawExpiry) return { status: 'unknown', daysLeft: null };
+      return { status: 'invalid', daysLeft: null };
+    };
+
+    const mfrEval = evaluateWarrantyWindow(rawMfrStart, mfrStart, rawMfrExpiry, mfrExpiry, 'manufacturer warranty');
+    const hasCompanyWarranty = Boolean(rawCompanyExpiry || rawCompanyStart || (asset.companyWarrantyMonths ?? 0) > 0);
+    const companyEval: { status: WarrantyStatus | 'none'; daysLeft: number | null } = hasCompanyWarranty
+      ? evaluateWarrantyWindow(rawCompanyStart, companyStart, rawCompanyExpiry, companyExpiry, 'company warranty')
+      : { status: 'none', daysLeft: null };
+
+    const pickLatest =
+      companyExpiry && (!mfrExpiry || companyExpiry >= mfrExpiry) && companyEval.status !== 'none'
+        ? {
+            start: companyStart,
+            expiry: companyExpiry,
+            status: companyEval.status,
+            daysLeft: companyEval.daysLeft,
+          }
+        : {
+            start: mfrStart,
+            expiry: mfrExpiry,
+            status: mfrEval.status,
+            daysLeft: mfrEval.daysLeft,
+          };
+
+    const effectiveWarrantyStart = pickLatest.start ?? warrantyStart;
+    const effectiveWarrantyExpiry = pickLatest.expiry ?? warrantyExpiry;
+    const warrantyStatus: WarrantyStatus = pickLatest.status;
+    const daysUntilWarrantyExpiry: number | null = pickLatest.daysLeft;
 
     const lifecycleStatus: InstalledLifecycleStatus =
       !product || !product.lifecycleStatus || product.lifecycleStatus === 'Unknown'
@@ -404,10 +447,18 @@ export function buildInstalledBaseIntelligence(params: {
       serialNumber: serial,
       assetTag,
       installationDate: installDate,
-      warrantyStart,
-      warrantyExpiry,
+      warrantyStart: effectiveWarrantyStart,
+      warrantyExpiry: effectiveWarrantyExpiry,
       warrantyStatus,
       daysUntilWarrantyExpiry,
+      manufacturerWarrantyStart: mfrStart,
+      manufacturerWarrantyExpiry: mfrExpiry,
+      manufacturerWarrantyStatus: mfrEval.status,
+      manufacturerDaysUntilExpiry: mfrEval.daysLeft,
+      companyWarrantyStart: hasCompanyWarranty ? companyStart : null,
+      companyWarrantyExpiry: hasCompanyWarranty ? companyExpiry : null,
+      companyWarrantyStatus: companyEval.status,
+      companyDaysUntilExpiry: companyEval.daysLeft,
       equipmentAgeYears,
       assetStatus: asset.status,
       lifecycleStatus,
@@ -432,8 +483,8 @@ export function buildInstalledBaseIntelligence(params: {
         opportunityType: 'warranty-follow-up',
         evidence: [
           warrantyStatus === 'expired'
-            ? `Warranty expired on ${warrantyExpiry}.`
-            : `Warranty expires on ${warrantyExpiry} (${daysUntilWarrantyExpiry} days remaining).`,
+            ? `Warranty expired on ${effectiveWarrantyExpiry}.`
+            : `Warranty expires on ${effectiveWarrantyExpiry} (${daysUntilWarrantyExpiry} days remaining).`,
         ],
         recommendedNextAction: 'Confirm current equipment status and discuss authorized warranty or replacement options.',
         evidenceQuality: 'strong',
@@ -504,7 +555,7 @@ export function buildInstalledBaseIntelligence(params: {
   };
 
   if (params.provenance.isSynthetic) {
-    warnings.add('Synthetic demonstration assets are not authoritative AMU installed-base records.');
+    warnings.add('Synthetic demonstration assets are not authoritative installed-base records.');
   } else {
     warnings.add('The asset model has no per-record verification field; imported records require confirmation before being treated as installed equipment.');
   }
