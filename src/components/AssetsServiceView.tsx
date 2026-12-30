@@ -27,6 +27,7 @@ import {
   SearchField,
 } from './ui/WorkspacePrimitives.tsx';
 import { OutreachDraftModal } from './OutreachDraftModal.tsx';
+import { DemoInvoicesPanel } from './DemoInvoicesPanel.tsx';
 
 interface Props {
   mode: 'assets' | 'warranty' | 'service';
@@ -86,7 +87,7 @@ export const AssetsServiceView: React.FC<Props> = ({
   onRefreshData,
   onOpenAiWithPrompt,
 }) => {
-  const [activeMode, setActiveMode] = useState<'assets' | 'warranty' | 'service'>(mode);
+  const [activeMode, setActiveMode] = useState<'assets' | 'warranty' | 'service' | 'invoices'>(mode);
   useEffect(() => {
     setActiveMode(mode);
   }, [mode]);
@@ -358,6 +359,7 @@ export const AssetsServiceView: React.FC<Props> = ({
               [
                 { id: 'assets', label: 'All Warranties' },
                 { id: 'warranty', label: 'Expiring Soon' },
+                { id: 'invoices', label: 'Demo Invoices' },
                 { id: 'service', label: 'Repair History' },
               ] as const
             ).map((tab) => (
@@ -422,7 +424,20 @@ export const AssetsServiceView: React.FC<Props> = ({
         </div>
       )}
 
-      {activeMode !== 'service' && (
+      {activeMode === 'invoices' && (
+        <DemoInvoicesPanel
+          data={data}
+          branchFilter={branchFilter}
+          canManage={Boolean(perms.manageAssetsAndService)}
+          onRefreshData={async () => {
+            await onRefreshData();
+            setReloadKey((k) => k + 1);
+          }}
+          onOpenCustomer360={onOpenCustomer360}
+        />
+      )}
+
+      {(activeMode === 'assets' || activeMode === 'warranty') && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <SearchField

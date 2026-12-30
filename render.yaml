@@ -25,6 +25,8 @@ services:
         value: "false"
       - key: AMU_EMAIL_VERIFICATION_ENABLED
         value: "false"
+      - key: AMU_REQUIRE_EXPLICIT_PROVISIONING
+        value: "false"
       - key: AMU_DISABLE_DEMO_SEED
         value: "1"
       - key: AI_PRIMARY_MODEL

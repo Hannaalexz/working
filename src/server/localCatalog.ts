@@ -44,6 +44,49 @@ function readWarranties(source: DomainDataSource): Asset[] {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
 }
 
+export interface DemoInvoiceLineRecord {
+  id: string;
+  productId: string;
+  sku: string;
+  brand: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  serialNumber: string;
+  manufacturerWarrantyMonths: number;
+  manufacturerWarrantyStart?: string;
+  manufacturerWarrantyExpiry?: string;
+  companyWarrantyMonths: number;
+  companyWarrantyStart?: string;
+  companyWarrantyExpiry?: string;
+  warrantyAssetId: string;
+}
+
+export interface DemoInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  isDemo: true;
+  customerId: string;
+  customerName: string;
+  branchId: string;
+  invoiceDate: string;
+  location: string;
+  notes?: string;
+  totalAmount: number;
+  lines: DemoInvoiceLineRecord[];
+  createdByUid: string;
+  createdAt: string;
+}
+
+function demoInvoicesPath(source: DomainDataSource) {
+  return join(workspaceDirectory(), 'demo-invoices-' + encodeURIComponent(source.sourceId) + '.json');
+}
+function readDemoInvoices(source: DomainDataSource): DemoInvoiceRecord[] {
+  const file = demoInvoicesPath(source);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+}
+
 interface StockOverride {
   sku: string;
   productId: string;
@@ -755,6 +798,207 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
       });
     } catch {
       res.status(500).json({ error: 'Could not update stock right now.' });
+    }
+  });
+
+  app.get('/api/catalog/demo-invoices', auth, async (req: AuthRequest, res) => {
+    const ctx = req.authContext;
+    if (!ctx?.active) {
+      res.status(403).json({ error: 'Active session required.' });
+      return;
+    }
+    try {
+      const source = resolve();
+      const invoices = readDemoInvoices(source).filter((inv) =>
+        isBranchAuthorized(ctx, inv.branchId),
+      );
+      res.status(200).json({ invoices });
+    } catch {
+      res.status(500).json({ error: 'Could not load demo invoices.' });
+    }
+  });
+
+  app.post('/api/catalog/demo-invoices', auth, async (req: AuthRequest, res) => {
+    const ctx = req.authContext;
+    const canManage =
+      Boolean(ctx?.active && ctx?.permissions.manageAssetsAndService) &&
+      (!ctx?.allowedAgents || ctx.allowedAgents.includes('assets'));
+    if (!ctx || !canManage) {
+      res.status(403).json({ error: 'Warranty and service management access required.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const customerId = text(body.customerId);
+    const customCustomerName = text(body.customerName);
+    const invoiceDate = text(body.invoiceDate) || new Date().toISOString().slice(0, 10);
+    const location = text(body.location) || 'Customer site';
+    const notes = text(body.notes).slice(0, 500);
+    const branchId = normalizeDepartmentId(text(body.branchId) || ctx.branchId);
+    const rawLines: unknown[] = Array.isArray(body.lines) ? body.lines : [];
+
+    if (!isBranchAuthorized(ctx, branchId)) {
+      res.status(403).json({ error: 'Choose your authorized department group.' });
+      return;
+    }
+    const start = new Date(`${invoiceDate}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) || Number.isNaN(start.getTime())) {
+      res.status(400).json({ error: 'Enter a valid invoice date.' });
+      return;
+    }
+    if (rawLines.length === 0) {
+      res.status(400).json({ error: 'Add at least one product to the demo invoice.' });
+      return;
+    }
+    if (rawLines.length > 40) {
+      res.status(400).json({ error: 'Maximum 40 product lines per demo invoice.' });
+      return;
+    }
+
+    const addMonthsIso = (months: number) => {
+      const d = new Date(start.getTime());
+      d.setUTCMonth(d.getUTCMonth() + months);
+      return d.toISOString().slice(0, 10);
+    };
+
+    try {
+      const source = resolve();
+      const data = await source.loadDomainDataset(ctx);
+      if (!data.branches.some((b) => normalizeDepartmentId(b.id) === branchId)) {
+        res.status(400).json({ error: 'Unknown department group.' });
+        return;
+      }
+
+      const customer = data.customers.find((c) => c.id === customerId);
+      const resolvedCustomerName = customer ? customer.name : customCustomerName;
+      if (!resolvedCustomerName || resolvedCustomerName.length > 160) {
+        res.status(400).json({ error: 'Select a customer or enter a customer name.' });
+        return;
+      }
+
+      const existingInvoices = readDemoInvoices(source);
+      const existingWarranties = readWarranties(source);
+      const invoiceId = `dinv_${randomUUID().slice(0, 8)}`;
+      const seqNum = String(existingInvoices.length + 1).padStart(4, '0');
+      const invoiceNumber = `DEMO-INV-${invoiceDate.slice(0, 4)}-${seqNum}`;
+
+      const invoiceLines: DemoInvoiceLineRecord[] = [];
+      const newAssets: Asset[] = [];
+      let totalAmount = 0;
+
+      for (let i = 0; i < rawLines.length; i += 1) {
+        const raw = (rawLines[i] ?? {}) as Record<string, unknown>;
+        const productId = text(raw.productId);
+        const product = data.products.find((p) => p.id === productId);
+        if (!product) {
+          res.status(400).json({ error: `Line ${i + 1}: Select a valid product.` });
+          return;
+        }
+        const qtyRaw = Number(raw.quantity);
+        const quantity = Number.isFinite(qtyRaw) && qtyRaw >= 1 ? Math.min(500, Math.round(qtyRaw)) : 1;
+        const unitPriceRaw = Number(raw.unitPrice);
+        const unitPrice =
+          Number.isFinite(unitPriceRaw) && unitPriceRaw >= 0 && unitPriceRaw <= 1e10
+            ? unitPriceRaw
+            : product.sellingPrice;
+
+        const mfrDefault = product.manufacturerWarrantyMonths ?? product.warrantyMonths ?? 0;
+        const mfrRaw = raw.manufacturerWarrantyMonths !== undefined && raw.manufacturerWarrantyMonths !== ''
+          ? Number(raw.manufacturerWarrantyMonths)
+          : mfrDefault;
+        const manufacturerWarrantyMonths =
+          Number.isInteger(mfrRaw) && mfrRaw >= 0 && mfrRaw <= 600 ? mfrRaw : 0;
+
+        const coRaw = raw.companyWarrantyMonths !== undefined && raw.companyWarrantyMonths !== ''
+          ? Number(raw.companyWarrantyMonths)
+          : 12;
+        const companyWarrantyMonths =
+          Number.isInteger(coRaw) && coRaw >= 0 && coRaw <= 600 ? coRaw : 0;
+
+        const rawSerial = text(raw.serialNumber).toUpperCase().slice(0, 80);
+        const serialNumber =
+          rawSerial || `${product.sku.replace(/[^A-Z0-9]/g, '').slice(0, 10)}-${seqNum}-${i + 1}`;
+
+        const manufacturerWarrantyStart = manufacturerWarrantyMonths > 0 ? invoiceDate : undefined;
+        const manufacturerWarrantyExpiry =
+          manufacturerWarrantyMonths > 0 ? addMonthsIso(manufacturerWarrantyMonths) : undefined;
+        const companyWarrantyStart = companyWarrantyMonths > 0 ? invoiceDate : undefined;
+        const companyWarrantyExpiry =
+          companyWarrantyMonths > 0 ? addMonthsIso(companyWarrantyMonths) : undefined;
+        const warrantyExpiry =
+          companyWarrantyExpiry && (!manufacturerWarrantyExpiry || companyWarrantyExpiry > manufacturerWarrantyExpiry)
+            ? companyWarrantyExpiry
+            : manufacturerWarrantyExpiry || invoiceDate;
+
+        const assetId = `war_${randomUUID()}`;
+        const lineTotal = Math.round(quantity * unitPrice * 100) / 100;
+        totalAmount += lineTotal;
+
+        invoiceLines.push({
+          id: `dinvl_${i + 1}_${randomUUID().slice(0, 6)}`,
+          productId: product.id,
+          sku: product.sku,
+          brand: product.brand,
+          productName: product.name,
+          quantity,
+          unitPrice,
+          lineTotal,
+          serialNumber,
+          manufacturerWarrantyMonths,
+          ...(manufacturerWarrantyStart ? { manufacturerWarrantyStart, manufacturerWarrantyExpiry } : {}),
+          companyWarrantyMonths,
+          ...(companyWarrantyStart ? { companyWarrantyStart, companyWarrantyExpiry } : {}),
+          warrantyAssetId: assetId,
+        });
+
+        newAssets.push({
+          id: assetId,
+          assetTag: `${invoiceNumber}-${i + 1}`,
+          serialNumber,
+          productId: product.id,
+          sku: product.sku,
+          brand: product.brand,
+          model: product.name,
+          customerId: customer?.id || '',
+          customerName: resolvedCustomerName,
+          branchId,
+          installationLocation: location,
+          installationDate: invoiceDate,
+          warrantyStart: invoiceDate,
+          warrantyExpiry,
+          manufacturerWarrantyMonths,
+          ...(manufacturerWarrantyStart ? { manufacturerWarrantyStart, manufacturerWarrantyExpiry } : {}),
+          ...(companyWarrantyMonths > 0
+            ? { companyWarrantyMonths, companyWarrantyStart, companyWarrantyExpiry }
+            : {}),
+          status: 'Active',
+          createdByUid: ctx.uid,
+        });
+      }
+
+      const invoice: DemoInvoiceRecord = {
+        id: invoiceId,
+        invoiceNumber,
+        isDemo: true,
+        customerId: customer?.id || '',
+        customerName: resolvedCustomerName,
+        branchId,
+        invoiceDate,
+        location,
+        ...(notes ? { notes } : {}),
+        totalAmount: Math.round(totalAmount * 100) / 100,
+        lines: invoiceLines,
+        createdByUid: ctx.uid,
+        createdAt: new Date().toISOString(),
+      };
+
+      writeRecord(warrantiesPath(source), [...newAssets, ...existingWarranties]);
+      writeRecord(demoInvoicesPath(source), [invoice, ...existingInvoices]);
+
+      res.status(201).json({ invoice, warrantiesCreated: newAssets.length });
+    } catch {
+      res.status(500).json({ error: 'Could not create demo invoice right now.' });
     }
   });
 }
