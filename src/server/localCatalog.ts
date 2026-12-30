@@ -12,6 +12,7 @@ import {
 } from '../types/enterprise.ts';
 import { normalizeDepartmentId } from '../lib/departments.ts';
 import { isBranchAuthorized, type AuthRequest } from './authMiddleware.ts';
+import { getSharedPostgresPool, isPostgresConfigured } from './db/postgresPool.ts';
 import type { DomainDataSource } from './domainDataSource.ts';
 
 export function workspaceDirectory() {
@@ -43,6 +44,24 @@ function readWarranties(source: DomainDataSource): Asset[] {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
 }
 
+interface StockOverride {
+  sku: string;
+  productId: string;
+  branchId: string;
+  availableQty: number;
+  committedQty: number;
+  onOrderQty: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+function stockOverridesPath(source: DomainDataSource) {
+  return join(workspaceDirectory(), 'stock-overrides-' + encodeURIComponent(source.sourceId) + '.json');
+}
+function readStockOverrides(source: DomainDataSource): StockOverride[] {
+  const file = stockOverridesPath(source);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+}
+
 export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
   const load = async (ctx: AuthContext) => {
       const base = await source.loadDomainDataset(ctx);
@@ -67,10 +86,42 @@ export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
             isBranchAuthorized(ctx, asset.branchId) &&
             base.branches.some((branch) => normalizeDepartmentId(branch.id) === asset.branchId),
         );
+      const overrides = readStockOverrides(source).filter(
+        (ov) =>
+          isBranchAuthorized(ctx, ov.branchId) &&
+          base.branches.some((branch) => normalizeDepartmentId(branch.id) === normalizeDepartmentId(ov.branchId)),
+      );
+      const overrideByKey = new Map<string, StockOverride>();
+      for (const ov of overrides) {
+        overrideByKey.set(`${ov.sku.trim().toUpperCase()}::${normalizeDepartmentId(ov.branchId)}`, ov);
+      }
+      const baseInventory = base.inventory.map((inv) => {
+        const key = `${inv.sku.trim().toUpperCase()}::${normalizeDepartmentId(inv.branchId)}`;
+        const ov = overrideByKey.get(key);
+        if (!ov) return inv;
+        overrideByKey.delete(key);
+        return {
+          ...inv,
+          availableQty: ov.availableQty,
+          committedQty: ov.committedQty,
+          onOrderQty: ov.onOrderQty,
+          updatedBy: ov.updatedBy,
+        };
+      });
+      const addedInventory: InventoryItem[] = Array.from(overrideByKey.values()).map((ov) => ({
+        id: `inv_ov_${ov.productId}_${normalizeDepartmentId(ov.branchId)}`,
+        productId: ov.productId,
+        sku: ov.sku,
+        branchId: normalizeDepartmentId(ov.branchId),
+        availableQty: ov.availableQty,
+        committedQty: ov.committedQty,
+        onOrderQty: ov.onOrderQty,
+        updatedBy: ov.updatedBy,
+      }));
       return {
         ...base,
         products: [...entries.map(e => e.product), ...base.products],
-        inventory: [...entries.map(e => e.stock), ...base.inventory],
+        inventory: [...entries.map(e => e.stock), ...addedInventory, ...baseInventory],
         assets: [...localAssets, ...base.assets],
       };
   };
@@ -523,6 +574,187 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
       res.status(201).json({ asset });
     } catch {
       res.status(500).json({ error: 'Could not save this warranty record.' });
+    }
+  });
+
+  app.post('/api/catalog/inventory/update', auth, async (req: AuthRequest, res) => {
+    const ctx = req.authContext;
+    const canManageStock =
+      Boolean(ctx?.active && ctx?.permissions.manageInventory) &&
+      (!ctx?.allowedAgents || ctx.allowedAgents.includes('inventory'));
+    if (!ctx || !canManageStock) {
+      res.status(403).json({ error: 'Inventory management access required.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const sku = typeof body.sku === 'string' ? body.sku.trim().toUpperCase() : '';
+    const requestedBranch = (typeof body.branchId === 'string' && body.branchId.trim()) || ctx.branchId;
+    const normBranch = normalizeDepartmentId(requestedBranch);
+    const mode: 'add' | 'set' | 'subtract' =
+      body.mode === 'set' || body.mode === 'subtract' ? body.mode : 'add';
+
+    if (!sku) {
+      res.status(400).json({ error: 'Select a product first.' });
+      return;
+    }
+    if (!isBranchAuthorized(ctx, normBranch)) {
+      res.status(403).json({ error: 'Choose your authorized department group.' });
+      return;
+    }
+
+    const isQty = (n: unknown): n is number =>
+      typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1e8;
+
+    try {
+      const source = resolve();
+      const data = await source.loadDomainDataset(ctx);
+      const matchedBranch = data.branches.find(
+        (b) => normalizeDepartmentId(b.id) === normBranch,
+      );
+      if (!matchedBranch) {
+        res.status(400).json({ error: 'Unknown department group.' });
+        return;
+      }
+
+      const product = data.products.find((p) => p.sku.trim().toUpperCase() === sku);
+      if (!product) {
+        res.status(404).json({ error: `Product '${sku}' not found.` });
+        return;
+      }
+
+      const existingLocalEntries = readCatalog(source);
+      const localIdx = existingLocalEntries.findIndex(
+        (e) =>
+          e.product.sku.trim().toUpperCase() === sku &&
+          normalizeDepartmentId(e.stock.branchId) === normBranch,
+      );
+      const currentInv =
+        localIdx !== -1
+          ? existingLocalEntries[localIdx].stock
+          : data.inventory.find(
+              (inv) =>
+                inv.sku.trim().toUpperCase() === sku &&
+                normalizeDepartmentId(inv.branchId) === normBranch,
+            );
+
+      const prevAvailable = currentInv?.availableQty ?? 0;
+      const prevCommitted = currentInv?.committedQty ?? 0;
+      const prevOnOrder = currentInv?.onOrderQty ?? 0;
+
+      let nextAvailable: number;
+      let nextCommitted = prevCommitted;
+      let nextOnOrder = prevOnOrder;
+
+      if (mode === 'set') {
+        const rawAvail = Number(body.availableQty);
+        if (!isQty(rawAvail)) {
+          res.status(400).json({ error: 'Enter a valid non-negative available quantity.' });
+          return;
+        }
+        nextAvailable = Math.round(rawAvail);
+        if (body.committedQty !== undefined) {
+          const rawCommitted = Number(body.committedQty);
+          if (!isQty(rawCommitted)) {
+            res.status(400).json({ error: 'Enter a valid non-negative reserved quantity.' });
+            return;
+          }
+          nextCommitted = Math.round(rawCommitted);
+        }
+        if (body.onOrderQty !== undefined) {
+          const rawOnOrder = Number(body.onOrderQty);
+          if (!isQty(rawOnOrder)) {
+            res.status(400).json({ error: 'Enter a valid non-negative on-order quantity.' });
+            return;
+          }
+          nextOnOrder = Math.round(rawOnOrder);
+        }
+      } else {
+        const delta = Number(body.adjustmentQty);
+        if (!isQty(delta) || delta === 0) {
+          res.status(400).json({ error: 'Enter a positive quantity to adjust stock.' });
+          return;
+        }
+        nextAvailable = mode === 'add' ? prevAvailable + Math.round(delta) : prevAvailable - Math.round(delta);
+        if (nextAvailable < 0) {
+          res.status(400).json({
+            error: `Cannot subtract ${Math.round(delta)} from ${prevAvailable} available units.`,
+          });
+          return;
+        }
+      }
+
+      if (localIdx !== -1) {
+        const updatedEntries = [...existingLocalEntries];
+        updatedEntries[localIdx] = {
+          ...updatedEntries[localIdx],
+          stock: {
+            ...updatedEntries[localIdx].stock,
+            availableQty: nextAvailable,
+            committedQty: nextCommitted,
+            onOrderQty: nextOnOrder,
+            updatedBy: ctx.uid,
+          },
+        };
+        writeRecord(catalogPath(source), updatedEntries);
+      } else if (source.sourceId.includes('postgres') && isPostgresConfigured()) {
+        const pool = getSharedPostgresPool();
+        const upd = await pool.query(
+          `UPDATE inventory_items
+           SET available_qty = $1,
+               committed_qty = $2,
+               on_order_qty = $3,
+               updated_by = $4,
+               snapshot_at = NOW()
+           WHERE UPPER(sku) = $5 AND branch_id = $6`,
+          [nextAvailable, nextCommitted, nextOnOrder, ctx.uid, sku, matchedBranch.id],
+        );
+        if ((upd.rowCount ?? 0) === 0) {
+          const newId = `inv_${product.id}_${matchedBranch.id}`;
+          await pool.query(
+            `INSERT INTO inventory_items (
+               id, product_id, sku, branch_id, available_qty, committed_qty, on_order_qty, updated_by, snapshot_at, source_system, is_synthetic
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW(),'amu-manual-update',FALSE)
+             ON CONFLICT (id) DO UPDATE SET
+               available_qty = EXCLUDED.available_qty,
+               committed_qty = EXCLUDED.committed_qty,
+               on_order_qty = EXCLUDED.on_order_qty,
+               updated_by = EXCLUDED.updated_by,
+               snapshot_at = NOW()`,
+            [newId, product.id, product.sku, matchedBranch.id, nextAvailable, nextCommitted, nextOnOrder, ctx.uid],
+          );
+        }
+      } else {
+        const existingOverrides = readStockOverrides(source).filter(
+          (ov) =>
+            !(
+              ov.sku.trim().toUpperCase() === sku &&
+              normalizeDepartmentId(ov.branchId) === normBranch
+            ),
+        );
+        existingOverrides.unshift({
+          sku: product.sku,
+          productId: product.id,
+          branchId: matchedBranch.id,
+          availableQty: nextAvailable,
+          committedQty: nextCommitted,
+          onOrderQty: nextOnOrder,
+          updatedBy: ctx.uid,
+          updatedAt: new Date().toISOString(),
+        });
+        writeRecord(stockOverridesPath(source), existingOverrides);
+      }
+
+      res.status(200).json({
+        sku: product.sku,
+        productName: product.name,
+        branchId: matchedBranch.id,
+        availableQty: nextAvailable,
+        committedQty: nextCommitted,
+        onOrderQty: nextOnOrder,
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not update stock right now.' });
     }
   });
 }
