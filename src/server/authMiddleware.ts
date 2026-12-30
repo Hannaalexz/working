@@ -1077,13 +1077,23 @@ export async function resolveServerAuthContextAsync(
       throw new AuthActionError('Forbidden: Enterprise account is not provisioned.', 403);
     }
 
+    const isSyntheticDemo =
+      (env.AMU_DATA_SOURCE_MODE || '').trim().toLowerCase() === 'synthetic-demo';
     record = {
       uid,
       email,
       displayName,
       role: isBootstrapAdmin ? EnterpriseRole.SYSTEM_ADMIN : EnterpriseRole.AUDITOR,
       ...(isBootstrapAdmin && !isTestFixtureBootstrap
-        ? { groupIds: [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN] }
+        ? {
+            groupIds: isSyntheticDemo
+              ? [
+                  BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN,
+                  BUILT_IN_AMU_GROUP_IDS.GENERAL_MANAGER,
+                  BUILT_IN_AMU_GROUP_IDS.SALES_MANAGER,
+                ]
+              : [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN],
+          }
         : {}),
       branchId: DEFAULT_BRANCH_ID,
       active: true,

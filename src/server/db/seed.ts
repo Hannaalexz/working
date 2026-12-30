@@ -147,6 +147,21 @@ export async function seedSyntheticDatabase(
       );
     }
 
+    // 1 pre-provisioned full-access synthetic demo admin account (no hardcoded password;
+    // claimed on first sign-up/sign-in with email admin@amu.demo).
+    await client.query(
+      `INSERT INTO amu_user_assignments (
+         uid, email, display_name, role, group_ids, invited_pending,
+         branch_id, active, provisioned, updated_at, updated_by_uid, last_change_reason
+       ) VALUES (
+         'invited_demo_admin', 'admin@amu.demo', 'AMU Demo Admin', 'System Administrator',
+         ARRAY['group_amu_admin', 'group_general_manager', 'group_sales_manager'],
+         TRUE, 'branch_addis_hq', TRUE, TRUE, NOW(), 'synthetic-seed',
+         'Pre-provisioned full-access mock admin account for synthetic demo deployment.'
+       )
+       ON CONFLICT DO NOTHING`,
+    );
+
     // Branches
     for (const b of data.branches) {
       await client.query(

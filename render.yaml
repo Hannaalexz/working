@@ -40,6 +40,6 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: AMU_BOOTSTRAP_ADMIN_EMAILS
-        sync: false
+        value: admin@amu.demo
       - key: AMU_ADMIN_BOOTSTRAP_SECRET
         sync: false
