@@ -1116,35 +1116,55 @@ export async function resolveServerAuthContextAsync(
       branchId: record.branchId,
       detail: `Provisioned verified user as ${record.role} (${record.branchId}).`,
     });
-  } else if (isBootstrapAdmin && (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active)) {
-    const nextGroupIds =
-      !isTestFixtureBootstrap && (!record.groupIds || record.groupIds.length === 0)
-        ? [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN]
-        : record.groupIds;
-    record = {
-      ...record,
-      role: EnterpriseRole.SYSTEM_ADMIN,
-      ...(nextGroupIds ? { groupIds: nextGroupIds } : {}),
-      active: true,
-      updatedAt: new Date().toISOString(),
-      updatedByUid: 'bootstrap-config',
-      lastChangeReason: 'Bootstrap administrator configuration promotion',
-    };
-    await activePersistence.users.saveUserAssignment(record);
+  } else if (isBootstrapAdmin) {
+    const isSyntheticDemo =
+      (env.AMU_DATA_SOURCE_MODE || '').trim().toLowerCase() === 'synthetic-demo';
+    const currentGroups = record.groupIds ?? [];
+    const needsDemoFullGroups =
+      isSyntheticDemo &&
+      !isTestFixtureBootstrap &&
+      (currentGroups.length === 0 ||
+        !currentGroups.includes(BUILT_IN_AMU_GROUP_IDS.GENERAL_MANAGER) ||
+        !currentGroups.includes(BUILT_IN_AMU_GROUP_IDS.SALES_MANAGER));
+    if (record.role !== EnterpriseRole.SYSTEM_ADMIN || !record.active || needsDemoFullGroups) {
+      const nextGroupIds =
+        !isTestFixtureBootstrap && isSyntheticDemo
+          ? Array.from(
+              new Set([
+                ...currentGroups,
+                BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN,
+                BUILT_IN_AMU_GROUP_IDS.GENERAL_MANAGER,
+                BUILT_IN_AMU_GROUP_IDS.SALES_MANAGER,
+              ]),
+            )
+          : !isTestFixtureBootstrap && currentGroups.length === 0
+            ? [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN]
+            : record.groupIds;
+      record = {
+        ...record,
+        role: EnterpriseRole.SYSTEM_ADMIN,
+        ...(nextGroupIds ? { groupIds: nextGroupIds } : {}),
+        active: true,
+        updatedAt: new Date().toISOString(),
+        updatedByUid: 'bootstrap-config',
+        lastChangeReason: 'Bootstrap administrator configuration promotion',
+      };
+      await activePersistence.users.saveUserAssignment(record);
 
-    await recordAuditAsync({
-      actorUid: uid,
-      actorEmail: email,
-      actorRole: record.role,
-      targetUid: uid,
-      category: 'ADMIN',
-      action: 'ADMIN_BOOTSTRAP',
-      outcome: 'SUCCESS',
-      path: '/api/auth',
-      resourceId: uid,
-      branchId: record.branchId,
-      detail: `Promoted existing verified user to ${record.role} via bootstrap configuration.`,
-    });
+      await recordAuditAsync({
+        actorUid: uid,
+        actorEmail: email,
+        actorRole: record.role,
+        targetUid: uid,
+        category: 'ADMIN',
+        action: 'ADMIN_BOOTSTRAP',
+        outcome: 'SUCCESS',
+        path: '/api/auth',
+        resourceId: uid,
+        branchId: record.branchId,
+        detail: `Promoted existing verified user to ${record.role} via bootstrap configuration.`,
+      });
+    }
   }
 
   const allGroups = record.groupIds?.length ? await listServerAmuGroupsAsync() : undefined;
