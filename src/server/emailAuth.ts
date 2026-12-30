@@ -295,6 +295,11 @@ export function isSmtpConfigured(env: NodeJS.ProcessEnv = process.env): boolean 
   );
 }
 
+export function isEmailVerificationSmtpRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = (env.AMU_EMAIL_VERIFICATION_ENABLED || '').trim().toLowerCase();
+  return flag === 'true' || flag === '1' || flag === 'yes';
+}
+
 async function sendVerificationEmail(params: {
   to: string;
   displayName: string;
@@ -303,8 +308,7 @@ async function sendVerificationEmail(params: {
 }): Promise<{ delivered: boolean; mode: 'smtp' | 'preview' | 'unconfigured'; error?: string }> {
   const env = params.env ?? process.env;
   if (!isSmtpConfigured(env)) {
-    const isProd = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
-    if (isProd) {
+    if (isEmailVerificationSmtpRequired(env)) {
       return {
         delivered: false,
         mode: 'unconfigured',
