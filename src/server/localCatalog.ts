@@ -57,7 +57,7 @@ export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
         })
         .filter(({ product, stock }) =>
           !existing.has(product.sku) && isBranchAuthorized(ctx, stock.branchId) &&
-          base.branches.some(branch => branch.id === stock.branchId));
+          base.branches.some(branch => normalizeDepartmentId(branch.id) === stock.branchId));
       const existingAssetIds = new Set(base.assets.map((a) => a.id));
       const localAssets = readWarranties(source)
         .map((asset) => ({ ...asset, branchId: normalizeDepartmentId(asset.branchId) }))
@@ -65,7 +65,7 @@ export function withLocalCatalog(source: DomainDataSource): DomainDataSource {
           (asset) =>
             !existingAssetIds.has(asset.id) &&
             isBranchAuthorized(ctx, asset.branchId) &&
-            base.branches.some((branch) => branch.id === asset.branchId),
+            base.branches.some((branch) => normalizeDepartmentId(branch.id) === asset.branchId),
         );
       return {
         ...base,
@@ -99,7 +99,7 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
     const body = req.body ?? {};
     const text = (key: string) => typeof body[key] === 'string' ? body[key].trim() : '';
     const sku = text('sku').toUpperCase();
-    const branchId = normalizeDepartmentId(text('branchId'));
+    const branchId = normalizeDepartmentId(text('branchId') || ctx.branchId);
     const { category, quantity, sellingPrice, costPrice } = body;
     const rawMfrWarranty =
       body.manufacturerWarrantyMonths !== undefined && body.manufacturerWarrantyMonths !== ''
@@ -127,7 +127,7 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
     try {
       const source = resolve();
       const data = await source.loadDomainDataset(ctx);
-      if (!data.branches.some(b => b.id === branchId)) {
+      if (!data.branches.some(b => normalizeDepartmentId(b.id) === branchId)) {
         res.status(400).json({ error: 'Unknown department group.' });
         return;
       }
@@ -165,7 +165,9 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
       return;
     }
     const body = req.body ?? {};
-    const branchId = normalizeDepartmentId(typeof body.branchId === 'string' ? body.branchId.trim() : '');
+    const branchId = normalizeDepartmentId(
+      (typeof body.branchId === 'string' && body.branchId.trim()) || ctx.branchId,
+    );
     const mode: 'skip-duplicates' | 'update-existing' =
       body.mode === 'update-existing' ? 'update-existing' : 'skip-duplicates';
     const rawRows: unknown[] = Array.isArray(body.rows) ? body.rows : [];
@@ -213,7 +215,7 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
     try {
       const source = resolve();
       const data = await source.loadDomainDataset(ctx);
-      if (!data.branches.some((b) => b.id === branchId)) {
+      if (!data.branches.some((b) => normalizeDepartmentId(b.id) === branchId)) {
         res.status(400).json({ error: 'Unknown department group.' });
         return;
       }
@@ -403,7 +405,7 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
     const serialNumber = text('serialNumber').toUpperCase();
     const purchaseDate = text('purchaseDate');
     const location = text('location') || 'Customer site';
-    const branchId = normalizeDepartmentId(text('branchId'));
+    const branchId = normalizeDepartmentId(text('branchId') || ctx.branchId);
     const rawMfrMonths =
       body.manufacturerWarrantyMonths !== undefined && body.manufacturerWarrantyMonths !== ''
         ? body.manufacturerWarrantyMonths
@@ -457,7 +459,7 @@ export function registerCatalog(app: Express, auth: RequestHandler, resolve: () 
     try {
       const source = resolve();
       const data = await source.loadDomainDataset(ctx);
-      if (!data.branches.some((b) => b.id === branchId)) {
+      if (!data.branches.some((b) => normalizeDepartmentId(b.id) === branchId)) {
         res.status(400).json({ error: 'Unknown department group.' });
         return;
       }

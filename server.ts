@@ -1,7 +1,7 @@
+import 'dotenv/config';
 import { assigned, readProfiles, registerAgentDirectory } from './src/server/agentDirectory.ts';
 import { isAgentKey, questionOwner, SPECIALISTS } from './src/lib/agents.ts';
 import { registerCatalog, withLocalCatalog } from './src/server/localCatalog.ts';
-import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';

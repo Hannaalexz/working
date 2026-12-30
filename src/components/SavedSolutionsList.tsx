@@ -247,6 +247,7 @@ export const SavedSolutionsList: React.FC<SavedSolutionsListProps> = ({
   ];
 
   function resolveOpenStage(row: ParsedSolutionRow): SavedSolutionTargetStage {
+    if (row.sourceKind === 'tender') return 'start';
     if (row.productCount === 0) return 'products';
     if (row.sourceKind === 'rfq') return 'review';
     if (row.docCount > 0) return 'submission-review';

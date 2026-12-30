@@ -1148,11 +1148,15 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
           branchNameById={branchNameById}
           inactivityThresholdDays={inactivityThresholdDays}
           lockedSourceTab={lockedSourceTab}
-          onNewSolution={() => {
-            setShowSavedSolutions(false);
-            setReturnStep(null);
-            onNewDraft();
-          }}
+          onNewSolution={
+            lockedSourceTab === 'tender'
+              ? undefined
+              : () => {
+                  setShowSavedSolutions(false);
+                  setReturnStep(null);
+                  onNewDraft();
+                }
+          }
           newSolutionLabel={newSolutionLabel}
           onOpenOpportunities={onOpenOpportunities}
           onOpen={(record, target) => onLoadDraft(record, target)}
@@ -1213,51 +1217,27 @@ export const SolutionWorkspacePanel: React.FC<SolutionWorkspacePanelProps> = ({
         {/* STEP 1: START A SOLUTION */}
         {step === 'start' && (
           <div className="space-y-4">
-            {/* Compact AI Solution Preparation Card — hands off cleanly to Qelem chat */}
-            {(onOpenAiChat || onPrepareWithAi) && (() => {
+            {/* Compact Qelem shortcut button */}
+            {onOpenAiChat && (() => {
               const linkedDocIds = draft.supportingDocIds ?? [];
               const linkedDocs = allDocs.filter((d) => linkedDocIds.includes(d.id));
               return (
-                <div className="rounded-xl border border-brand/30 bg-brand-soft/45 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
-                        <Sparkles className="h-4 w-4 text-brand" />
-                        Prepare with Qelem
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-copy">
-                        Attach your {isTenderNoQuote ? 'RFP' : 'RFQ'} or describe what your customer needs in Qelem chat — your Checklist and solution will fill automatically.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {onOpenAiChat && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenAiChat(
-                              linkedDocs.length > 0
-                                ? `Help me build a solution from the attached document(s): ${linkedDocs.map((d) => d.title).join(', ')}.`
-                                : `I want to prepare a ${isTenderNoQuote ? 'solution from my RFP document' : 'quotation solution from my customer RFQ'}. Please help me attach or review the document and recommend suitable products.`,
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Prepare solution with Qelem
-                        </button>
-                      )}
-                      {isTenderNoQuote && onSaveBackToTender && (
-                        <button
-                          type="button"
-                          disabled={savingToTender}
-                          onClick={onSaveBackToTender}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-semibold text-brand hover:bg-mist disabled:opacity-50"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          {savingToTender ? 'Saving to Tender…' : 'Save Back to Tender'}
-                        </button>
-                      )}
-                    </div>
+                <div className="space-y-2">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenAiChat(
+                          linkedDocs.length > 0
+                            ? `Help me build a solution from the attached document(s): ${linkedDocs.map((d) => d.title).join(', ')}.`
+                            : `I want to prepare a ${isTenderNoQuote ? 'solution from my RFP document' : 'quotation solution from my customer RFQ'}. Please help me attach or review the document and recommend suitable products.`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Prepare solution with Qelem
+                    </button>
                   </div>
                   {linkedDocs.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">

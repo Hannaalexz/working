@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
-  BarChart3,
   Building2,
   LayoutDashboard,
   ChevronDown,
@@ -1283,7 +1282,9 @@ function AmuWorkspace() {
         </p>
       )}
       <div className="space-y-0.5">
-        {visibleNavigation.map((item) => {
+        {visibleNavigation
+          .filter((item) => item.key !== 'assistant')
+          .map((item) => {
           const Icon = item.icon;
           const isParentActive = activePrimaryNav === item.key;
           const isDirectActive = safeNav === item.key;
@@ -1405,13 +1406,17 @@ function AmuWorkspace() {
           sidebarCollapsed ? 'w-16' : 'w-[238px]'
         }`}
       >
-        <div className={`flex h-16 items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-between px-2' : 'gap-2.5 px-4'}`}>
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
-            <BarChart3 className="h-4 w-4 text-white" />
+        <div className={`flex h-16 items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-between px-1.5' : 'gap-2.5 px-3.5'}`}>
+          <div className={`flex shrink-0 items-center justify-center rounded-lg bg-white ${sidebarCollapsed ? 'h-8 w-8 p-1' : 'px-1.5 py-1'}`}>
+            <img
+              src="/assets/logo/ALTA%20logo%20Main%20color.png"
+              alt="ALTA Computec"
+              className={sidebarCollapsed ? 'h-full w-full object-contain' : 'h-6 w-auto object-contain'}
+            />
           </div>
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[14px] font-semibold tracking-tight text-white">
+              <div className="truncate text-[13px] font-semibold tracking-tight text-white">
                 Sales Intelligence
               </div>
             </div>
@@ -1453,10 +1458,14 @@ function AmuWorkspace() {
           <aside className="amu-sidebar relative z-10 flex h-full w-72 max-w-[85vw] flex-col text-white shadow-xl">
             <div className="flex h-16 items-center justify-between border-b border-white/15 px-4">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20">
-                  <BarChart3 className="h-4.5 w-4.5 text-white" />
+                <div className="flex shrink-0 items-center justify-center rounded-lg bg-white px-2 py-1">
+                  <img
+                    src="/assets/logo/ALTA%20logo%20Main%20color.png"
+                    alt="ALTA Computec"
+                    className="h-6 w-auto object-contain"
+                  />
                 </div>
-                <span className="text-[15px] font-bold tracking-tight text-white">Sales Intelligence</span>
+                <span className="text-[14px] font-bold tracking-tight text-white">Sales Intelligence</span>
               </div>
               <button
                 type="button"

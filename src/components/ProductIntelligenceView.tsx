@@ -67,9 +67,11 @@ import {
   type ProductType,
   type RolePermissions,
   type RetentionPolicyConfig,
+  type SavedOpportunityRecord,
   type SolutionComplianceAssessment,
   type SolutionQuotationHandoff,
 } from '../types/enterprise.ts';
+import { normalizeDepartmentId } from '../lib/departments.ts';
 import { recordRecentlyViewed } from '../lib/recentlyViewed.ts';
 import { MultiProductCompliancePanel } from './MultiProductCompliancePanel.tsx';
 import { SavedSolutionsList, type SavedSolutionTargetStage } from './SavedSolutionsList.tsx';
@@ -469,15 +471,103 @@ export const ProductIntelligenceView: React.FC<Props> = ({
       return;
     }
     setSolutionDraftError('');
-    void listAdvisoryDrafts(effectiveUid, 'solution')
-      .then((records) => {
+    void Promise.all([
+      listAdvisoryDrafts(effectiveUid, 'solution'),
+      solutionMode === 'tender' || !solutionMode
+        ? apiRequestJson<{ opportunities?: SavedOpportunityRecord[] }>('/api/opportunities/saved', {
+            method: 'GET',
+          })
+            .then((r) => (Array.isArray(r.opportunities) ? r.opportunities : []))
+            .catch(() => [] as SavedOpportunityRecord[])
+        : Promise.resolve([] as SavedOpportunityRecord[]),
+    ])
+      .then(([records, savedOpps]) => {
         if (!active) return;
         const allowAll = authContext?.allowAllBranches ?? true;
-        const allowed = new Set(authContext?.allowedBranchIds ?? []);
-        const filtered = records
-          .filter((r) => allowAll || allowed.has(r.branchId))
-          .filter((r) => !branchFilter || branchFilter === 'ALL' || branchFilter === 'all' || r.branchId === branchFilter);
-        setSavedSolutions(filtered);
+        const allowed = new Set(
+          (authContext?.allowedBranchIds ?? []).map((id) => normalizeDepartmentId(id)),
+        );
+        const normFilter =
+          branchFilter && branchFilter !== 'ALL' && branchFilter !== 'all'
+            ? normalizeDepartmentId(branchFilter)
+            : '';
+
+        const filteredDrafts = records
+          .filter((r) => allowAll || allowed.has(normalizeDepartmentId(r.branchId)))
+          .filter((r) => !normFilter || normalizeDepartmentId(r.branchId) === normFilter);
+
+        const linkedOppIds = new Set<string>();
+        for (const rec of records) {
+          try {
+            const p = JSON.parse(rec.payloadJson) as Partial<SolutionDraft>;
+            if (p.linkedOpportunityId) linkedOppIds.add(p.linkedOpportunityId);
+          } catch {
+            // ignore malformed payload
+          }
+        }
+
+        const tenderRecords: AdvisoryDraftRecord[] = savedOpps
+          .filter((opp) => Boolean(opp.aiAssessment?.attachedSolution))
+          .filter((opp) => !linkedOppIds.has(opp.id))
+          .filter((opp) => allowAll || allowed.has(normalizeDepartmentId(opp.branchId)))
+          .filter((opp) => !normFilter || normalizeDepartmentId(opp.branchId) === normFilter)
+          .map((opp) => {
+            const attached = opp.aiAssessment!.attachedSolution!;
+            const draftPayload: SolutionDraft = {
+              id: `tender_opp_${opp.id}`,
+              title: opp.title,
+              customerName: opp.procuringOrganization,
+              customerContext: opp.description || '',
+              targetBranchId: normalizeDepartmentId(opp.branchId),
+              groups: ['Main Equipment'],
+              items: (attached.recommendedItems ?? []).map((it) => ({
+                productId: it.productId,
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                groupName: 'Main Equipment',
+                origin: 'ai-suggestion',
+                recommendationReason: it.reason,
+              })),
+              requirements: (attached.requirements ?? []).map((req, idx) => ({
+                id: req.code || `REQ-${idx + 1}`,
+                requirementCode: req.code || `REQ-${idx + 1}`,
+                title: req.title,
+                specification: req.specification,
+                category: 'general',
+                mandatory: req.mandatory,
+                source: 'ai-suggestion',
+                reviewStatus: 'needs-review',
+              })),
+              requirementsNotes: opp.followUpNotes || '',
+              linkedOpportunityId: opp.id,
+              linkedOpportunityRef: opp.referenceNumber || opp.id,
+              workflowSourceType: 'tender',
+              allowQuotation: false,
+              approvalStatus: attached.approvalStatus,
+              approvedAt: attached.approvedAt,
+              approvedByName: attached.approvedByName,
+              aiPreparationSummary: attached.summary,
+              aiPreparationMode: attached.analysisMode,
+              aiMissingInfo: attached.missingInfo,
+              ownerName: opp.assignedOwnerName || currentUserLabel,
+              lifecycleState: 'active',
+              createdAt: attached.preparedAt || opp.createdAt,
+              updatedAt: attached.updatedAt || opp.updatedAt,
+              advisoryOnly: true,
+            };
+            return {
+              id: draftPayload.id,
+              ownerUid: effectiveUid,
+              branchId: draftPayload.targetBranchId,
+              draftType: 'solution',
+              title: opp.title,
+              status: 'Draft',
+              payloadJson: JSON.stringify(draftPayload),
+              createdAt: draftPayload.createdAt,
+              updatedAt: draftPayload.updatedAt,
+            };
+          });
+
+        setSavedSolutions([...filteredDrafts, ...tenderRecords]);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -490,7 +580,7 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [effectiveUid, authContext?.allowAllBranches, authContext?.allowedBranchIds, branchFilter]);
+  }, [effectiveUid, authContext?.allowAllBranches, authContext?.allowedBranchIds, branchFilter, solutionMode, currentUserLabel]);
 
   const [latestCompliance, setLatestCompliance] = useState<SolutionComplianceAssessment | null>(null);
 
@@ -704,9 +794,9 @@ export const ProductIntelligenceView: React.FC<Props> = ({
 
     // Always open the editor when launching from a prefill (RFP, Tender, RFQ, Chat, or Cart)
     setShowSavedSolutions(false);
-    // Jump straight to Review when tender already has an attached solution; jump to Requirements when imported; Groups for Cart
+    // Open on Start when editing a tender's attached solution; Requirements when imported; Products for Cart
     if (solutionPrefill.attachedSolution) {
-      setSolutionStage('review');
+      setSolutionStage('start');
     } else if (importedReqs.length > 0) {
       setSolutionStage('requirements');
     } else if (
@@ -1296,6 +1386,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     setSolutionDraftError('');
     setSolutionDraftNotice('');
     if (!effectiveUid) return;
+    if (record.id.startsWith('tender_opp_')) {
+      setSolutionDraftError('This solution is attached directly to a saved tender. Manage or remove it from Opportunities.');
+      return;
+    }
     try {
       const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
       const now = new Date().toISOString();
@@ -1336,6 +1430,10 @@ export const ProductIntelligenceView: React.FC<Props> = ({
     setSolutionDraftError('');
     setSolutionDraftNotice('');
     if (!effectiveUid) return;
+    if (record.id.startsWith('tender_opp_')) {
+      setSolutionDraftError('This solution is attached directly to a saved tender. Manage or remove it from Opportunities.');
+      return;
+    }
     try {
       const parsed = JSON.parse(record.payloadJson) as Partial<SolutionDraft>;
       if (parsed.lastComplianceSummary?.reviewStatus?.toLowerCase() === 'approved') {
@@ -2659,7 +2757,6 @@ export const ProductIntelligenceView: React.FC<Props> = ({
                                     >
                                       {p.name}
                                     </button>
-                                    {p.localBranchId && <StatusBadge tone="info">Dept local</StatusBadge>}
                                     {item.lifecycleStatus !== 'Active' && (
                                       <span
                                         className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getLifecycleBadgeClass(

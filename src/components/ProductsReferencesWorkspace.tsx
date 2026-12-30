@@ -241,7 +241,11 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       ).length,
     [allDocs],
   );
-  if (adding && canAdd) return <AddProductForm branches={data.branches} branch={branchFilter}
+  const defaultProductBranch =
+    branchFilter && branchFilter.toLowerCase() !== 'all'
+      ? branchFilter
+      : authContext?.branchId || data.branches[0]?.id || '';
+  if (adding && canAdd) return <AddProductForm branches={data.branches} branch={defaultProductBranch}
     currency={data.provenance?.isSynthetic === false ? 'ETB' : 'USD'} canSeeCost={permissions.viewCostsAndMargins} onCancel={() => setAdding(false)}
     onSaved={async sku => {
       setAdded(sku);
@@ -252,7 +256,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
   if (importing && canAdd) return (
     <ImportProductsPanel
       branches={data.branches}
-      branch={branchFilter}
+      branch={defaultProductBranch}
       currency={data.provenance?.isSynthetic === false ? 'ETB' : 'USD'}
       canSeeCost={permissions.viewCostsAndMargins}
       existingSkus={data.products.map((p) => p.sku)}

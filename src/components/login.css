@@ -35,17 +35,24 @@
 }
 .amu-login-brand, .amu-login-tools, .amu-login-toggle span, .amu-login-submit,
 .amu-login-divider, .amu-login-field button { display: flex; align-items: center; }
-.amu-login-brand { gap: 11px; }
-.amu-login-brand svg {
-  width: 39px;
-  height: 39px;
-  padding: 8px;
-  color: white;
-  background: #ffffff20;
-  border: 1px solid #ffffff42;
-  border-radius: 12px;
+.amu-login-brand { gap: 12px; }
+.amu-login-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 6px 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
 }
-.amu-login-brand strong { font-size: 21px; letter-spacing: -.04em; }
+.amu-login-logo-wrap img {
+  display: block;
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+.amu-login-brand strong { font-size: 20px; letter-spacing: -.04em; }
 .amu-login-brand span { border-left: 1px solid #ffffff52; padding-left: 12px; font-size: 13px; font-weight: 500; }
 .amu-login-message { margin-top: clamp(35px, 10vh, 130px); }
 .amu-login-message h2 {
@@ -148,11 +155,11 @@
   .amu-login-main { height: 100%; padding: 22px; }
   .amu-login-tools { justify-content: space-between; }
   .amu-login-tools .amu-login-brand { display: flex; }
-  .amu-login-brand svg { background: #5145cd; }
+  .amu-login-tools .amu-login-logo-wrap { border: 1px solid var(--color-edge); box-shadow: none; }
   .amu-login-brand span { border-color: var(--color-edge); }
   .amu-login-field input { font-size: 16px; }
 }
 @media (max-width: 470px) {
-  .amu-login-brand span { display: none; }
+  .amu-login-brand span:not(.amu-login-logo-wrap) { display: none; }
   .amu-login-form h1 { font-size: 28px; }
 }

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  BarChart3,
   Building2,
   LockKeyhole,
   Mail,
@@ -507,7 +506,12 @@ export const DepartmentSelectionModal: React.FC<DepartmentSelectionModalProps> =
 function Brand() {
   return (
     <div className="amu-login-brand">
-      <BarChart3 aria-hidden="true" />
+      <span className="amu-login-logo-wrap">
+        <img
+          src="/assets/logo/ALTA%20logo%20Main%20color.png"
+          alt="ALTA Computec"
+        />
+      </span>
       <strong>Sales Intelligence</strong>
     </div>
   );

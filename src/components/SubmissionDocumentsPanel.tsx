@@ -6,6 +6,8 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Edit3,
   Eye,
@@ -286,6 +288,269 @@ function SafeMarkdownView({ content }: { content: string }) {
   }
 
   return <div className="space-y-3">{blocks}</div>;
+}
+
+const TARGET_WORDS_PER_PREVIEW_PAGE = 320;
+
+function splitMarkdownIntoBlocks(markdown: string): string[] {
+  const lines = markdown.split(/\r?\n/);
+  const blocks: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith('```')) {
+      const buf: string[] = [lines[i]];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      blocks.push(buf.join('\n'));
+      continue;
+    }
+    if (trimmed.startsWith('|')) {
+      const buf: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      blocks.push(buf.join('\n'));
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      blocks.push(buf.join('\n'));
+      continue;
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        buf.push(lines[i]);
+        i += 1;
+      }
+      blocks.push(buf.join('\n'));
+      continue;
+    }
+    if (/^#{1,3}\s+/.test(trimmed) || /^---+$/.test(trimmed)) {
+      blocks.push(lines[i]);
+      i += 1;
+      continue;
+    }
+    const para: string[] = [lines[i]];
+    i += 1;
+    while (
+      i < lines.length &&
+      lines[i].trim() !== '' &&
+      !/^(```|\||[-*]\s+|\d+\.\s+|#{1,3}\s+|---+$)/.test(lines[i].trim())
+    ) {
+      para.push(lines[i]);
+      i += 1;
+    }
+    blocks.push(para.join('\n'));
+  }
+
+  return blocks;
+}
+
+function paginateMarkdownDocument(content: string): string[] {
+  const normalized = content.trim();
+  if (!normalized) return [''];
+
+  const explicitSections = normalized
+    .split(/\r?\n?(?:<!--\s*pagebreak\s*-->|\f|\\pagebreak)\r?\n?/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const pages: string[] = [];
+
+  for (const section of explicitSections) {
+    const blocks = splitMarkdownIntoBlocks(section);
+    let currentBlocks: string[] = [];
+    let currentWords = 0;
+
+    for (let idx = 0; idx < blocks.length; idx += 1) {
+      const block = blocks[idx];
+      const blockWords = countDocumentWords(block);
+      const isHeading = /^#{1,3}\s+/.test(block.trim());
+      const nextWords = idx + 1 < blocks.length ? countDocumentWords(blocks[idx + 1]) : 0;
+
+      // Avoid stranding a heading alone at the bottom of a page
+      const projected = isHeading ? currentWords + blockWords + Math.min(nextWords, 60) : currentWords + blockWords;
+      if (currentBlocks.length > 0 && projected > TARGET_WORDS_PER_PREVIEW_PAGE) {
+        pages.push(currentBlocks.join('\n\n'));
+        currentBlocks = [];
+        currentWords = 0;
+      }
+
+      currentBlocks.push(block);
+      currentWords += blockWords;
+    }
+
+    if (currentBlocks.length > 0) {
+      pages.push(currentBlocks.join('\n\n'));
+    }
+  }
+
+  return pages.length > 0 ? pages : [normalized];
+}
+
+function PaginatedMarkdownPreview({
+  content,
+  docKey,
+  scrollClassName,
+}: {
+  content: string;
+  docKey: string;
+  scrollClassName?: string;
+}) {
+  const pages = useMemo(() => paginateMarkdownDocument(content), [content]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [showAllPages, setShowAllPages] = useState(false);
+
+  useEffect(() => {
+    setPageIndex(0);
+    setShowAllPages(false);
+  }, [docKey]);
+
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const totalPages = pages.length;
+
+  if (totalPages <= 1) {
+    return (
+      <div className={scrollClassName}>
+        <SafeMarkdownView content={content} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Top pagination bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-wash px-3 py-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-ink">
+            {showAllPages
+              ? `All ${totalPages} pages`
+              : `Page ${safePageIndex + 1} of ${totalPages}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowAllPages((v) => !v)}
+            className="rounded-md border border-edge bg-surface px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-mist"
+          >
+            {showAllPages ? 'Single page view' : 'Show all pages'}
+          </button>
+        </div>
+
+        {!showAllPages && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePageIndex === 0}
+              onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Previous
+            </button>
+            {totalPages <= 8 && (
+              <div className="hidden items-center gap-1 sm:flex">
+                {pages.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    aria-label={`Go to page ${idx + 1}`}
+                    aria-current={idx === safePageIndex ? 'page' : undefined}
+                    onClick={() => setPageIndex(idx)}
+                    className={`h-6 min-w-6 rounded-md px-1.5 text-[11px] font-semibold ${
+                      idx === safePageIndex
+                        ? 'bg-brand text-white'
+                        : 'border border-edge bg-surface text-copy hover:bg-mist'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={safePageIndex >= totalPages - 1}
+              onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Page body */}
+      <div className={scrollClassName}>
+        {showAllPages ? (
+          <div className="space-y-4">
+            {pages.map((pageContent, idx) => (
+              <div
+                key={idx}
+                className="rounded-lg border border-line bg-surface p-4 shadow-xs space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-line pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                  <span>Page {idx + 1}</span>
+                  <span>{idx + 1} / {totalPages}</span>
+                </div>
+                <SafeMarkdownView content={pageContent} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-line bg-surface p-4 shadow-xs">
+            <SafeMarkdownView content={pages[safePageIndex]} />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Next / Previous bar for easy reading */}
+      {!showAllPages && (
+        <div className="flex items-center justify-between pt-1 text-xs">
+          <button
+            type="button"
+            disabled={safePageIndex === 0}
+            onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+            className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-mist disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Previous page
+          </button>
+          <span className="text-[11px] text-muted">
+            Page {safePageIndex + 1} of {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={safePageIndex >= totalPages - 1}
+            onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+            className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            Next page
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> = ({
@@ -1012,7 +1277,10 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
               </>
             }
           >
-            <SafeMarkdownView content={previewDoc.content} />
+            <PaginatedMarkdownPreview
+              content={previewDoc.content}
+              docKey={`gen-modal-${previewDoc.type}-${previewDoc.version}`}
+            />
           </DetailModal>
         )}
       </div>
@@ -1240,9 +1508,11 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
                       className="w-full rounded-lg border border-edge bg-wash px-3.5 py-3 text-xs leading-relaxed text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                     />
                   ) : (
-                    <div className="max-h-[480px] overflow-y-auto pr-1">
-                      <SafeMarkdownView content={selectedDoc.content} />
-                    </div>
+                    <PaginatedMarkdownPreview
+                      content={selectedDoc.content}
+                      docKey={`review-${selectedDoc.type}-${selectedDoc.version}`}
+                      scrollClassName="max-h-[480px] overflow-y-auto pr-1"
+                    />
                   )}
 
                   {/* Inline AI Edit Assistant Chat */}
@@ -1778,7 +2048,10 @@ export const SubmissionDocumentsPanel: React.FC<SubmissionDocumentsPanelProps> =
             </>
           }
         >
-          <SafeMarkdownView content={previewDoc.content} />
+          <PaginatedMarkdownPreview
+            content={previewDoc.content}
+            docKey={`dl-modal-${previewDoc.type}-${previewDoc.version}`}
+          />
         </DetailModal>
       )}
     </div>

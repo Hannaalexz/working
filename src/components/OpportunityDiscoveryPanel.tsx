@@ -45,6 +45,7 @@ import {
 interface Props {
   branchFilter: string;
   canManageSaved: boolean;
+  currentUserName?: string;
   initialSubTab?: 'discover' | 'saved';
   defaultSavedFilter?: string;
   hideSubTabs?: boolean;
@@ -172,6 +173,7 @@ function relevanceTone(rel: OpportunityAiAssessment['advisoryRelevance']): Badge
 export const OpportunityDiscoveryPanel: React.FC<Props> = ({
   branchFilter,
   canManageSaved,
+  currentUserName = '',
   initialSubTab = 'discover',
   defaultSavedFilter = 'all',
   hideSubTabs = false,
@@ -1275,7 +1277,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                     Solution Attached ·{' '}
                                     {item.aiAssessment.attachedSolution.approvalStatus === 'approved'
                                       ? 'Approved'
-                                      : 'Needs Review'}{' '}
+                                      : 'Solution'}{' '}
                                     ({item.aiAssessment.attachedSolution.recommendedItems.length})
                                   </button>
                                 )}
@@ -1283,7 +1285,6 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               <div className="mt-0.5 text-[11px] text-muted">
                                 {item.procuringOrganization}
                                 {item.assignedOwnerName ? ` · ${item.assignedOwnerName}` : ''}
-                                {item.aiAssessment?.attachedSolution ? ' · Documented only (no quotation)' : ''}
                               </div>
                             </td>
                             <td className="px-3 py-3 whitespace-nowrap text-muted">
@@ -1613,64 +1614,40 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
               </div>
 
               <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
-                {/* NOTICEABLE ATTACHED PREPARED SOLUTION CARD (DOCUMENTED ONLY — NO QUOTATION) */}
+                {/* ATTACHED TENDER SOLUTION */}
                 {(() => {
                   const attached = item.aiAssessment?.attachedSolution;
                   return (
-                    <section className="rounded-xl border-2 border-brand/35 bg-brand-soft/45 p-4 space-y-3">
+                    <section className="rounded-xl border border-brand/25 bg-brand-soft/35 p-4 space-y-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-brand-dark">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-dark">
                               <Sparkles className="h-3.5 w-3.5 text-brand" />
-                              Attached Tender Solution
+                              Attached Solution
                             </span>
-                            {attached && (
-                              <StatusBadge
-                                tone={attached.approvalStatus === 'approved' ? 'success' : 'warning'}
-                              >
-                                {attached.approvalStatus === 'approved' ? 'Approved' : 'Needs Review'}
-                              </StatusBadge>
+                            {attached?.approvalStatus === 'approved' && (
+                              <StatusBadge tone="success">Approved</StatusBadge>
                             )}
-                            <StatusBadge tone="neutral">Documented only · No quotation</StatusBadge>
                           </div>
-                          {attached ? (
-                            <p className="text-[11px] text-copy">
-                              {attached.summary}
-                            </p>
-                          ) : (
-                            <p className="text-[11px] text-muted">
-                              No solution is attached to this tender yet. Generate an AI-prepared solution documented directly on this tender (no quotation is created).
-                            </p>
-                          )}
+                          <p className="text-[11px] text-copy">
+                            {attached
+                              ? attached.summary
+                              : 'Attach an RFP or add details below, then prepare a solution.'}
+                          </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        {attached && attached.approvalStatus !== 'approved' && canManageSaved && (
                           <button
                             type="button"
-                            disabled={preparingSolutionId === item.id}
-                            onClick={() =>
-                              void handlePrepareAndAttachSolutionForSaved(item, {
-                                extraDetails: tenderExtraDetails,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-brand/40 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-brand hover:bg-brand-soft disabled:opacity-60"
+                            onClick={() => void handleApproveTenderSolution(item)}
+                            className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
                           >
-                            <RefreshCw className={`h-3 w-3 ${preparingSolutionId === item.id ? 'animate-spin' : ''}`} />
-                            {attached ? 'Regenerate with AI' : 'AI Prepare & Attach'}
+                            Approve Solution
                           </button>
-                          {attached && attached.approvalStatus !== 'approved' && canManageSaved && (
-                            <button
-                              type="button"
-                              onClick={() => void handleApproveTenderSolution(item)}
-                              className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-success-dark"
-                            >
-                              Approve Solution
-                            </button>
-                          )}
-                        </div>
+                        )}
                       </div>
 
-                      {/* ATTACH RFP DOCUMENT & EXTRA TENDER DETAILS */}
+                      {/* ATTACH RFP DOCUMENT & EXTRA DETAILS */}
                       {(() => {
                         const attachedDocs = getAttachedRfpDocsForTender(item);
                         const attachedIds = new Set(attachedDocs.map((d) => d.id));
@@ -1680,10 +1657,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink">
                                 <FileText className="h-3.5 w-3.5 text-brand" />
-                                Attached Tender RFP &amp; Extra Details ({attachedDocs.length})
-                              </span>
-                              <span className="text-[10px] text-muted">
-                                Ref: <span className="font-mono">{getTenderRefKey(item)}</span>
+                                RFP Documents{attachedDocs.length > 0 ? ` (${attachedDocs.length})` : ''}
                               </span>
                             </div>
 
@@ -1702,10 +1676,6 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                   >
                                     <div className="min-w-0">
                                       <span className="font-medium text-ink">{doc.title}</span>
-                                      <span className="ml-1.5 text-[10px] text-muted">
-                                        {doc.pageCount ? `${doc.pageCount}p · ` : ''}
-                                        {doc.extractedRequirements?.length ?? 0} checklist item(s)
-                                      </span>
                                     </div>
                                     {canManageSaved && (
                                       <button
@@ -1714,7 +1684,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                         className="inline-flex items-center gap-1 text-[10px] font-medium text-muted hover:text-danger"
                                       >
                                         <Unlink className="h-3 w-3" />
-                                        Unlink
+                                        Remove
                                       </button>
                                     )}
                                   </li>
@@ -1727,11 +1697,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                 <FilePickerField
                                   accept=".pdf,.txt,.md,.markdown,.html,.htm"
                                   disabled={uploadingTenderRfp}
-                                  hint={
-                                    uploadingTenderRfp
-                                      ? 'Uploading & extracting RFP…'
-                                      : 'Upload RFP (PDF, TXT, MD, HTML · max 5 MB)'
-                                  }
+                                  hint={uploadingTenderRfp ? 'Uploading…' : ''}
                                   onFileSelect={(file) => {
                                     void handleUploadTenderRfpFile(item, file);
                                   }}
@@ -1763,16 +1729,14 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               </div>
                             )}
 
-                            <label className="block space-y-1 text-[11px] font-medium text-muted">
-                              Additional RFP specs, quantities, or clarifications
-                              <textarea
-                                rows={2}
-                                value={tenderExtraDetails}
-                                onChange={(e) => setTenderExtraDetails(e.target.value)}
-                                placeholder="Paste extra tender requirements, quantities, specs, or amendments here before regenerating…"
-                                className="w-full rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-normal text-ink"
-                              />
-                            </label>
+                            <textarea
+                              rows={2}
+                              value={tenderExtraDetails}
+                              onChange={(e) => setTenderExtraDetails(e.target.value)}
+                              placeholder="Optional notes, quantities, or clarifications…"
+                              aria-label="Additional details or clarifications"
+                              className="w-full rounded-md border border-edge bg-surface px-2.5 py-1.5 text-[11px] font-normal text-ink"
+                            />
 
                             <div className="flex flex-wrap items-center justify-end gap-2">
                               <button
@@ -1787,10 +1751,10 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                               >
                                 <Sparkles className="h-3 w-3" />
                                 {preparingSolutionId === item.id
-                                  ? 'Regenerating from RFP & Details…'
-                                  : attachedDocs.length > 0
-                                    ? `Regenerate Solution with ${attachedDocs.length} RFP(s)`
-                                    : 'Save Details & Regenerate Solution'}
+                                  ? 'Preparing…'
+                                  : attached
+                                    ? 'Regenerate Solution'
+                                    : 'Prepare Solution'}
                               </button>
                             </div>
                           </div>
@@ -1799,21 +1763,14 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
 
                       {attached && (
                         <>
-                          <div className="text-[10px] font-medium text-muted">
-                            Prepared via {attached.analysisMode === 'gemini-live' ? 'Gemini AI' : 'Catalog-grounded match'} ·{' '}
-                            {new Date(attached.updatedAt).toLocaleString()}
-                            {attached.approvedAt ? ` · Approved ${new Date(attached.approvedAt).toLocaleDateString()}` : ''}
-                          </div>
-
                           {attached.recommendedItems.length > 0 && (
                             <div className="overflow-hidden rounded-lg border border-line bg-surface">
                               <table className="w-full text-left text-[11px]">
                                 <thead className="bg-wash text-muted">
                                   <tr>
                                     <th className="px-3 py-1.5 font-medium">Product</th>
-                                    <th className="px-2 py-1.5 font-medium">SKU</th>
                                     <th className="px-2 py-1.5 font-medium">Qty</th>
-                                    <th className="px-3 py-1.5 font-medium">Reason</th>
+                                    <th className="px-3 py-1.5 font-medium">Why</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-mist">
@@ -1821,13 +1778,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                     <tr key={it.productId}>
                                       <td className="px-3 py-1.5 font-medium text-ink">
                                         {it.productName}
-                                        {it.stockStatus && (
-                                          <span className="ml-1.5 text-[10px] font-normal text-muted">
-                                            ({it.stockStatus})
-                                          </span>
-                                        )}
                                       </td>
-                                      <td className="px-2 py-1.5 font-mono text-muted">{it.sku}</td>
                                       <td className="px-2 py-1.5 font-semibold text-ink tabular-nums">{it.quantity}</td>
                                       <td className="px-3 py-1.5 text-copy">{it.reason}</td>
                                     </tr>
@@ -1843,12 +1794,6 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                                 <li key={i}>{n}</li>
                               ))}
                             </ul>
-                          )}
-                          {attached.missingInfo.length > 0 && (
-                            <div className="rounded-md border border-warning/30 bg-warning-soft/70 px-3 py-2 text-[11px] text-warning">
-                              <strong className="font-semibold">Needs review: </strong>
-                              {attached.missingInfo.join(' · ')}
-                            </div>
                           )}
                         </>
                       )}
@@ -1930,12 +1875,13 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                     <label className="space-y-1 text-[11px] font-medium text-muted">
                       Owner
                       <input
+                        key={`${item.id}-${item.assignedOwnerName || ''}-${currentUserName}`}
                         type="text"
-                        defaultValue={item.assignedOwnerName || ''}
-                        placeholder="Assign owner…"
+                        defaultValue={item.assignedOwnerName || currentUserName}
+                        placeholder="Owner name"
                         onBlur={(e) => {
-                          if (e.target.value.trim() !== (item.assignedOwnerName || '')) {
-                            void handleUpdateSaved(item.id, { assignedOwnerName: e.target.value });
+                          if (e.target.value.trim() !== (item.assignedOwnerName || currentUserName)) {
+                            void handleUpdateSaved(item.id, { assignedOwnerName: e.target.value.trim() });
                           }
                         }}
                         className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"

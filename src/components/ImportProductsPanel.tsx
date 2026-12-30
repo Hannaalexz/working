@@ -9,7 +9,7 @@ import {
   Loader2,
   Upload,
 } from 'lucide-react';
-import { getDepartmentLabel } from '../lib/departments.ts';
+import { getDepartmentLabel, normalizeDepartmentId } from '../lib/departments.ts';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { Branch } from '../types/enterprise.ts';
 import { toast } from './ui/ToastProvider.tsx';
@@ -156,7 +156,11 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [branchId, setBranchId] = useState(
-    branches.find((b) => b.id === branch)?.id || branches[0]?.id || '',
+    branches.find(
+      (b) => branch && normalizeDepartmentId(b.id) === normalizeDepartmentId(branch),
+    )?.id ||
+      branches[0]?.id ||
+      '',
   );
   const [mode, setMode] = useState<'skip-duplicates' | 'update-existing'>('skip-duplicates');
   const [filename, setFilename] = useState('');

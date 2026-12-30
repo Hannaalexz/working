@@ -58,6 +58,7 @@ function resolveInitialTab(section?: OpportunitiesSection): WorkspaceTab {
 export const OpportunitiesWorkspaceView: React.FC<OpportunitiesWorkspaceViewProps> = ({
   branchFilter,
   permissions,
+  authContext,
   section,
   onOpenSettings,
   onStartRequirements,
@@ -168,6 +169,7 @@ export const OpportunitiesWorkspaceView: React.FC<OpportunitiesWorkspaceViewProp
         <OpportunityDiscoveryPanel
           branchFilter={branchFilter}
           canManageSaved={canManageSaved}
+          currentUserName={authContext?.displayName || authContext?.email || ''}
           initialSubTab="discover"
           hideSubTabs={true}
           onOpenSettings={onOpenSettings ? () => onOpenSettings('websites') : undefined}
@@ -183,6 +185,7 @@ export const OpportunitiesWorkspaceView: React.FC<OpportunitiesWorkspaceViewProp
         <OpportunityDiscoveryPanel
           branchFilter={branchFilter}
           canManageSaved={canManageSaved}
+          currentUserName={authContext?.displayName || authContext?.email || ''}
           initialSubTab="saved"
           hideSubTabs={true}
           defaultSavedFilter={section === 'followups' ? 'follow-up' : 'all'}
