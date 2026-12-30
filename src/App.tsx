@@ -2098,6 +2098,11 @@ function AmuWorkspace() {
               data={dataset}
               branchFilter={branchFilter}
               defaultHorizon={preferredHorizon}
+              canManageInventory={
+                Boolean(activePermissions.manageInventory) &&
+                (!allowedAgents || allowedAgents.includes('inventory'))
+              }
+              onRefreshData={handleRefresh}
               onOpenAiWithPrompt={handleOpenAiWithPrompt}
             />
           )}

@@ -12,8 +12,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Boxes, AlertTriangle, TrendingUp, Warehouse, Sparkles } from 'lucide-react';
+import { ArrowRight, Boxes, AlertTriangle, PackagePlus, TrendingUp, Warehouse, Sparkles, X } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
+import { getDepartmentLabel } from '../lib/departments.ts';
+import { toast } from './ui/ToastProvider.tsx';
 import { usePaginatedItems } from '../hooks/usePaginatedItems.ts';
 import type { NavigationKey } from '../navigation.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
@@ -49,6 +51,8 @@ interface Props {
   data: WorkspaceDataset;
   branchFilter: string;
   defaultHorizon?: ForecastHorizon;
+  canManageInventory?: boolean;
+  onRefreshData?: () => Promise<void> | void;
   onOpenAiWithPrompt?: (prompt: string) => void;
 }
 
@@ -97,6 +101,8 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   data,
   branchFilter,
   defaultHorizon = 30,
+  canManageInventory = false,
+  onRefreshData,
   onOpenAiWithPrompt,
 }) => {
   const initialSection: InventorySection =
@@ -118,6 +124,20 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   const [analysis, setAnalysis] = useState<DemandInventoryIntelligence | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0);
+
+  // Stock update drawer state
+  const [stockFormOpen, setStockFormOpen] = useState(false);
+  const [stockSku, setStockSku] = useState('');
+  const [stockBranchId, setStockBranchId] = useState('');
+  const [stockMode, setStockMode] = useState<'add' | 'set' | 'subtract'>('add');
+  const [stockDeltaInput, setStockDeltaInput] = useState('');
+  const [stockAvailableInput, setStockAvailableInput] = useState('0');
+  const [stockCommittedInput, setStockCommittedInput] = useState('0');
+  const [stockOnOrderInput, setStockOnOrderInput] = useState('0');
+  const [stockNote, setStockNote] = useState('');
+  const [stockSaving, setStockSaving] = useState(false);
+  const [stockFormError, setStockFormError] = useState('');
 
   useEffect(() => {
     setHorizon(defaultHorizon);
@@ -167,7 +187,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [branchFilter, horizon]);
+  }, [branchFilter, horizon, analysisRefreshKey]);
   const [stockSearch, setStockSearch] = useState('');
   useEffect(() => {
     setSelectedWarehouseId('all');
@@ -295,6 +315,131 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   const receiptPage = usePaginatedItems(scopedGoodsReceipts, 6);
   const warehouse = warehouseSummary.find(w => w.branchId === selectedWarehouseId);
 
+  const defaultStockBranchId =
+    branchFilter && branchFilter !== 'all'
+      ? branchFilter
+      : data.branches[0]?.id ?? '';
+
+  const currentStockLookup = useMemo(() => {
+    const map = new Map<string, { availableQty: number; committedQty: number; onOrderQty: number }>();
+    for (const item of data.inventory) {
+      map.set(`${item.sku.trim().toUpperCase()}::${item.branchId}`, {
+        availableQty: item.availableQty,
+        committedQty: item.committedQty,
+        onOrderQty: item.onOrderQty,
+      });
+    }
+    return map;
+  }, [data.inventory]);
+
+  const sortedStockProducts = useMemo(
+    () => [...data.products].sort((a, b) => a.name.localeCompare(b.name)),
+    [data.products],
+  );
+
+  const selectedStockRecord = stockSku && stockBranchId
+    ? currentStockLookup.get(`${stockSku.trim().toUpperCase()}::${stockBranchId}`) ?? {
+        availableQty: 0,
+        committedQty: 0,
+        onOrderQty: 0,
+      }
+    : null;
+
+  const previewNextAvailable = useMemo(() => {
+    if (!selectedStockRecord) return null;
+    if (stockMode === 'set') {
+      const parsed = Number(stockAvailableInput);
+      return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+    }
+    const delta = Number(stockDeltaInput);
+    if (!Number.isSafeInteger(delta) || delta <= 0) return null;
+    return stockMode === 'add'
+      ? selectedStockRecord.availableQty + delta
+      : selectedStockRecord.availableQty - delta;
+  }, [selectedStockRecord, stockMode, stockAvailableInput, stockDeltaInput]);
+
+  function openStockForm(preset?: {
+    sku: string;
+    branchId: string;
+    availableQty: number;
+    committedQty: number;
+    onOrderQty: number;
+    mode?: 'add' | 'set' | 'subtract';
+  }) {
+    const nextSku = preset?.sku ?? sortedStockProducts[0]?.sku ?? '';
+    const nextBranch = preset?.branchId ?? defaultStockBranchId;
+    const lookup =
+      preset ??
+      (nextSku && nextBranch
+        ? currentStockLookup.get(`${nextSku.trim().toUpperCase()}::${nextBranch}`) ?? {
+            availableQty: 0,
+            committedQty: 0,
+            onOrderQty: 0,
+          }
+        : { availableQty: 0, committedQty: 0, onOrderQty: 0 });
+    setStockSku(nextSku);
+    setStockBranchId(nextBranch);
+    setStockMode(preset?.mode ?? 'add');
+    setStockDeltaInput('');
+    setStockAvailableInput(String(lookup.availableQty));
+    setStockCommittedInput(String(lookup.committedQty));
+    setStockOnOrderInput(String(lookup.onOrderQty));
+    setStockNote('');
+    setStockFormError('');
+    setStockFormOpen(true);
+  }
+
+  async function handleSaveStockUpdate(event: React.FormEvent) {
+    event.preventDefault();
+    if (stockSaving) return;
+    if (!stockSku || !stockBranchId) {
+      setStockFormError('Select a product and department first.');
+      return;
+    }
+    setStockFormError('');
+    setStockSaving(true);
+    try {
+      const payload =
+        stockMode === 'set'
+          ? {
+              sku: stockSku,
+              branchId: stockBranchId,
+              mode: 'set',
+              availableQty: Number(stockAvailableInput),
+              committedQty: stockCommittedInput.trim() === '' ? undefined : Number(stockCommittedInput),
+              onOrderQty: stockOnOrderInput.trim() === '' ? undefined : Number(stockOnOrderInput),
+              note: stockNote.trim() || undefined,
+            }
+          : {
+              sku: stockSku,
+              branchId: stockBranchId,
+              mode: stockMode,
+              adjustmentQty: Number(stockDeltaInput),
+              note: stockNote.trim() || undefined,
+            };
+      const updated = await apiRequestJson<{
+        sku: string;
+        productName: string;
+        availableQty: number;
+      }>('/api/catalog/inventory/update', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      toast.success(`Updated stock for ${updated.productName} (${updated.availableQty} available).`);
+      setStockFormOpen(false);
+      setAnalysisRefreshKey((k) => k + 1);
+      if (onRefreshData) {
+        await onRefreshData();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not update stock.';
+      setStockFormError(message);
+      toast.error(message);
+    } finally {
+      setStockSaving(false);
+    }
+  }
+
   return (
     <div className="space-y-3">
       <PageHeader
@@ -303,6 +448,16 @@ export const ForecastingInventoryView: React.FC<Props> = ({
         badge={analysis?.provenance?.isSynthetic ? <StatusBadge tone="warning">Sample data</StatusBadge> : undefined}
         actions={
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+            {canManageInventory && data.branches.length > 0 && effectiveSection !== 'warranty' && (
+              <button
+                type="button"
+                onClick={() => openStockForm()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-xs transition hover:bg-mist"
+              >
+                <PackagePlus className="h-3.5 w-3.5 text-brand" />
+                Update stock
+              </button>
+            )}
             {onOpenAiWithPrompt && (
               <button
                 type="button"
@@ -322,6 +477,254 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           </div>
         }
       />
+
+      {stockFormOpen && canManageInventory && (
+        <form
+          onSubmit={handleSaveStockUpdate}
+          className="space-y-4 rounded-xl border border-brand-line bg-surface p-5 shadow-xs"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-ink">Update stock quantity</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                Add incoming units, remove used or damaged units, or set an exact stock count for your department.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStockFormOpen(false)}
+              aria-label="Close stock form"
+              className="rounded-lg p-1 text-muted hover:bg-mist hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {sortedStockProducts.length === 0 ? (
+            <SystemNotice tone="info">
+              No products exist in this department yet. Add a product under <strong>Products</strong> to set its opening stock.
+            </SystemNotice>
+          ) : (
+            <>
+              <div className="grid gap-3 text-xs font-medium text-copy sm:grid-cols-2">
+                <label className="block">
+                  Product
+                  <select
+                    required
+                    value={stockSku}
+                    onChange={(event) => {
+                      const nextSku = event.target.value;
+                      setStockSku(nextSku);
+                      const rec = currentStockLookup.get(`${nextSku.trim().toUpperCase()}::${stockBranchId}`) ?? {
+                        availableQty: 0,
+                        committedQty: 0,
+                        onOrderQty: 0,
+                      };
+                      setStockAvailableInput(String(rec.availableQty));
+                      setStockCommittedInput(String(rec.committedQty));
+                      setStockOnOrderInput(String(rec.onOrderQty));
+                      setStockFormError('');
+                    }}
+                    className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                  >
+                    {sortedStockProducts.map((p) => (
+                      <option key={p.id} value={p.sku}>
+                        {p.name} ({p.sku})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  Department / Warehouse
+                  <select
+                    required
+                    value={stockBranchId}
+                    onChange={(event) => {
+                      const nextBranch = event.target.value;
+                      setStockBranchId(nextBranch);
+                      const rec = currentStockLookup.get(`${stockSku.trim().toUpperCase()}::${nextBranch}`) ?? {
+                        availableQty: 0,
+                        committedQty: 0,
+                        onOrderQty: 0,
+                      };
+                      setStockAvailableInput(String(rec.availableQty));
+                      setStockCommittedInput(String(rec.committedQty));
+                      setStockOnOrderInput(String(rec.onOrderQty));
+                      setStockFormError('');
+                    }}
+                    className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                  >
+                    {data.branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {getDepartmentLabel(b.id, b.name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'add', label: 'Add stock (+)' },
+                    { id: 'set', label: 'Set exact count' },
+                    { id: 'subtract', label: 'Remove stock (−)' },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => {
+                      setStockMode(option.id);
+                      setStockFormError('');
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                      stockMode === option.id
+                        ? 'border-brand bg-brand-soft text-brand-dark'
+                        : 'border-edge bg-surface text-copy hover:bg-mist'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+                {selectedStockRecord && (
+                  <span className="ml-auto text-xs text-muted tabular-nums">
+                    Current: <strong className="text-ink">{selectedStockRecord.availableQty}</strong> available ·{' '}
+                    {selectedStockRecord.committedQty} reserved · {selectedStockRecord.onOrderQty} on order
+                  </span>
+                )}
+              </div>
+
+              {stockMode === 'set' ? (
+                <div className="grid gap-3 text-xs font-medium text-copy sm:grid-cols-3">
+                  <label className="block">
+                    Available units
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      max="100000000"
+                      step="1"
+                      value={stockAvailableInput}
+                      onChange={(e) => setStockAvailableInput(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </label>
+                  <label className="block">
+                    Reserved units
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000000"
+                      step="1"
+                      value={stockCommittedInput}
+                      onChange={(e) => setStockCommittedInput(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </label>
+                  <label className="block">
+                    On order units
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000000"
+                      step="1"
+                      value={stockOnOrderInput}
+                      onChange={(e) => setStockOnOrderInput(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="grid gap-3 text-xs font-medium text-copy sm:grid-cols-2">
+                  <label className="block">
+                    {stockMode === 'add' ? 'Units to add' : 'Units to remove'}
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      max="100000000"
+                      step="1"
+                      placeholder={stockMode === 'add' ? 'e.g. 25' : 'e.g. 5'}
+                      value={stockDeltaInput}
+                      onChange={(e) => setStockDeltaInput(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </label>
+                  <label className="block">
+                    Note <span className="font-normal text-muted">(optional)</span>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      placeholder={stockMode === 'add' ? 'e.g. Shipment received' : 'e.g. Damaged units removed'}
+                      value={stockNote}
+                      onChange={(e) => setStockNote(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {stockMode === 'set' && (
+                <label className="block text-xs font-medium text-copy">
+                  Note <span className="font-normal text-muted">(optional)</span>
+                  <input
+                    type="text"
+                    maxLength={240}
+                    placeholder="e.g. Physical stock count"
+                    value={stockNote}
+                    onChange={(e) => setStockNote(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-edge bg-wash px-3 py-2 text-sm font-normal text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                  />
+                </label>
+              )}
+
+              {stockFormError && (
+                <p role="alert" className="text-xs font-medium text-danger">
+                  {stockFormError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+                <div className="text-xs text-muted tabular-nums">
+                  {selectedStockRecord && previewNextAvailable !== null ? (
+                    previewNextAvailable < 0 ? (
+                      <span className="font-medium text-danger">
+                        Cannot remove more than {selectedStockRecord.availableQty} available units.
+                      </span>
+                    ) : (
+                      <span>
+                        Available will update: <strong className="text-ink">{selectedStockRecord.availableQty}</strong>{' '}
+                        → <strong className="text-brand-dark">{previewNextAvailable}</strong>
+                      </span>
+                    )
+                  ) : (
+                    <span>Enter a quantity to preview the updated stock level.</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <button
+                    type="button"
+                    disabled={stockSaving}
+                    onClick={() => setStockFormOpen(false)}
+                    className="rounded-lg border border-edge px-4 py-2 text-copy hover:bg-mist"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={stockSaving || (previewNextAvailable !== null && previewNextAvailable < 0)}
+                    className="rounded-lg bg-brand px-4 py-2 text-white hover:bg-brand-dark disabled:opacity-60"
+                  >
+                    {stockSaving ? 'Saving...' : 'Save stock'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </form>
+      )}
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <ViewTabs
@@ -607,6 +1010,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                       <th className="px-3 py-3 text-right">Reserved</th>
                       <th className="px-3 py-3 text-right">On order</th>
                       <th className="px-3 py-3">Status</th>
+                      {canManageInventory && <th className="px-3 py-3 text-right">Action</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -645,10 +1049,30 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                           </StatusBadge>
                           {position.missingInformation.length > 0 && <p className="mt-1 text-warning">Incomplete data</p>}
                         </td>
+                        {canManageInventory && (
+                          <td data-label="Action" className="px-3 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openStockForm({
+                                  sku: position.sku,
+                                  branchId: position.branchId,
+                                  availableQty: position.availableQty,
+                                  committedQty: position.committedQty,
+                                  onOrderQty: position.onOrderQty,
+                                  mode: 'set',
+                                })
+                              }
+                              className="rounded-lg border border-edge bg-surface px-2.5 py-1 text-xs font-semibold text-brand transition hover:border-brand hover:bg-brand-soft"
+                            >
+                              Update
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                     {matches.length === 0 && (
-                      <tr><td colSpan={6}><EmptyState>{stockSearch.trim() ? 'No matching stock. Try another search.' : effectiveSection === 'risks' ? 'No stock alerts.' : 'No stock records available.'}</EmptyState></td></tr>
+                      <tr><td colSpan={canManageInventory ? 7 : 6}><EmptyState>{stockSearch.trim() ? 'No matching stock. Try another search.' : effectiveSection === 'risks' ? 'No stock alerts.' : 'No stock records yet. Add a product under Products with opening stock, or click Update stock above.'}</EmptyState></td></tr>
                     )}
                   </tbody>
                 </table>
