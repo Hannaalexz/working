@@ -28,6 +28,7 @@ interface UserRow {
   invited_pending: boolean;
   branch_id: string;
   allowed_branch_ids: string[] | null;
+  department_selected?: boolean;
   active: boolean;
   provisioned: boolean;
   version: number;
@@ -82,6 +83,7 @@ function mapUserRow(row: UserRow): ServerUserAssignment {
     ...(row.allowed_branch_ids && row.allowed_branch_ids.length > 0
       ? { allowedBranchIds: [...row.allowed_branch_ids] }
       : {}),
+    ...(row.department_selected ? { departmentSelected: true } : {}),
     active: Boolean(row.active),
     provisioned: Boolean(row.provisioned),
     version: Number(row.version) || 1,
@@ -168,9 +170,9 @@ async function upsertUserRow(
   const res = await client.query<UserRow>(
     `INSERT INTO amu_user_assignments (
        uid, email, display_name, role, group_ids, invited_pending,
-       branch_id, allowed_branch_ids, active, provisioned, version,
+       branch_id, allowed_branch_ids, department_selected, active, provisioned, version,
        updated_at, updated_by_uid, last_change_reason
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT (uid) DO UPDATE SET
        email = EXCLUDED.email,
        display_name = EXCLUDED.display_name,
@@ -179,6 +181,7 @@ async function upsertUserRow(
        invited_pending = EXCLUDED.invited_pending,
        branch_id = EXCLUDED.branch_id,
        allowed_branch_ids = EXCLUDED.allowed_branch_ids,
+       department_selected = EXCLUDED.department_selected,
        active = EXCLUDED.active,
        provisioned = EXCLUDED.provisioned,
        version = EXCLUDED.version,
@@ -195,6 +198,7 @@ async function upsertUserRow(
       Boolean(record.invitedPending),
       record.branchId,
       record.allowedBranchIds ?? null,
+      Boolean(record.departmentSelected),
       Boolean(record.active),
       record.provisioned ?? true,
       nextVersion,

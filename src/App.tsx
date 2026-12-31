@@ -809,6 +809,10 @@ function AmuWorkspace() {
     setVerificationPreviewCode('');
     setVerificationDeliveryMode(null);
     setAuthNotice('');
+    setShowLogin(false);
+    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+      window.history.replaceState(null, '', '/');
+    }
     try {
       await logOut();
     } catch {

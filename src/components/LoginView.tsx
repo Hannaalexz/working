@@ -4,12 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  FileSearch,
   LockKeyhole,
   Mail,
   Moon,
-  ShieldCheck,
-  Sparkles,
   Sun,
   UserRound,
   Eye,
@@ -159,61 +156,83 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div className="amu-login">
       <aside className="amu-login-art" aria-label="Sales Intelligence">
+        <div className="amu-login-grid" aria-hidden="true" />
+        <svg
+          className="amu-login-orbits"
+          viewBox="0 0 720 900"
+          fill="none"
+          preserveAspectRatio="xMidYMid slice"
+          aria-hidden="true"
+        >
+          <circle cx="675" cy="435" r="390" stroke="currentColor" strokeOpacity="0.06" strokeWidth="1" />
+          <circle cx="675" cy="435" r="265" stroke="currentColor" strokeOpacity="0.08" strokeWidth="1" />
+          <circle cx="675" cy="435" r="145" stroke="currentColor" strokeOpacity="0.05" strokeWidth="1" />
+          <circle cx="628" cy="216" r="10" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.5" />
+          <circle cx="602" cy="524" r="5" fill="#2bd4b2" fillOpacity="0.9" />
+        </svg>
         <div className="amu-login-orb a" aria-hidden="true" />
         <div className="amu-login-orb b" aria-hidden="true" />
-        <div>
+
+        <div className="amu-login-art-top">
           {onBackToHome ? (
             <button
               type="button"
               onClick={onBackToHome}
               title="Back to landing page"
-              className="cursor-pointer bg-transparent border-0 p-0 text-left"
+              className="amu-login-brand-btn"
             >
-              <Brand />
+              <Brand showSubtitle />
             </button>
           ) : (
-            <Brand />
+            <Brand showSubtitle />
           )}
-          <div className="amu-login-eyebrow">
-            <i aria-hidden="true" />
-            AI-powered sales &amp; tender intelligence
+
+          <div className="amu-login-kicker">
+            <span className="amu-login-kicker-mark" aria-hidden="true" />
+            <span>Your sales team, in sync</span>
           </div>
-          <div className="amu-login-message">
+
+          <div className="amu-login-hero">
             <h2>
-              From first request<br />
-              to <span className="amu-login-gradient">winning proposals.</span>
+              Every deal.
+              <br />
+              <span className="amu-login-gradient">One clear path.</span>
             </h2>
             <p>
-              Discover opportunities, analyze complex RFPs &amp; RFQs, check stock compatibility, and prepare quotations or bid documents in one intelligent workspace.
+              Bring opportunities, specialist teams, compliance evidence and approvals together in one focused workspace.
             </p>
           </div>
-          <div className="amu-login-highlights">
-            <div className="amu-login-highlight-card">
-              <span className="amu-login-highlight-icon"><FileSearch size={16} aria-hidden="true" /></span>
-              <div>
-                <b>Source-linked RFP &amp; RFQ checklists</b>
-                <small>Extract requirements with page references and review every item before approval.</small>
-              </div>
-            </div>
-            <div className="amu-login-highlight-card">
-              <span className="amu-login-highlight-icon"><Sparkles size={16} aria-hidden="true" /></span>
-              <div>
-                <b>Smart compatibility &amp; Qelem AI</b>
-                <small>Validate UPS sizing, rack fit, PoE budget, and lifecycle status against live catalog data.</small>
-              </div>
-            </div>
-            <div className="amu-login-highlight-card">
-              <span className="amu-login-highlight-icon"><ShieldCheck size={16} aria-hidden="true" /></span>
-              <div>
-                <b>Department-scoped &amp; auditable</b>
-                <small>Keep catalogs, drafts, documents, and warranty records organized around your team.</small>
-              </div>
-            </div>
-          </div>
+
+          <ol className="amu-login-steps" aria-label="Sales and tender workflow">
+            <li className="amu-login-step is-first">
+              <span className="amu-login-step-node" aria-hidden="true" />
+              <span className="amu-login-step-num">01</span>
+              <span className="amu-login-step-label">Discover</span>
+            </li>
+            <li className="amu-login-step">
+              <span className="amu-login-step-node" aria-hidden="true" />
+              <span className="amu-login-step-num">02</span>
+              <span className="amu-login-step-label">Coordinate</span>
+            </li>
+            <li className="amu-login-step">
+              <span className="amu-login-step-node" aria-hidden="true" />
+              <span className="amu-login-step-num">03</span>
+              <span className="amu-login-step-label">Submit</span>
+            </li>
+          </ol>
         </div>
+
         <div className="amu-login-art-foot">
-          <span aria-hidden="true">✳</span>
-          One platform. Every department. Complete sales &amp; tender lifecycle.
+          <span className="amu-login-foot-label">
+            <span className="amu-login-kicker-mark" aria-hidden="true" />
+            Secure team access
+          </span>
+          {onBackToHome && (
+            <button type="button" onClick={onBackToHome} className="amu-login-explore">
+              <span>Explore the platform</span>
+              <span aria-hidden="true">↗</span>
+            </button>
+          )}
         </div>
       </aside>
       <main className="amu-login-main">
@@ -481,93 +500,95 @@ export const DepartmentSelectionModal: React.FC<DepartmentSelectionModalProps> =
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
-      <div className="w-full max-w-xl rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
-        <div className="flex items-center gap-2.5 text-brand">
-          <Building2 className="h-5 w-5" aria-hidden="true" />
-          <span className="text-xs font-semibold uppercase tracking-wide">Department Setup</span>
-        </div>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">
-          Choose your department group
-        </h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-copy">
-          Signed in as <strong className="font-semibold text-ink">{userEmail}</strong>. Select the department you work in so your products, quotations, RFPs, and workspace data stay focused on your team.
-        </p>
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
+    <div className="h-full w-full overflow-y-auto bg-canvas px-4 py-8">
+      <div className="flex min-h-full items-center justify-center">
+        <div className="w-full max-w-xl rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
+          <div className="flex items-center gap-2.5 text-brand">
+            <Building2 className="h-5 w-5" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wide">Department Setup</span>
           </div>
-        )}
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">
+            Choose your department group
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-copy">
+            Signed in as <strong className="font-semibold text-ink">{userEmail}</strong>. Select the department you work in so your products, quotations, RFPs, and workspace data stay focused on your team.
+          </p>
 
-        <form onSubmit={handleConfirm} className="mt-5 space-y-3">
-          {departments.map((dept) => {
-            const active = selectedId === dept.id;
-            return (
-              <label
-                key={dept.id}
-                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
-                  active
-                    ? 'border-brand bg-brand/5 ring-1 ring-brand/20'
-                    : 'border-line bg-wash/50 hover:border-edge hover:bg-wash'
-                }`}
+          {error && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleConfirm} className="mt-5 space-y-3">
+            {departments.map((dept) => {
+              const active = selectedId === dept.id;
+              return (
+                <label
+                  key={dept.id}
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                    active
+                      ? 'border-brand bg-brand/5 ring-1 ring-brand/20'
+                      : 'border-line bg-wash/50 hover:border-edge hover:bg-wash'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="department-group"
+                    value={dept.id}
+                    checked={active}
+                    onChange={() => {
+                      setSelectedId(dept.id);
+                      setError('');
+                    }}
+                    className="mt-1 h-4 w-4 accent-brand"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-ink">{dept.name}</div>
+                    <div className="mt-0.5 text-xs leading-relaxed text-muted">{dept.description}</div>
+                  </div>
+                </label>
+              );
+            })}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="text-xs font-medium text-muted hover:text-ink"
               >
-                <input
-                  type="radio"
-                  name="department-group"
-                  value={dept.id}
-                  checked={active}
-                  onChange={() => {
-                    setSelectedId(dept.id);
-                    setError('');
-                  }}
-                  className="mt-1 h-4 w-4 accent-brand"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-ink">{dept.name}</div>
-                  <div className="mt-0.5 text-xs leading-relaxed text-muted">{dept.description}</div>
-                </div>
-              </label>
-            );
-          })}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="text-xs font-medium text-muted hover:text-ink"
-            >
-              Sign out
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !selectedId}
-              className="inline-flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Saving...
-                </>
-              ) : (
-                <>
-                  Continue to workspace
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+                Sign out
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !selectedId}
+                className="inline-flex items-center gap-2 rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    Continue to workspace
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );
 };
 
-function Brand() {
+function Brand({ showSubtitle = false }: { showSubtitle?: boolean }) {
   return (
     <div className="amu-login-brand">
       <span className="amu-login-logo-wrap">
@@ -576,7 +597,10 @@ function Brand() {
           alt="ALTA Computec"
         />
       </span>
-      <strong>Sales <span>Intelligence</span></strong>
+      <span className="amu-login-brand-copy">
+        <strong>Sales <span>Intelligence</span></strong>
+        {showSubtitle && <small>AI commercial &amp; tender workspace</small>}
+      </span>
     </div>
   );
 }
