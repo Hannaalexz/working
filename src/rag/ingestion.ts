@@ -14,7 +14,7 @@ import type {
   ParsedPage,
 } from './interfaces.ts';
 
-export const MAX_KNOWLEDGE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_KNOWLEDGE_FILE_BYTES = 120 * 1024 * 1024; // 120 MB
 
 export class DocumentValidationError extends Error {
   readonly statusCode = 400;

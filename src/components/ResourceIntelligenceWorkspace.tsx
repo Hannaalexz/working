@@ -128,7 +128,6 @@ const ALL_CATEGORIES: KnowledgeCategory[] = Array.from(
   ]),
 );
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.html', '.htm'];
 
 function getDocGroup(doc: KnowledgeDoc): KnowledgeResourceGroup {
@@ -522,13 +521,6 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
     }
     if (file.size === 0) {
       setUploadValidationErr('The selected file is empty.');
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setUploadValidationErr(
-        `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB, which exceeds the 10 MB upload limit.`,
-      );
       e.target.value = '';
       return;
     }
@@ -1202,7 +1194,7 @@ export const ResourceIntelligenceWorkspace: React.FC<Props> = ({
                 Documents do not have to belong to a single product. Choose the scope that fits best.
               </p>
             </div>
-            <span className="text-[11px] font-medium text-success-dark">PDF, TXT, MD, HTML · Max 10 MB</span>
+            <span className="text-[11px] font-medium text-success-dark">PDF, TXT, MD, HTML</span>
           </div>
           <div className="space-y-3.5 p-5">
             {uploadValidationErr && (

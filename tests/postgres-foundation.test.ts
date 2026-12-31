@@ -375,7 +375,7 @@ test(
           },
         );
 
-        // Oversized buffer (>5 MB) must roll back atomically without leaving an orphan parent row
+        // Oversized buffer (>MAX_PG_SOURCE_BYTES) must roll back atomically without leaving an orphan parent row
         const oversizedId = 'kb_pg_test_oversized_rollback';
         const header = Buffer.from('AMU Oversized Rollback Test.\n\n', 'utf8');
         const oversizedBytes = Buffer.concat([

@@ -6203,7 +6203,7 @@ async function startServer() {
     }),
   );
 
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '150mb' }));
 
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,

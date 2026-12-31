@@ -584,11 +584,6 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
 
   async function handleUploadTenderRfpFile(item: SavedOpportunityRecord, file: File) {
     setTenderRfpError('');
-    const maxBytes = 5 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setTenderRfpError('RFP file exceeds the 5 MB PostgreSQL storage limit.');
-      return;
-    }
     setUploadingTenderRfp(true);
     try {
       const fileBase64 = await new Promise<string>((resolve, reject) => {

@@ -706,12 +706,6 @@ export const AiAssistantView: React.FC<Props> = ({
       toast.error(msg);
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      const msg = 'File is too large (max 10 MB).';
-      setError(msg);
-      toast.error(msg);
-      return;
-    }
     setUploadingRfq(true);
     setError('');
     setDraftNotice('');

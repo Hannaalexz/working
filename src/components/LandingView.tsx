@@ -3,10 +3,12 @@ import {
   ArrowRight,
   ArrowUpRight,
   Boxes,
+  Check,
   ClipboardCheck,
   FileSearch,
   FileText,
   History,
+  LayoutDashboard,
   Lightbulb,
   LogIn,
   Menu,
@@ -29,77 +31,23 @@ export interface LandingViewProps {
 
 const ALTA_LOGO_SRC = '/assets/logo/ALTA%20logo%20Main%20color.png';
 
-const CAPABILITIES = [
-  {
-    icon: Lightbulb,
-    title: 'Opportunities & Customers',
-    text: 'Discover public tenders, register customer intakes with duplicate checks, and manage follow-ups in one pipeline.',
-  },
-  {
-    icon: FileSearch,
-    title: 'RFP & RFQ Analysis',
-    text: 'Upload PDF, DOCX, or TXT files to extract source-linked checklists for human review and approval.',
-  },
-  {
-    icon: Boxes,
-    title: 'Catalogue & Compatibility',
-    text: 'Manage products, stock levels, and references while catching sizing, power, rack, or lifecycle issues early.',
-  },
-  {
-    icon: FileText,
-    title: 'Solutions & Bid Documents',
-    text: 'Build RFP, tender, and RFQ solutions, draft structured proposals, and export review-ready packages.',
-  },
-  {
-    icon: ClipboardCheck,
-    title: 'Quotations & Stock Control',
-    text: 'Prepare editable quotation drafts, update inventory quantities, and monitor low-stock risks and forecasts.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Warranties & Governance',
-    text: 'Track manufacturer and optional company warranties with role-based permissions, department scoping, and audit logs.',
-  },
-] as const;
-
 const WORKFLOW_STEPS = [
   {
     num: '01',
     title: 'Discover',
     text: 'Capture opportunities, customer requests, and uploaded RFP or RFQ documents.',
+    tone: 'violet',
   },
   {
     num: '02',
     title: 'Coordinate',
     text: 'Review checklists, match compatible products, and check stock across your team.',
+    tone: 'cyan',
   },
   {
     num: '03',
     title: 'Submit',
     text: 'Prepare quotes or bid documents, approve internally, and track warranties.',
-  },
-] as const;
-
-const WORKSPACE_HIGHLIGHTS = [
-  {
-    num: '01',
-    icon: FileSearch,
-    title: 'RFP & RFQ Analysis',
-    text: 'Source-linked checklists with approval review',
-    tone: 'violet',
-  },
-  {
-    num: '02',
-    icon: Boxes,
-    title: 'Solutions & Compatibility',
-    text: 'Catalog matching, rack, UPS, and lifecycle checks',
-    tone: 'cyan',
-  },
-  {
-    num: '03',
-    icon: ClipboardCheck,
-    title: 'Stock, Quotes & Warranties',
-    text: 'Editable drafts, inventory updates, and warranty dates',
     tone: 'teal',
   },
 ] as const;
@@ -108,22 +56,26 @@ const SYSTEM_CONTROLS = [
   {
     icon: ClipboardCheck,
     title: 'Short, approved checklists',
-    text: 'Only management-approved items become checklist tasks, keeping reviews focused and easy to complete.',
+    text: 'Only management-approved items become checklist tasks, keeping reviews focused.',
+    tone: 'violet',
   },
   {
     icon: ShieldCheck,
     title: 'Dual warranty records',
-    text: 'Track manufacturer coverage (such as Dell, HP, or Oracle) and record optional company warranty dates separately.',
+    text: 'Track manufacturer coverage (Dell, HP, Oracle) plus optional company warranty dates.',
+    tone: 'teal',
   },
   {
     icon: PackageCheck,
-    title: 'Inventory you can update',
-    text: 'Add and adjust on-hand stock quantities directly so quotations and forecasts reflect real availability.',
+    title: 'Editable inventory stock',
+    text: 'Add and adjust on-hand stock quantities so quotes reflect real availability.',
+    tone: 'cyan',
   },
   {
     icon: History,
     title: 'Verified access & audit trail',
-    text: 'Email-verified sign-up, role-based permissions, and activity history keep commercial records accountable.',
+    text: 'Email-verified sign-up, role-based permissions, and activity history built in.',
+    tone: 'violet',
   },
 ] as const;
 
@@ -136,6 +88,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [previewTab, setPreviewTab] = useState<'rfp' | 'solutions' | 'quotes'>('rfp');
 
   const isDark =
     theme === 'dark' ||
@@ -165,7 +118,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
       className="si-landing"
       data-landing-mode={isDark ? 'dark' : 'light'}
     >
-      <div className="si-landing-grid-bg" aria-hidden="true" />
+      <div className="si-ambient" aria-hidden="true" />
 
       <header className={`si-nav${scrolled ? ' is-scrolled' : ''}`} id="top">
         <div className="si-nav-inner">
@@ -235,29 +188,17 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </header>
 
       <main className="si-main">
-        {/* Hero */}
+        {/* Hero — Asymmetric with Soft Floating Trio */}
         <section className="si-hero" id="home">
-          <svg
-            className="si-hero-orbits"
-            viewBox="0 0 800 600"
-            fill="none"
-            preserveAspectRatio="xMidYMid slice"
-            aria-hidden="true"
-          >
-            <circle cx="620" cy="280" r="320" stroke="currentColor" strokeOpacity="0.06" strokeWidth="1" />
-            <circle cx="620" cy="280" r="220" stroke="currentColor" strokeOpacity="0.08" strokeWidth="1" />
-            <circle cx="620" cy="280" r="120" stroke="currentColor" strokeOpacity="0.05" strokeWidth="1" />
-          </svg>
-
           <div className="si-hero-copy">
-            <p className="si-kicker-line">
-              <span className="si-kicker-rule" aria-hidden="true" />
+            <p className="si-eyebrow">
+              <span className="si-dot" aria-hidden="true" />
               <span>ALTA Computec commercial workspace</span>
             </p>
             <h1>
               Every deal.
               <br />
-              <span className="si-gradient si-gradient-shift">One clear path.</span>
+              <span className="si-gradient">One clear path.</span>
             </h1>
             <p className="si-lead">
               Manage opportunities, analyze RFPs and RFQs, verify stock compatibility, and prepare quotations or bid documents in one department-scoped workspace.
@@ -271,84 +212,284 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 Sign in
               </button>
             </div>
-            <div className="si-hero-meta" aria-label="Workspace highlights">
-              <span>Role-based access</span>
-              <span aria-hidden="true">·</span>
-              <span>Dual warranty tracking</span>
-              <span aria-hidden="true">·</span>
-              <span>Audit trail included</span>
-            </div>
           </div>
 
-          <aside className="si-index" aria-label="Inside the workspace">
-            <div className="si-index-head">
-              <span className="si-index-label">Inside the workspace</span>
-              <span className="si-index-range" aria-hidden="true">01 — 03</span>
-            </div>
+          <div className="si-app-shot" aria-label="Inside the workspace">
+            <aside className="si-shot-side" aria-label="Workspace preview navigation">
+              <div className="si-shot-brand">
+                <span className="si-shot-logo">
+                  <img src={ALTA_LOGO_SRC} alt="" referrerPolicy="no-referrer" />
+                </span>
+                <span className="si-shot-brand-text">ALTA SI</span>
+              </div>
 
-            <ol className="si-index-list">
-              {WORKSPACE_HIGHLIGHTS.map(({ num, icon: Icon, title, text, tone }) => (
-                <li key={num} className={`si-index-row is-${tone}`}>
-                  <button
-                    type="button"
-                    className="si-index-btn"
-                    onClick={() => scrollTo('features')}
-                  >
-                    <span className="si-index-node" aria-hidden="true" />
-                    <span className="si-index-num">{num}</span>
-                    <div className="si-index-copy">
-                      <strong>{title}</strong>
-                      <span>{text}</span>
+              <div className="si-shot-nav">
+                <div className="si-shot-nav-muted">
+                  <LayoutDashboard size={12} aria-hidden="true" />
+                  <span>Overview</span>
+                </div>
+                <div className="si-shot-nav-muted">
+                  <Lightbulb size={12} aria-hidden="true" />
+                  <span>Opportunities</span>
+                </div>
+                <button
+                  type="button"
+                  className={`si-shot-nav-btn${previewTab === 'rfp' ? ' is-active' : ''}`}
+                  onClick={() => setPreviewTab('rfp')}
+                >
+                  <FileSearch size={12} aria-hidden="true" />
+                  <span>RFP &amp; RFQ</span>
+                </button>
+                <button
+                  type="button"
+                  className={`si-shot-nav-btn${previewTab === 'solutions' ? ' is-active' : ''}`}
+                  onClick={() => setPreviewTab('solutions')}
+                >
+                  <Boxes size={12} aria-hidden="true" />
+                  <span>Solutions</span>
+                </button>
+                <button
+                  type="button"
+                  className={`si-shot-nav-btn${previewTab === 'quotes' ? ' is-active' : ''}`}
+                  onClick={() => setPreviewTab('quotes')}
+                >
+                  <ClipboardCheck size={12} aria-hidden="true" />
+                  <span>Stock &amp; Quotes</span>
+                </button>
+                <div className="si-shot-nav-muted">
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  <span>Warranties</span>
+                </div>
+              </div>
+
+              <div className="si-shot-side-foot">
+                <span className="si-shot-avatar" aria-hidden="true">AS</span>
+                <span>Team workspace</span>
+              </div>
+            </aside>
+
+            <div className="si-shot-main">
+              <div className="si-shot-topbar">
+                <div className="si-shot-crumb">
+                  <span className="si-shot-crumb-root">Inside the workspace</span>
+                  <span aria-hidden="true">/</span>
+                  <strong>
+                    {previewTab === 'rfp'
+                      ? 'RFP & RFQ Analysis'
+                      : previewTab === 'solutions'
+                        ? 'Solutions & Compatibility'
+                        : 'Stock, Quotes & Warranties'}
+                  </strong>
+                </div>
+                <div className="si-shot-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                </div>
+              </div>
+
+              <div className="si-shot-canvas" key={previewTab}>
+                {previewTab === 'rfp' && (
+                  <>
+                    <div className="si-shot-panel">
+                      <div className="si-shot-panel-head">
+                        <span>Uploaded document</span>
+                        <span className="si-shot-mono">PDF · DOCX · TXT</span>
+                      </div>
+                      <div className="si-shot-doc-excerpt">
+                        Source-linked clause highlighted for requirement review
+                        <span className="si-shot-bar-line" aria-hidden="true" />
+                      </div>
                     </div>
-                    <span className="si-index-icon" aria-hidden="true">
-                      <Icon size={17} />
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
 
-            <button
-              type="button"
-              className="si-index-explore"
-              onClick={() => scrollTo('features')}
-            >
-              <span>Explore features</span>
-              <ArrowUpRight size={15} className="si-explore-arrow" aria-hidden="true" />
-            </button>
-          </aside>
+                    <div className="si-shot-panel">
+                      <div className="si-shot-panel-head">
+                        <span>Approval checklist</span>
+                        <span className="si-shot-mono">Short list</span>
+                      </div>
+                      <div className="si-shot-check is-done">
+                        <span className="si-shot-check-box"><Check size={10} aria-hidden="true" /></span>
+                        <span>Mandatory warranty clause verified</span>
+                      </div>
+                      <div className="si-shot-check">
+                        <span className="si-shot-check-box" />
+                        <span>Management review &amp; approval</span>
+                      </div>
+                    </div>
+
+                    <div className="si-shot-routes">
+                      <span><strong>RFP</strong> → Bid documents</span>
+                      <span><strong>RFQ</strong> → Quotation draft</span>
+                    </div>
+                  </>
+                )}
+
+                {previewTab === 'solutions' && (
+                  <>
+                    <div className="si-shot-panel">
+                      <div className="si-shot-panel-head">
+                        <span>Compatibility checks</span>
+                        <span className="si-shot-mono">Catalog match</span>
+                      </div>
+                      <div className="si-shot-compat-grid">
+                        <div className="si-shot-compat-card">
+                          <strong>UPS Sizing</strong>
+                          <span>Load headroom</span>
+                        </div>
+                        <div className="si-shot-compat-card">
+                          <strong>Rack Fit</strong>
+                          <span>Unit height</span>
+                        </div>
+                        <div className="si-shot-compat-card">
+                          <strong>PoE Budget</strong>
+                          <span>Power balance</span>
+                        </div>
+                        <div className="si-shot-compat-card">
+                          <strong>Lifecycle</strong>
+                          <span>SKU guidance</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="si-shot-routes">
+                      <span>Catalog &amp; reference linked</span>
+                      <span>Ready for solution export</span>
+                    </div>
+                  </>
+                )}
+
+                {previewTab === 'quotes' && (
+                  <>
+                    <div className="si-shot-panel">
+                      <div className="si-shot-panel-head">
+                        <span>Quotation draft &amp; stock</span>
+                        <span className="si-shot-mono">Editable</span>
+                      </div>
+                      <div className="si-shot-table-row is-head">
+                        <span>Line item</span>
+                        <span>Stock</span>
+                        <span>Warranty</span>
+                      </div>
+                      <div className="si-shot-table-row">
+                        <span>Server / Network SKU</span>
+                        <span className="si-shot-tag-cyan">Editable qty</span>
+                        <span className="si-shot-tag-teal">Manufacturer</span>
+                      </div>
+                      <div className="si-shot-table-row">
+                        <span>Additional hardware</span>
+                        <span className="si-shot-tag-cyan">On-hand check</span>
+                        <span className="si-shot-tag-violet">Company (opt.)</span>
+                      </div>
+                    </div>
+                    <div className="si-shot-routes">
+                      <span>Manufacturer warranty</span>
+                      <span>Optional company coverage</span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="si-shot-foot">
+                <span>Click sidebar items to preview</span>
+                <button
+                  type="button"
+                  className="si-shot-explore"
+                  onClick={() => scrollTo('features')}
+                >
+                  <span>Explore features</span>
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
 
-        {/* Features */}
+        {/* Features — Asymmetric Bento Grid */}
         <section className="si-section" id="features">
-          <div className="si-section-head">
+          <div className="si-section-center">
             <p className="si-kicker">Core capabilities</p>
             <h2>Built around how your team sells and delivers</h2>
           </div>
-          <div className="si-feature-grid">
-            {CAPABILITIES.map(({ icon: Icon, title, text }) => (
-              <article key={title} className="si-feature-card">
-                <span className="si-feature-icon">
-                  <Icon size={17} aria-hidden="true" />
-                </span>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </article>
-            ))}
+
+          <div className="si-bento">
+            <article className="si-bento-tile is-span-7 is-violet">
+              <span className="si-tile-icon" aria-hidden="true">
+                <Lightbulb size={20} />
+              </span>
+              <h3>Opportunities &amp; Customers</h3>
+              <p>
+                Discover public tenders, register customer intakes with duplicate checks, and manage follow-ups in one pipeline.
+              </p>
+            </article>
+
+            <article className="si-bento-tile is-span-5">
+              <span className="si-tile-icon is-cyan" aria-hidden="true">
+                <FileSearch size={20} />
+              </span>
+              <h3>RFP &amp; RFQ Analysis</h3>
+              <p>
+                Upload PDF, DOCX, or TXT files to extract source-linked checklists for human review and approval.
+              </p>
+            </article>
+
+            <article className="si-bento-tile is-span-4">
+              <span className="si-tile-icon is-cyan" aria-hidden="true">
+                <Boxes size={19} />
+              </span>
+              <h3>Catalogue &amp; Compatibility</h3>
+              <p>
+                Manage products, stock levels, and references while catching sizing, power, rack, or lifecycle issues early.
+              </p>
+            </article>
+
+            <article className="si-bento-tile is-span-4">
+              <span className="si-tile-icon" aria-hidden="true">
+                <FileText size={19} />
+              </span>
+              <h3>Solutions &amp; Bid Documents</h3>
+              <p>
+                Build RFP, tender, and RFQ solutions, draft structured proposals, and export review-ready packages.
+              </p>
+            </article>
+
+            <article className="si-bento-tile is-span-4">
+              <span className="si-tile-icon is-teal" aria-hidden="true">
+                <ClipboardCheck size={19} />
+              </span>
+              <h3>Quotations &amp; Stock Control</h3>
+              <p>
+                Prepare editable quotation drafts, update inventory quantities, and monitor low-stock risks and forecasts.
+              </p>
+            </article>
+
+            <article className="si-bento-tile is-span-12 is-wide is-teal">
+              <span className="si-tile-icon is-teal" aria-hidden="true">
+                <ShieldCheck size={20} />
+              </span>
+              <div>
+                <h3>Warranties &amp; Governance</h3>
+                <p>
+                  Track manufacturer and optional company warranties with role-based permissions, department scoping, and audit logs.
+                </p>
+              </div>
+            </article>
           </div>
         </section>
 
-        {/* Workflow */}
-        <section className="si-section" id="workflow">
-          <div className="si-section-head">
+        {/* Workflow — Elevated Band */}
+        <section className="si-workflow-band" id="workflow">
+          <div className="si-section-center">
             <p className="si-kicker">Workflow</p>
             <h2>From request to submission in three steps</h2>
           </div>
-          <ol className="si-workflow-rail">
+
+          <ol className="si-flow-grid">
             {WORKFLOW_STEPS.map((step, idx) => (
-              <li key={step.num} className={`si-step${idx === 0 ? ' is-first' : ''}`}>
-                <span className="si-step-dot" aria-hidden="true" />
-                <span className="si-step-num">{step.num}</span>
+              <li key={step.num} className={`si-flow-card is-${step.tone}`}>
+                <div className="si-flow-head">
+                  <span className="si-flow-badge">{step.num}</span>
+                  {idx < WORKFLOW_STEPS.length - 1 && (
+                    <ArrowRight size={16} className="si-flow-arrow" aria-hidden="true" />
+                  )}
+                </div>
                 <h3>{step.title}</h3>
                 <p>{step.text}</p>
               </li>
@@ -356,90 +497,64 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </ol>
         </section>
 
-        {/* System controls */}
+        {/* Controls — Clean 4-column Strip */}
         <section className="si-section" id="controls">
-          <div className="si-controls-layout">
-            <div className="si-controls-intro">
-              <p className="si-kicker">How it stays reliable</p>
-              <h2>Built around real commercial controls</h2>
-              <p className="si-section-sub">
-                Instead of scattered spreadsheets and long unreviewed templates, every step connects back to source documents, actual stock, and clear approval rules.
-              </p>
-              <div className="si-controls-facts" aria-label="Supported standards">
-                <span>PDF · DOCX · TXT</span>
-                <span aria-hidden="true">·</span>
-                <span>Dual warranty tracking</span>
-                <span aria-hidden="true">·</span>
-                <span>Audit history</span>
-              </div>
-            </div>
-
-            <div className="si-controls-ledger">
-              {SYSTEM_CONTROLS.map(({ icon: Icon, title, text }) => (
-                <article key={title} className="si-control-row">
-                  <span className="si-control-icon" aria-hidden="true">
-                    <Icon size={17} />
-                  </span>
-                  <div>
-                    <h3>{title}</h3>
-                    <p>{text}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
+          <div className="si-section-center">
+            <p className="si-kicker">Commercial controls</p>
+            <h2>Practical safeguards built into every deal</h2>
           </div>
+
+          <div className="si-controls-grid">
+            {SYSTEM_CONTROLS.map(({ icon: Icon, title, text, tone }) => (
+              <article key={title} className="si-control-item">
+                <span className={`si-control-badge is-${tone}`} aria-hidden="true">
+                  <Icon size={18} />
+                </span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </article>
+            ))}
+          </div>
+
+          <p className="si-standards-line">
+            Supports PDF, TXT, MD, HTML &amp; CSV uploads · Manufacturer &amp; optional company warranties · Audit trail included
+          </p>
         </section>
 
-        {/* Sign up / Sign in section */}
-        <section className="si-section si-access-section" id="access">
-          <div className="si-section-head">
-            <p className="si-kicker">Workspace access</p>
+        {/* Sign up or sign in — Deep Accent Focal Banner */}
+        <section className="si-access-banner" id="access">
+          <div className="si-access-intro">
+            <p className="si-access-kicker">Workspace access</p>
             <h2>Sign up or sign in</h2>
-            <p className="si-section-sub">
-              Start a new account with email verification or return to your team&apos;s active opportunities, quotations, and stock records.
+            <p>
+              Create a verified work account in minutes or jump straight back into your opportunities, quotes, and inventory.
             </p>
           </div>
 
-          <div className="si-access-grid">
-            <div className="si-access-card is-primary">
-              <div className="si-access-top">
-                <span className="si-access-icon" aria-hidden="true">
-                  <UserPlus size={18} />
-                </span>
-                <span className="si-access-meta">New user</span>
+          <div className="si-access-actions">
+            <div className="si-access-option is-solid">
+              <div className="si-option-head">
+                <UserPlus size={18} aria-hidden="true" />
+                <span>New user</span>
               </div>
-              <h3>Create an account</h3>
-              <p>
-                Register with your work email and confirm your address using a one-time verification code.
-              </p>
-              <button
-                type="button"
-                className="si-btn-primary si-btn-lg si-access-btn"
-                onClick={onGetStarted}
-              >
+              <strong>Create an account</strong>
+              <p>Register with your work email and confirm with a verification code.</p>
+              <button type="button" className="si-btn-white" onClick={onGetStarted}>
                 <span>Create account</span>
-                <ArrowRight size={16} className="si-arrow-nudge" aria-hidden="true" />
+                <ArrowRight size={15} className="si-arrow-nudge" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="si-access-card">
-              <div className="si-access-top">
-                <span className="si-access-icon" aria-hidden="true">
-                  <LogIn size={18} />
-                </span>
-                <span className="si-access-meta">Returning user</span>
+            <div className="si-access-option is-glass">
+              <div className="si-option-head">
+                <LogIn size={18} aria-hidden="true" />
+                <span>Returning user</span>
               </div>
-              <h3>Sign in to workspace</h3>
-              <p>
-                Open your saved RFPs, RFQs, compatibility checks, editable quotes, inventory updates, and warranty dates.
-              </p>
-              <button
-                type="button"
-                className="si-btn-outline si-btn-lg si-access-btn"
-                onClick={onSignIn}
-              >
+              <strong>Sign in to workspace</strong>
+              <p>Open saved RFPs, RFQs, compatibility checks, quotes, and stock.</p>
+              <button type="button" className="si-btn-glass" onClick={onSignIn}>
                 <span>Sign in</span>
-                <ArrowRight size={16} className="si-arrow-nudge" aria-hidden="true" />
+                <ArrowRight size={15} className="si-arrow-nudge" aria-hidden="true" />
               </button>
             </div>
           </div>

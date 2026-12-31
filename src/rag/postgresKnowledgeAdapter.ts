@@ -138,9 +138,9 @@ function mapChunkRow(row: Record<string, unknown>): KnowledgeChunk {
 
 /**
  * Maximum binary size accepted for PostgreSQL BYTEA reference doc storage.
- * Keeps Render/Neon free-tier database sizes safe (5 MB per file cap).
+ * Set to 100 MB so large RFPs, tenders, and manuals upload without the old 5 MB cap.
  */
-export const MAX_PG_SOURCE_BYTES = 5 * 1024 * 1024;
+export const MAX_PG_SOURCE_BYTES = 100 * 1024 * 1024;
 
 export class PostgresKnowledgeRepository implements KnowledgeRepository {
   private readonly pool: pg.Pool;
