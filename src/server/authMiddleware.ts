@@ -4,6 +4,7 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import {
+  ALL_AGENT_KEYS,
   EnterpriseRole,
   ROLE_PERMISSIONS,
   type AgentKey,
@@ -709,6 +710,7 @@ export async function bootstrapSystemAdminWithSecret(params: {
       role: EnterpriseRole.SYSTEM_ADMIN,
       groupIds: [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN],
       branchId: existing?.branchId || DEFAULT_BRANCH_ID,
+      departmentSelected: true,
       active: true,
       provisioned: true,
       updatedAt: new Date().toISOString(),
@@ -749,6 +751,105 @@ export async function bootstrapSystemAdminWithSecret(params: {
   });
 
   return { ...record };
+}
+
+export async function claimFirstAdminIfNoneAsync(params: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  preferredBranchId?: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<boolean> {
+  const env = params.env ?? process.env;
+  if (isExplicitProvisioningRequired(env)) return false;
+  if (
+    testBootstrapAdminEmails.size > 0 ||
+    parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_EMAILS, true).size > 0 ||
+    parseCsvEnvSet(env.AMU_BOOTSTRAP_ADMIN_UIDS, false).size > 0
+  ) {
+    return false;
+  }
+
+  const cleanUid = params.uid.trim();
+  const normalizedEmail = params.email.trim().toLowerCase();
+  if (!cleanUid || !normalizedEmail) return false;
+
+  if (await activePersistence.users.hasSystemAdmin()) {
+    return false;
+  }
+
+  const existingCheck = await activePersistence.users.getUserByUid(cleanUid);
+  if (existingCheck) {
+    if (existingCheck.role === EnterpriseRole.SYSTEM_ADMIN) return false;
+    if (
+      existingCheck.updatedByUid &&
+      existingCheck.updatedByUid !== 'auto-provision-auditor' &&
+      existingCheck.updatedByUid !== 'self-registration-department'
+    ) {
+      return false;
+    }
+  }
+
+  const cleanPreferredBranch =
+    typeof params.preferredBranchId === 'string' &&
+    isValidConfiguredDepartmentId(params.preferredBranchId.trim())
+      ? normalizeDepartmentId(params.preferredBranchId.trim())
+      : undefined;
+
+  let record: ServerUserAssignment;
+  try {
+    record = await activePersistence.users.bootstrapFirstAdmin(cleanUid, (existing) => {
+      if (
+        existing?.updatedByUid &&
+        existing.updatedByUid !== 'auto-provision-auditor' &&
+        existing.updatedByUid !== 'self-registration-department'
+      ) {
+        throw new AuthBootstrapConflictError(
+          'Existing managed user assignment cannot be auto-promoted.',
+        );
+      }
+      return {
+        uid: cleanUid,
+        email: normalizedEmail,
+        displayName: (
+          params.displayName?.trim() ||
+          existing?.displayName ||
+          normalizedEmail.split('@')[0] ||
+          'Administrator'
+        ).slice(0, 120),
+        role: EnterpriseRole.SYSTEM_ADMIN,
+        groupIds: [BUILT_IN_AMU_GROUP_IDS.AMU_ADMIN],
+        branchId: cleanPreferredBranch || existing?.branchId || DEFAULT_BRANCH_ID,
+        departmentSelected: true,
+        active: true,
+        provisioned: true,
+        updatedAt: new Date().toISOString(),
+        updatedByUid: 'first-signup-admin',
+        lastChangeReason: 'Automatic first sign-up System Administrator claim',
+      };
+    });
+  } catch (err) {
+    if (err instanceof AuthBootstrapConflictError) {
+      return false;
+    }
+    throw err;
+  }
+
+  await recordMandatoryAuditAsync({
+    actorUid: cleanUid,
+    actorEmail: record.email,
+    actorRole: EnterpriseRole.SYSTEM_ADMIN,
+    targetUid: cleanUid,
+    category: 'ADMIN',
+    action: 'FIRST_SIGNUP_ADMIN_BOOTSTRAP',
+    outcome: 'SUCCESS',
+    path: '/api/auth',
+    resourceId: cleanUid,
+    branchId: record.branchId,
+    detail: `First verified account (${record.email}) automatically claimed System Administrator access.`,
+  });
+
+  return true;
 }
 
 export function resetServerAuthStateForTests(options: {
@@ -802,8 +903,18 @@ export async function setOwnInitialDepartmentAsync(input: {
         alreadyLocked = true;
         return existing;
       }
+      const isAutoProvisionedPlaceholder =
+        existing.updatedByUid === 'auto-provision-auditor' &&
+        existing.role === EnterpriseRole.AUDITOR &&
+        (!existing.groupIds || existing.groupIds.length === 0);
       return {
         ...existing,
+        ...(isAutoProvisionedPlaceholder
+          ? {
+              role: EnterpriseRole.SALES_REP,
+              groupIds: [BUILT_IN_AMU_GROUP_IDS.SALES_REP],
+            }
+          : {}),
         branchId: cleanDept,
         allowedBranchIds: [cleanDept],
         departmentSelected: true,
@@ -904,27 +1015,35 @@ function toAuthContext(
       groups: assignedGroups,
       fallbackRole: record.role,
     });
+    const isSystemAdmin =
+      resolved.role === EnterpriseRole.SYSTEM_ADMIN ||
+      record.role === EnterpriseRole.SYSTEM_ADMIN;
     const allowAllBranches =
-      resolved.allowAllBranches || ENTERPRISE_WIDE_BRANCH_ROLES.has(resolved.role);
+      isSystemAdmin ||
+      resolved.allowAllBranches ||
+      ENTERPRISE_WIDE_BRANCH_ROLES.has(resolved.role);
     return {
       uid: record.uid,
       email: record.email,
       emailVerified,
       displayName: record.displayName,
-      role: resolved.role,
+      role: isSystemAdmin ? EnterpriseRole.SYSTEM_ADMIN : resolved.role,
       branchId: primaryBranchId,
       allowedBranchIds,
       allowAllBranches,
-      departmentSelected: Boolean(record.departmentSelected || allowAllBranches),
+      departmentSelected: Boolean(isSystemAdmin || record.departmentSelected || allowAllBranches),
       active: record.active,
-      permissions: resolved.permissions,
+      permissions: isSystemAdmin
+        ? { ...ROLE_PERMISSIONS[EnterpriseRole.SYSTEM_ADMIN] }
+        : resolved.permissions,
       groupIds: resolved.groupIds,
       groupNames: resolved.groupNames,
-      allowedAgents: resolved.allowedAgents,
+      allowedAgents: isSystemAdmin ? [...ALL_AGENT_KEYS] : resolved.allowedAgents,
     };
   }
 
-  const allowAllBranches = ENTERPRISE_WIDE_BRANCH_ROLES.has(record.role);
+  const isSystemAdmin = record.role === EnterpriseRole.SYSTEM_ADMIN;
+  const allowAllBranches = isSystemAdmin || ENTERPRISE_WIDE_BRANCH_ROLES.has(record.role);
   return {
     uid: record.uid,
     email: record.email,
@@ -934,9 +1053,10 @@ function toAuthContext(
     branchId: primaryBranchId,
     allowedBranchIds,
     allowAllBranches,
-    departmentSelected: Boolean(record.departmentSelected || allowAllBranches),
+    departmentSelected: Boolean(isSystemAdmin || record.departmentSelected || allowAllBranches),
     active: record.active,
     permissions: { ...ROLE_PERMISSIONS[record.role] },
+    ...(isSystemAdmin ? { allowedAgents: [...ALL_AGENT_KEYS] } : {}),
   };
 }
 

@@ -39,7 +39,19 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: AMU_SESSION_SIGNING_SECRET
+        generateValue: true
       - key: AMU_BOOTSTRAP_ADMIN_EMAILS
-        value: admin@amu.demo
+        sync: false
       - key: AMU_ADMIN_BOOTSTRAP_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
         sync: false

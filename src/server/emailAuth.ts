@@ -7,15 +7,21 @@ import nodemailer from 'nodemailer';
 import {
   AuthActionError,
   AuthPersistenceUnavailableError,
+  claimFirstAdminIfNoneAsync,
   isExplicitProvisioningRequired,
   recordSecurityAuditEvent,
   resolveServerAuthContextAsync,
   setOwnInitialDepartmentAsync,
   type VerifiedTokenClaims,
 } from './authMiddleware.ts';
+import {
+  getSharedPostgresPool,
+  isPostgresConfigured,
+  sanitizePostgresError,
+} from './db/postgresPool.ts';
 import { isValidConfiguredDepartmentId } from './departmentDirectory.ts';
 import { workspaceDirectory, writeRecord } from './localCatalog.ts';
-import type { AuthContext } from '../types/enterprise.ts';
+import { EnterpriseRole, type AuthContext } from '../types/enterprise.ts';
 
 export const EMAIL_SESSION_TOKEN_PREFIX = 'si_sess_v1.';
 const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
@@ -102,6 +108,140 @@ function readAccounts(): StoredEmailAccount[] {
 
 function writeAccounts(accounts: StoredEmailAccount[]): void {
   writeRecord(accountsFilePath(), accounts);
+}
+
+interface EmailAccountRow {
+  uid: string;
+  email: string;
+  display_name: string;
+  department_id: string;
+  password_salt: string;
+  password_hash: string;
+  email_verified: boolean;
+  verified_at: Date | string | null;
+  verification_code_salt: string | null;
+  verification_code_hash: string | null;
+  verification_code_expires_at: Date | string | null;
+  verification_attempts: number;
+  last_code_sent_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function mapEmailAccountRow(row: EmailAccountRow): StoredEmailAccount {
+  return {
+    uid: row.uid,
+    email: row.email,
+    displayName: row.display_name,
+    departmentId: row.department_id,
+    passwordSalt: row.password_salt,
+    passwordHash: row.password_hash,
+    emailVerified: Boolean(row.email_verified),
+    ...(row.verified_at ? { verifiedAt: toIsoString(row.verified_at) } : {}),
+    ...(row.verification_code_salt ? { verificationCodeSalt: row.verification_code_salt } : {}),
+    ...(row.verification_code_hash ? { verificationCodeHash: row.verification_code_hash } : {}),
+    ...(row.verification_code_expires_at
+      ? { verificationCodeExpiresAt: toIsoString(row.verification_code_expires_at) }
+      : {}),
+    verificationAttempts: Number(row.verification_attempts) || 0,
+    ...(row.last_code_sent_at ? { lastCodeSentAt: toIsoString(row.last_code_sent_at) } : {}),
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+  };
+}
+
+function shouldUsePostgresEmailStore(env: NodeJS.ProcessEnv = process.env): boolean {
+  const configured = (env.AMU_AUTH_STORE || '').trim().toLowerCase();
+  if (configured === 'file' || configured === 'memory-test' || configured === 'firestore-admin') {
+    return false;
+  }
+  return isPostgresConfigured(env);
+}
+
+async function findAccountByEmail(
+  email: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<StoredEmailAccount | null> {
+  if (!shouldUsePostgresEmailStore(env)) {
+    const accounts = readAccounts();
+    return accounts.find((a) => a.email === email) ?? null;
+  }
+  try {
+    const pool = getSharedPostgresPool(env);
+    const res = await pool.query<EmailAccountRow>(
+      'SELECT * FROM amu_email_accounts WHERE LOWER(email) = LOWER($1) LIMIT 1',
+      [email],
+    );
+    return res.rows[0] ? mapEmailAccountRow(res.rows[0]) : null;
+  } catch (err) {
+    throw new AuthPersistenceUnavailableError(
+      `Account storage unavailable: ${sanitizePostgresError(err)}`,
+    );
+  }
+}
+
+async function saveEmailAccount(
+  record: StoredEmailAccount,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  if (!shouldUsePostgresEmailStore(env)) {
+    const accounts = readAccounts();
+    const idx = accounts.findIndex((a) => a.email === record.email);
+    const next = [...accounts];
+    if (idx >= 0) next[idx] = record;
+    else next.push(record);
+    writeAccounts(next);
+    return;
+  }
+  try {
+    const pool = getSharedPostgresPool(env);
+    await pool.query(
+      `INSERT INTO amu_email_accounts (
+         uid, email, display_name, department_id, password_salt, password_hash,
+         email_verified, verified_at, verification_code_salt, verification_code_hash,
+         verification_code_expires_at, verification_attempts, last_code_sent_at,
+         created_at, updated_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (email) DO UPDATE SET
+         display_name = EXCLUDED.display_name,
+         department_id = EXCLUDED.department_id,
+         password_salt = EXCLUDED.password_salt,
+         password_hash = EXCLUDED.password_hash,
+         email_verified = EXCLUDED.email_verified,
+         verified_at = EXCLUDED.verified_at,
+         verification_code_salt = EXCLUDED.verification_code_salt,
+         verification_code_hash = EXCLUDED.verification_code_hash,
+         verification_code_expires_at = EXCLUDED.verification_code_expires_at,
+         verification_attempts = EXCLUDED.verification_attempts,
+         last_code_sent_at = EXCLUDED.last_code_sent_at,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        record.uid,
+        record.email,
+        record.displayName,
+        record.departmentId,
+        record.passwordSalt,
+        record.passwordHash,
+        Boolean(record.emailVerified),
+        record.verifiedAt ?? null,
+        record.verificationCodeSalt ?? null,
+        record.verificationCodeHash ?? null,
+        record.verificationCodeExpiresAt ?? null,
+        record.verificationAttempts,
+        record.lastCodeSentAt ?? null,
+        record.createdAt,
+        record.updatedAt,
+      ],
+    );
+  } catch (err) {
+    throw new AuthPersistenceUnavailableError(
+      `Could not save account record: ${sanitizePostgresError(err)}`,
+    );
+  }
 }
 
 function normalizeEmail(raw: unknown): string {
@@ -413,9 +553,15 @@ export async function registerEmailAccount(
   }
 
   const displayName = (rawName || email.split('@')[0] || 'User').slice(0, 120);
-  const accounts = readAccounts();
-  const existingIdx = accounts.findIndex((a) => a.email === email);
-  const existing = existingIdx >= 0 ? accounts[existingIdx] : null;
+  let existing: StoredEmailAccount | null;
+  try {
+    existing = await findAccountByEmail(email, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
@@ -488,10 +634,14 @@ export async function registerEmailAccount(
         updatedAt: nowIso,
       };
 
-  const next = [...accounts];
-  if (existingIdx >= 0) next[existingIdx] = record;
-  else next.push(record);
-  writeAccounts(next);
+  try {
+    await saveEmailAccount(record, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
 
   await recordSecurityAuditEvent({
     actorUid: record.uid,
@@ -538,9 +688,15 @@ export async function resendEmailVerificationCode(
     return { ok: false, status: 400, error: 'Enter a valid email address.' };
   }
 
-  const accounts = readAccounts();
-  const idx = accounts.findIndex((a) => a.email === email);
-  const existing = idx >= 0 ? accounts[idx] : null;
+  let existing: StoredEmailAccount | null;
+  try {
+    existing = await findAccountByEmail(email, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
   const smtpReady = isSmtpConfigured(env);
 
   if (!existing || existing.emailVerified) {
@@ -592,17 +748,25 @@ export async function resendEmailVerificationCode(
     };
   }
 
-  const next = [...accounts];
-  next[idx] = {
-    ...existing,
-    verificationCodeSalt: codeSalt,
-    verificationCodeHash: codeHash,
-    verificationCodeExpiresAt: expiresAtIso,
-    verificationAttempts: 0,
-    lastCodeSentAt: nowIso,
-    updatedAt: nowIso,
-  };
-  writeAccounts(next);
+  try {
+    await saveEmailAccount(
+      {
+        ...existing,
+        verificationCodeSalt: codeSalt,
+        verificationCodeHash: codeHash,
+        verificationCodeExpiresAt: expiresAtIso,
+        verificationAttempts: 0,
+        lastCodeSentAt: nowIso,
+        updatedAt: nowIso,
+      },
+      env,
+    );
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
 
   return {
     ok: true,
@@ -638,6 +802,18 @@ async function resolveSessionForVerifiedAccount(
   if (!isExplicitProvisioningRequired(env)) {
     // Attempt to resolve first so pre-provisioned/invited records or existing assignments are preserved.
     authContext = await resolveServerAuthContextAsync(claims, env);
+    if (authContext.role !== EnterpriseRole.SYSTEM_ADMIN) {
+      const promoted = await claimFirstAdminIfNoneAsync({
+        uid: account.uid,
+        email: account.email,
+        displayName: account.displayName,
+        preferredBranchId: account.departmentId,
+        env,
+      });
+      if (promoted) {
+        authContext = await resolveServerAuthContextAsync(claims, env);
+      }
+    }
     if (!authContext.allowAllBranches && !authContext.departmentSelected && account.departmentId) {
       try {
         await setOwnInitialDepartmentAsync({
@@ -692,12 +868,18 @@ export async function verifyEmailAccountCode(
     return { ok: false, status: 400, error: 'Enter the 6-digit verification code.' };
   }
 
-  const accounts = readAccounts();
-  const idx = accounts.findIndex((a) => a.email === email);
-  if (idx === -1) {
+  let account: StoredEmailAccount | null;
+  try {
+    account = await findAccountByEmail(email, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
+  if (!account) {
     return { ok: false, status: 400, error: 'Invalid or expired verification code.' };
   }
-  const account = accounts[idx];
 
   if (account.emailVerified) {
     return {
@@ -749,20 +931,28 @@ export async function verifyEmailAccountCode(
   if (!matches) {
     const nextAttempts = account.verificationAttempts + 1;
     const exhausted = nextAttempts >= MAX_CODE_ATTEMPTS;
-    const next = [...accounts];
-    next[idx] = {
-      ...account,
-      verificationAttempts: nextAttempts,
-      ...(exhausted
-        ? {
-            verificationCodeHash: undefined,
-            verificationCodeSalt: undefined,
-            verificationCodeExpiresAt: undefined,
-          }
-        : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    writeAccounts(next);
+    try {
+      await saveEmailAccount(
+        {
+          ...account,
+          verificationAttempts: nextAttempts,
+          ...(exhausted
+            ? {
+                verificationCodeHash: undefined,
+                verificationCodeSalt: undefined,
+                verificationCodeExpiresAt: undefined,
+              }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        },
+        env,
+      );
+    } catch (err) {
+      if (err instanceof AuthPersistenceUnavailableError) {
+        return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+      }
+      throw err;
+    }
     const remaining = Math.max(0, MAX_CODE_ATTEMPTS - nextAttempts);
     return {
       ok: false,
@@ -785,9 +975,14 @@ export async function verifyEmailAccountCode(
     verificationAttempts: 0,
     updatedAt: nowIso,
   };
-  const next = [...accounts];
-  next[idx] = verifiedAccount;
-  writeAccounts(next);
+  try {
+    await saveEmailAccount(verifiedAccount, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
 
   try {
     const session = await resolveSessionForVerifiedAccount(verifiedAccount, env);
@@ -834,8 +1029,15 @@ export async function loginEmailAccount(
     return { ok: false, status: 400, error: 'Enter both your work email address and password.' };
   }
 
-  const accounts = readAccounts();
-  const account = accounts.find((a) => a.email === email);
+  let account: StoredEmailAccount | null;
+  try {
+    account = await findAccountByEmail(email, env);
+  } catch (err) {
+    if (err instanceof AuthPersistenceUnavailableError) {
+      return { ok: false, status: 503, error: 'Account service is temporarily unavailable. Please try again shortly.' };
+    }
+    throw err;
+  }
 
   if (!account) {
     // Perform dummy scrypt work to reduce email timing enumeration

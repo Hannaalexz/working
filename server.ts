@@ -82,8 +82,10 @@ import {
   AuthActionError,
   AuthPersistenceUnavailableError,
   bootstrapSystemAdminWithSecret,
+  claimFirstAdminIfNoneAsync,
   getAuthPersistenceStatus,
   isBranchAuthorized,
+  isExplicitProvisioningRequired,
   listServerAmuGroupsAsync,
   listServerUserDirectoryAsync,
   provisionServerUserByEmailAsync,
@@ -95,6 +97,7 @@ import {
   requireAuth,
   requirePermission,
   requireRole,
+  resolveServerAuthContextAsync,
   saveServerAmuGroupAsync,
   setOwnInitialDepartmentAsync,
   setServerUserAssignmentAsync,
@@ -384,15 +387,38 @@ export function registerAuthAndWorkspaceRoutes(
     }
   });
 
-  app.get('/api/auth/me', authMiddleware, (req: AuthRequest, res) => {
+  app.get('/api/auth/me', authMiddleware, async (req: AuthRequest, res) => {
     if (!req.authContext) {
       res.status(401).json({ error: 'Unauthorized: Verified server auth context missing.' });
       return;
     }
+    let activeAuthContext = req.authContext;
+    if (
+      activeAuthContext.role !== EnterpriseRole.SYSTEM_ADMIN &&
+      !isExplicitProvisioningRequired() &&
+      req.user
+    ) {
+      try {
+        const promoted = await claimFirstAdminIfNoneAsync({
+          uid: activeAuthContext.uid,
+          email: activeAuthContext.email,
+          displayName: activeAuthContext.displayName,
+        });
+        if (promoted) {
+          activeAuthContext = await resolveServerAuthContextAsync(req.user);
+          req.authContext = activeAuthContext;
+        }
+      } catch (err) {
+        if (err instanceof AuthPersistenceUnavailableError) {
+          res.status(503).json({ error: err.message });
+          return;
+        }
+      }
+    }
     const needsDepartmentSelection =
-      !req.authContext.allowAllBranches && !req.authContext.departmentSelected;
+      !activeAuthContext.allowAllBranches && !activeAuthContext.departmentSelected;
     res.json({
-      authContext: req.authContext,
+      authContext: activeAuthContext,
       needsDepartmentSelection,
     });
   });
