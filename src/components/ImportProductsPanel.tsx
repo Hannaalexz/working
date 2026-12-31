@@ -20,9 +20,11 @@ type FieldKey =
   | 'category'
   | 'brand'
   | 'model'
+  | 'stockCode'
+  | 'barcode'
+  | 'isSerialized'
   | 'sellingPrice'
   | 'costPrice'
-  | 'quantity'
   | 'warrantyMonths'
   | 'companyWarrantyMonths'
   | 'specsSummary';
@@ -33,15 +35,17 @@ const FIELD_DEFS: Array<{
   required?: boolean;
   aliases: string[];
 }> = [
-  { key: 'sku', label: 'SKU / Code', required: true, aliases: ['sku', 'code', 'product code', 'item code', 'part number', 'part no', 'product_code'] },
+  { key: 'sku', label: 'SKU / Product Code', required: true, aliases: ['sku', 'code', 'product code', 'item code', 'part number', 'part no', 'product_code'] },
   { key: 'name', label: 'Product Name', required: true, aliases: ['name', 'product name', 'title', 'item name', 'description', 'product_name'] },
   { key: 'sellingPrice', label: 'Selling Price', required: true, aliases: ['selling price', 'price', 'unit price', 'sale price', 'selling_price', 'unit_price', 'amount'] },
   { key: 'category', label: 'Category', aliases: ['category', 'type', 'product category', 'group', 'family'] },
   { key: 'brand', label: 'Brand', aliases: ['brand', 'manufacturer', 'make', 'vendor'] },
   { key: 'model', label: 'Model', aliases: ['model', 'model number', 'model no'] },
-  { key: 'quantity', label: 'Opening Stock', aliases: ['quantity', 'qty', 'stock', 'opening stock', 'on hand', 'available qty', 'count'] },
+  { key: 'stockCode', label: 'Stock Code (optional)', aliases: ['stock code', 'internal code', 'stock_code'] },
+  { key: 'barcode', label: 'Barcode (optional)', aliases: ['barcode', 'ean', 'upc', 'gtin'] },
+  { key: 'isSerialized', label: 'Serialized? (Yes/No)', aliases: ['serialized', 'is serialized', 'track serial', 'serial tracking', 'is_serialized'] },
   { key: 'warrantyMonths', label: 'Manufacturer Warranty (mo)', aliases: ['manufacturer warranty', 'manufacturer warranty months', 'oem warranty', 'warranty', 'warranty months', 'warranty_months', 'warranty (months)'] },
-  { key: 'companyWarrantyMonths', label: 'Company Warranty (mo, optional)', aliases: ['company warranty', 'company warranty months', 'local warranty', 'vendor warranty', 'our warranty', 'company_warranty_months'] },
+  { key: 'companyWarrantyMonths', label: 'Customer Warranty Policy (mo)', aliases: ['company warranty', 'customer warranty', 'company warranty months', 'local warranty', 'vendor warranty', 'our warranty', 'company_warranty_months'] },
   { key: 'costPrice', label: 'Unit Cost', aliases: ['cost', 'cost price', 'unit cost', 'cost_price', 'purchase price'] },
   { key: 'specsSummary', label: 'Specifications', aliases: ['specs', 'specifications', 'spec summary', 'notes', 'details', 'specs_summary'] },
 ];
@@ -78,39 +82,42 @@ function downloadSampleTemplate(currency: 'USD' | 'ETB', includeCost: boolean) {
     'Category',
     'Brand',
     'Model',
+    'Barcode',
+    'Serialized',
     `Selling Price (${currency})`,
     ...(includeCost ? [`Cost Price (${currency})`] : []),
-    'Quantity',
     'Manufacturer Warranty Months',
-    'Company Warranty Months',
+    'Customer Warranty Months',
     'Specifications',
   ];
   const sampleRows = [
     [
-      'DEMO-LPT-14',
-      'ProBook 14 Office Laptop',
+      'PC-DESK-001',
+      'Business Desktop PC',
       'Computers & Laptops',
-      'HP',
-      'PB-14-G10',
-      '42500',
-      ...(includeCost ? ['35000'] : []),
+      'Dell',
+      'OptiPlex 7010',
+      '5397184700012',
+      'Yes',
+      '68500',
+      ...(includeCost ? ['56000'] : []),
+      '36',
       '12',
-      '24',
-      '12',
-      'Intel Core i5, 16GB RAM, 512GB SSD, 14-inch FHD',
+      'Intel Core i7, 16GB RAM, 512GB NVMe SSD',
     ],
     [
-      'DEMO-UPS-1500',
-      'Smart-UPS 1500VA Line Interactive',
-      'Power Protection & UPS',
-      'APC',
-      'SMT1500I',
-      '18900',
-      ...(includeCost ? ['15200'] : []),
-      '8',
-      '24',
+      'TNR-HP-58A',
+      'LaserJet Black Toner Cartridge',
+      'Toner Cartridge',
+      'HP',
+      'CF258A',
+      '192018046733',
+      'No',
+      '7500',
+      ...(includeCost ? ['5900'] : []),
+      '12',
       '',
-      '1500VA / 1000W, 8 IEC outlets, LCD status display',
+      'Standard yield ~3,000 pages (non-serialized consumable)',
     ],
   ];
   const csv = [headers, ...sampleRows]
@@ -120,7 +127,7 @@ function downloadSampleTemplate(currency: 'USD' | 'ETB', includeCost: boolean) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'products_import_template.csv';
+  link.download = 'product_catalogue_template.csv';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -141,6 +148,7 @@ interface ImportResponse {
   importedCount: number;
   updatedCount: number;
   skippedCount: number;
+  inventoryChanged?: boolean;
   errors: Array<{ row: number; sku: string; reason: string }>;
   importedSkus: string[];
 }
@@ -190,12 +198,12 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
       const sku = getVal('sku').toUpperCase().replace(/\s+/g, '-');
       const name = getVal('name');
       const sellingPriceNum = Number(getVal('sellingPrice').replace(/[^0-9.-]/g, ''));
-      const qtyRaw = getVal('quantity');
-      const qtyNum = qtyRaw === '' ? 0 : Math.round(Number(qtyRaw.replace(/[^0-9.-]/g, '')));
       const warrantyRaw = getVal('warrantyMonths');
       const warrantyNum = warrantyRaw === '' ? 12 : Math.round(Number(warrantyRaw.replace(/[^0-9.-]/g, '')));
       const companyWarrantyRaw = getVal('companyWarrantyMonths');
       const companyWarrantyNum = companyWarrantyRaw === '' ? 0 : Math.round(Number(companyWarrantyRaw.replace(/[^0-9.-]/g, '')));
+      const serializedRaw = getVal('isSerialized');
+      const isSerialized = /^(true|yes|1|y|serialized)$/i.test(serializedRaw);
       const costRaw = getVal('costPrice');
       const isDuplicate = sku !== '' && existingSkuSet.has(sku);
 
@@ -203,7 +211,6 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
       if (!sku) issue = 'Missing SKU';
       else if (!name) issue = 'Missing name';
       else if (!Number.isFinite(sellingPriceNum) || sellingPriceNum <= 0) issue = 'Invalid price';
-      else if (!Number.isFinite(qtyNum) || qtyNum < 0) issue = 'Invalid stock';
 
       return {
         rowNum: index + 1,
@@ -212,9 +219,11 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
         category: getVal('category'),
         brand: getVal('brand'),
         model: getVal('model'),
+        stockCode: getVal('stockCode'),
+        barcode: getVal('barcode'),
+        isSerialized,
         sellingPrice: getVal('sellingPrice'),
         costPrice: costRaw,
-        quantity: qtyRaw === '' ? '0' : String(qtyNum),
         warrantyMonths: warrantyRaw === '' ? '12' : String(warrantyNum),
         companyWarrantyMonths: companyWarrantyRaw === '' ? '' : String(Math.max(0, companyWarrantyNum)),
         specsSummary: getVal('specsSummary'),
@@ -249,12 +258,8 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
         defval: '',
         raw: false,
       });
-      if (rows.length === 0) {
-        throw new Error('No product rows found in this file.');
-      }
-      if (rows.length > 500) {
-        throw new Error('Please split your file into batches of 500 products or fewer.');
-      }
+      if (rows.length === 0) throw new Error('No product rows found in this file.');
+      if (rows.length > 500) throw new Error('Please split your file into batches of 500 products or fewer.');
       const cols = Object.keys(rows[0] || {}).filter((c) => c.trim() !== '');
       setFilename(file.name);
       setHeaders(cols);
@@ -290,9 +295,11 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
         category: r.category,
         brand: r.brand,
         model: r.model,
+        ...(r.stockCode ? { stockCode: r.stockCode } : {}),
+        ...(r.barcode ? { barcode: r.barcode } : {}),
+        isSerialized: r.isSerialized,
         sellingPrice: r.sellingPrice,
         ...(canSeeCost && r.costPrice !== '' ? { costPrice: r.costPrice } : {}),
-        quantity: r.quantity,
         warrantyMonths: r.warrantyMonths,
         manufacturerWarrantyMonths: r.warrantyMonths,
         ...(r.companyWarrantyMonths ? { companyWarrantyMonths: r.companyWarrantyMonths } : {}),
@@ -317,7 +324,7 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
         res.updatedCount > 0 ? `${res.updatedCount} updated` : null,
         res.skippedCount > 0 ? `${res.skippedCount} skipped` : null,
       ].filter(Boolean);
-      toast.success(`Import complete: ${parts.join(', ') || 'no changes'}.`);
+      toast.success(`Catalogue import complete: ${parts.join(', ') || 'no changes'}. Stock quantities unchanged.`);
       await onImported({ importedCount: res.importedCount, updatedCount: res.updatedCount });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Product import failed.';
@@ -336,9 +343,9 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
             <FileSpreadsheet className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-ink">Import Products from CSV or Excel</h2>
+            <h2 className="text-sm font-bold text-ink">Import Product Catalogue (Definitions Only)</h2>
             <p className="text-xs text-muted">
-              Upload a .csv, .xlsx, or .xls sheet to add multiple products and opening stock at once.
+              Adds or updates what products we sell. Does <strong>not</strong> change stock quantities — use <strong>Inventory → Import Stock</strong> for physical stock.
             </p>
           </div>
         </div>
@@ -362,7 +369,6 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
         </div>
       </div>
 
-      {/* Upload Dropzone */}
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -373,9 +379,9 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
       >
         <Upload className="h-7 w-7 text-brand" />
         <div className="text-xs font-semibold text-ink">
-          {filename ? `Loaded: ${filename} (${rawRows.length} rows)` : 'Drop your CSV or Excel file here'}
+          {filename ? `Loaded: ${filename} (${rawRows.length} rows)` : 'Drop your product catalogue CSV or Excel file here'}
         </div>
-        <p className="text-[11px] text-muted">Supports .csv, .xlsx, and .xls (up to 500 rows per upload)</p>
+        <p className="text-[11px] text-muted">Supports .csv, .xlsx, and .xls (up to 500 product definitions per upload). Inventory quantities are ignored.</p>
         <input
           ref={fileRef}
           type="file"
@@ -397,26 +403,20 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
       </div>
 
       {parseError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
-        >
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{parseError}</span>
         </div>
       )}
 
       {result && (
-        <div
-          role="status"
-          className="space-y-2 rounded-lg border border-success/30 bg-success-soft px-4 py-3 text-xs text-success-dark"
-        >
+        <div role="status" className="space-y-2 rounded-lg border border-success/30 bg-success-soft px-4 py-3 text-xs text-success-dark">
           <div className="flex items-center gap-2 font-semibold">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>
-              Imported {result.importedCount} new product(s)
+              Imported {result.importedCount} product definition(s)
               {result.updatedCount > 0 ? `, updated ${result.updatedCount}` : ''}
-              {result.skippedCount > 0 ? `, skipped ${result.skippedCount} duplicate(s)` : ''}.
+              {result.skippedCount > 0 ? `, skipped ${result.skippedCount} duplicate(s)` : ''}. Inventory stock was not changed.
             </span>
           </div>
           {result.errors.length > 0 && (
@@ -433,7 +433,6 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
 
       {headers.length > 0 && (
         <>
-          {/* Department + Duplicate Mode + Column Mapping */}
           <div className="grid gap-4 rounded-xl border border-line bg-wash p-4 sm:grid-cols-2 lg:grid-cols-3">
             <label className="block text-xs font-semibold text-ink">
               Target department group
@@ -458,14 +457,14 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
                 className="mt-1 block w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
               >
                 <option value="skip-duplicates">Skip duplicates (safe default)</option>
-                <option value="update-existing">Update matching local products</option>
+                <option value="update-existing">Update product definition only</option>
               </select>
             </label>
           </div>
 
           <div className="space-y-2">
             <div className="text-xs font-bold text-ink">Match your columns</div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {visibleFields.map((field) => (
                 <label key={field.key} className="block text-[11px] font-medium text-copy">
                   {field.label}
@@ -492,7 +491,6 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
             </div>
           </div>
 
-          {/* Live Preview */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-ink">
@@ -500,7 +498,7 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
                 {duplicateCount > 0 ? ` · ${duplicateCount} existing` : ''}
                 {issueCount > 0 ? ` · ${issueCount} need fixes` : ''})
               </span>
-              <span className="text-[11px] text-muted">Showing first 10 rows</span>
+              <span className="text-[11px] text-muted">Showing first 10 rows · stock levels unchanged</span>
             </div>
             <div className="overflow-x-auto rounded-xl border border-line">
               <table className="w-full min-w-[680px] text-left text-xs">
@@ -510,8 +508,8 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
                     <th className="px-3 py-2 font-semibold">SKU</th>
                     <th className="px-3 py-2 font-semibold">Product Name</th>
                     <th className="px-3 py-2 font-semibold">Category</th>
+                    <th className="px-3 py-2 font-semibold">Serials</th>
                     <th className="px-3 py-2 font-semibold">Price ({currency})</th>
-                    <th className="px-3 py-2 font-semibold">Qty</th>
                     <th className="px-3 py-2 font-semibold">Status</th>
                   </tr>
                 </thead>
@@ -522,8 +520,8 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
                       <td className="px-3 py-2 font-mono text-[11px] text-ink">{row.sku || '—'}</td>
                       <td className="px-3 py-2 text-ink">{row.name || '—'}</td>
                       <td className="px-3 py-2 text-copy">{row.category || 'Accessories & Peripherals'}</td>
+                      <td className="px-3 py-2 text-copy">{row.isSerialized ? 'Tracked' : 'Qty only'}</td>
                       <td className="px-3 py-2 tabular-nums text-ink">{row.sellingPrice || '—'}</td>
-                      <td className="px-3 py-2 tabular-nums text-copy">{row.quantity}</td>
                       <td className="px-3 py-2">
                         {row.issue ? (
                           <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[10px] font-semibold text-danger">
@@ -547,12 +545,7 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onCancel}
-              className="rounded-lg border border-edge px-4 py-2 text-xs font-semibold text-copy hover:bg-wash"
-            >
+            <button type="button" disabled={busy} onClick={onCancel} className="rounded-lg border border-edge px-4 py-2 text-xs font-semibold text-copy hover:bg-wash">
               Cancel
             </button>
             <button
@@ -562,7 +555,7 @@ export const ImportProductsPanel: React.FC<ImportProductsPanelProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-              {busy ? 'Importing…' : `Import ${validCount} Product${validCount === 1 ? '' : 's'}`}
+              {busy ? 'Importing…' : `Import ${validCount} Catalogue Product${validCount === 1 ? '' : 's'}`}
             </button>
           </div>
         </>

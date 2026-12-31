@@ -872,6 +872,8 @@ export const QuotationDraftsPanel: React.FC<Props> = ({
                       <span>
                         Customer: <strong className="text-ink">{activeDraft.customerName}</strong>
                       </span>
+                      <span>· Invoice: <strong className="text-ink">Not issued yet</strong></span>
+                      <span>· Customer Warranty: <strong className="text-warning">Pending Invoice</strong></span>
                       {activeDraft.officialOdooQuoteRef && <span>Odoo #{activeDraft.officialOdooQuoteRef}</span>}
                       {activeDraft.isSynthetic && <StatusBadge tone="warning">Sample data</StatusBadge>}
                     </div>

@@ -35,7 +35,7 @@ const DEMO_TENDER_FIXTURES: TenderOpportunityRecord[] = [
       'Advisory only: 120-day supply history matches print/scan scope. Confirm OEM letter and bid bond before submission.',
     advisoryComplianceReadiness: 'Requires clarification',
     internalStatus: 'Reviewing',
-    externalUrl: 'https://tenders.alta.example/tenders/ALTA-2026-041',
+    externalUrl: 'https://tender.2merkato.com/',
     lastSyncedAt: '2026-12-21T00:00:00.000Z',
   },
   {
@@ -64,7 +64,7 @@ const DEMO_TENDER_FIXTURES: TenderOpportunityRecord[] = [
       'Advisory only: Verify dual-display dock datasheets and OS driver evidence in Compliance Matrix before quoting.',
     advisoryComplianceReadiness: 'Requires clarification',
     internalStatus: 'Preparing Proposal',
-    externalUrl: 'https://tenders.alta.example/tenders/ALTA-2026-047',
+    externalUrl: 'https://www.egp.gov.et/',
     lastSyncedAt: '2026-12-21T00:00:00.000Z',
   },
 ];

@@ -277,7 +277,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
       <PageHeader
         icon={<PackageSearch />}
         title="Product Catalogue"
-        subtitle="Track products, compare specs side by side, and manage product datasheets."
+        subtitle="What products do we sell? Define models, SKUs, specs, and warranty policies (manage physical stock in Inventory)."
         actions={
           panelMode !== 'catalogue' ? (
             <button
@@ -306,7 +306,7 @@ export const ProductsReferencesWorkspace: React.FC<ProductsReferencesWorkspacePr
           ) : undefined
         }
       />
-      {added && <p role="status" className="text-xs font-semibold text-success-dark">{added} added to the catalogue and inventory.</p>}
+      {added && <p role="status" className="text-xs font-semibold text-success-dark">{added} saved to Product Catalogue (stock unchanged — use Inventory → Import Stock to update quantities).</p>}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard label="Products" value={data.products.length} />

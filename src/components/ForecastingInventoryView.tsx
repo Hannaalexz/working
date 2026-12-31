@@ -1,4 +1,6 @@
 import { InventoryWarranties } from './InventoryWarranties.tsx';
+import { ImportStockPanel } from './ImportStockPanel.tsx';
+import { InventoryMovementsPanel } from './InventoryMovementsPanel.tsx';
 import { ForecastWorkbenchPanel } from './ForecastWorkbenchPanel.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -12,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Boxes, AlertTriangle, PackagePlus, TrendingUp, Warehouse, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Boxes, AlertTriangle, FileSpreadsheet, History, PackagePlus, TrendingUp, Warehouse, Sparkles, X } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import { getDepartmentLabel } from '../lib/departments.ts';
 import { toast } from './ui/ToastProvider.tsx';
@@ -41,7 +43,7 @@ import {
   ViewTabs,
 } from './ui/WorkspacePrimitives.tsx';
 
-export type InventorySection = 'overview' | 'availability' | 'warehouse' | 'risks' | 'forecast' | 'warranty';
+export type InventorySection = 'overview' | 'availability' | 'warehouse' | 'risks' | 'movements' | 'forecast' | 'warranty';
 
 interface Props {
   mode: 'forecasting' | 'inventory';
@@ -138,6 +140,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
   const [stockNote, setStockNote] = useState('');
   const [stockSaving, setStockSaving] = useState(false);
   const [stockFormError, setStockFormError] = useState('');
+  const [importStockOpen, setImportStockOpen] = useState(false);
 
   useEffect(() => {
     setHorizon(defaultHorizon);
@@ -445,18 +448,29 @@ export const ForecastingInventoryView: React.FC<Props> = ({
       <PageHeader
         icon={<Boxes />}
         title="Inventory & Availability"
+        subtitle="How many units do we have, where are they, and what is their condition?"
         badge={analysis?.provenance?.isSynthetic ? <StatusBadge tone="warning">Sample data</StatusBadge> : undefined}
         actions={
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
             {canManageInventory && data.branches.length > 0 && effectiveSection !== 'warranty' && (
-              <button
-                type="button"
-                onClick={() => openStockForm()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-xs transition hover:bg-mist"
-              >
-                <PackagePlus className="h-3.5 w-3.5 text-brand" />
-                Update stock
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setStockFormOpen(false); setImportStockOpen(true); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-xs transition hover:bg-mist"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-brand" />
+                  Import Stock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setImportStockOpen(false); openStockForm(); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-xs transition hover:bg-mist"
+                >
+                  <PackagePlus className="h-3.5 w-3.5 text-brand" />
+                  Update stock
+                </button>
+              </>
             )}
             {onOpenAiWithPrompt && (
               <button
@@ -477,6 +491,18 @@ export const ForecastingInventoryView: React.FC<Props> = ({
           </div>
         }
       />
+
+      {importStockOpen && canManageInventory && (
+        <ImportStockPanel
+          branches={data.branches}
+          defaultBranchId={defaultStockBranchId}
+          onCancel={() => setImportStockOpen(false)}
+          onApplied={async () => {
+            setAnalysisRefreshKey((k) => k + 1);
+            if (onRefreshData) await onRefreshData();
+          }}
+        />
+      )}
 
       {stockFormOpen && canManageInventory && (
         <form
@@ -761,6 +787,15 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   ),
                 },
                 {
+                  id: 'movements',
+                  label: (
+                    <>
+                      <History className="h-3.5 w-3.5" />
+                      Movements &amp; Serials
+                    </>
+                  ),
+                },
+                {
                   id: 'forecast',
                   label: (
                     <>
@@ -776,7 +811,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
               {analysis && 'As of ' + analysis.referenceDate}
             </span>
           </div>
-      {effectiveSection === 'warranty' ? <InventoryWarranties data={data} branch={branchFilter} /> : effectiveSection === 'forecast' ? (
+      {effectiveSection === 'warranty' ? <InventoryWarranties data={data} branch={branchFilter} /> : effectiveSection === 'movements' ? <InventoryMovementsPanel branchFilter={branchFilter} /> : effectiveSection === 'forecast' ? (
         <ForecastWorkbenchPanel
           branchFilter={branchFilter}
           horizon={horizon}
@@ -1005,16 +1040,22 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                   <thead className="border-b border-edge bg-brand-soft text-xs text-ink">
                     <tr>
                       <th className="px-4 py-3 font-semibold">Product</th>
-                      <th className="px-4 py-3 font-semibold">Branch</th>
+                      <th className="px-4 py-3 font-semibold">Branch / Location</th>
                       <th className="px-3 py-3 text-right">Available</th>
                       <th className="px-3 py-3 text-right">Reserved</th>
-                      <th className="px-3 py-3 text-right">On order</th>
+                      <th className="px-3 py-3 text-right">Sold</th>
+                      <th className="px-3 py-3">Tracking / Mfr. Warranty</th>
                       <th className="px-3 py-3">Status</th>
                       {canManageInventory && <th className="px-3 py-3 text-right">Action</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
-                    {inventoryPage.pageItems.map((position) => (
+                    {inventoryPage.pageItems.map((position) => {
+                      const invRaw = data.inventory.find((i) => i.id === position.inventoryId);
+                      const mfrExpiry = invRaw?.manufacturerWarrantyExpiry;
+                      const mfrStart = invRaw?.manufacturerWarrantyStart;
+                      const isSerialized = Boolean(invRaw?.isSerialized);
+                      return (
                       <tr key={position.inventoryId} className="align-top">
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink">{position.productName || position.sku}</div>
@@ -1022,6 +1063,7 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                           <details className="mt-1 max-w-sm space-y-1 text-copy">
                             <summary className="cursor-pointer font-semibold text-brand">Stock details</summary>
                             {position.category && <p>{position.category}</p>}
+                            <p>On order: {position.onOrderQty}</p>
                             <p>Daily sales (90 days) {position.dailySalesVelocity ?? 'Unknown'}</p>
                             <p>Days of supply {position.daysOfCover ?? 'Unknown'}</p>
                             <p>Reliability {reliabilityLabel(position.reliability)}</p>
@@ -1029,10 +1071,19 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                             {position.missingInformation.length > 0 && <p className="text-warning">Missing: {position.missingInformation.join(' ')}</p>}
                           </details>
                         </td>
-                        <td data-label="Branch" className="px-4 py-3">{availableBranches.get(position.branchId) ?? position.branchId}</td>
+                        <td data-label="Branch" className="px-4 py-3">
+                          <div>{availableBranches.get(position.branchId) ?? position.branchId}</div>
+                          {invRaw?.warehouseLocation && <div className="text-[11px] text-muted">{invRaw.warehouseLocation}</div>}
+                        </td>
                         <td data-label="Available" className="px-3 py-3 text-right font-bold tabular-nums text-ink">{position.availableQty}</td>
                         <td data-label="Reserved" className="px-3 py-3 text-right tabular-nums">{position.committedQty}</td>
-                        <td data-label="On order" className="px-3 py-3 text-right tabular-nums">{position.onOrderQty}</td>
+                        <td data-label="Sold" className="px-3 py-3 text-right tabular-nums text-copy">{invRaw?.soldQty ?? 0}</td>
+                        <td data-label="Tracking" className="px-3 py-3 text-[11px]">
+                          <div className="font-medium text-ink">{isSerialized ? 'Serialized' : 'Qty only'}</div>
+                          <div className="text-muted">
+                            {mfrStart && mfrExpiry ? `Mfr. ends ${mfrExpiry}` : 'Unknown / Needs Verification'}
+                          </div>
+                        </td>
                         <td data-label="Status" className="px-3 py-3">
                           <StatusBadge tone={
                             position.status === 'potential-shortage'
@@ -1070,9 +1121,9 @@ export const ForecastingInventoryView: React.FC<Props> = ({
                           </td>
                         )}
                       </tr>
-                    ))}
+                    );})}
                     {matches.length === 0 && (
-                      <tr><td colSpan={canManageInventory ? 7 : 6}><EmptyState>{stockSearch.trim() ? 'No matching stock. Try another search.' : effectiveSection === 'risks' ? 'No stock alerts.' : 'No stock records yet. Add a product under Products with opening stock, or click Update stock above.'}</EmptyState></td></tr>
+                      <tr><td colSpan={canManageInventory ? 8 : 7}><EmptyState>{stockSearch.trim() ? 'No matching stock. Try another search.' : effectiveSection === 'risks' ? 'No stock alerts.' : 'No stock records yet. Define products in Product Catalogue, then click Import Stock or Update stock above.'}</EmptyState></td></tr>
                     )}
                   </tbody>
                 </table>

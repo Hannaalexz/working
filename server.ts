@@ -164,9 +164,10 @@ import { classifyRfpOrRfq } from './src/lib/documentMetadata.ts';
 import { deriveResourceGroup } from './src/rag/documentIntelligence.ts';
 import { computeWorkspaceNotifications } from './src/engines/notifications.ts';
 import {
-  PUBLIC_OPPORTUNITY_SOURCES,
+  checkPublicOpportunitySources,
   discoverOpportunitiesFromPublicUrl,
   discoverPublicOpportunities,
+  getOpportunitySourcesWithStatus,
   isSafePublicUrl,
   sanitizeExternalLink,
 } from './src/server/opportunityDiscovery.ts';
@@ -3032,10 +3033,25 @@ export function registerSecuredApiRoutes(
     requireAnyAgent('sales', 'executive', 'product'),
     async (_req: AuthRequest, res) => {
       res.json({
-        sources: PUBLIC_OPPORTUNITY_SOURCES,
+        sources: getOpportunitySourcesWithStatus(),
         extensibleBoundaryNote:
-          'Public procurement sources are active. A future external API connector can be added via the ExternalOpportunityAdapter interface without changing this workspace.',
+          'Public Ethiopian and institutional procurement sources are listed with honest verification status. Restricted portals requiring login/CAPTCHA are never bypassed; upload tender documents manually for full evaluation.',
       });
+    },
+  );
+
+  app.post(
+    '/api/opportunities/sources/check',
+    authMiddleware,
+    requireAnyAgent('sales', 'executive', 'product'),
+    async (_req: AuthRequest, res) => {
+      try {
+        const sources = await checkPublicOpportunitySources();
+        res.json({ sources, checkedAt: new Date().toISOString() });
+      } catch (error) {
+        console.error('Opportunity source health check error:', error);
+        res.status(500).json({ error: 'Unable to check public tender sources right now.' });
+      }
     },
   );
 

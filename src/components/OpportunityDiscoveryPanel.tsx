@@ -1094,7 +1094,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                             )}
                             {assessment && (
                               <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
-                                {assessment.advisoryRelevance}
+                                Preliminary Screening: {assessment.advisoryRelevance}
                               </StatusBadge>
                             )}
                           </div>
@@ -1449,7 +1449,7 @@ export const OpportunityDiscoveryPanel: React.FC<Props> = ({
                   <div className="space-y-3 rounded-xl border border-line bg-wash p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-ink">Fit Assessment</span>
+                        <span className="font-semibold text-ink">Preliminary Screening (Stage 1)</span>
                         <StatusBadge tone={relevanceTone(assessment.advisoryRelevance)}>
                           {assessment.advisoryRelevance}
                         </StatusBadge>

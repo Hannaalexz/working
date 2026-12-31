@@ -174,8 +174,11 @@ export interface InstalledAssetIntelligence {
   manufacturerDaysUntilExpiry: number | null;
   companyWarrantyStart: string | null;
   companyWarrantyExpiry: string | null;
-  companyWarrantyStatus: WarrantyStatus | 'none';
+  companyWarrantyStatus: WarrantyStatus | 'pending-invoice' | 'none';
   companyDaysUntilExpiry: number | null;
+  customerWarrantyStatus?: 'Pending Invoice' | 'Active' | 'Expired' | 'Not Applicable';
+  invoiceNumber?: string | null;
+  invoiceDate?: string | null;
   equipmentAgeYears: number | null;
   assetStatus: string;
   lifecycleStatus: InstalledLifecycleStatus;
@@ -355,10 +358,16 @@ export function buildInstalledBaseIntelligence(params: {
     };
 
     const mfrEval = evaluateWarrantyWindow(rawMfrStart, mfrStart, rawMfrExpiry, mfrExpiry, 'manufacturer warranty');
-    const hasCompanyWarranty = Boolean(rawCompanyExpiry || rawCompanyStart || (asset.companyWarrantyMonths ?? 0) > 0);
-    const companyEval: { status: WarrantyStatus | 'none'; daysLeft: number | null } = hasCompanyWarranty
-      ? evaluateWarrantyWindow(rawCompanyStart, companyStart, rawCompanyExpiry, companyExpiry, 'company warranty')
-      : { status: 'none', daysLeft: null };
+    const explicitPendingInvoice = asset.customerWarrantyStatus === 'Pending Invoice';
+    const hasCompanyWarranty = Boolean(
+      explicitPendingInvoice || rawCompanyExpiry || rawCompanyStart || (asset.companyWarrantyMonths ?? 0) > 0,
+    );
+    const companyEval: { status: WarrantyStatus | 'pending-invoice' | 'none'; daysLeft: number | null } =
+      explicitPendingInvoice
+        ? { status: 'pending-invoice', daysLeft: null }
+        : hasCompanyWarranty
+          ? evaluateWarrantyWindow(rawCompanyStart, companyStart, rawCompanyExpiry, companyExpiry, 'company warranty')
+          : { status: 'none', daysLeft: null };
 
     const pickLatest =
       companyExpiry && (!mfrExpiry || companyExpiry >= mfrExpiry) && companyEval.status !== 'none'
@@ -377,7 +386,8 @@ export function buildInstalledBaseIntelligence(params: {
 
     const effectiveWarrantyStart = pickLatest.start ?? warrantyStart;
     const effectiveWarrantyExpiry = pickLatest.expiry ?? warrantyExpiry;
-    const warrantyStatus: WarrantyStatus = pickLatest.status;
+    const warrantyStatus: WarrantyStatus =
+      pickLatest.status === 'pending-invoice' ? mfrEval.status : pickLatest.status;
     const daysUntilWarrantyExpiry: number | null = pickLatest.daysLeft;
 
     const lifecycleStatus: InstalledLifecycleStatus =
@@ -459,6 +469,17 @@ export function buildInstalledBaseIntelligence(params: {
       companyWarrantyExpiry: hasCompanyWarranty ? companyExpiry : null,
       companyWarrantyStatus: companyEval.status,
       companyDaysUntilExpiry: companyEval.daysLeft,
+      customerWarrantyStatus:
+        asset.customerWarrantyStatus ??
+        (companyEval.status === 'pending-invoice'
+          ? 'Pending Invoice'
+          : companyEval.status === 'active' || companyEval.status === 'approaching-expiry'
+            ? 'Active'
+            : companyEval.status === 'expired'
+              ? 'Expired'
+              : 'Not Applicable'),
+      invoiceNumber: meaningfulText(asset.invoiceNumber),
+      invoiceDate: normalizeDate(asset.invoiceDate),
       equipmentAgeYears,
       assetStatus: asset.status,
       lifecycleStatus,

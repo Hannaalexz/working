@@ -3,7 +3,9 @@ import type {
   ExternalOpportunitySourceType,
   ExternalOpportunityType,
   OpportunitySourceDefinition,
+  OpportunitySourceStatus,
 } from '../types/enterprise.ts';
+import { deduplicateOpportunities } from './inventoryLogic.ts';
 
 export interface OpportunityDiscoveryFilters {
   q?: string;
@@ -53,52 +55,165 @@ export const PUBLIC_OPPORTUNITY_SOURCES: OpportunitySourceDefinition[] = [
     description: 'Official public keyless JSON API for international institutional procurement notices.',
     supportsKeywordSearch: true,
     enabledByDefault: true,
+    status: 'not-yet-verified',
   },
   {
     id: 'public-gov-portal',
-    name: 'Government & Public Tender Portals',
+    name: 'Ethiopia e-GP Government Portal',
     sourceType: 'government-tender',
-    region: 'Ethiopia / Regional / Global',
-    baseUrl: 'https://production.egp.gov.et/',
+    region: 'Ethiopia',
+    baseUrl: 'https://egp.gov.et/',
     accessMethod: 'public-web-page',
-    description: 'Inspect any accessible public tender announcement URL or RSS/Atom feed without bypassing login or CAPTCHA.',
+    description: 'Public Ethiopian Electronic Government Procurement portal. Full bid documents may require portal registration.',
     supportsKeywordSearch: false,
     enabledByDefault: false,
+    status: 'not-yet-verified',
   },
   {
-    id: 'un-procurement',
-    name: 'UN & Multilateral Procurement Notices',
-    sourceType: 'public-portal',
-    region: 'Global',
-    baseUrl: 'https://www.ungm.org/Public/Notice',
-    accessMethod: 'public-web-page',
-    description: 'Paste a public notice URL or feed link to extract stated scope, products, and deadlines.',
-    supportsKeywordSearch: false,
-    enabledByDefault: false,
-  },
-  {
-    id: 'corporate-public',
-    name: 'Public Corporate Procurement Announcements',
+    id: 'et-2merkato',
+    name: '2merkato Tenders',
     sourceType: 'corporate-announcement',
-    region: 'Global',
-    baseUrl: 'https://example.org',
-    accessMethod: 'public-feed',
-    description: 'Paste a public corporate RFP webpage, RSS/Atom feed, or open JSON announcement feed.',
+    region: 'Ethiopia',
+    baseUrl: 'https://tender.2merkato.com/',
+    accessMethod: 'public-web-page',
+    description: 'Ethiopian tender aggregator. Some full notices require a registered account; upload restricted documents manually.',
     supportsKeywordSearch: false,
     enabledByDefault: false,
+    status: 'not-yet-verified',
+  },
+  {
+    id: 'et-afrotender',
+    name: 'AfroTender Ethiopia',
+    sourceType: 'public-portal',
+    region: 'Ethiopia / Africa',
+    baseUrl: 'https://afrotender.com/',
+    accessMethod: 'public-web-page',
+    description: 'Regional tender listing portal. Restricted content is never bypassed.',
+    supportsKeywordSearch: false,
+    enabledByDefault: false,
+    status: 'not-yet-verified',
+  },
+  {
+    id: 'et-ethiopiatenders',
+    name: 'EthiopiaTenders',
+    sourceType: 'public-portal',
+    region: 'Ethiopia',
+    baseUrl: 'https://www.ethiopiatenders.com/',
+    accessMethod: 'public-web-page',
+    description: 'Ethiopian tender directory. Upload downloaded tender PDFs manually when login/subscription is required.',
+    supportsKeywordSearch: false,
+    enabledByDefault: false,
+    status: 'not-yet-verified',
   },
   {
     id: 'demo-fixtures',
     name: 'Demonstration Fixtures',
     sourceType: 'public-portal',
     region: 'Demo / Ethiopia',
-    baseUrl: 'https://example.org/amu-demo-opportunities',
+    baseUrl: 'https://egp.gov.et/',
     accessMethod: 'demo-fixture',
-    description: 'Clearly labeled sample procurement notices for offline preview and workflow evaluation.',
+    description: 'Clearly labeled sample procurement notices linked to real Ethiopian tender portals for preview and workflow evaluation.',
     supportsKeywordSearch: true,
     enabledByDefault: true,
+    status: 'working',
   },
 ];
+
+const sourceStatusCache = new Map<
+  string,
+  {
+    status: OpportunitySourceStatus;
+    lastCheckedAt: string;
+    lastSuccessfulCheckAt?: string;
+    statusMessage: string;
+  }
+>();
+
+export function getOpportunitySourcesWithStatus(): OpportunitySourceDefinition[] {
+  return PUBLIC_OPPORTUNITY_SOURCES.map((src) => {
+    const cached = sourceStatusCache.get(src.id);
+    if (!cached) return src;
+    return {
+      ...src,
+      status: cached.status,
+      lastCheckedAt: cached.lastCheckedAt,
+      ...(cached.lastSuccessfulCheckAt ? { lastSuccessfulCheckAt: cached.lastSuccessfulCheckAt } : {}),
+      statusMessage: cached.statusMessage,
+    };
+  });
+}
+
+export async function checkPublicOpportunitySources(
+  fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch,
+): Promise<OpportunitySourceDefinition[]> {
+  for (const src of PUBLIC_OPPORTUNITY_SOURCES) {
+    if (src.accessMethod === 'demo-fixture') {
+      const now = new Date().toISOString();
+      sourceStatusCache.set(src.id, {
+        status: 'working',
+        lastCheckedAt: now,
+        lastSuccessfulCheckAt: now,
+        statusMessage: 'Local synthetic demo fixtures available.',
+      });
+      continue;
+    }
+    const prev = sourceStatusCache.get(src.id);
+    const now = new Date().toISOString();
+    try {
+      if (!isSafePublicUrl(src.baseUrl)) {
+        sourceStatusCache.set(src.id, {
+          status: 'unavailable',
+          lastCheckedAt: now,
+          lastSuccessfulCheckAt: prev?.lastSuccessfulCheckAt,
+          statusMessage: 'Blocked by public URL safety check.',
+        });
+        continue;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetcher(src.baseUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'AMU-Sales-Intelligence/1.0 (public notice check)' },
+        });
+        const snippet = (await res.text()).slice(0, 2000).toLowerCase();
+        if (res.status === 401 || res.status === 403 || /captcha|sign in required|please log in|member login|subscription required/.test(snippet)) {
+          sourceStatusCache.set(src.id, {
+            status: 'login-required',
+            lastCheckedAt: now,
+            lastSuccessfulCheckAt: prev?.lastSuccessfulCheckAt,
+            statusMessage: `HTTP ${res.status} — portal appears to require login/account or blocks automated reads. Upload tender documents manually.`,
+          });
+        } else if (res.ok) {
+          sourceStatusCache.set(src.id, {
+            status: 'working',
+            lastCheckedAt: now,
+            lastSuccessfulCheckAt: now,
+            statusMessage: `Reachable (HTTP ${res.status}). Notice summaries still require verifying official bid documents.`,
+          });
+        } else {
+          sourceStatusCache.set(src.id, {
+            status: 'unavailable',
+            lastCheckedAt: now,
+            lastSuccessfulCheckAt: prev?.lastSuccessfulCheckAt,
+            statusMessage: `Unavailable (HTTP ${res.status}).`,
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      sourceStatusCache.set(src.id, {
+        status: 'unavailable',
+        lastCheckedAt: now,
+        lastSuccessfulCheckAt: prev?.lastSuccessfulCheckAt,
+        statusMessage: `Could not reach source (${err instanceof Error ? err.message : 'network error'}).`,
+      });
+    }
+  }
+  return getOpportunitySourcesWithStatus();
+}
 
 const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
   {
@@ -108,8 +223,8 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
     sourceType: 'institutional-procurement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
-    sourceUrl: 'https://example.org/amu-demo-opportunities/demo-2026-01',
-    originalLink: 'https://example.org/amu-demo-opportunities/demo-2026-01',
+    sourceUrl: 'https://tender.2merkato.com/',
+    originalLink: 'https://tender.2merkato.com/',
     referenceNumber: 'DEMO-OPP-2026-01',
     title: 'Sample: Regional Bank Branch Multifunction Printing & Scanning Upgrade',
     procuringOrganization: 'Sample Financial Institution (Demo)',
@@ -133,8 +248,8 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
     sourceType: 'government-tender',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
-    sourceUrl: 'https://example.org/amu-demo-opportunities/demo-2026-02',
-    originalLink: 'https://example.org/amu-demo-opportunities/demo-2026-02',
+    sourceUrl: 'https://www.egp.gov.et/',
+    originalLink: 'https://www.egp.gov.et/',
     referenceNumber: 'DEMO-OPP-2026-02',
     title: 'Sample: University Computer Lab Workstations, Monitors & UPS Protection',
     procuringOrganization: 'Sample Public University (Demo)',
@@ -158,8 +273,8 @@ const DEMO_DISCOVERED_OPPORTUNITIES: DiscoveredOpportunityRecord[] = [
     sourceType: 'corporate-announcement',
     discoveryMode: 'demo-fixture',
     isDemoFixture: true,
-    sourceUrl: 'https://example.org/amu-demo-opportunities/demo-2026-03',
-    originalLink: 'https://example.org/amu-demo-opportunities/demo-2026-03',
+    sourceUrl: 'https://afrotender.com/',
+    originalLink: 'https://afrotender.com/',
     referenceNumber: 'DEMO-OPP-2026-03',
     title: 'Sample: Corporate Headquarters Server Rack & Network Cabling Refresh',
     procuringOrganization: 'Sample Logistics Enterprise (Demo)',
@@ -805,8 +920,9 @@ export async function discoverPublicOpportunities(
     });
   }
 
-  const liveCount = collected.filter((o) => !o.isDemoFixture).length;
-  const demoCount = collected.filter((o) => o.isDemoFixture).length;
+  const deduped = deduplicateOpportunities(collected);
+  const liveCount = deduped.filter((o) => !o.isDemoFixture).length;
+  const demoCount = deduped.filter((o) => o.isDemoFixture).length;
   const wbUnavailable = sourcesQueried.some((s) => s.sourceId === 'world-bank-proc' && s.status === 'unavailable');
 
   const notice =
@@ -821,7 +937,7 @@ export async function discoverPublicOpportunities(
             : 'No public opportunities matched your filters. Broaden filters or inspect a public procurement URL.';
 
   return {
-    opportunities: collected,
+    opportunities: deduped,
     sourcesQueried,
     liveCount,
     demoCount,

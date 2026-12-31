@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FileText, Plus, Receipt, ShieldCheck, Trash2, X } from 'lucide-react';
 import { apiRequestJson } from '../lib/firebase.ts';
 import type { WorkspaceDataset } from '../services/enterpriseData.ts';
+import type { InventorySerialUnit } from '../types/enterprise.ts';
 import { EmptyState, StatusBadge } from './ui/WorkspacePrimitives.tsx';
 import { toast } from './ui/ToastProvider.tsx';
 
@@ -15,19 +16,24 @@ interface DemoInvoiceLineRecord {
   unitPrice: number;
   lineTotal: number;
   serialNumber: string;
+  serialNumbers?: string[];
   manufacturerWarrantyMonths: number;
   manufacturerWarrantyStart?: string;
   manufacturerWarrantyExpiry?: string;
+  manufacturerWarrantyStatus?: string;
   companyWarrantyMonths: number;
   companyWarrantyStart?: string;
   companyWarrantyExpiry?: string;
+  customerWarrantyStatus?: string;
   warrantyAssetId: string;
 }
 
 interface DemoInvoiceRecord {
   id: string;
   invoiceNumber: string;
+  quotationDraftId?: string;
   isDemo: true;
+  status?: string;
   customerId: string;
   customerName: string;
   branchId: string;
@@ -45,6 +51,7 @@ interface DraftLine {
   productId: string;
   quantity: string;
   serialNumber: string;
+  manufacturerWarrantyStart: string;
   manufacturerWarrantyMonths: string;
   companyWarrantyMonths: string;
 }
@@ -65,14 +72,15 @@ function addMonthsLabel(dateIso: string, months: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-function makeDraftLine(productId: string, mfrMonths: number): DraftLine {
+function makeDraftLine(productId: string, mfrMonths: number, coMonths = 12): DraftLine {
   return {
     key: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     productId,
     quantity: '1',
     serialNumber: '',
+    manufacturerWarrantyStart: '',
     manufacturerWarrantyMonths: String(mfrMonths),
-    companyWarrantyMonths: '12',
+    companyWarrantyMonths: String(coMonths),
   };
 }
 
@@ -84,6 +92,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
   onOpenCustomer360,
 }) => {
   const [invoices, setInvoices] = useState<DemoInvoiceRecord[]>([]);
+  const [availableSerials, setAvailableSerials] = useState<InventorySerialUnit[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showBuilder, setShowBuilder] = useState(false);
@@ -95,6 +104,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
   const [branchId, setBranchId] = useState('');
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -103,10 +113,12 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
     setLoading(true);
     setError('');
     try {
-      const res = await apiRequestJson<{ invoices?: DemoInvoiceRecord[] }>('/api/catalog/demo-invoices', {
-        method: 'GET',
-      });
-      setInvoices(Array.isArray(res.invoices) ? res.invoices : []);
+      const [invRes, serRes] = await Promise.all([
+        apiRequestJson<{ invoices?: DemoInvoiceRecord[] }>('/api/catalog/demo-invoices', { method: 'GET' }),
+        apiRequestJson<{ serials?: InventorySerialUnit[] }>('/api/catalog/inventory/serials?status=in-stock', { method: 'GET' }).catch(() => ({ serials: [] })),
+      ]);
+      setInvoices(Array.isArray(invRes.invoices) ? invRes.invoices : []);
+      setAvailableSerials(Array.isArray(serRes.serials) ? serRes.serials : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load demo invoices.');
     } finally {
@@ -131,6 +143,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
     setBranchId(defaultBranch);
     setLocation('');
     setNotes('');
+    setIdempotencyKey(`dinv-key-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setFormError('');
     setLines(
       firstProduct
@@ -138,6 +151,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
             makeDraftLine(
               firstProduct.id,
               firstProduct.manufacturerWarrantyMonths ?? firstProduct.warrantyMonths ?? 0,
+              firstProduct.companyWarrantyMonths ?? 12,
             ),
           ]
         : [],
@@ -150,7 +164,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
     if (!p) return;
     setLines((prev) => [
       ...prev,
-      makeDraftLine(p.id, p.manufacturerWarrantyMonths ?? p.warrantyMonths ?? 0),
+      makeDraftLine(p.id, p.manufacturerWarrantyMonths ?? p.warrantyMonths ?? 0, p.companyWarrantyMonths ?? 12),
     ]);
   };
 
@@ -161,9 +175,10 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
   const handleProductPick = (key: string, productId: string) => {
     const p = data.products.find((item) => item.id === productId);
     const mfr = p ? (p.manufacturerWarrantyMonths ?? p.warrantyMonths ?? 0) : 0;
-    const co = p?.companyWarrantyMonths && p.companyWarrantyMonths > 0 ? p.companyWarrantyMonths : 12;
+    const co = p?.companyWarrantyMonths !== undefined ? p.companyWarrantyMonths : 12;
     updateLine(key, {
       productId,
+      serialNumber: '',
       manufacturerWarrantyMonths: String(mfr),
       companyWarrantyMonths: String(co),
     });
@@ -189,11 +204,12 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
     }
     setSaving(true);
     try {
-      const res = await apiRequestJson<{ invoice: DemoInvoiceRecord; warrantiesCreated: number }>(
+      const res = await apiRequestJson<{ invoice: DemoInvoiceRecord; warrantiesCreated: number; duplicate?: boolean }>(
         '/api/catalog/demo-invoices',
         {
           method: 'POST',
           body: JSON.stringify({
+            idempotencyKey,
             customerId: customerId !== '__custom__' ? customerId : undefined,
             customerName: customerId === '__custom__' ? customCustomer.trim() : undefined,
             invoiceDate,
@@ -204,6 +220,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
               productId: l.productId,
               quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
               serialNumber: l.serialNumber.trim() || undefined,
+              manufacturerWarrantyStart: l.manufacturerWarrantyStart.trim() || undefined,
               manufacturerWarrantyMonths: Number(l.manufacturerWarrantyMonths || 0),
               companyWarrantyMonths: Number(l.companyWarrantyMonths || 0),
             })),
@@ -211,7 +228,9 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
         },
       );
       toast.success(
-        `Issued ${res.invoice.invoiceNumber} — started warranties for ${res.warrantiesCreated} product(s).`,
+        res.duplicate
+          ? `${res.invoice.invoiceNumber} already recorded (duplicate prevented).`
+          : `Issued ${res.invoice.invoiceNumber} — activated customer warranty for ${res.warrantiesCreated} unit(s).`,
       );
       setShowBuilder(false);
       setExpandedId(res.invoice.id);
@@ -232,10 +251,10 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <Receipt className="h-4 w-4 text-brand" />
             <h3 className="text-sm font-bold text-ink">Demo Invoices</h3>
-            <StatusBadge tone="warning">Demo only — not Odoo accounting</StatusBadge>
+            <StatusBadge tone="warning">Demo simulation — not a legal tax invoice</StatusBadge>
           </div>
           <p className="text-xs text-muted">
-            When you issue a demo invoice for a customer, <strong>our company warranty starts immediately on the invoice date</strong> for every product listed. Products in Inventory keep their separate <strong>manufacturer warranty</strong>.
+            Quotation approval alone never starts customer warranty. Issuing a demo invoice activates <strong>customer warranty on the confirmed invoice date</strong>, while keeping each unit&apos;s original <strong>manufacturer warranty</strong> unchanged.
           </p>
         </div>
         {canManage && (
@@ -263,7 +282,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
       ) : invoices.length === 0 ? (
         <div className="rounded-xl border border-line bg-surface">
           <EmptyState>
-            No demo invoices issued yet. Click <strong>New Demo Invoice</strong> to invoice multiple products for a customer and start their company warranties automatically.
+            No demo invoices issued yet. Click <strong>New Demo Invoice</strong> to simulate invoicing after quotation approval and activate customer warranty.
           </EmptyState>
         </div>
       ) : (
@@ -271,10 +290,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
           {invoices.map((inv) => {
             const expanded = expandedId === inv.id;
             return (
-              <div
-                key={inv.id}
-                className="overflow-hidden rounded-xl border border-line bg-surface"
-              >
+              <div key={inv.id} className="overflow-hidden rounded-xl border border-line bg-surface">
                 <button
                   type="button"
                   onClick={() => setExpandedId(expanded ? null : inv.id)}
@@ -282,17 +298,16 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-brand-dark">
-                        {inv.invoiceNumber}
-                      </span>
+                      <span className="font-mono text-xs font-bold text-brand-dark">{inv.invoiceNumber}</span>
                       <span className="text-sm font-semibold text-ink">{inv.customerName}</span>
+                      <StatusBadge tone="warning">Demo</StatusBadge>
                       <StatusBadge tone="success">
                         <ShieldCheck className="mr-1 h-3 w-3" />
-                        {inv.lines.length} product{inv.lines.length === 1 ? '' : 's'} warranted
+                        {inv.lines.length} line{inv.lines.length === 1 ? '' : 's'}
                       </StatusBadge>
                     </div>
                     <p className="text-[11px] text-muted">
-                      Invoice date: {inv.invoiceDate} · Delivery: {inv.location}
+                      Confirmed invoice date: {inv.invoiceDate} · Delivery: {inv.location}
                     </p>
                   </div>
                   <div className="text-right">
@@ -300,22 +315,22 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                       ETB {inv.totalAmount.toLocaleString()}
                     </div>
                     <div className="text-[10px] font-medium text-brand">
-                      {expanded ? 'Hide products' : 'View products & warranties'}
+                      {expanded ? 'Hide details' : 'View lines & dual warranties'}
                     </div>
                   </div>
                 </button>
 
                 {expanded && (
-                  <div className="border-t border-line bg-wash/40 p-4 space-y-3">
+                  <div className="space-y-3 border-t border-line bg-wash/40 p-4">
                     <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-                      <table className="w-full min-w-[640px] text-left text-xs">
+                      <table className="w-full min-w-[680px] text-left text-xs">
                         <thead className="bg-wash text-muted">
                           <tr>
                             <th className="px-3 py-2 font-medium">Product</th>
-                            <th className="px-2 py-2 font-medium">Serial</th>
+                            <th className="px-2 py-2 font-medium">Serial(s)</th>
                             <th className="px-2 py-2 font-medium">Qty</th>
-                            <th className="px-3 py-2 font-medium">Manufacturer Warranty (Inventory)</th>
-                            <th className="px-3 py-2 font-medium">Our Company Warranty (Started)</th>
+                            <th className="px-3 py-2 font-medium">Manufacturer Warranty (Preserved)</th>
+                            <th className="px-3 py-2 font-medium">Customer Warranty (Invoice Date)</th>
                             <th className="px-3 py-2 text-right font-medium">Amount</th>
                           </tr>
                         </thead>
@@ -326,14 +341,16 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                               <td className="px-2 py-2 font-mono text-[11px] text-muted">{line.serialNumber}</td>
                               <td className="px-2 py-2 font-semibold tabular-nums">{line.quantity}</td>
                               <td className="px-3 py-2 text-[11px] text-copy">
-                                {line.manufacturerWarrantyMonths > 0
-                                  ? `${line.manufacturerWarrantyMonths} months (ends ${line.manufacturerWarrantyExpiry})`
-                                  : 'None listed'}
+                                {line.manufacturerWarrantyStart && line.manufacturerWarrantyExpiry
+                                  ? `${line.manufacturerWarrantyStart} → ${line.manufacturerWarrantyExpiry}`
+                                  : line.manufacturerWarrantyMonths > 0
+                                    ? 'Unknown / Needs Verification'
+                                    : 'None listed'}
                               </td>
                               <td className="px-3 py-2 text-[11px] font-medium text-success-dark">
-                                {line.companyWarrantyMonths > 0
-                                  ? `${line.companyWarrantyMonths} months (${line.companyWarrantyStart} → ${line.companyWarrantyExpiry})`
-                                  : 'Not included'}
+                                {line.companyWarrantyStart && line.companyWarrantyExpiry
+                                  ? `${line.companyWarrantyStart} → ${line.companyWarrantyExpiry} (${line.customerWarrantyStatus || 'Active'})`
+                                  : line.customerWarrantyStatus || 'Not Applicable'}
                               </td>
                               <td className="px-3 py-2 text-right font-semibold tabular-nums">
                                 ETB {line.lineTotal.toLocaleString()}
@@ -343,9 +360,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                         </tbody>
                       </table>
                     </div>
-                    {inv.notes && (
-                      <p className="text-[11px] text-muted">Notes: {inv.notes}</p>
-                    )}
+                    {inv.notes && <p className="text-[11px] text-muted">Notes: {inv.notes}</p>}
                     {inv.customerId && onOpenCustomer360 && (
                       <button
                         type="button"
@@ -364,7 +379,6 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
         </div>
       )}
 
-      {/* New Demo Invoice Modal */}
       {showBuilder && (
         <div
           className="amu-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -379,9 +393,9 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
           >
             <div className="flex items-start justify-between gap-3 border-b border-line bg-wash px-5 py-4">
               <div>
-                <h3 className="text-sm font-bold text-ink">New Demo Invoice</h3>
+                <h3 className="text-sm font-bold text-ink">New Demo Invoice (Simulation Only)</h3>
                 <p className="text-xs text-muted">
-                  Add one or more products for this customer — our company warranty starts automatically on the invoice date.
+                  Not a legal tax invoice. Customer warranty starts on the confirmed invoice date; manufacturer warranty is preserved from original receipt/serial unit.
                 </p>
               </div>
               <button
@@ -409,16 +423,12 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                     onChange={(e) => setCustomerId(e.target.value)}
                     className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                   >
-                    {data.customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     <option value="__custom__">Other / new customer name…</option>
                   </select>
                 </label>
 
-                {customerId === '__custom__' ? (
+                {customerId === '__custom__' && (
                   <label className="space-y-1 font-medium text-ink">
                     Customer name
                     <input
@@ -430,31 +440,18 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                       className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                     />
                   </label>
-                ) : (
-                  <label className="space-y-1 font-medium text-ink">
-                    Invoice date (warranty start)
-                    <input
-                      required
-                      type="date"
-                      value={invoiceDate}
-                      onChange={(e) => setInvoiceDate(e.target.value)}
-                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
-                    />
-                  </label>
                 )}
 
-                {customerId === '__custom__' && (
-                  <label className="space-y-1 font-medium text-ink">
-                    Invoice date (warranty start)
-                    <input
-                      required
-                      type="date"
-                      value={invoiceDate}
-                      onChange={(e) => setInvoiceDate(e.target.value)}
-                      className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
-                    />
-                  </label>
-                )}
+                <label className="space-y-1 font-medium text-ink">
+                  Confirmed invoice date (starts customer warranty)
+                  <input
+                    required
+                    type="date"
+                    value={invoiceDate}
+                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
+                  />
+                </label>
 
                 <label className="space-y-1 font-medium text-ink">
                   Delivery site / office
@@ -468,44 +465,37 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                 </label>
               </div>
 
-              {/* Product lines */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-ink">Products &amp; Warranties ({lines.length})</h4>
+                  <h4 className="font-bold text-ink">Invoice Lines &amp; Dual Warranties ({lines.length})</h4>
                   <button
                     type="button"
                     onClick={addLine}
                     className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-mist"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Add another product
+                    Add line
                   </button>
                 </div>
 
                 {lines.map((line) => {
                   const coMonths = Number(line.companyWarrantyMonths || 0);
                   const mfrMonths = Number(line.manufacturerWarrantyMonths || 0);
+                  const prodSerials = availableSerials.filter((s) => s.productId === line.productId);
                   return (
-                    <div
-                      key={line.key}
-                      className="rounded-xl border border-line bg-wash/60 p-3 space-y-2.5"
-                    >
+                    <div key={line.key} className="space-y-2.5 rounded-xl border border-line bg-wash/60 p-3">
                       <div className="grid gap-2 sm:grid-cols-12">
-                        <label className="sm:col-span-5 space-y-1 font-medium text-ink">
+                        <label className="space-y-1 font-medium text-ink sm:col-span-5">
                           Product
                           <select
                             value={line.productId}
                             onChange={(e) => handleProductPick(line.key, e.target.value)}
                             className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
                           >
-                            {data.products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
+                            {data.products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
                           </select>
                         </label>
-                        <label className="sm:col-span-2 space-y-1 font-medium text-ink">
+                        <label className="space-y-1 font-medium text-ink sm:col-span-2">
                           Qty
                           <input
                             type="number"
@@ -516,21 +506,27 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                             className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
                           />
                         </label>
-                        <label className="sm:col-span-4 space-y-1 font-medium text-ink">
-                          Serial number (optional)
+                        <label className="space-y-1 font-medium text-ink sm:col-span-4">
+                          Serial number(s) {prodSerials.length > 0 ? `(${prodSerials.length} in stock)` : '(optional)'}
                           <input
                             type="text"
+                            list={`serials-${line.key}`}
                             value={line.serialNumber}
                             onChange={(e) => updateLine(line.key, { serialNumber: e.target.value })}
-                            placeholder="Auto-generated if blank"
+                            placeholder={prodSerials[0]?.serialNumber || 'Comma/semicolon separated'}
                             className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
                           />
+                          {prodSerials.length > 0 && (
+                            <datalist id={`serials-${line.key}`}>
+                              {prodSerials.map((s) => <option key={s.id} value={s.serialNumber} />)}
+                            </datalist>
+                          )}
                         </label>
-                        <div className="sm:col-span-1 flex items-end justify-end">
+                        <div className="flex items-end justify-end sm:col-span-1">
                           <button
                             type="button"
                             disabled={lines.length <= 1}
-                            aria-label="Remove product"
+                            aria-label="Remove line"
                             onClick={() => removeLine(line.key)}
                             className="rounded-lg p-1.5 text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30"
                           >
@@ -539,39 +535,44 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid gap-2 sm:grid-cols-3">
                         <label className="space-y-1 font-medium text-muted">
-                          Manufacturer warranty (months, from inventory)
+                          Mfr. warranty start (supplier)
+                          <input
+                            type="date"
+                            value={line.manufacturerWarrantyStart}
+                            onChange={(e) => updateLine(line.key, { manufacturerWarrantyStart: e.target.value })}
+                            className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
+                          />
+                          <span className="block text-[10px] text-muted">
+                            {line.manufacturerWarrantyStart && mfrMonths > 0
+                              ? `Ends ${addMonthsLabel(line.manufacturerWarrantyStart, mfrMonths)}`
+                              : 'Unknown / Needs Verification (never restarts on sale)'}
+                          </span>
+                        </label>
+                        <label className="space-y-1 font-medium text-muted">
+                          Mfr. warranty (months)
                           <input
                             type="number"
                             min={0}
                             max={600}
                             value={line.manufacturerWarrantyMonths}
-                            onChange={(e) =>
-                              updateLine(line.key, { manufacturerWarrantyMonths: e.target.value })
-                            }
+                            onChange={(e) => updateLine(line.key, { manufacturerWarrantyMonths: e.target.value })}
                             className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
                           />
-                          <span className="block text-[10px] text-muted">
-                            {mfrMonths > 0 ? `Ends ${addMonthsLabel(invoiceDate, mfrMonths)}` : 'No manufacturer warranty'}
-                          </span>
                         </label>
                         <label className="space-y-1 font-medium text-success-dark">
-                          Our company warranty (months, starts on invoice date)
+                          Customer warranty (months)
                           <input
                             type="number"
                             min={0}
                             max={600}
                             value={line.companyWarrantyMonths}
-                            onChange={(e) =>
-                              updateLine(line.key, { companyWarrantyMonths: e.target.value })
-                            }
+                            onChange={(e) => updateLine(line.key, { companyWarrantyMonths: e.target.value })}
                             className="w-full rounded-lg border border-edge bg-surface px-2.5 py-1.5 text-xs font-normal text-ink"
                           />
                           <span className="block text-[10px] text-success-dark">
-                            {coMonths > 0
-                              ? `${invoiceDate} → ${addMonthsLabel(invoiceDate, coMonths)}`
-                              : 'Not included'}
+                            {coMonths > 0 ? `${invoiceDate} → ${addMonthsLabel(invoiceDate, coMonths)}` : 'Not included'}
                           </span>
                         </label>
                       </div>
@@ -586,7 +587,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Demo delivery — company warranty starts on handover"
+                  placeholder="e.g. Demo delivery — partial or full invoice simulation"
                   className="w-full rounded-lg border border-edge bg-surface px-3 py-2 text-xs font-normal text-ink"
                 />
               </label>
@@ -594,9 +595,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                 <div className="text-xs text-muted">
                   Demo total:{' '}
-                  <strong className="text-sm text-ink tabular-nums">
-                    ETB {previewTotal.toLocaleString()}
-                  </strong>
+                  <strong className="text-sm text-ink tabular-nums">ETB {previewTotal.toLocaleString()}</strong>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -612,7 +611,7 @@ export const DemoInvoicesPanel: React.FC<DemoInvoicesPanelProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-dark disabled:opacity-60"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    {saving ? 'Issuing…' : 'Issue Demo Invoice & Start Warranties'}
+                    {saving ? 'Issuing…' : 'Issue Demo Invoice'}
                   </button>
                 </div>
               </div>

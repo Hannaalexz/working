@@ -45,9 +45,23 @@ export const DEFAULT_TENDER_WEBSITES: ConfiguredTenderWebsite[] = [
   },
   {
     id: 'egp-ethiopia',
-    name: 'eGP Ethiopia Public Tenders',
-    url: 'https://production.egp.gov.et/',
+    name: 'Ethiopia eGP Public Tenders',
+    url: 'https://www.egp.gov.et/',
     sourceType: 'government-tender',
+    enabled: false,
+  },
+  {
+    id: '2merkato-tenders',
+    name: '2merkato Tenders',
+    url: 'https://tender.2merkato.com/',
+    sourceType: 'public-portal',
+    enabled: false,
+  },
+  {
+    id: 'afrotender-ethiopia',
+    name: 'AfroTender Ethiopia',
+    url: 'https://afrotender.com/',
+    sourceType: 'public-portal',
     enabled: false,
   },
   {

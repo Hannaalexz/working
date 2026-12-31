@@ -452,7 +452,7 @@ export const WorkspaceSettingsView: React.FC<WorkspaceSettingsViewProps> = ({
                     required
                     value={newSiteUrl}
                     onChange={(e) => setNewSiteUrl(e.target.value)}
-                    placeholder="https://example.org/tenders"
+                    placeholder="https://tender.2merkato.com/"
                     className="w-full rounded-lg border border-edge px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </label>

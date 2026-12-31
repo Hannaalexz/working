@@ -43,7 +43,7 @@ interface Props {
   onOpenAiWithPrompt: (prompt: string) => void;
 }
 
-function warrantyLabel(status: InstalledAssetIntelligence['warrantyStatus']): string {
+function warrantyLabel(status: InstalledAssetIntelligence['companyWarrantyStatus']): string {
   switch (status) {
     case 'active':
       return 'Active';
@@ -55,16 +55,21 @@ function warrantyLabel(status: InstalledAssetIntelligence['warrantyStatus']): st
       return 'Check date';
     case 'missing':
       return 'No date';
+    case 'pending-invoice':
+      return 'Pending Invoice';
+    case 'none':
+      return 'Not included';
     default:
       return 'Unknown';
   }
 }
 
-function warrantyTextColor(status: InstalledAssetIntelligence['warrantyStatus']): string {
+function warrantyTextColor(status: InstalledAssetIntelligence['companyWarrantyStatus']): string {
   switch (status) {
     case 'active':
       return 'text-success-dark';
     case 'approaching-expiry':
+    case 'pending-invoice':
       return 'text-warning';
     case 'expired':
     case 'invalid':

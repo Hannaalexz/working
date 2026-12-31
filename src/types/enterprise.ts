@@ -478,6 +478,9 @@ export interface Product {
   costUnknown?: boolean;
   id: string;
   sku: string;
+  stockCode?: string;
+  barcode?: string;
+  isSerialized?: boolean;
   name: string;
   brand: string;
   manufacturer?: string;
@@ -508,11 +511,86 @@ export interface Product {
   active: boolean;
 }
 
+export type InventoryImportMode = 'opening-balance' | 'receipt' | 'stocktake';
+export type InventoryMovementType =
+  | 'opening-balance'
+  | 'receipt'
+  | 'stocktake-adjustment'
+  | 'sale-out'
+  | 'manual-update'
+  | 'reservation';
+export type InventorySerialStatus = 'in-stock' | 'reserved' | 'sold' | 'damaged' | 'returned';
+
+export interface InventorySerialUnit {
+  id: string;
+  serialNumber: string;
+  productId: string;
+  sku: string;
+  productName?: string;
+  branchId: string;
+  warehouseLocation?: string;
+  status: InventorySerialStatus;
+  manufacturerWarrantyStart?: string;
+  manufacturerWarrantyMonths?: number;
+  manufacturerWarrantyExpiry?: string;
+  supplierReference?: string;
+  receiptDate?: string;
+  soldInvoiceId?: string;
+  soldCustomerId?: string;
+  stockMovementId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryMovementRecord {
+  id: string;
+  batchId?: string;
+  productId: string;
+  sku: string;
+  productName?: string;
+  branchId: string;
+  warehouseLocation?: string;
+  movementType: InventoryMovementType;
+  qtyBefore: number;
+  qtyDelta: number;
+  qtyAfter: number;
+  serialNumbers?: string[];
+  stockReference?: string;
+  transactionDate: string;
+  reason: string;
+  notes?: string;
+  actorUid: string;
+  actorEmail?: string;
+  createdAt: string;
+}
+
+export interface InventoryImportBatchRecord {
+  id: string;
+  importMode: InventoryImportMode;
+  sourceFilename: string;
+  referenceCode?: string;
+  branchId?: string;
+  rowCount: number;
+  appliedCount: number;
+  failedCount: number;
+  status: 'applied' | 'failed';
+  notes?: string;
+  importedByUid: string;
+  importedByEmail?: string;
+  createdAt: string;
+}
+
 export interface InventoryItem {
   warrantyMonths?: number;
   manufacturerWarrantyMonths?: number;
+  manufacturerWarrantyStart?: string;
+  manufacturerWarrantyExpiry?: string;
   companyWarrantyMonths?: number;
   productName?: string;
+  isSerialized?: boolean;
+  warehouseLocation?: string;
+  soldQty?: number;
   id: string;
   productId: string;
   sku: string;
@@ -691,6 +769,11 @@ export interface Asset {
   companyWarrantyMonths?: number;
   companyWarrantyStart?: string;
   companyWarrantyExpiry?: string;
+  customerWarrantyStatus?: 'Pending Invoice' | 'Active' | 'Expired' | 'Not Applicable';
+  invoiceId?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
+  invoiceLineId?: string;
   status: AssetStatus;
   assignedTechnician?: string;
   monthlyPageVolume?: number;
@@ -1021,6 +1104,12 @@ export const SAVED_OPPORTUNITY_STATUSES: SavedOpportunityStatus[] = [
 
 export type OpportunityPriority = 'High' | 'Medium' | 'Low';
 
+export type OpportunitySourceStatus =
+  | 'working'
+  | 'unavailable'
+  | 'login-required'
+  | 'not-yet-verified';
+
 export interface OpportunitySourceDefinition {
   id: string;
   name: string;
@@ -1031,6 +1120,10 @@ export interface OpportunitySourceDefinition {
   description: string;
   supportsKeywordSearch: boolean;
   enabledByDefault: boolean;
+  status?: OpportunitySourceStatus;
+  lastCheckedAt?: string;
+  lastSuccessfulCheckAt?: string;
+  statusMessage?: string;
 }
 
 export interface OpportunityProductMatch {
@@ -1107,6 +1200,7 @@ export interface OpportunityAiAssessment {
   advisoryExplanation: string;
   evidenceSnippets: OpportunityEvidenceSnippet[];
   analysisMode: 'gemini-live' | 'deterministic-fallback';
+  screeningStage?: 'preliminary-screening' | 'full-document-evaluation';
   analyzedAt: string;
   disclaimer: string;
   attachedSolution?: TenderPreparedSolution;

@@ -590,12 +590,19 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
     'Lost',
   ];
   const oppPriorities: SavedOpportunityRecord['priority'][] = ['High', 'Medium', 'Low'];
+  const ethiopianTenderPortals = [
+    'https://www.egp.gov.et/',
+    'https://tender.2merkato.com/',
+    'https://afrotender.com/',
+    'https://www.ethiopiatenders.com/',
+  ];
   const opportunities: SavedOpportunityRecord[] = [...workflowSeed.savedOpportunities];
   for (let i = opportunities.length + 1; i <= TARGET_SEED_COUNTS.opportunities; i++) {
     const c = customers[i % customers.length];
     const p1 = products[i % 18];
     const p2 = products[(i + 5) % products.length];
     const oppType = i % 3 === 0 ? 'Public Tender' : i % 2 === 0 ? 'RFP' : 'RFQ';
+    const portalUrl = ethiopianTenderPortals[i % ethiopianTenderPortals.length];
     opportunities.push({
       id: `saved_opp_syn_${pad(i)}`,
       sourceId: 'demo-fixtures',
@@ -603,8 +610,8 @@ export async function generateFullSyntheticDataset(): Promise<FullSyntheticDatas
       sourceType: c.segment === 'Government & NGO' ? 'government-tender' : 'institutional-procurement',
       discoveryMode: 'demo-fixture',
       isDemoFixture: true,
-      sourceUrl: `https://example.org/amu-demo-opportunities/SYN-OPP-2026-${pad(i)}`,
-      originalLink: `https://example.org/amu-demo-opportunities/SYN-OPP-2026-${pad(i)}`,
+      sourceUrl: portalUrl,
+      originalLink: portalUrl,
       referenceNumber: `SYN-OPP-2026-${pad(i)}`,
       title: `Demo: ${c.name.replace(' (Demo)', '')} — ${p1.category} & ICT Modernization`,
       procuringOrganization: c.name,
