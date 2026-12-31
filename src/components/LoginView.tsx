@@ -162,7 +162,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="amu-login-orb a" aria-hidden="true" />
         <div className="amu-login-orb b" aria-hidden="true" />
         <div>
-          <Brand />
+          {onBackToHome ? (
+            <button
+              type="button"
+              onClick={onBackToHome}
+              title="Back to landing page"
+              className="cursor-pointer bg-transparent border-0 p-0 text-left"
+            >
+              <Brand />
+            </button>
+          ) : (
+            <Brand />
+          )}
           <div className="amu-login-eyebrow">
             <i aria-hidden="true" />
             AI-powered sales &amp; tender intelligence
@@ -211,8 +222,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <Brand />
             {onBackToHome && (
               <button type="button" onClick={onBackToHome} className="amu-login-back">
-                <ArrowLeft size={14} aria-hidden="true" />
-                Back to home
+                <ArrowLeft size={15} aria-hidden="true" />
+                Back to landing page
               </button>
             )}
           </div>

@@ -208,6 +208,13 @@ function AmuWorkspace() {
   const [showLogin, setShowLogin] = useState<boolean>(
     () => typeof window !== 'undefined' && window.location.pathname === '/login',
   );
+  useEffect(() => {
+    const onPopState = () => {
+      setShowLogin(window.location.pathname === '/login');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [authMode, setAuthMode] = useState<'signin' | 'register' | 'verify'>('signin');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -1088,12 +1095,18 @@ function AmuWorkspace() {
             setAuthError('');
             setAuthNotice('');
             setShowLogin(true);
+            if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+              window.history.pushState(null, '', '/login');
+            }
           }}
           onGetStarted={() => {
             setAuthMode('register');
             setAuthError('');
             setAuthNotice('');
             setShowLogin(true);
+            if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+              window.history.pushState(null, '', '/login');
+            }
           }}
         />
       );
@@ -1106,7 +1119,12 @@ function AmuWorkspace() {
           setTheme(next);
           storeBrowserTheme(next);
         }}
-        onBackToHome={() => setShowLogin(false)}
+        onBackToHome={() => {
+          setShowLogin(false);
+          if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+            window.history.pushState(null, '', '/');
+          }
+        }}
         authMode={authMode}
         onChangeAuthMode={(mode) => {
           setAuthMode(mode);

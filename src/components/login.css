@@ -185,19 +185,21 @@
 .amu-login-back {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--color-copy);
+  gap: 7px;
+  color: var(--color-ink);
+  background: var(--color-surface);
   font-size: 12px;
-  font-weight: 550;
-  padding: 7px 11px;
-  border-radius: 10px;
-  border: 1px solid transparent;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 20px;
+  border: 1px solid var(--color-line);
+  cursor: pointer;
   transition: background .16s, border-color .16s, color .16s;
 }
 .amu-login-back:hover {
   background: var(--color-wash);
-  border-color: var(--color-line);
-  color: var(--color-ink);
+  border-color: var(--color-brand);
+  color: var(--color-brand);
 }
 .amu-login-brand, .amu-login-tools, .amu-login-toggle span, .amu-login-submit,
 .amu-login-divider, .amu-login-field button { display: flex; align-items: center; }
