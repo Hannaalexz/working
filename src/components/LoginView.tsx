@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Building2,
+  FileSearch,
   LockKeyhole,
   Mail,
   Moon,
+  ShieldCheck,
+  Sparkles,
   Sun,
   UserRound,
   Eye,
@@ -43,6 +47,7 @@ function useLiveActiveDepartments(): readonly DepartmentDefinition[] {
 interface LoginViewProps {
   theme: Theme;
   onThemeChange: (value: 'light' | 'dark') => void;
+  onBackToHome?: () => void;
   authMode: 'signin' | 'register' | 'verify';
   onChangeAuthMode: (mode: 'signin' | 'register' | 'verify') => void;
   nameInput: string;
@@ -102,6 +107,7 @@ export const SessionLoadingView: React.FC = () => (
 export const LoginView: React.FC<LoginViewProps> = ({
   theme,
   onThemeChange,
+  onBackToHome,
   authMode,
   onChangeAuthMode,
   nameInput,
@@ -153,16 +159,63 @@ export const LoginView: React.FC<LoginViewProps> = ({
   return (
     <div className="amu-login">
       <aside className="amu-login-art" aria-label="Sales Intelligence">
-        <Brand />
-        <div className="amu-login-message">
-          <h2>From first request<br />to final quote.</h2>
-          <p>Review customer requests, check stock and prepare quotations in one place for your department.</p>
+        <div className="amu-login-orb a" aria-hidden="true" />
+        <div className="amu-login-orb b" aria-hidden="true" />
+        <div>
+          <Brand />
+          <div className="amu-login-eyebrow">
+            <i aria-hidden="true" />
+            AI-powered sales &amp; tender intelligence
+          </div>
+          <div className="amu-login-message">
+            <h2>
+              From first request<br />
+              to <span className="amu-login-gradient">winning proposals.</span>
+            </h2>
+            <p>
+              Discover opportunities, analyze complex RFPs &amp; RFQs, check stock compatibility, and prepare quotations or bid documents in one intelligent workspace.
+            </p>
+          </div>
+          <div className="amu-login-highlights">
+            <div className="amu-login-highlight-card">
+              <span className="amu-login-highlight-icon"><FileSearch size={16} aria-hidden="true" /></span>
+              <div>
+                <b>Source-linked RFP &amp; RFQ checklists</b>
+                <small>Extract requirements with page references and review every item before approval.</small>
+              </div>
+            </div>
+            <div className="amu-login-highlight-card">
+              <span className="amu-login-highlight-icon"><Sparkles size={16} aria-hidden="true" /></span>
+              <div>
+                <b>Smart compatibility &amp; Qelem AI</b>
+                <small>Validate UPS sizing, rack fit, PoE budget, and lifecycle status against live catalog data.</small>
+              </div>
+            </div>
+            <div className="amu-login-highlight-card">
+              <span className="amu-login-highlight-icon"><ShieldCheck size={16} aria-hidden="true" /></span>
+              <div>
+                <b>Department-scoped &amp; auditable</b>
+                <small>Keep catalogs, drafts, documents, and warranty records organized around your team.</small>
+              </div>
+            </div>
+          </div>
         </div>
-        <Landscape />
+        <div className="amu-login-art-foot">
+          <span aria-hidden="true">✳</span>
+          One platform. Every department. Complete sales &amp; tender lifecycle.
+        </div>
       </aside>
       <main className="amu-login-main">
         <div className="amu-login-tools">
-          <Brand />
+          <div className="flex items-center gap-3">
+            <Brand />
+            {onBackToHome && (
+              <button type="button" onClick={onBackToHome} className="amu-login-back">
+                <ArrowLeft size={14} aria-hidden="true" />
+                Back to home
+              </button>
+            )}
+          </div>
           <button type="button" onClick={toggleTheme} className="amu-login-toggle">
             <span className="amu-to-dark"><Moon size={15} aria-hidden="true" />Dark mode</span>
             <span className="amu-to-light"><Sun size={15} aria-hidden="true" />Light mode</span>
@@ -512,7 +565,7 @@ function Brand() {
           alt="ALTA Computec"
         />
       </span>
-      <strong>Sales Intelligence</strong>
+      <strong>Sales <span>Intelligence</span></strong>
     </div>
   );
 }

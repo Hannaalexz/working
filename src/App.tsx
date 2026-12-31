@@ -31,6 +31,7 @@ import { DocumentPreviewModal } from './components/DocumentPreviewModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ForecastingInventoryView } from './components/ForecastingInventoryView.tsx';
 import { HomeWorkspaceView } from './components/HomeWorkspaceView.tsx';
+import { LandingView } from './components/LandingView.tsx';
 import {
   DepartmentSelectionModal,
   LoginView,
@@ -204,6 +205,9 @@ function AmuWorkspace() {
     () => new Set<PrimaryNavigationKey>(['home']),
   );
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [showLogin, setShowLogin] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.location.pathname === '/login',
+  );
   const [authMode, setAuthMode] = useState<'signin' | 'register' | 'verify'>('signin');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -1070,6 +1074,30 @@ function AmuWorkspace() {
   }
 
   if (!activeUser) {
+    if (!showLogin) {
+      return (
+        <LandingView
+          theme={theme}
+          onThemeChange={(next) => {
+            pendingLoginThemeRef.current = next;
+            setTheme(next);
+            storeBrowserTheme(next);
+          }}
+          onSignIn={() => {
+            setAuthMode('signin');
+            setAuthError('');
+            setAuthNotice('');
+            setShowLogin(true);
+          }}
+          onGetStarted={() => {
+            setAuthMode('register');
+            setAuthError('');
+            setAuthNotice('');
+            setShowLogin(true);
+          }}
+        />
+      );
+    }
     return (
       <LoginView
         theme={theme}
@@ -1078,6 +1106,7 @@ function AmuWorkspace() {
           setTheme(next);
           storeBrowserTheme(next);
         }}
+        onBackToHome={() => setShowLogin(false)}
         authMode={authMode}
         onChangeAuthMode={(mode) => {
           setAuthMode(mode);
