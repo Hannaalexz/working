@@ -39,7 +39,7 @@
 
 @layer base {
   html, body, #root { width: 100%; height: 100%; overflow: hidden; }
-  html { font-size: 87.5%; }
+  html { font-size: 93.75%; }
   body {
     background: var(--color-canvas);
     color: var(--color-ink);
@@ -258,7 +258,7 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--color-brand); }
 .amu-settings nav button {
   justify-content: space-between;
   padding: 12px;
-  font-size: 12px;
+  font-size: 13px;
   border-radius: var(--radius-lg);
 }
 .amu-settings nav button svg { width: 16px; height: 16px; margin-right: 5px; }
@@ -306,9 +306,9 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--color-brand); }
   border-bottom: 1px solid var(--color-line);
   padding-bottom: 12px;
 }
-.amu-admin h2 { color: var(--color-ink); font-size: 13px; font-weight: 650; }
+.amu-admin h2 { color: var(--color-ink); font-size: 14px; font-weight: 650; }
 .amu-admin table thead { color: var(--color-muted); background: var(--color-wash); }
-.amu-admin table th { font-size: 11px; letter-spacing: .015em; }
+.amu-admin table th { font-size: 12px; letter-spacing: .015em; }
 .amu-admin table td { border-color: var(--color-line); }
 .amu-admin :is(.text-slate-500, .text-slate-600) { color: var(--color-muted); }
 .amu-admin .amu-audit-filters { border-top: 3px solid var(--color-brand-line); }
@@ -322,7 +322,7 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--color-brand); }
   .amu-page-actions { width: 100%; }
   .amu-page-header .amu-page-copy { flex-basis: calc(100% - 56px); }
   .amu-settings nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .amu-settings nav button { font-size: 11px; white-space: normal; }
+  .amu-settings nav button { font-size: 12px; white-space: normal; }
   .amu-settings nav button svg { margin-right: 0; }
   .amu-tools > div:has(> [aria-haspopup="menu"]) { padding: 0; border: 0; }
   .amu-topbar .amu-tool-menu { position: fixed; top: 4rem; right: .75rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
@@ -419,7 +419,7 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--color-brand); }
   padding: 12px 14px;
 }
 .amu-quotes .amu-options summary {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   color: var(--color-brand);
